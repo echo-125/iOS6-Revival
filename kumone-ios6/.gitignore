@@ -1,0 +1,25 @@
+# Theos build intermediates & staging
+.theos/
+obj/
+*.o
+*.Td
+*.dSYM/
+
+# Generated release packages
+packages/
+*.deb
+*.ipa
+
+# Scratch / temporary / local artifacts
+tmp/
+dist/
+out/
+test-results/
+.fixtures/
+*.log
+.DS_Store
+Thumbs.db
+
+# Staged compiled tweak dylib (rebuilt by scripts/build.sh)
+layout/Library/
+*.dylib

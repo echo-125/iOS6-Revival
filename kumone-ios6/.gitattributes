@@ -1,0 +1,5 @@
+# Preserve Unix LF line endings required by WSL bash, Theos, and iOS dpkg.
+*.sh text eol=lf
+layout/DEBIAN/postinst text eol=lf
+Makefile text eol=lf
+control text eol=lf

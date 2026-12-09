@@ -1,0 +1,23 @@
+# 工作区级忽略。每个项目内还有自己的 .gitignore。
+.theos/
+obj/
+tmp/
+packages/
+evidence/
+layout/Library/
+*.o
+*.Td
+*.dSYM/
+*.dylib
+*.log
+*.deb
+*.ipa
+
+# 半成品项目与本地 Agent 规范，不纳入版本控制
+DailyNews/
+AGENT.md
+
+# Windows / macOS 编辑器产物
+Thumbs.db
+desktop.ini
+.DS_Store

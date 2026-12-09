@@ -1,0 +1,8 @@
+Package: com.kumone.ios6
+Name: KumoneIOS6
+Version: 1.3.1
+Architecture: iphoneos-arm
+Description: Kumone v1.3.1 standalone direct-connect music player with Music Alarm for iOS 6.1.3
+Maintainer: kumone
+Author: kumone
+Section: Multimedia

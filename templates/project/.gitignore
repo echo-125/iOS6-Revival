@@ -1,0 +1,5 @@
+# 构建产物 / 本地证据，不进版本库
+.theos/
+packages/
+evidence/
+*.log

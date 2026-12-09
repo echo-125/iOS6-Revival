@@ -1,0 +1,325 @@
+#import "KMSessionStore.h"
+#import "KMDirectCrypto.h"
+#import "KMDiagnostics.h"
+
+NSString *const kKMSessionDidExpireNotification = @"KMSessionDidExpireNotification";
+
+@interface KMSessionStore ()
+@property (nonatomic, strong) dispatch_queue_t lockQueue;
+@property (nonatomic, strong) NSMutableDictionary *cookies;
+@property (nonatomic, copy) NSString *deviceId;
+@property (nonatomic, strong) NSMutableDictionary *profile;
+@property (nonatomic, copy) NSString *filePath;
+@property (nonatomic, assign) BOOL sessionExpired;
+@property (nonatomic, assign) CFAbsoluteTime lastExpireNotifyAt;
+@end
+
+@implementation KMSessionStore
+
++ (instancetype)shared {
+	static KMSessionStore *shared = nil;
+	static dispatch_once_t onceToken;
+	dispatch_once(&onceToken, ^{
+		shared = [[KMSessionStore alloc] init];
+	});
+	return shared;
+}
+
+- (instancetype)init {
+	self = [super init];
+	if (self) {
+		_lockQueue = dispatch_queue_create("com.kumone.ios6.session", NULL);
+		_cookies = [NSMutableDictionary dictionary];
+		_profile = [NSMutableDictionary dictionary];
+		_filePath = [self buildSessionPath];
+		[self loadLocked];
+	}
+	return self;
+}
+
+- (NSString *)buildSessionPath {
+	NSArray *paths = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,
+														 NSUserDomainMask,
+														 YES);
+	NSString *supportDir = ([paths count] > 0)
+		? [paths objectAtIndex:0]
+		: [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support"];
+	[[NSFileManager defaultManager] createDirectoryAtPath:supportDir
+							  withIntermediateDirectories:YES
+											   attributes:nil
+													error:NULL];
+	return [supportDir stringByAppendingPathComponent:@"kumone_session.json"];
+}
+
+- (NSString *)sessionFilePath {
+	return self.filePath;
+}
+
+- (void)reloadFromDisk {
+	dispatch_sync(self.lockQueue, ^{
+		[self loadLocked];
+	});
+}
+
+- (void)loadLocked {
+	NSData *data = [NSData dataWithContentsOfFile:self.filePath];
+	if (data != nil) {
+		id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+		if ([parsed isKindOfClass:[NSDictionary class]]) {
+			id rawCookies = [parsed objectForKey:@"cookies"];
+			if ([rawCookies isKindOfClass:[NSDictionary class]]) {
+				[self.cookies removeAllObjects];
+				for (id key in rawCookies) {
+					id val = [rawCookies objectForKey:key];
+					if ([key isKindOfClass:[NSString class]] && [val isKindOfClass:[NSString class]]) {
+						if ([(NSString *)val length] > 0) {
+							[self.cookies setObject:val forKey:key];
+						}
+					}
+				}
+			}
+			id rawDevice = [parsed objectForKey:@"device_id"];
+			if ([rawDevice isKindOfClass:[NSString class]] && [(NSString *)rawDevice length] == 52) {
+				self.deviceId = rawDevice;
+			}
+			id rawProfile = [parsed objectForKey:@"profile"];
+			if ([rawProfile isKindOfClass:[NSDictionary class]]) {
+				[self.profile setDictionary:rawProfile];
+			}
+		}
+	}
+	if ([self.deviceId length] != 52) {
+		self.deviceId = [KMDirectCrypto newDeviceId];
+		[self saveLocked];
+	}
+}
+
+- (void)saveLocked {
+	NSDictionary *payload = @{
+		@"cookies": [self.cookies copy],
+		@"device_id": self.deviceId ?: @"",
+		@"profile": [self.profile copy],
+	};
+	NSError *error = nil;
+	NSData *data = [NSJSONSerialization dataWithJSONObject:payload
+												   options:NSJSONWritingPrettyPrinted
+													 error:&error];
+	if (data == nil) {
+		[[KMDiagnostics shared] log:@"session: encode failed: %@", error];
+		return;
+	}
+	if (![data writeToFile:self.filePath atomically:YES]) {
+		[[KMDiagnostics shared] log:@"session: write failed at %@", self.filePath];
+		return;
+	}
+	[[NSFileManager defaultManager] setAttributes:@{NSFilePosixPermissions: @0600}
+									 ofItemAtPath:self.filePath
+											error:NULL];
+}
+
+- (BOOL)loggedIn {
+	__block BOOL result = NO;
+	dispatch_sync(self.lockQueue, ^{
+		NSString *musicU = [self.cookies objectForKey:@"MUSIC_U"];
+		result = ([musicU isKindOfClass:[NSString class]] && [musicU length] > 0);
+	});
+	return result;
+}
+
+- (NSString *)uid {
+	__block NSString *result = @"";
+	dispatch_sync(self.lockQueue, ^{
+		id raw = [self.profile objectForKey:@"userId"];
+		if ([raw isKindOfClass:[NSNumber class]]) {
+			result = [(NSNumber *)raw stringValue];
+		} else if ([raw isKindOfClass:[NSString class]]) {
+			result = raw;
+		}
+	});
+	return result ?: @"";
+}
+
+- (NSString *)nickname {
+	__block NSString *result = @"";
+	dispatch_sync(self.lockQueue, ^{
+		id raw = [self.profile objectForKey:@"nickname"];
+		if ([raw isKindOfClass:[NSString class]]) {
+			result = raw;
+		}
+	});
+	return result ?: @"";
+}
+
+- (NSString *)avatarUrl {
+	__block NSString *result = @"";
+	dispatch_sync(self.lockQueue, ^{
+		id raw = [self.profile objectForKey:@"avatarUrl"];
+		if ([raw isKindOfClass:[NSString class]]) {
+			result = raw;
+		}
+	});
+	return result ?: @"";
+}
+
+- (NSDictionary *)cookiesSnapshot {
+	__block NSDictionary *copy = nil;
+	dispatch_sync(self.lockQueue, ^{
+		copy = [self.cookies copy];
+	});
+	return copy ?: @{};
+}
+
+- (NSString *)cookieHeaderWithExtra:(NSDictionary *)extra {
+	__block NSMutableDictionary *merged = nil;
+	dispatch_sync(self.lockQueue, ^{
+		merged = [self.cookies mutableCopy];
+	});
+	for (id key in extra) {
+		if (![key isKindOfClass:[NSString class]]) {
+			continue;
+		}
+		if ([merged objectForKey:key] == nil) {
+			id val = [extra objectForKey:key];
+			if ([val isKindOfClass:[NSString class]]) {
+				[merged setObject:val forKey:key];
+			}
+		}
+	}
+	NSMutableArray *pairs = [NSMutableArray arrayWithCapacity:[merged count]];
+	for (NSString *key in [[merged allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+		[pairs addObject:[NSString stringWithFormat:@"%@=%@", key, [merged objectForKey:key]]];
+	}
+	return [pairs componentsJoinedByString:@"; "];
+}
+
+- (void)absorbSetCookieHeadersFromResponse:(NSHTTPURLResponse *)response forURL:(NSURL *)url {
+	if (response == nil || url == nil) {
+		return;
+	}
+	NSDictionary *fields = [response allHeaderFields];
+	if ([fields count] == 0) {
+		return;
+	}
+	NSArray *parsed = [NSHTTPCookie cookiesWithResponseHeaderFields:fields forURL:url];
+	if ([parsed count] == 0) {
+		return;
+	}
+	NSMutableDictionary *incoming = [NSMutableDictionary dictionary];
+	for (NSHTTPCookie *cookie in parsed) {
+		NSString *name = [cookie name];
+		NSString *val = [cookie value];
+		if ([name length] > 0 && [val length] > 0 && ![val isEqualToString:@"\"\""]) {
+			[incoming setObject:val forKey:name];
+		}
+	}
+	if ([incoming count] > 0) {
+		[self ingestCookies:incoming];
+	}
+}
+
+- (void)ingestCookies:(NSDictionary *)cookies {
+	if ([cookies count] == 0) {
+		return;
+	}
+	__block BOOL hasMusicU = NO;
+	dispatch_sync(self.lockQueue, ^{
+		BOOL changed = NO;
+		for (id key in cookies) {
+			id val = [cookies objectForKey:key];
+			if (![key isKindOfClass:[NSString class]] || ![val isKindOfClass:[NSString class]]) {
+				continue;
+			}
+			NSString *trimmed = [(NSString *)val stringByTrimmingCharactersInSet:
+				[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+			if ([trimmed length] == 0 || [trimmed isEqualToString:@"\"\""]) {
+				continue;
+			}
+			if ([(NSString *)key isEqualToString:@"MUSIC_U"]) {
+				hasMusicU = YES;
+			}
+			if (![[self.cookies objectForKey:key] isEqualToString:trimmed]) {
+				[self.cookies setObject:trimmed forKey:key];
+				changed = YES;
+			}
+		}
+		if (changed) {
+			[self saveLocked];
+		}
+	});
+	if (hasMusicU) {
+		[self clearSessionExpired];
+	}
+}
+
+- (void)setProfileDictionary:(NSDictionary *)profile {
+	dispatch_sync(self.lockQueue, ^{
+		[self.profile removeAllObjects];
+		if ([profile isKindOfClass:[NSDictionary class]]) {
+			id uid = [profile objectForKey:@"userId"];
+			if (uid != nil && uid != [NSNull null]) {
+				[self.profile setObject:uid forKey:@"userId"];
+			}
+			id nick = [profile objectForKey:@"nickname"];
+			if ([nick isKindOfClass:[NSString class]]) {
+				[self.profile setObject:nick forKey:@"nickname"];
+			}
+			id avatar = [profile objectForKey:@"avatarUrl"];
+			if ([avatar isKindOfClass:[NSString class]]) {
+				[self.profile setObject:avatar forKey:@"avatarUrl"];
+			}
+		}
+		[self saveLocked];
+	});
+}
+
+- (void)markSessionExpired {
+	__block BOOL shouldNotify = NO;
+	dispatch_sync(self.lockQueue, ^{
+		NSString *musicU = [self.cookies objectForKey:@"MUSIC_U"];
+		if (![musicU isKindOfClass:[NSString class]] || [musicU length] == 0) {
+			return;
+		}
+		CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+		BOOL firstExpire = !_sessionExpired;
+		_sessionExpired = YES;
+		if (firstExpire || self.lastExpireNotifyAt <= 0.0 || (now - self.lastExpireNotifyAt) >= 3.0) {
+			self.lastExpireNotifyAt = now;
+			shouldNotify = YES;
+		}
+	});
+	if (shouldNotify) {
+		[[KMDiagnostics shared] log:@"session: marked expired (HTTP/biz 301)"];
+		dispatch_async(dispatch_get_main_queue(), ^{
+			[[NSNotificationCenter defaultCenter] postNotificationName:kKMSessionDidExpireNotification
+																object:self];
+		});
+	}
+}
+
+- (void)clearSessionExpired {
+	__block BOOL cleared = NO;
+	dispatch_sync(self.lockQueue, ^{
+		if (_sessionExpired) {
+			_sessionExpired = NO;
+			cleared = YES;
+		}
+	});
+	if (cleared) {
+		dispatch_async(dispatch_get_main_queue(), ^{
+			[[NSNotificationCenter defaultCenter] postNotificationName:kKMSessionDidExpireNotification
+																object:self];
+		});
+	}
+}
+
+- (void)clearAuthentication {
+	dispatch_sync(self.lockQueue, ^{
+		[self.cookies removeAllObjects];
+		[self.profile removeAllObjects];
+		_sessionExpired = NO;
+		self.lastExpireNotifyAt = 0.0;
+		[self saveLocked];
+	});
+}
+
+@end

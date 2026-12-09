@@ -1,0 +1,8 @@
+Package: com.you.myweather
+Name: MyWeather
+Version: 0.0.1
+Architecture: iphoneos-arm
+Description: iOS 6 原生风格天气应用，支持多城市与在线数据
+Maintainer: root
+Author: root
+Section: Utilities

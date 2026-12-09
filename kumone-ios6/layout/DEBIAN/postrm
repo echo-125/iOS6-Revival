@@ -1,0 +1,6 @@
+#!/bin/sh
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+	rm -f /var/mobile/kumone_alarm_hook.log /var/mobile/kumone_m2.log
+fi
+su mobile -c /usr/bin/uicache >/dev/null 2>&1 || /usr/bin/uicache >/dev/null 2>&1 || true
+exit 0

@@ -1,0 +1,5 @@
+#!/bin/sh
+# 装完必须刷新图标缓存，否则桌面上看不见。
+# 本文件与所有 .sh 必须是 LF 换行，CRLF 会让设备上的 /bin/sh 报 ": not found"。
+su mobile -c /usr/bin/uicache >/dev/null 2>&1 || /usr/bin/uicache >/dev/null 2>&1 || true
+exit 0
