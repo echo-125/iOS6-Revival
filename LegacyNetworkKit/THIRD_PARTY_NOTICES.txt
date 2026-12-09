@@ -1,0 +1,47 @@
+LegacyNetworkKit — Third Party Notices
+======================================
+
+LegacyNetworkKit itself is original code. It bundles the following unmodified
+third party sources as armv7 static libraries. No GPL-licensed code is included.
+
+------------------------------------------------------------------------------
+OpenSSL 3.5.8
+------------------------------------------------------------------------------
+Copyright (c) 1998-2025 The OpenSSL Project
+License: Apache License 2.0
+Source:  https://github.com/openssl/openssl/releases/download/openssl-3.5.8/openssl-3.5.8.tar.gz
+Built with: ios-cross, no-shared no-dso no-asm no-async no-tests no-engine
+            no-module -DBROKEN_CLANG_ATOMICS, plus algorithm trimming:
+            no-legacy no-deprecated no-cms no-ts no-srp no-ocsp no-comp
+            no-gost no-sm2 no-sm3 no-sm4 no-camellia no-idea no-seed no-aria
+            no-bf no-cast no-rc2 no-rc4 no-des
+License text: https://www.openssl.org/source/license.html
+
+------------------------------------------------------------------------------
+curl 8.23.0
+------------------------------------------------------------------------------
+Copyright (c) 1996-2025 Daniel Stenberg and contributors
+License: curl license (MIT-like)
+Source:  https://curl.se/download/curl-8.23.0.tar.xz
+Built with: --disable-shared --enable-static --with-ssl=<openssl above>
+            --without-ca-bundle --without-ca-path --without-ca-fallback
+License text: https://curl.se/docs/copyright.html
+
+------------------------------------------------------------------------------
+zlib 1.3.2
+------------------------------------------------------------------------------
+Copyright (c) 1995-2024 Jean-loup Gailly and Mark Adler
+License: zlib License
+Source:  https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz
+Note: the SDK ships zlib 1.2.5, which curl 8.23 rejects (needs ZLIB_VERNUM
+      >= 0x1252 and z_const), so zlib is built from source.
+License text: https://zlib.net/zlib_license.html
+
+------------------------------------------------------------------------------
+Root certificates
+------------------------------------------------------------------------------
+File: resources/ca-bundle.crt
+Source: https://curl.se/ca/cacert.pem
+Derived from the Mozilla CA Certificate Program.
+License: Mozilla Public License 2.0 (for the compiled bundle metadata)
+License text: https://www.mozilla.org/MPL/2.0/

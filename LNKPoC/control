@@ -1,0 +1,8 @@
+Package: com.you.lnkpoc
+Name: LNKPoC
+Version: 0.0.1
+Architecture: iphoneos-arm
+Description: LegacyNetworkKit P0 link smoke test
+Maintainer: you
+Author: you
+Section: Utilities

@@ -2,6 +2,11 @@
 # THEOS 用 ?= 兜底：已 export 的机器用环境变量，否则回落到 ~/theos。
 export THEOS ?= /root/theos
 
+# Modern HTTPS on iOS 6: the shared network module links its own OpenSSL 3.5.8
+# and libcurl 8.23, so the system's TLS 1.0-only stack is not used.
+LNK_ROOT = ../LegacyNetworkKit
+include $(LNK_ROOT)/LegacyNetworkKit.mk
+
 TARGET := iphone:clang:6.1:6.0
 ARCHS := armv7
 
@@ -31,16 +36,22 @@ MyWeather_FILES = main.m \
 	Settings.m \
 	SettingsViewController.m \
 	ModuleDetailViewController.m \
-	HomeCityPickerController.m
+	HomeCityPickerController.m \
+	$(LNK_FILES)
 # CoreLocation 用于定位；QuartzCore 用于渐变与圆角
 MyWeather_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore CoreLocation
-MyWeather_CFLAGS = -fobjc-arc
+MyWeather_CFLAGS = -fobjc-arc $(LNK_CFLAGS)
+MyWeather_LDFLAGS = $(LNK_LDFLAGS)
 # 真机自测代码默认剥离；需要跑自测时：make WIOS6_AUTOTEST=1 ...
 ifeq ($(WIOS6_AUTOTEST),1)
 MyWeather_CFLAGS += -DWIOS6_AUTOTEST=1
 endif
 
 include $(THEOS_MAKE_PATH)/application.mk
+
+# the root bundle is a runtime resource the kit reads through NSBundle
+before-all::
+	@cp -f $(LNK_CA_BUNDLE) Resources/ca-bundle.crt
 
 # 顺带产出可直接分发的 .ipa。app 会装到 /Applications/MyWeather.app。
 after-package::

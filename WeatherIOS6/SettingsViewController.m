@@ -84,7 +84,7 @@
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
 	Settings *s = [Settings shared];
 	switch (section) {
-		case 0: return 3;                       // 自动/Open-Meteo/中国天气网
+		case 0: return 6;                       // 自动 + 5 个具体数据源
 		case 1: return 2;                       // 摄氏/华氏
 		case 2: return 2;                       // 定位开关 + 手动指定首页城市
 		case 3: return (NSInteger)[s.moduleOrder count];
@@ -109,7 +109,14 @@
 
 	switch (indexPath.section) {
 		case 0: {
-			NSArray *names = @[@"自动", @"Open-Meteo（主源）", @"中国天气网（备源）"];
+			NSArray *names = @[
+				@"自动（主源失败用备源）",
+				@"Open-Meteo（HTTPS 主源）",
+				@"中国天气网（HTTPS 备源）",
+				@"MET Norway（HTTPS 全球）",
+				@"wttr.in（HTTPS 全球）",
+				@"美国国家气象局（仅美国）"
+			];
 			NSInteger i = indexPath.row;
 			cell.textLabel.text = [names objectAtIndex:i];
 			cell.accessoryType = (s.dataSource == i)

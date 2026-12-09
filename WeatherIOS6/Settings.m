@@ -18,6 +18,12 @@ static NSString *const kKeyHidden     = @"wios6.hiddenModules";
 static NSString *const kKeyLocFirst   = @"wios6.locFirst";
 static NSString *const kKeyRefresh    = @"wios6.refreshMin";
 static NSString *const kKeyManualHome = @"wios6.manualHome";
+
+// Which providers only cover the United States. Kept next to the enum so the
+// service and the settings screen agree on one definition.
+BOOL DataSourceIsUSOnly(DataSourcePreference p) {
+	return p == DataSourcePreferenceNWS;
+}
 static NSString *const kKeyHomeName   = @"wios6.homeName";
 static NSString *const kKeyHomeLat    = @"wios6.homeLat";
 static NSString *const kKeyHomeLon    = @"wios6.homeLon";

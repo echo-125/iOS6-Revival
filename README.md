@@ -31,8 +31,10 @@
 
 | 项目 | 可执行文件 / Bundle ID | URL Scheme | 状态 | 简介 |
 | :--- | :--- | :--- | :--- | :--- |
-| [WeatherIOS6](WeatherIOS6/) | `MyWeather` / `com.you.myweather` | `myweather://` | 已上真机，62 项自测全通 | 天气 App。Open-Meteo + 天气 China 双数据源、多城市管理、日出日落弧线、24h / 7 日温度曲线 |
+| [LegacyNetworkKit](LegacyNetworkKit/) | 静态库 | — | 已上真机，21 项验收全通 | **现代 HTTPS 网络库**。自带 OpenSSL 3.5.8 + libcurl 8.23 + zlib 1.3.2 静态链接，绕开 iOS 6 只支持 TLS 1.0 的系统栈。TLS 错误细分、手动重定向、断点续传、SSE 流式 |
+| [WeatherIOS6](WeatherIOS6/) | `MyWeather` / `com.you.myweather` | `myweather://` | 已上真机，62 项自测全通 | 天气 App。**6 个 HTTPS 数据源**（Open-Meteo / 中国天气网 / MET Norway / wttr.in / NWS）、多城市管理、日出日落弧线、24h / 7 日温度曲线 |
 | [kumone-ios6](kumone-ios6/) | `KumoneIOS6` / `com.kumone.ios6` | `kumone://` | 已上真机，v1.3.1 全量回归 68/68 通过 | 独立直连网易云音乐客户端（`eapi` AES-128-ECB + 二维码扫码登录）。双 `AVPlayer` 待命预加载、个人云盘、本地曲库三层歌词、睡眠定时与熄屏 RTC 音乐闹钟（含 `KumoneAlarmHook.dylib`） |
+| [LNKPoC](LNKPoC/) | `LNKPoC` / `com.you.lnkpoc` | `lnkpoc://` | 已上真机，13 项验收全通 | LegacyNetworkKit 的验收脚手架：HTTPS、证书反向校验、重定向、gzip、JSON、流式、取消、100 次请求内存稳定性 |
 | [templates/project](templates/project/) | `APPNAME` 占位 | — | 模板 | 新项目脚手架模板，配合 [scripts/new-project.sh](scripts/new-project.sh) 使用 |
 
 ### 环境要求
@@ -42,6 +44,10 @@
 - Theos（`/root/theos`）、`iPhoneOS6.1.sdk`、`clang 11.1.0`（L1ghtmann/llvm-project）
 - `otool`、`ldid`、`dm.pl`，以及 `sshpass dpkg-deb fakeroot xmllint curl git unzip zip make`
 - 一台已越狱、安装 OpenSSH 的 iPhone 4s（iOS 6.1.3）
+
+> **LegacyNetworkKit 的依赖库需在 WSL 原生 ext4 编译**（`~/lnk-build`），不要放
+> `/mnt/d` —— DrvFS 的 0777 权限会让 OpenSSL 的打包流程失败。只把 `.a` 和头文件
+> 拷回工作区。详见 [LegacyNetworkKit/README.md](LegacyNetworkKit/README.md)。
 
 从零搭建工具链与真机测试方法的权威步骤见 [skill-ios6-jailbreak-app.md](skill-ios6-jailbreak-app.md)（876 行 / 11 节）。
 
@@ -108,7 +114,18 @@ iOS 6.1.3 真机无法运行 XCUITest / instruments，项目采用「App 内置�
 ├── skill-ios6-jailbreak-app.md     ← 从零到真机的开发方法学权威文档（876 行）
 ├── scripts/new-project.sh          ← 新项目脚手架生成器
 ├── templates/project/              ← 新项目模板骨架
-├── WeatherIOS6/                    ← 天气 App（MyWeather）
+├── LegacyNetworkKit/               ← 现代 HTTPS 网络库（给 iOS 6 用）
+│   ├── README.md                   ← 接口、TLS 策略、构建四个坑
+│   ├── REPORT.md                   ← P0–P4 实施报告与 21 项验收数据
+│   ├── THIRD_PARTY_NOTICES.txt     ← 第三方许可证声明
+│   ├── include/ src/               ← 公开头文件与实现
+│   ├── prebuilt/lib/armv7/         ← OpenSSL + curl + zlib 静态库
+│   ├── resources/ca-bundle.crt     ← 根证书（运行时资源）
+│   ├── scripts/                    ← 可复现构建脚本
+│   └── LegacyNetworkKit.mk         ← 一键接入片段
+├── WeatherIOS6/                    ← 天气 App（MyWeather），6 个 HTTPS 数据源
+│   └── README.md                   ← 数据源表、自测模式、迁移要点
+├── LNKPoC/                         ← LegacyNetworkKit 验收脚手架
 ├── kumone-ios6/                    ← 网易云音乐独立客户端 + 熄屏闹钟插件
 │   ├── README.md                   ← kumone-ios6 专项架构、构建与部署说明
 │   ├── Sources/                    ← Models / Core / UI / Debug
@@ -120,8 +137,11 @@ iOS 6.1.3 真机无法运行 XCUITest / instruments，项目采用「App 内置�
 ### 文档与组件说明
 
 - [skill-ios6-jailbreak-app.md](skill-ios6-jailbreak-app.md) — 工具链搭建、iOS 6 ABI/UI 限制与真机自动化自测方法学
+- [LegacyNetworkKit/README.md](LegacyNetworkKit/README.md) — 现代 HTTPS 库的接口、TLS 校验策略与依赖构建的四个坑
+- [LegacyNetworkKit/REPORT.md](LegacyNetworkKit/REPORT.md) — P0–P4 实施报告：体积数据、真机验收、已知局限
+- [WeatherIOS6/README.md](WeatherIOS6/README.md) — 6 个数据源对照表、`net:<idx>` 自测模式、NSURLConnection 迁移要点
 - [kumone-ios6/README.md](kumone-ios6/README.md) — 网易云音乐客户端直连、双 `AVPlayer` 预载与 RTC 音乐闹钟详情
-- **第三方组件**：天气图标 [meteocons](https://github.com/basmilius/meteocons)（Bas Milius，MIT）仅用于本地预览缓存目录 `WeatherIOS6/evidence/`（已被 `.gitignore` 排除，不随源码仓库分发）；其余代码均为原创。
+- **第三方组件**：天气图标 [meteocons](https://github.com/basmilius/meteocons)（Bas Milius，MIT）仅用于本地预览缓存目录 `WeatherIOS6/evidence/`（已被 `.gitignore` 排除，不随源码仓库分发）；LegacyNetworkKit 内含 OpenSSL(Apache-2.0) / curl(MIT 类) / zlib / Mozilla CA bundle(MPL-2.0)，详见其 `THIRD_PARTY_NOTICES.txt`；其余代码均为原创。
 - **开源许可**：待定 —— 具体开源许可证由维护者后续确定。
 
 ---
@@ -130,17 +150,20 @@ iOS 6.1.3 真机无法运行 XCUITest / instruments，项目采用「App 内置�
 
 ## English
 
-This repository hosts **two device-verified native iOS 6 applications**, a reusable Theos project scaffold, and practical engineering documentation for developing modern-feeling apps on classic 32-bit hardware.
+This repository hosts **two device-verified native iOS 6 applications**, a modern HTTPS networking library, a reusable Theos project scaffold, and practical engineering documentation for developing modern-feeling apps on classic 32-bit hardware.
 
 > No Swift, SwiftUI, Flutter, or React Native runtime exists on iOS 6; everything here is written in Objective-C / C / C++.
-> The device CLI ships with OpenSSL `0.9.8zg` (no TLS 1.2), so modern strict HTTPS endpoints such as Cloudflare often fail handshake. [WeatherIOS6](WeatherIOS6/) uses plain HTTP endpoints for maximum reliability, while [kumone-ios6](kumone-ios6/) uses system `NSURLConnection` (CFNetwork / SecureTransport), which connects directly over HTTPS to `interface.music.163.com`.
+> The device ships OpenSSL `0.9.8zg` (no TLS 1.2), so modern strict HTTPS endpoints fail handshake — verified: `api.met.no`, `wttr.in`, `api.weather.gov` and `api.open-meteo.com` all answer `tlsv1 alert protocol version` to the system stack.
+> [LegacyNetworkKit](LegacyNetworkKit/) solves this by statically linking its own OpenSSL 3.5.8 + libcurl 8.23 + zlib 1.3.2. Both applications above now use it, and all four hosts work through it.
 
 ### Projects
 
 | Project | Executable / Bundle ID | URL Scheme | Status | Summary |
 | :--- | :--- | :--- | :--- | :--- |
-| [WeatherIOS6](WeatherIOS6/) | `MyWeather` / `com.you.myweather` | `myweather://` | Verified on device (62/62 checks passed) | Native weather app with dual sources (Open-Meteo + Weather China), multi-city management, sunrise/sunset arc, 24h & 7-day temperature curves |
+| [LegacyNetworkKit](LegacyNetworkKit/) | static library | — | Verified on device (21/21 checks passed) | **Modern HTTPS library**. Self-contained OpenSSL 3.5.8 + libcurl 8.23 + zlib 1.3.2, statically linked to bypass the TLS 1.0-only system stack. Refined TLS error classification, manual redirects, resume downloads, SSE streaming |
+| [WeatherIOS6](WeatherIOS6/) | `MyWeather` / `com.you.myweather` | `myweather://` | Verified on device (62/62 checks passed) | Native weather app with **6 HTTPS sources** (Open-Meteo / Weather China / MET Norway / wttr.in / NWS), multi-city management, sunrise/sunset arc, 24h & 7-day temperature curves |
 | [kumone-ios6](kumone-ios6/) | `KumoneIOS6` / `com.kumone.ios6` | `kumone://` | Verified on device (`v1.3.1`, 68/68 checks passed) | Standalone direct-connect NetEase Cloud Music client (`eapi` AES-128-ECB + QR login) with dual-`AVPlayer` standby preloading, Cloud Disk, 3-tier local lyrics, sleep timer, and screen-off RTC Music Alarm (`KumoneAlarmHook.dylib`) |
+| [LNKPoC](LNKPoC/) | `LNKPoC` / `com.you.lnkpoc` | `lnkpoc://` | Verified on device (13/13 checks passed) | Acceptance harness for LegacyNetworkKit: HTTPS, reverse certificate checks, redirects, gzip, JSON, streaming, cancellation, 100-request memory stability |
 | [templates/project](templates/project/) | `APPNAME` placeholder | — | Template | Project scaffold used by [scripts/new-project.sh](scripts/new-project.sh) |
 
 ### Requirements
@@ -150,6 +173,8 @@ Builds run inside **Windows + WSL2 (`Ubuntu-26.04-LTS`)**:
 - Theos (`/root/theos`), `iPhoneOS6.1.sdk`, and `clang 11.1.0` (`L1ghtmann/llvm-project` toolchain)
 - `otool`, `ldid`, `dm.pl`, `sshpass`, `dpkg-deb`, `fakeroot`, `xmllint`, `curl`, `git`, `unzip`, `zip`, `make`
 - A jailbroken iPhone 4s (`iOS 6.1.3`) with OpenSSH installed
+
+> **LegacyNetworkKit's dependencies must be built on native ext4** (e.g. `~/lnk-build`), never under `/mnt/d` — DrvFS reports 0777 permissions, which breaks OpenSSL's packaging step. Only the `.a` files and headers are copied back into the workspace. See [LegacyNetworkKit/README.md](LegacyNetworkKit/README.md).
 
 See [skill-ios6-jailbreak-app.md](skill-ios6-jailbreak-app.md) for the complete toolchain setup and verification methodology.
 
@@ -216,7 +241,18 @@ Because XCUITest and modern `instruments` do not run on iOS 6.1.3, each app embe
 ├── skill-ios6-jailbreak-app.md     ← End-to-end iOS 6 toolchain & testing guide
 ├── scripts/new-project.sh          ← New project generator
 ├── templates/project/              ← Reusable iOS 6 project template
-├── WeatherIOS6/                    ← Native weather app (MyWeather)
+├── LegacyNetworkKit/               ← Modern HTTPS library for iOS 6
+│   ├── README.md                   ← API, TLS policy, four build pitfalls
+│   ├── REPORT.md                   ← P0–P4 implementation report, 21 device checks
+│   ├── THIRD_PARTY_NOTICES.txt     ← License notices
+│   ├── include/ src/               ← Public headers and implementation
+│   ├── prebuilt/lib/armv7/         ← OpenSSL + curl + zlib static archives
+│   ├── resources/ca-bundle.crt     ← Root bundle (runtime resource)
+│   ├── scripts/                    ← Reproducible build scripts
+│   └── LegacyNetworkKit.mk         ← One-line integration fragment
+├── WeatherIOS6/                    ← Native weather app (MyWeather), 6 HTTPS sources
+│   └── README.md                   ← Source table, test modes, migration notes
+├── LNKPoC/                         ← LegacyNetworkKit acceptance harness
 ├── kumone-ios6/                    ← Standalone NetEase Cloud Music client + alarm tweak
 │   ├── README.md                   ← kumone-ios6 architecture, build & deploy guide
 │   ├── Sources/                    ← Models / Core / UI / Debug
@@ -228,6 +264,9 @@ Because XCUITest and modern `instruments` do not run on iOS 6.1.3, each app embe
 ### Docs & Licensing
 
 - [skill-ios6-jailbreak-app.md](skill-ios6-jailbreak-app.md) — Toolchain setup, iOS 6 API/UI constraints, and on-device testing methodology
+- [LegacyNetworkKit/README.md](LegacyNetworkKit/README.md) — API, TLS verification policy, and the four dependency-build pitfalls
+- [LegacyNetworkKit/REPORT.md](LegacyNetworkKit/REPORT.md) — Sizes, device acceptance results, known limits
+- [WeatherIOS6/README.md](WeatherIOS6/README.md) — Six-source comparison, `net:<idx>` test mode, NSURLConnection migration notes
 - [kumone-ios6/README.md](kumone-ios6/README.md) — Direct-connect engine, dual-`AVPlayer` preloading, and RTC Music Alarm details
 - **Third-Party Assets**: Weather icons by [meteocons](https://github.com/basmilius/meteocons) (Bas Milius, MIT) were only used in local preview/evidence folders (`WeatherIOS6/evidence/`), which are excluded by `.gitignore`. All remaining code is original.
 - **License**: TBD — to be selected by the maintainer.

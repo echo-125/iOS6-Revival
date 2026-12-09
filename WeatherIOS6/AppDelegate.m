@@ -126,6 +126,15 @@ static NSString *const kTriggerPath = @"/var/mobile/WeatherIOS6_autotest.trigger
 	} else if ([mode isEqualToString:@"net"]) {
 		[self testNetwork];
 		return;   // 异步结束
+	} else if ([mode hasPrefix:@"net:"]) {
+		// "net:3" exercises a specific data source without touching the stored
+		// preference, which the host cannot write on this device (no defaults
+		// or plutil, and the plist is binary).
+		NSInteger idx = [[mode substringFromIndex:4] integerValue];
+		[Settings shared].dataSource = (DataSourcePreference)idx;
+		[self log:@"net: overriding dataSource to %ld", (long)idx];
+		[self testNetwork];
+		return;   // 异步结束
 	} else if ([mode isEqualToString:@"fallback"]) {
 		[self testFallback];
 		return;   // 异步结束

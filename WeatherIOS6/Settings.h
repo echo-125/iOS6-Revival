@@ -3,11 +3,21 @@
 // 应用设置。存在 NSUserDefaults 里（iOS 6 支持，键名带前缀避免冲突）。
 // 变化时发通知，让已创建的页面即时生效。
 
+// 数据源选择。前三个是历史选项，行为保持不变（其中 Open-Meteo 与
+// 中国天气网镜像现走 HTTPS，经 LegacyNetworkKit 传输）。
+// 后面的是新增的 HTTPS 专用源：只有装了 LegacyNetworkKit 才能用，
+// 因为 iOS 6 系统栈没有 TLS 1.2。
 typedef NS_ENUM(NSInteger, DataSourcePreference) {
-	DataSourcePreferenceAuto = 0,      // 自动：主源失败才用备源
-	DataSourcePreferenceOpenMeteo,     // 强制 Open-Meteo
-	DataSourcePreferenceChinaMirror,   // 强制中国天气网镜像
+	DataSourcePreferenceAuto = 0,        // 自动：主源失败才用备源
+	DataSourcePreferenceOpenMeteo,       // 强制 Open-Meteo（HTTPS）
+	DataSourcePreferenceChinaMirror,     // 强制中国天气网镜像（HTTPS）
+	DataSourcePreferenceMetNorway,       // MET Norway（HTTPS，全球，无需 key）
+	DataSourcePreferenceWttrIn,          // wttr.in（HTTPS，全球，无需 key）
+	DataSourcePreferenceNWS,             // 美国国家气象局（HTTPS，仅美国，无需 key）
 };
+
+// 该数据源是否只在美国境内有效
+BOOL DataSourceIsUSOnly(DataSourcePreference p);
 
 typedef NS_ENUM(NSInteger, TemperatureUnit) {
 	TemperatureUnitCelsius = 0,

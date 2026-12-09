@@ -1,0 +1,1023 @@
+//
+// LNKClient.m — one network thread drives every transfer through curl_multi.
+//
+// Design notes that matter for iOS 6:
+//  * one thread, one multi handle: no per-request threads
+//  * redirects are followed by hand (CURLOPT_FOLLOWLOCATION=0) so each hop is
+//    re-verified and can drop credentials on a cross-origin move
+//  * verification is never disabled; there is no switch that turns it off
+//
+
+#import "LNKClient.h"
+#import "LNKRequest.h"
+#import "LNKResponse.h"
+#import "LNKTaskInternal.h"
+#import "LNKTask.h"
+
+#include <pthread.h>
+#include <string.h>
+#include <stdlib.h>
+#include <strings.h>
+#include <stdarg.h>
+#include <unistd.h>
+
+#include <curl/curl.h>
+#include <openssl/x509_vfy.h>
+
+#include "lnk_tls.h"
+
+static const long kLNKMaxRedirects = 20;
+static const NSTimeInterval kLNKDefaultConnect = 15.0;
+static const NSTimeInterval kLNKDefaultTotal = 60.0;
+static const size_t kLNKMaxBody = 32u * 1024u * 1024u;
+
+static BOOL gLNKLogEnabled = NO;
+
+// Debug sink. stderr is not reachable over SSH on this device, so diagnostics
+// go to a file next to the app log. Enabled by the presence of a marker file,
+// which keeps a normal build quiet without needing an environment variable
+// (uiopen does not forward the host environment to the app).
+// Diagnostics to a file. stderr is not reachable over SSH on this device, so a
+// file is the only way to see inside the transfer state machine on real
+// hardware. Compiled out unless LNK_ENABLE_DEBUG is defined.
+#ifdef LNK_ENABLE_DEBUG
+static void lnk_debug(const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	char buf[512];
+	vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
+	FILE *f = fopen("/var/mobile/LNKPoC.debug.log", "a");
+	if (f) {
+		fprintf(f, "%s\n", buf);
+		fclose(f);
+	}
+}
+#else
+static inline void lnk_debug(const char *fmt, ...) { (void)fmt; }
+#endif
+
+#pragma mark - transfer object
+
+typedef NS_ENUM(NSInteger, LNKMode) {
+	LNKModeBuffer = 0,
+	LNKModeDownload,
+	LNKModeStream
+};
+
+@class LNKClient;
+
+@interface LNKTransfer : NSObject
+@property (nonatomic, strong) LNKTask *task;
+@property (nonatomic, strong) LNKRequest *request;
+@property (nonatomic, strong) LNKCompletionBlock completion;
+@property (nonatomic, strong) LNKProgressBlock progressBlock;
+@property (nonatomic, copy)   void (^onData)(NSData *);
+@property (nonatomic, copy)   void (^onLine)(NSString *);
+@property (nonatomic, copy)   void (^onStreamComplete)(NSError *);
+@property (nonatomic, assign) LNKMode mode;
+@property (nonatomic, copy)   NSString *downloadPath;
+@property (nonatomic, assign) long long resumeFrom;
+@property (nonatomic, assign) NSTimeInterval startedAt;
+@property (nonatomic, assign) NSInteger redirects;
+
+// mutable, used while the transfer runs
+@property (nonatomic, assign) void *state;
+@property (nonatomic, assign) void *easy;
+@property (nonatomic, assign) void *slist;
+@property (nonatomic, assign) BOOL done;
+@end
+
+@implementation LNKTransfer
+@end
+
+#pragma mark - per handle state
+
+typedef struct {
+	LNKTransfer *__unsafe_unretained transfer;
+	char *body;
+	size_t body_len;
+	size_t body_cap;
+	FILE *file;
+	BOOL file_opened;
+	NSMutableString *lineBuffer;
+	BOOL lineBufferReady;
+	BOOL in_headers;
+	long status;
+	char http_version[16];
+	char *location;
+	char **header_names;
+	char **header_values;
+	size_t header_count;
+	lnk_tls_capture tls;
+	NSTimeInterval connectDone;
+	NSTimeInterval tlsDone;
+	NSTimeInterval firstByteDone;
+} lnk_state;
+
+static void lnk_headers_free(lnk_state *st)
+{
+	if (!st->header_names)
+		return;
+	for (size_t i = 0; i < st->header_count; i++) {
+		free(st->header_names[i]);
+		free(st->header_values[i]);
+	}
+	free(st->header_names);
+	free(st->header_values);
+	st->header_names = NULL;
+	st->header_values = NULL;
+	st->header_count = 0;
+}
+
+static void lnk_add_header(lnk_state *st, const char *line, size_t len)
+{
+	const char *colon = memchr(line, ':', len);
+	if (!colon)
+		return;
+	size_t name_len = (size_t)(colon - line);
+	size_t vs = name_len + 1;
+	while (vs < len && (line[vs] == ' ' || line[vs] == '\t'))
+		vs++;
+	size_t vl = len - vs;
+
+	char **names = realloc(st->header_names, sizeof(char *) * (st->header_count + 1));
+	char **values = realloc(st->header_values, sizeof(char *) * (st->header_count + 1));
+	if (!names || !values) {
+		if (names) st->header_names = names;
+		if (values) st->header_values = values;
+		return;
+	}
+	st->header_names = names;
+	st->header_values = values;
+
+	char *n = malloc(name_len + 1);
+	char *v = malloc(vl + 1);
+	if (!n || !v) { free(n); free(v); return; }
+	memcpy(n, line, name_len);
+	n[name_len] = '\0';
+	memcpy(v, line + vs, vl);
+	v[vl] = '\0';
+	st->header_names[st->header_count] = n;
+	st->header_values[st->header_count] = v;
+	st->header_count++;
+}
+
+static size_t lnk_write_cb(char *ptr, size_t size, size_t nmemb, void *userdata)
+{
+	lnk_state *st = (lnk_state *)userdata;
+	size_t n = size * nmemb;
+	LNKTransfer *t = st->transfer;
+
+	if (!t || [t.task lnk_shouldStop])
+		return 0;
+
+	if (st->firstByteDone == 0)
+		st->firstByteDone = [NSDate timeIntervalSinceReferenceDate];
+
+	switch (t.mode) {
+	case LNKModeBuffer: {
+		if (st->body_len + n + 1 > st->body_cap) {
+			size_t cap = st->body_cap ? st->body_cap : 16384;
+			while (cap < st->body_len + n + 1)
+				cap *= 2;
+			if (cap > kLNKMaxBody)
+				return 0;
+			char *nb = realloc(st->body, cap);
+			if (!nb)
+				return 0;
+			st->body = nb;
+			st->body_cap = cap;
+		}
+		memcpy(st->body + st->body_len, ptr, n);
+		st->body_len += n;
+		st->body[st->body_len] = '\0';
+		return n;
+	}
+	case LNKModeDownload:
+		return st->file ? fwrite(ptr, 1, n, st->file) : 0;
+	case LNKModeStream: {
+		if (t.onData)
+			t.onData([NSData dataWithBytes:ptr length:n]);
+		if (t.onLine) {
+			NSString *text = [[NSString alloc] initWithBytes:ptr
+				length:n encoding:NSISOLatin1StringEncoding];
+			if (text) {
+				if (!st->lineBuffer) {
+					st->lineBuffer = [[NSMutableString alloc] init];
+				}
+				[st->lineBuffer appendString:text];
+				NSArray *parts = [[st->lineBuffer description] componentsSeparatedByString:@"\n"];
+				NSUInteger complete = [parts count] - 1;
+				for (NSUInteger i = 0; i < complete; i++) {
+					NSString *line = parts[i];
+					if ([line hasSuffix:@"\r"])
+						line = [line substringToIndex:[line length] - 1];
+					t.onLine(line);
+				}
+				NSString *tail = [parts lastObject];
+				[st->lineBuffer setString:tail ? tail : @""];
+			}
+		}
+		return n;
+	}
+	}
+	return n;
+}
+
+static size_t lnk_header_cb(char *ptr, size_t size, size_t nmemb, void *userdata)
+{
+	lnk_state *st = (lnk_state *)userdata;
+	size_t n = size * nmemb;
+
+	if (n >= 5 && strncmp(ptr, "HTTP/", 5) == 0) {
+		lnk_headers_free(st);
+		st->status = 0;
+		size_t i = 0;
+		char ver[16];
+		while (i < n && ptr[i] != ' ' && i < sizeof(ver) - 1) {
+			ver[i] = ptr[i];
+			i++;
+		}
+		ver[i] = '\0';
+		snprintf(st->http_version, sizeof(st->http_version), "%s", ver);
+		long code = 0;
+		while (i < n && (ptr[i] < '0' || ptr[i] > '9'))
+			i++;
+		while (i < n && ptr[i] >= '0' && ptr[i] <= '9') {
+			code = code * 10 + (ptr[i] - '0');
+			i++;
+		}
+		st->status = code;
+		st->in_headers = YES;
+		return n;
+	}
+	if (st->in_headers && (n <= 2) && (ptr[0] == '\r' || ptr[0] == '\n')) {
+		st->in_headers = NO;
+		return n;
+	}
+	if (st->in_headers) {
+		size_t len = n;
+		if (len > 0 && ptr[len - 1] == '\n') len--;
+		if (len > 0 && ptr[len - 1] == '\r') len--;
+		if (len > 9 && strncasecmp(ptr, "Location:", 9) == 0) {
+			size_t s = 9;
+			while (s < len && (ptr[s] == ' ' || ptr[s] == '\t')) s++;
+			size_t vl = len - s;
+			char *loc = malloc(vl + 1);
+			if (loc) {
+				memcpy(loc, ptr + s, vl);
+				loc[vl] = '\0';
+				free(st->location);
+				st->location = loc;
+			}
+		}
+		lnk_add_header(st, ptr, len);
+	}
+	return n;
+}
+
+static int lnk_progress_cb(void *clientp, curl_off_t dltotal, curl_off_t dlnow,
+                           curl_off_t ultotal, curl_off_t ulnow)
+{
+	lnk_state *st = (lnk_state *)clientp;
+	(void)ultotal; (void)ulnow;
+	LNKTransfer *t = st->transfer;
+	if (!t)
+		return 0;
+	if (t.progressBlock)
+		t.progressBlock((long long)dlnow, (long long)dltotal > 0 ? (long long)dltotal : -1);
+	if ([t.task lnk_shouldStop])
+		return 1;
+	return 0;
+}
+
+#pragma mark - client
+
+static void *lnk_thread_main(void *arg);
+
+@interface LNKClient ()
+- (void)networkLoop;
+@end
+
+@implementation LNKClient {
+	pthread_t _thread;
+	pthread_mutex_t _lock;
+	pthread_cond_t _cond;
+	BOOL _started;
+	BOOL _stop;
+	NSMutableArray *_queue;
+	NSMutableArray *_active;
+	CURLM *_multi;
+	BOOL _curlReady;
+}
+
++ (void)setLogEnabled:(BOOL)enabled
+{
+	static BOOL v = NO;
+	@synchronized ([LNKClient class]) { v = enabled; gLNKLogEnabled = enabled; }
+}
+
++ (BOOL)lnk_logEnabled { return gLNKLogEnabled; }
+
++ (instancetype)sharedClient
+{
+	static LNKClient *shared = nil;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		shared = [[LNKClient alloc] init];
+		[shared start];
+	});
+	return shared;
+}
+
++ (instancetype)clientWithCABundlePath:(NSString *)path
+{
+	LNKClient *c = [[LNKClient alloc] init];
+	if (path)
+		c.caBundlePath = path;
+	[c start];
+	return c;
+}
+
+- (id)init
+{
+	self = [super init];
+	if (self) {
+		_queue = [[NSMutableArray alloc] init];
+		_active = [[NSMutableArray alloc] init];
+		pthread_mutex_init(&_lock, NULL);
+		pthread_cond_init(&_cond, NULL);
+		_defaultConnectTimeout = kLNKDefaultConnect;
+		_defaultTimeout = kLNKDefaultTotal;
+		NSString *p = [[NSBundle mainBundle] pathForResource:@"ca-bundle" ofType:@"crt"];
+		if (p)
+			_caBundlePath = [p copy];
+	}
+	return self;
+}
+
+- (void)dealloc
+{
+	pthread_mutex_lock(&_lock);
+	_stop = YES;
+	pthread_cond_broadcast(&_cond);
+	pthread_mutex_unlock(&_lock);
+	if (_started) {
+		pthread_join(_thread, NULL);
+		_started = NO;
+	}
+	if (_multi) {
+		curl_multi_cleanup(_multi);
+		_multi = NULL;
+	}
+	pthread_mutex_destroy(&_lock);
+	pthread_cond_destroy(&_cond);
+}
+
+- (void)start
+{
+	pthread_mutex_lock(&_lock);
+	if (_started) {
+		pthread_mutex_unlock(&_lock);
+		return;
+	}
+	_stop = NO;
+	pthread_mutex_unlock(&_lock);
+
+	if (!_curlReady) {
+		curl_global_init(CURL_GLOBAL_DEFAULT);
+		_curlReady = YES;
+	}
+	if (!_multi)
+		_multi = curl_multi_init();
+
+	if (pthread_create(&_thread, NULL, lnk_thread_main, (__bridge void *)self) == 0)
+		_started = YES;
+}
+
+#pragma mark - public api
+
+- (LNKTask *)sendRequest:(LNKRequest *)request completion:(LNKCompletionBlock)completion
+{
+	LNKTransfer *t = [[LNKTransfer alloc] init];
+	t.task = [[LNKTask alloc] init];
+	t.request = request ? request : [LNKRequest requestWithURL:@""];
+	t.completion = completion;
+	t.mode = LNKModeBuffer;
+	[self lnk_enqueue:t];
+	return t.task;
+}
+
+- (LNKTask *)GET:(NSString *)url completion:(LNKCompletionBlock)completion
+{
+	return [self sendRequest:[LNKRequest requestWithURL:url] completion:completion];
+}
+
+- (LNKTask *)GETJSON:(NSString *)url completion:(void (^)(id, NSError *))completion
+{
+	return [self sendRequest:[LNKRequest requestWithURL:url]
+		completion:^(LNKResponse *response, NSData *data, NSError *error) {
+			if (error) {
+				if (completion) completion(nil, error);
+				return;
+			}
+			NSError *jsonError = nil;
+			id parsed = nil;
+			if (data && [data length] > 0) {
+				parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonError];
+			}
+			if (jsonError) {
+				if (completion) completion(nil, jsonError);
+				return;
+			}
+			if (completion) completion(parsed, nil);
+		}];
+}
+
+- (LNKTask *)downloadRequest:(LNKRequest *)request
+                      toPath:(NSString *)path
+                  resumeFrom:(long long)resumeFrom
+                    progress:(LNKProgressBlock)progress
+                  completion:(void (^)(NSString *, NSError *))completion
+{
+	LNKTransfer *t = [[LNKTransfer alloc] init];
+	t.task = [[LNKTask alloc] init];
+	t.request = request ? request : [LNKRequest requestWithURL:@""];
+	t.mode = LNKModeDownload;
+	t.downloadPath = path;
+	t.resumeFrom = resumeFrom;
+	t.progressBlock = progress;
+	NSString *p = [path copy];
+	t.completion = ^(LNKResponse *r, NSData *d, NSError *e) {
+		if (completion) completion(p, e);
+	};
+	[self lnk_enqueue:t];
+	return t.task;
+}
+
+- (LNKTask *)streamRequest:(LNKRequest *)request
+                    onData:(void (^)(NSData *))onData
+                    onLine:(void (^)(NSString *))onLine
+                onComplete:(void (^)(NSError *))onComplete
+{
+	LNKTransfer *t = [[LNKTransfer alloc] init];
+	t.task = [[LNKTask alloc] init];
+	t.request = request ? request : [LNKRequest requestWithURL:@""];
+	t.mode = LNKModeStream;
+	t.onData = onData;
+	t.onLine = onLine;
+	t.onStreamComplete = onComplete;
+	[self lnk_enqueue:t];
+	return t.task;
+}
+
+- (void)lnk_enqueue:(LNKTransfer *)t
+{
+	pthread_mutex_lock(&_lock);
+	[_queue addObject:t];
+	pthread_cond_signal(&_cond);
+	pthread_mutex_unlock(&_lock);
+}
+
+#pragma mark - network thread
+
+static void *lnk_thread_main(void *arg)
+{
+	@autoreleasepool {
+		LNKClient *client = (__bridge LNKClient *)arg;
+		[client networkLoop];
+	}
+	return NULL;
+}
+
+- (void)networkLoop
+{
+	while (YES) {
+		pthread_mutex_lock(&_lock);
+		while ([_queue count] == 0 && !_stop)
+			pthread_cond_wait(&_cond, &_lock);
+		if (_stop) {
+			pthread_mutex_unlock(&_lock);
+			break;
+		}
+		NSArray *pending = [_queue copy];
+		[_queue removeAllObjects];
+		pthread_mutex_unlock(&_lock);
+
+		@autoreleasepool {
+			lnk_debug("loop got %lu transfers", (unsigned long)[pending count]);
+			for (LNKTransfer *t in pending)
+				[self lnk_startTransfer:t];
+
+			// Keep pumping while anything is in flight. lnk_pump returns only
+			// when every active transfer has completed or been torn down, so
+			// long transfers keep making progress without new arrivals.
+			while ([_active count] > 0 && !_stop)
+				[self lnk_pump];
+		}
+	}
+}
+
+#pragma mark - start one transfer
+
+- (void)lnk_deliver:(LNKCompletionBlock)block response:(LNKResponse *)r data:(NSData *)d error:(NSError *)e
+{
+	if (!block)
+		return;
+	dispatch_async(dispatch_get_main_queue(), ^{
+		block(r, d, e);
+	});
+	lnk_debug("deliver queued to main thread");
+}
+
+- (void)lnk_finishTransfer:(LNKTransfer *)t
+{	if (t.done)
+		return;
+	t.done = YES;
+
+	if (t.easy) {
+		CURL *easy = (CURL *)t.easy;
+		curl_multi_remove_handle(_multi, easy);
+		curl_easy_cleanup(easy);
+		t.easy = NULL;
+	}
+	if (t.slist) {
+		curl_slist_free_all((struct curl_slist *)t.slist);
+		t.slist = NULL;
+	}
+	if (t.state) {
+		lnk_state *st = (lnk_state *)t.state;
+		if (st->file) {
+			fclose(st->file);
+			st->file = NULL;
+		}
+		lnk_headers_free(st);
+		free(st->body);
+		free(st->location);
+		free(st);
+		t.state = NULL;
+	}
+	[_active removeObject:t];
+	[t.task lnk_finish];
+}
+
+- (NSError *)lnk_errorForCurl:(CURLcode)code transfer:(LNKTransfer *)t state:(lnk_state *)st
+{
+	if ([t.task lnk_shouldStop]) {
+		return [NSError errorWithDomain:LNKErrorDomain code:LNKErrorCodeCancelled
+			userInfo:@{NSLocalizedDescriptionKey: @"cancelled"}];
+	}
+	switch (code) {
+	case CURLE_PEER_FAILED_VERIFICATION: {
+		int tls_code = st->tls.code ? st->tls.code : LNK_TLS_OTHER;
+		if (code == CURLE_SSL_PEER_CERTIFICATE && tls_code == LNK_TLS_NONE)
+			tls_code = LNK_TLS_HOSTNAME_MISMATCH;
+		NSString *reason = st->tls.reason[0] ? [NSString stringWithUTF8String:st->tls.reason] : nil;
+		NSMutableDictionary *ui = [NSMutableDictionary dictionary];
+		ui[NSLocalizedDescriptionKey] = [NSString stringWithFormat:@"TLS verification failed%@",
+			reason ? [NSString stringWithFormat:@": %@", reason] : @""];
+		ui[LNKTLSErrorCodeKey] = @(tls_code);
+		if (reason)
+			ui[LNKTLSErrorReasonKey] = reason;
+		NSError *e = [NSError errorWithDomain:LNKErrorDomain code:LNKErrorCodeTLS userInfo:ui];
+		[t.task lnk_setTLSErrorCode:tls_code];		return e;
+	}
+	case CURLE_OPERATION_TIMEDOUT:
+		return [NSError errorWithDomain:LNKErrorDomain code:LNKErrorCodeTimeout
+			userInfo:@{NSLocalizedDescriptionKey: @"timeout"}];
+	case CURLE_URL_MALFORMAT:
+		return [NSError errorWithDomain:LNKErrorDomain code:LNKErrorCodeInvalidURL
+			userInfo:@{NSLocalizedDescriptionKey: @"malformed url"}];
+	default:
+		return [NSError errorWithDomain:LNKErrorDomain code:LNKErrorCodeTransport
+			userInfo:@{NSLocalizedDescriptionKey:
+				[NSString stringWithUTF8String:curl_easy_strerror(code)]}];
+	}
+}
+
+- (void)lnk_startTransfer:(LNKTransfer *)t
+{
+	if (![t.task lnk_begin]) {
+		if (t.completion) {
+			[self lnk_deliver:t.completion response:nil data:nil error:[NSError errorWithDomain:LNKErrorDomain
+				code:LNKErrorCodeCancelled
+				userInfo:@{NSLocalizedDescriptionKey: @"cancelled before start"}]];
+		}
+		if (t.onStreamComplete) t.onStreamComplete(nil);
+		[t.task lnk_finish];
+		return;
+	}
+	[_active addObject:t];
+	t.startedAt = [NSDate timeIntervalSinceReferenceDate];
+	t.redirects = 0;
+	[self lnk_openRequest:t url:t.request.url];
+}
+
+- (void)lnk_openRequest:(LNKTransfer *)t url:(NSString *)url
+{
+	if (!url || [url length] == 0) {
+		[self lnk_finishTransfer:t];
+		if (t.completion)
+			[self lnk_deliver:t.completion response:nil data:nil error:[NSError errorWithDomain:LNKErrorDomain
+				code:LNKErrorCodeInvalidURL
+				userInfo:@{NSLocalizedDescriptionKey: @"empty url"}]];
+		return;
+	}
+
+	CURL *easy = curl_easy_init();
+	if (!easy) {
+		[self lnk_finishTransfer:t];
+		if (t.completion)
+			[self lnk_deliver:t.completion response:nil data:nil error:[NSError errorWithDomain:LNKErrorDomain
+				code:LNKErrorCodeTransport
+				userInfo:@{NSLocalizedDescriptionKey: @"curl_easy_init failed"}]];
+		return;
+	}
+
+	lnk_state *st = calloc(1, sizeof(lnk_state));
+	st->transfer = t;
+	t.state = st;
+	t.easy = easy;
+
+	// curl_multi_info_read hands back the easy handle; CURLOPT_PRIVATE is how
+	// the pump finds the transfer that owns it. Without this the completed
+	// transfer is invisible and the loop would spin until the timeout.
+	curl_easy_setopt(easy, CURLOPT_PRIVATE, st);
+
+	if (t.mode == LNKModeDownload) {
+		FILE *f = fopen([t.downloadPath fileSystemRepresentation],
+			t.resumeFrom > 0 ? "ab" : "wb");
+		if (!f) {
+			[self lnk_finishTransfer:t];
+			if (t.completion)
+				[self lnk_deliver:t.completion response:nil data:nil error:[NSError errorWithDomain:LNKErrorDomain
+					code:LNKErrorCodeFileIO
+					userInfo:@{NSLocalizedDescriptionKey: @"cannot open the download file"}]];
+			return;
+		}
+		st->file = f;
+		st->file_opened = YES;
+	}
+
+	LNKRequest *req = t.request;
+
+	curl_easy_setopt(easy, CURLOPT_URL, [url UTF8String]);
+	curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);
+	curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 0L);
+	curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
+	curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, 1L);
+	curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, 2L);
+	if (_caBundlePath)
+		curl_easy_setopt(easy, CURLOPT_CAINFO, [_caBundlePath fileSystemRepresentation]);
+	lnk_tls_install(easy, &st->tls);
+
+	NSTimeInterval ct = req.connectTimeout > 0 ? req.connectTimeout : _defaultConnectTimeout;
+	NSTimeInterval tt = req.timeout > 0 ? req.timeout : _defaultTimeout;
+	curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, (long)ct);
+	curl_easy_setopt(easy, CURLOPT_LOW_SPEED_LIMIT, 1L);
+	curl_easy_setopt(easy, CURLOPT_LOW_SPEED_TIME, (long)tt);
+
+	curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, lnk_write_cb);
+	curl_easy_setopt(easy, CURLOPT_WRITEDATA, st);
+	curl_easy_setopt(easy, CURLOPT_HEADERFUNCTION, lnk_header_cb);
+	curl_easy_setopt(easy, CURLOPT_HEADERDATA, st);
+	curl_easy_setopt(easy, CURLOPT_NOPROGRESS, 0L);
+	curl_easy_setopt(easy, CURLOPT_XFERINFOFUNCTION, lnk_progress_cb);
+	curl_easy_setopt(easy, CURLOPT_XFERINFODATA, st);
+
+	BOOL isPost = [req.method isEqualToString:LNKMethodPOST];
+	if (t.resumeFrom > 0) {
+		// a resumed download is always a GET with a Range header
+		isPost = NO;
+	}
+	if (isPost) {
+		curl_easy_setopt(easy, CURLOPT_POST, 1L);
+		if (req.body) {
+			curl_easy_setopt(easy, CURLOPT_POSTFIELDS, [req.body bytes]);
+			curl_easy_setopt(easy, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)[req.body length]);
+		} else {
+			curl_easy_setopt(easy, CURLOPT_POSTFIELDS, "");
+			curl_easy_setopt(easy, CURLOPT_POSTFIELDSIZE_LARGE, 0LL);
+		}
+	} else if (![req.method isEqualToString:LNKMethodGET]) {
+		curl_easy_setopt(easy, CURLOPT_CUSTOMREQUEST, [req.method UTF8String]);
+		if (req.body) {
+			curl_easy_setopt(easy, CURLOPT_POSTFIELDS, [req.body bytes]);
+			curl_easy_setopt(easy, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)[req.body length]);
+		}
+	}
+
+	struct curl_slist *hdrs = NULL;
+	NSString *range = [req rangeHeaderValue];
+	if (range)
+		hdrs = curl_slist_append(hdrs, [[NSString stringWithFormat:@"Range: %@", range] UTF8String]);
+	if (t.resumeFrom > 0) {
+		hdrs = curl_slist_append(hdrs, [[NSString stringWithFormat:@"Range: bytes=%lld-",
+			t.resumeFrom] UTF8String]);
+	}
+	for (NSString *name in req.headers) {
+		NSString *value = req.headers[name];
+		hdrs = curl_slist_append(hdrs, [[NSString stringWithFormat:@"%@: %@", name, value] UTF8String]);
+	}
+	if (hdrs) {
+		curl_easy_setopt(easy, CURLOPT_HTTPHEADER, hdrs);
+		t.slist = hdrs;
+	}
+
+	curl_multi_add_handle(_multi, easy);
+
+	lnk_debug("opened %s method=%s", [url UTF8String], [req.method UTF8String]);
+}
+
+#pragma mark - the pump
+
+- (void)lnk_pump
+{
+	if ([_active count] == 0)
+		return;
+
+	lnk_debug("pump start active=%lu", (unsigned long)[_active count]);
+
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + _defaultTimeout + 5.0;
+
+	while ([_active count] > 0) {
+		int running = 0;
+		CURLMcode mc = curl_multi_perform(_multi, &running);
+		lnk_debug("perform mc=%d running=%d active=%lu", (int)mc, running,
+			(unsigned long)[_active count]);
+
+		int queued = 0;
+		CURLMsg *msg = NULL;
+		while ((msg = curl_multi_info_read(_multi, &queued)) != NULL) {
+			if (msg->msg != CURLMSG_DONE)
+				continue;
+			CURL *easy = msg->easy_handle;
+			void *priv = NULL;
+			curl_easy_getinfo(easy, CURLINFO_PRIVATE, &priv);
+			lnk_state *st = (lnk_state *)priv;
+			LNKTransfer *t = st ? st->transfer : nil;
+			if (!t) {
+				curl_multi_remove_handle(_multi, easy);
+				curl_easy_cleanup(easy);
+				continue;
+			}
+			[self lnk_completeTransfer:t curlResult:msg->data.result];
+		}
+
+		if (mc != CURLM_OK && mc != CURLM_CALL_MULTI_PERFORM)
+			break;
+		if ([_active count] == 0)
+			break;
+
+		// timeout guard for the whole batch: the per-handle timeouts are set
+		// through low speed limits, this is the hard stop
+		NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+		if (now > deadline) {
+			NSArray *snapshot = [_active copy];
+			for (LNKTransfer *t in snapshot) {
+				[self lnk_completeTransfer:t curlResult:CURLE_OPERATION_TIMEDOUT];
+			}
+			break;
+		}
+
+		curl_multi_wait(_multi, NULL, 0, 100, NULL);
+	}
+}
+
+- (void)lnk_completeTransfer:(LNKTransfer *)t curlResult:(CURLcode)result
+{
+	lnk_state *st = (lnk_state *)t.state;
+	if (!st)
+		return;
+
+	lnk_debug("complete result=%d status=%ld bytes=%zu", (int)result, st->status, st->body_len);
+
+	BOOL cancelled = [t.task lnk_shouldStop];
+
+	// --- redirect handling: decide before tearing the handle down ---
+	if (result == CURLE_OK && !cancelled) {
+		long status = st->status;
+		BOOL isRedirect = (status == 301 || status == 302 || status == 303 ||
+			status == 307 || status == 308);
+		if (isRedirect && st->location) {
+			if (t.redirects >= kLNKMaxRedirects) {
+				[self lnk_teardownHandle:t];
+				[self lnk_finishTransfer:t];
+				if (t.completion)
+					[self lnk_deliver:t.completion response:nil data:nil error:[NSError errorWithDomain:LNKErrorDomain
+						code:LNKErrorCodeTooManyRedirects
+						userInfo:@{NSLocalizedDescriptionKey: @"too many redirects"}]];
+				return;
+			}
+
+			NSString *loc = [NSString stringWithUTF8String:st->location];
+			NSString *next = [self lnk_resolveRedirect:loc against:t.request.url];
+			if (!next) {
+				[self lnk_teardownHandle:t];
+				[self lnk_finishTransfer:t];
+				if (t.completion)
+					[self lnk_deliver:t.completion response:nil data:nil error:[NSError errorWithDomain:LNKErrorDomain
+						code:LNKErrorCodeRedirectNotAllowed
+						userInfo:@{NSLocalizedDescriptionKey: @"redirect target not allowed"}]];
+				return;
+			}
+
+			BOOL cross = ![self lnk_sameOrigin:t.request.url other:next];
+			LNKRequest *r = [[LNKRequest alloc] init];
+			r.url = next;
+			r.timeout = t.request.timeout;
+			r.connectTimeout = t.request.connectTimeout;
+			r.byteRange = t.request.byteRange;
+
+			NSMutableDictionary *hdrs = [NSMutableDictionary dictionary];
+			for (NSString *name in t.request.headers) {
+				NSString *lower = [name lowercaseString];
+				// cross-origin hops never carry credentials or a referer
+				if (cross && ([lower isEqualToString:@"authorization"] ||
+					[lower isEqualToString:@"cookie"] ||
+					[lower isEqualToString:@"origin"] ||
+					[lower isEqualToString:@"referer"]))
+					continue;
+				hdrs[name] = t.request.headers[name];
+			}
+
+			NSString *method = t.request.method;
+			NSData *body = t.request.body;
+			if (status == 303 ||
+				((status == 301 || status == 302) && [method isEqualToString:LNKMethodPOST])) {
+				method = LNKMethodGET;
+				body = nil;
+				[hdrs removeObjectForKey:@"Content-Type"];
+				[hdrs removeObjectForKey:@"Content-Length"];
+			}
+			r.method = method;
+			r.body = body;
+			r.headers = hdrs;
+
+			[self lnk_teardownHandle:t];
+			t.redirects++;
+			t.request = r;
+			// a fresh handle per hop: a new handshake, so the new peer is
+			// verified independently
+			[self lnk_openRequest:t url:next];
+			return;
+		}
+	}
+
+	// --- normal completion ---
+	LNKResponse *response = [[LNKResponse alloc] init];
+	response.statusCode = st->status;
+	response.httpVersion = st->http_version[0] ? [NSString stringWithUTF8String:st->http_version] : nil;
+
+	char *eff = NULL;
+	curl_easy_getinfo((CURL *)t.easy, CURLINFO_EFFECTIVE_URL, &eff);
+	response.finalURL = eff ? [NSString stringWithUTF8String:eff] : t.request.url;
+
+	NSMutableDictionary *headers = [NSMutableDictionary dictionary];
+	for (size_t i = 0; i < st->header_count; i++) {
+		NSString *name = [[NSString stringWithUTF8String:st->header_names[i]] lowercaseString];
+		NSString *value = [NSString stringWithUTF8String:st->header_values[i]];
+		if (name && value)
+			headers[name] = value;
+	}
+	response.headers = headers;
+
+	// timings
+	LNKMetrics *m = [[LNKMetrics alloc] init];
+	double dns_t = -1, conn_t = -1, tls_t = -1, start_t = -1;
+	curl_easy_getinfo((CURL *)t.easy, CURLINFO_NAMELOOKUP_TIME, &dns_t);
+	curl_easy_getinfo((CURL *)t.easy, CURLINFO_CONNECT_TIME, &conn_t);
+	curl_easy_getinfo((CURL *)t.easy, CURLINFO_APPCONNECT_TIME, &tls_t);
+	curl_easy_getinfo((CURL *)t.easy, CURLINFO_STARTTRANSFER_TIME, &start_t);
+	m.dns = dns_t;
+	m.connect = conn_t;
+	m.tls = tls_t;
+	m.firstByte = start_t;
+	m.total = [NSDate timeIntervalSinceReferenceDate] - t.startedAt;
+	curl_off_t rx = 0, tx = 0;
+	curl_easy_getinfo((CURL *)t.easy, CURLINFO_SIZE_DOWNLOAD_T, &rx);
+	curl_easy_getinfo((CURL *)t.easy, CURLINFO_SIZE_UPLOAD_T, &tx);
+	m.bytesReceived = (long long)rx;
+	m.bytesSent = (long long)tx;
+	response.metrics = m;
+
+	NSData *body = nil;
+	if (t.mode == LNKModeBuffer && st->body && st->body_len > 0)
+		body = [NSData dataWithBytes:st->body length:st->body_len];
+	response.body = body;
+
+	NSError *error = (result == CURLE_OK && !cancelled)
+		? nil
+		: [self lnk_errorForCurl:(cancelled ? CURLE_ABORTED_BY_CALLBACK : result)
+			transfer:t state:st];
+
+	[self lnk_teardownHandle:t];
+	[self lnk_finishTransfer:t];
+
+	if (gLNKLogEnabled) {
+		fprintf(stderr, "lnk: %ld %s %.0fms total dns=%.0f connect=%.0f tls=%.0f firstByte=%.0f rx=%lld %s\n",
+			(long)response.statusCode,
+			response.httpVersion ? [response.httpVersion UTF8String] : "?",
+			(response.metrics.total) * 1000.0,
+			dns_t < 0 ? -1.0 : dns_t * 1000.0,
+			conn_t < 0 ? -1.0 : conn_t * 1000.0,
+			tls_t < 0 ? -1.0 : tls_t * 1000.0,
+			start_t < 0 ? -1.0 : start_t * 1000.0,
+			(long long)rx,
+			response.finalURL ? [response.finalURL UTF8String] : "?");
+	}
+
+	if (t.mode == LNKModeStream) {
+		// Streaming callbacks stay on the network thread on purpose: an SSE
+		// consumer wants the chunks as they arrive, not queued behind UI work.
+		if (t.onStreamComplete) {
+			void (^cb)(NSError *) = t.onStreamComplete;
+			cb(error);
+		}
+	} else if (t.completion) {
+		// Completion blocks always run on the main thread, so callers can touch
+		// UIKit and their own state without a hop of their own.
+		LNKCompletionBlock cb = t.completion;
+		LNKResponse *resp = response;
+		NSData *bodyCopy = body;
+		NSError *errCopy = error;
+		dispatch_async(dispatch_get_main_queue(), ^{
+			cb(resp, bodyCopy, errCopy);
+		});
+	}
+}
+
+- (void)lnk_teardownHandle:(LNKTransfer *)t
+{
+	lnk_tls_clear_thread_capture();
+	if (t.easy) {
+		CURL *easy = (CURL *)t.easy;
+		curl_multi_remove_handle(_multi, easy);
+		curl_easy_cleanup(easy);
+		t.easy = NULL;
+	}
+	if (t.slist) {
+		curl_slist_free_all((struct curl_slist *)t.slist);
+		t.slist = NULL;
+	}
+	if (t.state) {
+		lnk_state *st = (lnk_state *)t.state;
+		if (st->file) {
+			fclose(st->file);
+			st->file = NULL;
+		}
+		lnk_headers_free(st);
+		free(st->body);
+		free(st->location);
+		free(st);
+		t.state = NULL;
+	}
+}
+
+#pragma mark - url helpers
+
+- (NSString *)lnk_originOf:(NSString *)url
+{
+	NSRange schemeEnd = [url rangeOfString:@"://"];
+	if (schemeEnd.location == NSNotFound)
+		return nil;
+	NSString *scheme = [[url substringToIndex:schemeEnd.location] lowercaseString];
+	NSUInteger hostStart = schemeEnd.location + 3;
+	NSString *rest = [url substringFromIndex:hostStart];
+	NSRange slash = [rest rangeOfString:@"/"];
+	NSString *authority = (slash.location == NSNotFound) ? rest : [rest substringToIndex:slash.location];
+	return [NSString stringWithFormat:@"%@://%@", scheme, [authority lowercaseString]];
+}
+
+- (BOOL)lnk_sameOrigin:(NSString *)a other:(NSString *)b
+{
+	NSString *oa = [self lnk_originOf:a];
+	NSString *ob = [self lnk_originOf:b];
+	return (oa && ob && [oa isEqualToString:ob]);
+}
+
+- (NSString *)lnk_resolveRedirect:(NSString *)location against:(NSString *)base
+{
+	if (!location || [location length] == 0)
+		return nil;
+	NSString *lower = [location lowercaseString];
+	if ([lower hasPrefix:@"http://"] || [lower hasPrefix:@"https://"])
+		return location;
+	NSString *origin = [self lnk_originOf:base];
+	if (!origin)
+		return nil;
+	if ([location hasPrefix:@"//"])
+		return [NSString stringWithFormat:@"%@:%@",
+			[[base substringToIndex:5] lowercaseString], location];
+	if ([location hasPrefix:@"/"])
+		return [origin stringByAppendingString:location];
+	// relative path: resolve against the base directory
+	NSRange last = [base rangeOfString:@"/" options:NSBackwardsSearch];
+	if (last.location == NSNotFound)
+		return [origin stringByAppendingFormat:@"/%@", location];
+	return [[base substringToIndex:last.location + 1] stringByAppendingString:location];
+}
+
+@end
