@@ -21,6 +21,8 @@
 @property (nonatomic, strong) City *locationCity;
 @property (nonatomic, strong) LocationService *locationService;
 @property (nonatomic, strong) UIView *statusOverlay;
+// 自动刷新定时器（间隔来自 Settings.autoRefreshMinutes，0 = 关闭）
+@property (nonatomic, strong) NSTimer *autoRefreshTimer;
 @end
 
 @implementation CityPagerController
@@ -93,6 +95,45 @@
 		[self.view addSubview:self.statusOverlay];
 	}
 	[self refreshCurrentLocation];
+
+	// 自动刷新：按设置里的间隔定时刷新当前可见页。
+	[[NSNotificationCenter defaultCenter] addObserver:self
+	                                         selector:@selector(settingsDidChangeForRefresh:)
+	                                             name:kSettingsDidChangeNotification
+	                                           object:nil];
+	[self resetAutoRefreshTimer];
+}
+
+- (void)dealloc {
+	[[NSNotificationCenter defaultCenter] removeObserver:self];
+	[self stopAutoRefreshTimer];
+}
+
+// 设置变更时若刷新间隔变了，重建定时器。
+- (void)settingsDidChangeForRefresh:(NSNotification *)note {
+	[self resetAutoRefreshTimer];
+}
+
+- (void)stopAutoRefreshTimer {
+	[self.autoRefreshTimer invalidate];
+	self.autoRefreshTimer = nil;
+}
+
+- (void)resetAutoRefreshTimer {
+	[self stopAutoRefreshTimer];
+	NSInteger minutes = [Settings shared].autoRefreshMinutes;
+	if (minutes <= 0) return;  // 0 = 关闭
+	self.autoRefreshTimer = [NSTimer scheduledTimerWithTimeInterval:minutes * 60.0
+	                                                        target:self
+	                                                      selector:@selector(autoRefreshFired)
+	                                                      userInfo:nil
+	                                                       repeats:YES];
+}
+
+- (void)autoRefreshFired {
+	// 只刷新当前可见页，避免多城市同时请求被数据源限流。
+	NSInteger sel = [[CityStore sharedStore] selectedIndex];
+	[self loadPageAtIndex:sel force:YES];
 }
 
 // 定位中的提示层：半透明盖住当前页，定位完成后移除

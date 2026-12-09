@@ -5,6 +5,7 @@
 
 @interface CityListController () <UISearchDisplayDelegate, UISearchBarDelegate> {
 	BOOL _searching;
+	NSInteger _searchGeneration;  // 搜索结果竞态保护：只接受最后一次输入的结果
 }
 @property (nonatomic, strong) NSArray *cities;
 @property (nonatomic, strong) NSArray *searchResults;
@@ -55,6 +56,8 @@
 
 - (void)viewWillDisappear:(BOOL)animated {
 	[super viewWillDisappear:animated];
+	// 使在途搜索回调失效，避免页面关闭后仍 reload results table。
+	_searchGeneration++;
 	[_searchService cancel];
 }
 
@@ -230,21 +233,26 @@
 		[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 
 	if ([kw length] == 0) {
+		_searchGeneration++;
 		self.searchResults = [NSArray array];
 		[_searchDisplay.searchResultsTableView reloadData];
 		return;
 	}
 
+	NSInteger generation = ++_searchGeneration;
 	__weak CityListController *weakSelf = self;
 	[_searchService searchCitiesWithKeyword:kw completion:^(NSArray *results, NSError *error) {
 		CityListController *strongSelf = weakSelf;
-		if (strongSelf == nil) return;
+		// 输入已变化、或页面已消失时丢弃这次结果。
+		if (strongSelf == nil || generation != strongSelf->_searchGeneration) return;
+		if (![strongSelf isSearchMode]) return;
 		strongSelf.searchResults = results ?: [NSArray array];
 		[strongSelf.searchDisplay.searchResultsTableView reloadData];
 	}];
 }
 
 - (void)searchBarCancelButtonClicked:(UISearchBar *)searchBar {
+	_searchGeneration++;
 	self.searchResults = [NSArray array];
 }
 

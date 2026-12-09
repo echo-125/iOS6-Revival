@@ -165,6 +165,8 @@
 
 @property (nonatomic, strong) WeatherReport *report;
 @property (nonatomic, strong) UIRefreshControl *refreshControl;
+// 当前请求对应的城市名，用于丢弃切页后到达的旧回调
+@property (nonatomic, copy) NSString *requestedCityName;
 
 @end
 
@@ -207,6 +209,23 @@
 	[[NSNotificationCenter defaultCenter] removeObserver:self];
 	self.tableView.delegate = nil;
 	self.tableView.dataSource = nil;
+}
+
+- (void)didReceiveMemoryWarning {
+	[super didReceiveMemoryWarning];
+	// 最多有 5 个城市页常驻，每页都缓存了 report 与图表位图。
+	// 不可见的页面可以安全丢弃数据，切回来时 pager 会按 loadedCityName 重新请求。
+	if (self.view.window == nil) {
+		self.report = nil;
+		self.requestedCityName = nil;
+		_tableView.tableHeaderView = nil;
+		_tableView.tableFooterView = nil;
+		_hourlyChart = nil;
+		_sunArc = nil;
+		_headerView = nil;
+		_detailsCard = nil;
+		_hourlyScroll = nil;
+	}
 }
 
 #pragma mark - 构建视图
@@ -262,6 +281,17 @@
 }
 
 - (void)buildHeader {
+	// 设置变更会走到这里。先摘掉旧 header 并断开 tableView 的引用，
+	// 让旧的图表/图层被释放，避免在 A5 上反复进出设置时累积视图。
+	UIView *oldHeader = _headerView;
+	_tableView.tableHeaderView = nil;
+	_headerView = nil;
+	_hourlyChart = nil;
+	_sunArc = nil;
+	_detailsCard = nil;
+	_hourlyScroll = nil;
+	[oldHeader removeFromSuperview];
+
 	CGFloat W = 320.0;
 	_headerView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, 400)];
 	_headerView.backgroundColor = [UIColor clearColor];
@@ -469,7 +499,14 @@
 #pragma mark - 数据加载
 
 - (void)loadForCity:(City *)city {
+	// 内存告警时可能丢弃过 header，重新加载前先恢复视图结构。
+	if (_headerView == nil && self.view.window != nil) {
+		[self buildHeader];
+	}
 	self.city = city;
+	// 记录本次请求针对的城市。服务回调到达时若页面已经切到别的城市，
+	// 直接丢弃这份数据，避免串页（同时保持 loadedCityName 语义正确）。
+	self.requestedCityName = [city.name copy];
 	_cityLabel.text = city.name;
 
 	// 同一城市且已有数据：直接复用，不要清屏重来（否则切回已看过的城市会闪一下）。
@@ -549,10 +586,7 @@
 	UIColor *bc = [UIColor colorWithRed:bottom[0] green:bottom[1] blue:bottom[2] alpha:1.0];
 	[WeatherStyle applyGradientToView:_gradientHost top:tc bottom:bc];
 
-	// 状态栏在 iOS 6 需要显式设样式（没有 preferredStatusBarStyle）
-	[[UIApplication sharedApplication] setStatusBarStyle:UIStatusBarStyleBlackTranslucent
-	                                            animated:YES];
-
+	// 状态栏样式由 AppDelegate 启动时统一设置；这里不再每个缓存页重复设置。
 	_cityLabel.text = report.cityName;
 
 	// 二级标题：优先用城市对象里的精细行政区划；定位城市则用反查得到的名字
@@ -712,7 +746,7 @@
 		? [NSString stringWithFormat:@"%ld%%", (long)r.humidity] : @"—";
 	NSString *wind = r.windSpeed > 0
 		? [NSString stringWithFormat:@"%.0f km/h", r.windSpeed] : @"—";
-	NSString *feels = [NSString stringWithFormat:@"%.0f°", r.apparentTemperature];
+	NSString *feels = [[Settings shared] formatTemperature:r.apparentTemperature];
 	NSString *press = r.pressure > 0
 		? [NSString stringWithFormat:@"%.0f hPa", r.pressure] : @"—";
 	NSString *air = [r.airQualityText length] > 0 ? r.airQualityText : @"—";
@@ -724,7 +758,7 @@
 		? [NSString stringWithFormat:@"%.1f km", r.visibility / 1000.0] : @"—";
 	// 露点：差距越大越干爽
 	NSString *dew = r.dewPoint > -900
-		? [NSString stringWithFormat:@"%.0f°", r.dewPoint] : @"—";
+		? [[Settings shared] formatTemperature:r.dewPoint] : @"—";
 	// 紫外线：指数 + 强度描述
 	NSString *uv = r.uvIndex >= 0
 		? [NSString stringWithFormat:@"%.0f %@", r.uvIndex, [self uvLevelText:r.uvIndex]] : @"—";
@@ -876,13 +910,22 @@
 - (void)weatherService:(WeatherService *)service
          didLoadReport:(WeatherReport *)report
                forCity:(City *)city {
+	if (![self isDataForCurrentCity:city]) return;
 	[self renderReport:report];
 }
 
 - (void)weatherService:(WeatherService *)service
         didFailForCity:(City *)city
                  error:(NSError *)error {
+	if (![self isDataForCurrentCity:city]) return;
 	[self showError:error];
+}
+
+// 页面可能已切到别的城市，而旧请求的回调才排到主队列。丢弃这类回调，
+// 否则会串页并污染 loadedCityName（pager 据此判断是否需要重新请求）。
+- (BOOL)isDataForCurrentCity:(City *)city {
+	return city != nil && self.requestedCityName != nil &&
+	       [city.name isEqualToString:self.requestedCityName];
 }
 
 - (void)weatherService:(WeatherService *)service

@@ -247,8 +247,11 @@ static NSString *SimplifyChinese(NSString *s) {
 		if ([root isKindOfClass:[NSDictionary class]]) {
 			NSString *status = [root objectForKey:@"status"];
 			if ([status isEqualToString:@"success"]) {
-				city = SimplifyChinese([root objectForKey:@"city"]);
-				region = [root objectForKey:@"regionName"];
+				id cityRaw = [root objectForKey:@"city"];
+				city = [cityRaw isKindOfClass:[NSString class]]
+				     ? SimplifyChinese(cityRaw) : nil;
+				id regionRaw = [root objectForKey:@"regionName"];
+				region = [regionRaw isKindOfClass:[NSString class]] ? regionRaw : nil;
 				NSNumber *latN = [root objectForKey:@"lat"];
 				NSNumber *lonN = [root objectForKey:@"lon"];
 				if (latN && lonN) {
@@ -334,8 +337,11 @@ static NSString *SimplifyChinese(NSString *s) {
 		if (data && err == nil) {
 			id root = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
 			if ([root isKindOfClass:[NSDictionary class]]) {
-				city = SimplifyChinese([root objectForKey:@"city"]);
-				if (![city isKindOfClass:[NSString class]]) city = nil;
+				// NSJSONSerialization 把 JSON null 变成 NSNull；SimplifyChinese
+				// 首行就调 [s length]，直接传 NSNull 会抛异常崩溃。
+				id cityRaw = [root objectForKey:@"city"];
+				city = [cityRaw isKindOfClass:[NSString class]]
+				     ? SimplifyChinese(cityRaw) : nil;
 
 				// administrative 数组按 order 从小到大 = 大区划到小区划
 				NSDictionary *li = [root objectForKey:@"localityInfo"];

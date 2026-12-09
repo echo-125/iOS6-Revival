@@ -102,6 +102,17 @@
 	[WeatherStyle applyGradientToView:self.view top:tc bottom:bc];
 }
 
+- (void)didReceiveMemoryWarning {
+	[super didReceiveMemoryWarning];
+	// 视图不可见时释放图表缓存（tableHeaderView 上的绘制产物）。
+	if (self.view.window == nil) {
+		_tableView.tableHeaderView = nil;
+		_tableView.dataSource = nil;
+		_tableView.delegate = nil;
+		_tableView = nil;
+	}
+}
+
 - (void)close {
 	[self dismissViewControllerAnimated:YES completion:nil];
 }

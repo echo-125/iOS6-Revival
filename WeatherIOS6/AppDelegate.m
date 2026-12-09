@@ -22,6 +22,8 @@ static NSString *const kTriggerPath = @"/var/mobile/WeatherIOS6_autotest.trigger
 @property (nonatomic, strong) NSString *savedHomeName;
 @property (nonatomic, assign) double savedHomeLat;
 @property (nonatomic, assign) double savedHomeLon;
+// 防止超时与迟到回调重复写 SUMMARY
+@property (nonatomic, assign) BOOL testFinished;
 @end
 
 @implementation AppDelegate
@@ -41,10 +43,16 @@ static NSString *const kTriggerPath = @"/var/mobile/WeatherIOS6_autotest.trigger
 	[[UIApplication sharedApplication] setStatusBarStyle:UIStatusBarStyleBlackTranslucent
 	                                            animated:NO];
 
-	// 自测触发器：宿主写文件决定跑哪个模式
+#ifdef WIOS6_AUTOTEST
+	// 自测触发器：宿主写文件决定跑哪个模式。只在编入自测代码时生效，
+	// 正式包里这段整个被编译器剔除，避免用户设备上残留 trigger 反复跑测试。
 	NSString *trigger = [NSString stringWithContentsOfFile:kTriggerPath
 	                                              encoding:NSUTF8StringEncoding
 	                                                 error:NULL];
+	// 读后立即删除：即使本轮测试失败/超时，下次启动也不会重复执行。
+	if (trigger != nil) {
+		[[NSFileManager defaultManager] removeItemAtPath:kTriggerPath error:NULL];
+	}
 	NSString *mode = [trigger stringByTrimmingCharactersInSet:
 		[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 	if ([mode length] > 0) {
@@ -53,6 +61,10 @@ static NSString *const kTriggerPath = @"/var/mobile/WeatherIOS6_autotest.trigger
 		           withObject:mode
 		           afterDelay:1.5];
 	}
+#else
+	// 正式包：若设备上残留 trigger，顺手清掉，避免下次安装自测包时误跑。
+	[[NSFileManager defaultManager] removeItemAtPath:kTriggerPath error:NULL];
+#endif
 
 	return YES;
 }
@@ -93,14 +105,19 @@ static NSString *const kTriggerPath = @"/var/mobile/WeatherIOS6_autotest.trigger
 }
 
 - (void)finish {
+	// 超时和迟到回调可能都走到这里，SUMMARY 只写一次。
+	if (self.testFinished) return;
+	self.testFinished = YES;
 	[self log:@"=== SUMMARY === summary: checks=%ld failures=%ld",
 		(long)self.checks, (long)self.failures];
 	[self log:@"autotest: DONE"];
 }
 
+#ifdef WIOS6_AUTOTEST
 #pragma mark - 自测模式
 
 - (void)runAutotestMode:(NSString *)mode {
+	self.testFinished = NO;
 	self.currentTestMode = mode;
 	[self log:@"=== autotest mode: %@ ===", mode];
 
@@ -504,7 +521,7 @@ static NSString *const kTriggerPath = @"/var/mobile/WeatherIOS6_autotest.trigger
 }
 
 - (void)locationTimeoutFired {
-	[self check:@"locate_completed_in_time" condition:NO detail:@"超时 35s"];
+	[self check:@"locate_completed_in_time" condition:NO detail:@"超时 40s"];
 	[self finish];
 }
 
@@ -822,5 +839,7 @@ static NSString *const kTriggerPath = @"/var/mobile/WeatherIOS6_autotest.trigger
 	[self log:@"screen: 已导出 %@", path];
 	[self finish];
 }
+
+#endif // WIOS6_AUTOTEST
 
 @end

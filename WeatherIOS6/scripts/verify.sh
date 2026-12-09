@@ -39,7 +39,7 @@ echo "=== signature (expect Hash choices=sha1) ==="
 $LDID -h "$BIN" 2>&1 | grep -E 'Hash type|Hash choices|CDHash='
 
 echo "=== forbidden iOS 7+ symbols (expect all 0) ==="
-for sym in NSURLSession MPRemoteCommandCenter UIVisualEffectView NSLayoutConstraint CIQRCodeGenerator UIAlertController; do
+for sym in NSURLSession MPRemoteCommandCenter UIVisualEffectView NSLayoutConstraint CIQRCodeGenerator UIAlertController WKWebView UIViewPropertyAnimator usingSpringWithDamping preferredStatusBarStyle; do
 	printf '  %-24s %s\n' "$sym" "$($OTOOL -oV "$BIN" 2>/dev/null | grep -c "$sym" || true)"
 done
 

@@ -1,5 +1,6 @@
 #import "TemperatureChartView.h"
 #import "WeatherStyle.h"
+#import "Settings.h"
 #import <QuartzCore/QuartzCore.h>
 
 @interface TemperatureChartView ()
@@ -17,8 +18,17 @@
 		self.backgroundColor = [UIColor clearColor];
 		self.opaque = NO;
 		self.contentMode = UIViewContentModeRedraw;
+		// 温度单位切换后缓存的位图上的数字会失效，需要重画。
+		[[NSNotificationCenter defaultCenter] addObserver:self
+		                                         selector:@selector(invalidateCache)
+		                                             name:kSettingsDidChangeNotification
+		                                           object:nil];
 	}
 	return self;
+}
+
+- (void)dealloc {
+	[[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 - (void)setHourlyData:(NSArray *)hours {
@@ -94,23 +104,25 @@
 	// 温度范围：留 2 度余量，曲线不会贴边
 	double tMin = 1e9, tMax = -1e9;
 	for (WeatherHour *h in self.hours) {
+		// 非有限值（NaN/inf）会让 span 变 NaN，整张图的 CGPoint 全废。
+		if (!isfinite(h.temperature)) continue;
 		if (h.temperature < tMin) tMin = h.temperature;
 		if (h.temperature > tMax) tMax = h.temperature;
 	}
+	if (tMin > tMax) { tMin = 0; tMax = 1; }  // 全部无效值
 	if (tMax - tMin < 1.0) { tMin -= 0.5; tMax += 0.5; }
 	tMin -= 2.0; tMax += 2.0;
 	double span = tMax - tMin;
 
 	CGFloat stepX = plotW / (CGFloat)(n - 1);
-	CGFloat (*px)(NSInteger) = NULL;  // 用 block 更直观，见下
-	(void)px;
 
 	// 预先算好每个点坐标
 	NSMutableArray *pts = [NSMutableArray arrayWithCapacity:n];
 	for (NSInteger i = 0; i < n; i++) {
 		WeatherHour *h = [self.hours objectAtIndex:i];
 		CGFloat x = padLeft + stepX * i;
-		CGFloat y = padTop + plotH * (1.0 - (CGFloat)((h.temperature - tMin) / span));
+		double t = isfinite(h.temperature) ? h.temperature : (tMin + tMax) / 2.0;
+		CGFloat y = padTop + plotH * (1.0 - (CGFloat)((t - tMin) / span));
 		[pts addObject:[NSValue valueWithCGPoint:CGPointMake(x, y)]];
 	}
 
@@ -172,7 +184,8 @@
 		WeatherHour *h = [self.hours objectAtIndex:i];
 		CGPoint p = [[pts objectAtIndex:i] CGPointValue];
 
-		NSString *ts = [NSString stringWithFormat:@"%.0f°", h.temperature];
+		NSString *ts = [[Settings shared] formatTemperature:
+		                isfinite(h.temperature) ? h.temperature : 0];
 		CGSize sz = [ts sizeWithFont:tempFont];
 		CGFloat ty = p.y - sz.height - 4.0;
 		if (ty < 2.0) ty = p.y + 4.0;   // 顶到边就放下方
@@ -229,9 +242,10 @@
 
 	double tMin = 1e9, tMax = -1e9;
 	for (WeatherDay *d in self.days) {
-		if (d.tempMin < tMin) tMin = d.tempMin;
-		if (d.tempMax > tMax) tMax = d.tempMax;
+		if (isfinite(d.tempMin) && d.tempMin < tMin) tMin = d.tempMin;
+		if (isfinite(d.tempMax) && d.tempMax > tMax) tMax = d.tempMax;
 	}
+	if (tMin > tMax) { tMin = 0; tMax = 1; }
 	if (tMax - tMin < 1.0) { tMin -= 1.0; tMax += 1.0; }
 	tMin -= 1.5; tMax += 1.5;
 	double span = tMax - tMin;
@@ -316,13 +330,13 @@
 			[UIColor colorWithRed:0.55 green:0.80 blue:1.0 alpha:1.0].CGColor);
 		CGContextFillEllipseInRect(ctx, CGRectMake(lp.x - 2.2, lp.y - 2.2, 4.4, 4.4));
 
-		NSString *ht = [NSString stringWithFormat:@"%.0f°", d.tempMax];
+		NSString *ht = [[Settings shared] formatTemperature:d.tempMax];
 		CGSize hs = [ht sizeWithFont:numFont];
 		[[UIColor colorWithRed:1.0 green:0.82 blue:0.50 alpha:0.98] set];
 		[ht drawAtPoint:CGPointMake(hp.x - hs.width / 2.0, hp.y - hs.height - 3.0)
 		       withFont:numFont];
 
-		NSString *lt = [NSString stringWithFormat:@"%.0f°", d.tempMin];
+		NSString *lt = [[Settings shared] formatTemperature:d.tempMin];
 		CGSize ls = [lt sizeWithFont:numFont];
 		[[UIColor colorWithRed:0.62 green:0.84 blue:1.0 alpha:0.98] set];
 		[lt drawAtPoint:CGPointMake(lp.x - ls.width / 2.0, lp.y + 3.0) withFont:numFont];

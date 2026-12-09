@@ -142,7 +142,11 @@
 			[City cityWithName:@"杭州" cityKey:@"101210101" latitude:30.2741 longitude:120.1551],
 			nil];
 	}
-	self.selectedIndex = 0;
+	// 选中的页面单独存 NSUserDefaults，避免改动已落盘城市列表的归档格式。
+	NSUserDefaults *defs = [NSUserDefaults standardUserDefaults];
+	NSInteger sel = [defs integerForKey:@"wios6.selectedCityIndex"];
+	if (sel < 0 || sel >= (NSInteger)[self.mutableCities count]) sel = 0;
+	self.selectedIndex = sel;
 }
 
 - (NSArray *)cities {
@@ -165,6 +169,8 @@
 	[self.mutableCities removeObjectAtIndex:index];
 	if (self.selectedIndex >= (NSInteger)[self.mutableCities count]) {
 		self.selectedIndex = (NSInteger)[self.mutableCities count] - 1;
+		[[NSUserDefaults standardUserDefaults] setInteger:self.selectedIndex
+		                                          forKey:@"wios6.selectedCityIndex"];
 	}
 	[self save];
 }
@@ -181,6 +187,8 @@
 - (void)selectIndex:(NSInteger)index {
 	if (index < 0 || index >= (NSInteger)[self.mutableCities count]) return;
 	self.selectedIndex = index;
+	[[NSUserDefaults standardUserDefaults] setInteger:index
+	                                          forKey:@"wios6.selectedCityIndex"];
 }
 
 - (void)save {

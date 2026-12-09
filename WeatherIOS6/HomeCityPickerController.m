@@ -98,8 +98,8 @@
 	s.manualHomeCityName = c.name;
 	s.manualHomeCityLat = c.latitude;
 	s.manualHomeCityLon = c.longitude;
-	// 手动指定时首页定位页要让位给指定城市
-	s.showCurrentLocationFirst = YES;
+	// 手动指定首页城市时，定位页会让位给指定城市；这里不再强行改写
+	// showCurrentLocationFirst——用户此前明确关掉该开关的意图应被尊重。
 	[s save];
 
 	if (self.onPicked) self.onPicked();

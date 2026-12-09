@@ -35,6 +35,10 @@ MyWeather_FILES = main.m \
 # CoreLocation 用于定位；QuartzCore 用于渐变与圆角
 MyWeather_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore CoreLocation
 MyWeather_CFLAGS = -fobjc-arc
+# 真机自测代码默认剥离；需要跑自测时：make WIOS6_AUTOTEST=1 ...
+ifeq ($(WIOS6_AUTOTEST),1)
+MyWeather_CFLAGS += -DWIOS6_AUTOTEST=1
+endif
 
 include $(THEOS_MAKE_PATH)/application.mk
 

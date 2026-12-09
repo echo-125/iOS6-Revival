@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.." || exit 1
 
 export THEOS="${THEOS:-/root/theos}"
 APP=MyWeather
-SCHEME=weatherios6
+SCHEME=myweather   # 必须与 Resources/Info.plist 的 CFBundleURLSchemes 一致
 
 SSH_OPTS="-oConnectTimeout=25 -oStrictHostKeyChecking=no \
  -oKexAlgorithms=+diffie-hellman-group1-sha1,diffie-hellman-group14-sha1 \
@@ -22,7 +22,10 @@ SSH_OPTS="-oConnectTimeout=25 -oStrictHostKeyChecking=no \
 R() { sshpass -p "$DEVICE_PW" ssh $SSH_OPTS root@"$DEVICE_IP" "$1"; }
 
 mkdir -p .theos
-make FINALPACKAGE=0 > .theos/dev.log 2>&1 || { tail -30 .theos/dev.log; exit 1; }
+# 默认构建不含自测代码；传 AUTOTEST=1 时编入（供 autotest.sh 使用）
+AUTOTEST_FLAG=""
+if [ "${AUTOTEST:-0}" = "1" ]; then AUTOTEST_FLAG="WIOS6_AUTOTEST=1"; fi
+make FINALPACKAGE=0 $AUTOTEST_FLAG > .theos/dev.log 2>&1 || { tail -30 .theos/dev.log; exit 1; }
 
 # 中间产物路径由 Theos 决定。实测本机两种构建各写一处：
 #   make clean package FINALPACKAGE=1（完整打包）-> .theos/obj/armv7/X.app

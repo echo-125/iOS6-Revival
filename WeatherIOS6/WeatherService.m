@@ -161,7 +161,15 @@ static NSString *const kUserAgent = @"WeatherIOS6/1.0 (iPhone; iPhone OS 6_1_3)"
 
 #pragma mark - NSURLConnection
 
+// 回调可能已经被 NSURLConnection 排入主 run loop，即便随后 cancel 也会送达。
+// 只处理"当前仍在用的那条连接"，丢弃过期连接的结果，避免 cancel 后旧城市的
+// 数据渲染到新页面上（也避免 pendingCity 被清空后给 report.cityName 赋 nil）。
+- (BOOL)isCurrentConnection:(NSURLConnection *)connection {
+	return connection != nil && connection == self.connection;
+}
+
 - (void)connection:(NSURLConnection *)connection didReceiveResponse:(NSURLResponse *)response {
+	if (![self isCurrentConnection:connection]) return;
 	[self.buffer setLength:0];
 
 	if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
@@ -190,6 +198,7 @@ static NSString *const kUserAgent = @"WeatherIOS6/1.0 (iPhone; iPhone OS 6_1_3)"
 }
 
 - (void)connection:(NSURLConnection *)connection didReceiveData:(NSData *)data {
+	if (![self isCurrentConnection:connection]) return;
 	[self.buffer appendData:data];
 	// 防御：天气 JSON 最多几十 KB，超过 2MB 一定是出了问题。
 	if ([self.buffer length] > 2 * 1024 * 1024) {
@@ -199,11 +208,13 @@ static NSString *const kUserAgent = @"WeatherIOS6/1.0 (iPhone; iPhone OS 6_1_3)"
 }
 
 - (void)connection:(NSURLConnection *)connection didFailWithError:(NSError *)error {
+	if (![self isCurrentConnection:connection]) return;
 	if ([self retryWithFallback]) return;
 	[self notifyFailure:error];
 }
 
 - (void)connectionDidFinishLoading:(NSURLConnection *)connection {
+	if (![self isCurrentConnection:connection]) return;
 	WeatherReport *report = nil;
 	NSError *parseError = nil;
 

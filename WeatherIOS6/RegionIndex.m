@@ -101,25 +101,24 @@ typedef struct {
 	if (_count == 0 || [keyword length] == 0) return @[];
 	if (limit <= 0) limit = 20;
 
-	BOOL cityFirst = NO;
 	NSString *kw = keyword;
 	NSString *cityFilter = nil;
 
-	// 「深圳宝安」这类输入：前两个字是市名，后面是区县
-	if ([keyword length] >= 4) {
-		NSString *head = [keyword substringToIndex:2];
-		NSString *tail = [keyword substringFromIndex:2];
-		// 如果头两字确实对应某个市，就拆开：用后半段搜、按市名过滤
-		for (NSInteger i = 0; i < _count; i++) {
-			NSString *c = [_cities objectAtIndex:i];
-			if ([c hasPrefix:head]) { cityFilter = head; break; }
-		}
-		if (cityFilter != nil && [tail length] > 0) {
-			kw = tail;
-		}
+	// 「深圳宝安」这类输入：开头是市名，后面是区县。
+	// 不能用固定两字——「石家庄长安」这类三字城市会被漏掉。
+	// 找最长的、作为 keyword 前缀出现的市名（去重后比较）。
+	NSString *bestCity = nil;
+	for (NSInteger i = 0; i < _count; i++) {
+		NSString *c = [_cities objectAtIndex:i];
+		if ([c length] < 2 || [c length] >= [keyword length]) continue;
+		if (![keyword hasPrefix:c]) continue;
+		if (bestCity == nil || [c length] > [bestCity length]) bestCity = c;
 	}
-	(void)cityFirst;
-
+	if (bestCity != nil) {
+		cityFilter = bestCity;
+		NSString *tail = [keyword substringFromIndex:[bestCity length]];
+		if ([tail length] > 0) kw = tail;
+	}
 	NSMutableArray *hits = [NSMutableArray array];   // [score, index]
 	for (NSInteger i = 0; i < _count; i++) {
 		NSString *name = [_names objectAtIndex:i];

@@ -4,6 +4,8 @@
 #
 #   export DEVICE_IP=192.168.x.x
 #   export DEVICE_PW=alpine
+#   注意：需先 AUTOTEST=1 bash scripts/dev.sh 部署带自测代码的二进制，
+#   否则默认包里自测触发器被编译器剔除，本脚本会一直等不到 DONE。
 #   wsl -d Ubuntu-26.04-LTS -- bash "/mnt/d/workspace/agent/ios6/<项目>/scripts/autotest.sh" ui
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -12,7 +14,7 @@ cd "$(dirname "$0")/.." || exit 1
 
 MODE="${1:-ui}"
 APP=MyWeather
-SCHEME=weatherios6
+SCHEME=myweather   # 必须与 Resources/Info.plist 的 CFBundleURLSchemes 一致
 LOG=/var/mobile/$APP.log
 TRIG=/var/mobile/${APP}_autotest.trigger
 MAX_WAIT="${AUTOTEST_MAX_WAIT:-120}"
@@ -58,11 +60,13 @@ else
 	echo "无新增"
 fi
 
+# 无论成败都清掉 trigger：App 侧读到后也会立即删除，这里再兜一次底，
+# 避免失败后残留的 trigger 让后续每次启动都反复跑测试。
+R "rm -f $TRIG"
 if grep -q 'autotest: DONE' evidence/autotest.log 2>/dev/null \
    && grep -q 'failures=0' evidence/autotest.log 2>/dev/null; then
 	echo
 	echo "=== 结果：通过 ==="
-	R "rm -f $TRIG"
 	exit 0
 fi
 echo

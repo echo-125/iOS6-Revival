@@ -4,3 +4,6 @@ postinst text eol=lf
 postrm text eol=lf
 Makefile text eol=lf
 control text eol=lf
+# Objective-C 源码同样在 WSL/Theos 下编译，避免 checkout 时被转成 CRLF
+*.m text eol=lf
+*.h text eol=lf

@@ -47,8 +47,8 @@
 	// 生成一张 64x64 的可平铺亚麻纹理。用伪随机但确定的噪声，
 	// 保证每次启动纹理一致（否则视觉上会"闪"）。
 	static UIImage *img = nil;
-	if (img != nil) return img;
-
+	static dispatch_once_t onceToken;
+	dispatch_once(&onceToken, ^{
 	const CGFloat side = 64.0;
 	UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), YES, 0.0);
 	CGContextRef ctx = UIGraphicsGetCurrentContext();
@@ -81,6 +81,7 @@
 
 	img = UIGraphicsGetImageFromCurrentImageContext();
 	UIGraphicsEndImageContext();
+	});
 	return img;
 }
 
@@ -136,14 +137,11 @@
 		default:                           name = isDay ? @"overcast" : @"overcast_n"; break;
 	}
 
-	NSString *suffix = ([UIScreen mainScreen].scale >= 2.0) ? @"@2x" : @"";
-	NSString *res = [NSString stringWithFormat:@"weather_icons/%@%@", name, suffix];
-
+	// 只请求基础名，让 imageNamed: 自己按屏幕 scale 选 @2x 变体。
+	// 手工拼 @"@2x" 会让 UIKit 把 128px 图当成 scale=1 的 128pt 图，
+	// 既丢了 Retina 锐度，也白白多一次缩放绘制。
+	NSString *res = [NSString stringWithFormat:@"weather_icons/%@", name];
 	UIImage *img = [UIImage imageNamed:res];
-	if (img == nil) {
-		// 资源缺失时退回不带 scale 后缀的版本
-		img = [UIImage imageNamed:[NSString stringWithFormat:@"weather_icons/%@", name]];
-	}
 	if (img == nil) {
 		NSLog(@"[WeatherIOS6] 天气图标缺失: %@", res);
 		return nil;
