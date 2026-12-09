@@ -3,6 +3,7 @@
 obj/
 tmp/
 packages/
+release-staging/
 evidence/
 layout/Library/
 *.o
