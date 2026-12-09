@@ -15,8 +15,10 @@ cd "$(dirname "$0")/.." || exit 1
 MODE="${1:-ui}"
 APP=MyWeather
 SCHEME=myweather   # 必须与 Resources/Info.plist 的 CFBundleURLSchemes 一致
-LOG=/var/mobile/$APP.log
-TRIG=/var/mobile/${APP}_autotest.trigger
+# AppDelegate.m 里 kLogPath / kTriggerPath 用的都是项目名 WeatherIOS6，
+# 不是可执行名 MyWeather——这里必须保持一致，否则脚本读不到 App 的输出。
+LOG=/var/mobile/WeatherIOS6.log
+TRIG=/var/mobile/WeatherIOS6_autotest.trigger
 MAX_WAIT="${AUTOTEST_MAX_WAIT:-120}"
 
 SSH_OPTS="-oConnectTimeout=25 -oStrictHostKeyChecking=no \

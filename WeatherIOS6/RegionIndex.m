@@ -106,17 +106,32 @@ typedef struct {
 
 	// 「深圳宝安」这类输入：开头是市名，后面是区县。
 	// 不能用固定两字——「石家庄长安」这类三字城市会被漏掉。
-	// 找最长的、作为 keyword 前缀出现的市名（去重后比较）。
+	// 城市名在数据里通常带后缀（「深圳市」），而用户会写「深圳宝安」，
+	// 所以要按去掉行政后缀的词干做前缀匹配，再用完整城市名做过滤。
 	NSString *bestCity = nil;
+	NSUInteger bestStemLen = 0;
 	for (NSInteger i = 0; i < _count; i++) {
 		NSString *c = [_cities objectAtIndex:i];
-		if ([c length] < 2 || [c length] >= [keyword length]) continue;
-		if (![keyword hasPrefix:c]) continue;
-		if (bestCity == nil || [c length] > [bestCity length]) bestCity = c;
+		if (![c isKindOfClass:[NSString class]] || [c length] < 2) continue;
+		NSString *stem = [c stringByReplacingOccurrencesOfString:@"市" withString:@""];
+		stem = [stem stringByReplacingOccurrencesOfString:@"地区" withString:@""];
+		stem = [stem stringByReplacingOccurrencesOfString:@"自治州" withString:@""];
+		stem = [stem stringByReplacingOccurrencesOfString:@"盟" withString:@""];
+		if ([stem length] < 2 || [stem length] >= [keyword length]) continue;
+		if (![keyword hasPrefix:stem]) continue;
+		// 取最长匹配，避免「西安」被「西」开头的城市抢先。
+		if (bestCity == nil || [stem length] > bestStemLen) {
+			bestCity = c;
+			bestStemLen = [stem length];
+		}
 	}
 	if (bestCity != nil) {
 		cityFilter = bestCity;
-		NSString *tail = [keyword substringFromIndex:[bestCity length]];
+		NSString *stem = [bestCity stringByReplacingOccurrencesOfString:@"市" withString:@""];
+		stem = [stem stringByReplacingOccurrencesOfString:@"地区" withString:@""];
+		stem = [stem stringByReplacingOccurrencesOfString:@"自治州" withString:@""];
+		stem = [stem stringByReplacingOccurrencesOfString:@"盟" withString:@""];
+		NSString *tail = [keyword substringFromIndex:[stem length]];
 		if ([tail length] > 0) kw = tail;
 	}
 	NSMutableArray *hits = [NSMutableArray array];   // [score, index]

@@ -46,7 +46,10 @@ sshpass -p "$DEVICE_PW" scp -O $SSH_OPTS \
 R "cd /Applications/$APP.app && mv $APP.new $APP && chmod 0755 $APP"
 
 # 设备上没有 ps，跑没跑起来只能靠 App 自己写的日志判断。
-R "rm -f /var/mobile/$APP.log"
+# 注意日志文件名由 AppDelegate.m 的 kLogPath 决定（项目名 WeatherIOS6），
+# 不是可执行名 MyWeather。
+LOG=/var/mobile/WeatherIOS6.log
+R "rm -f $LOG"
 R "/usr/bin/uiopen '$SCHEME://' 2>&1 || true"
 sleep 3
-R "cat /var/mobile/$APP.log 2>/dev/null"
+R "cat $LOG 2>/dev/null"
