@@ -1,0 +1,91 @@
+//
+// MHDataStore.h —— 全 App 唯一的数据源。
+//
+// 为什么要有这一层（P0 的教训）：
+//   P0 直接在 RootViewController 里把请求结果 setRow: 到各个 Tab。
+//   但 UITabBarController 只加载当前选中 Tab 的 viewDidLoad，其余 Tab 的 rows 还是 nil，
+//   setRow: 被守卫条件挡掉，数据丢掉；等用户切过去时 viewDidLoad 才建行，
+//   永远是初始占位。表面现象是「网络成功但页面空白」。
+//
+// 现在的约定：
+//   网络结果只写进 store → store 发通知 → 任何已经/以后创建的视图都主动从 store 拉最新值渲染。
+//   视图不在 viewDidLoad 里等数据，而是在 viewWillAppear 和通知回调里各刷一次。
+//
+
+#import <Foundation/Foundation.h>
+
+#import "MHModels.h"
+
+extern NSString *const MHBriefingDidUpdateNotification;
+extern NSString *const MHMonitorDidUpdateNotification;
+extern NSString *const MHArchiveDidUpdateNotification;
+extern NSString *const MHConnectionStateDidChangeNotification;
+
+typedef NS_ENUM(NSInteger, MHConnectionState) {
+	MHConnectionStateUnknown = 0,
+	MHConnectionStateLoading,
+	MHConnectionStateOK,
+	MHConnectionStateError
+};
+
+// 手动刷新的结果。刷新按钮必须据此给出明确反馈，禁止静默。
+typedef NS_ENUM(NSInteger, MHRefreshOutcome) {
+	MHRefreshOutcomeFailed = 0,      // 网络/解析失败，error 里有原因
+	MHRefreshOutcomeUpdated,         // 拿到新内容（HTTP 200）
+	MHRefreshOutcomeNotModified,     // 服务端 304，内容没变
+	MHRefreshOutcomeBusy             // 已有一个请求在飞，本次被合并
+};
+
+// completion 永远在主线程被调用一次（除非调用方传 nil）。
+typedef void (^MHRefreshCompletion)(MHRefreshOutcome outcome,
+                                    NSError *error,
+                                    MHBriefing *briefing);
+
+@interface MHDataStore : NSObject
+
++ (instancetype)shared;
+
+// --- 早报 ---
+@property (nonatomic, readonly) MHBriefing *briefing;
+@property (nonatomic, readonly) MHConnectionState briefingState;
+@property (nonatomic, readonly) NSString *briefingError;
+// 是否还有早报请求在飞（刷新按钮据此显示转圈）。
+@property (nonatomic, readonly) BOOL briefingLoading;
+
+// --- 归档 ---
+@property (nonatomic, readonly) NSArray *archive;      // MHArchiveEntry
+@property (nonatomic, readonly) NSString *archiveError;
+
+// --- 监控 ---
+@property (nonatomic, readonly) MHMonitorSnapshot *monitor;
+@property (nonatomic, readonly) MHConnectionState monitorState;
+@property (nonatomic, readonly) NSString *monitorError;
+@property (nonatomic, readonly) NSDate *monitorLastUpdate;
+
+// 强制刷新（下拉刷新 / 手动重试）。
+// force = YES 时**完全不带 If-None-Match**，确保一定拿到 200 的新 body，
+// 而不是被 304 打发（手动刷新只回「已是最新」时必须是真的确认过服务端）。
+- (void)refreshBriefingForce:(BOOL)force;
+
+// 带结果回调的版本，供刷新按钮给出 MHToast 反馈。
+- (void)refreshBriefingForce:(BOOL)force completion:(MHRefreshCompletion)completion;
+
+- (void)refreshArchive;
+- (void)refreshArchiveWithCompletion:(void (^)(NSError *error))completion;
+- (void)refreshMonitor;
+
+// 监控定时轮询：只在监控页可见或床头模式时开。
+- (void)startMonitorPollingWithInterval:(NSTimeInterval)interval;
+- (void)stopMonitorPolling;
+@property (nonatomic, readonly) BOOL isMonitorPolling;
+
+// 手动重生成当日早报。
+- (void)rebuildTodayWithCompletion:(void (^)(NSString *message, NSError *error))completion;
+
+// 清掉 ETag 与所有本地早报 JSON 缓存。
+- (void)clearBriefingCache;
+
+// 只保留最近 2 份日期的早报 JSON（与音频缓存同策略），返回删掉的文件数。
+- (NSInteger)pruneBriefingCache;
+
+@end

@@ -1,0 +1,40 @@
+#!/bin/sh
+# MorningHubIOS6 postinst —— 数据分区安装 + 软链 + 刷图标。
+#
+# 背景：本机 / 只剩约 30 MB，App 二进制（含静态 OpenSSL/libcurl）体积远超该余量。
+# 因此 .deb 把 MorningHubIOS6.app 装到 /var/mobile/LegacyApps/（数据分区），
+# 这里在 /Applications/ 下建软链，SpringBoard 与 uiopen 依然认得到。
+#
+# 本文件必须是 LF 换行，CRLF 会让设备上的 /bin/sh 报 ": not found"。
+
+LEGACY_APP=/var/mobile/LegacyApps/MorningHubIOS6.app
+LINK=/Applications/MorningHubIOS6.app
+
+# 1) 目录与属主：App 以 mobile 身份运行，资源必须可读可执行。
+mkdir -p /var/mobile/LegacyApps
+chmod 0755 /var/mobile/LegacyApps
+
+if [ -d "$LEGACY_APP" ]; then
+	find "$LEGACY_APP" -type d -exec /bin/chmod 0755 {} + >/dev/null 2>&1 || true
+	find "$LEGACY_APP" -type f -exec /bin/chmod 0644 {} + >/dev/null 2>&1 || true
+	/bin/chmod 0755 "$LEGACY_APP/MorningHubIOS6" >/dev/null 2>&1 || true
+	# 可执行文件与整个 bundle 归 mobile，避免 App 读写自身资源时被拒。
+	/bin/chown -R mobile:mobile "$LEGACY_APP" >/dev/null 2>&1 || true
+fi
+
+# 2) /Applications 软链。先删掉可能存在的旧实体目录（早期版本装在那里）。
+if [ -e "$LINK" ] && [ ! -L "$LINK" ]; then
+	rm -rf "$LINK"
+fi
+ln -sfn "$LEGACY_APP" "$LINK"
+
+# 3) 配置与缓存目录：App 首次启动会自己建，这里预建可省一次失败重试。
+mkdir -p "/var/mobile/Library/Application Support/MorningHub"
+mkdir -p /var/mobile/Library/Caches/MorningHub/audio
+/bin/chown -R mobile:mobile "/var/mobile/Library/Application Support/MorningHub" >/dev/null 2>&1 || true
+/bin/chown -R mobile:mobile /var/mobile/Library/Caches/MorningHub >/dev/null 2>&1 || true
+
+# 4) 刷图标缓存。软链方式同样需要这一步，否则桌面看不到图标。
+su mobile -c /usr/bin/uicache >/dev/null 2>&1 || /usr/bin/uicache >/dev/null 2>&1 || true
+
+exit 0

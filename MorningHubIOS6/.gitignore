@@ -1,0 +1,8 @@
+# 构建产物 / 本地证据，不进版本库
+.theos/
+packages/
+evidence/
+*.log
+
+# 本地密钥：push_config.sh 从这里读 API Key，绝不入库
+.mh_secrets

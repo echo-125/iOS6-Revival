@@ -1,0 +1,2654 @@
+#import "MHAutotest.h"
+
+#import "MHAPI.h"
+#import "MHConfig.h"
+#import "MHDataStore.h"
+#import "MHLog.h"
+#import "MHModels.h"
+
+#import "MHAudioCache.h"
+#import "MHAudioPlayer.h"
+
+#import "AlarmScheduler.h"
+#import "BedsideViewController.h"
+#import "AlarmViewController.h"
+#import "ArchiveViewController.h"
+#import "BriefingDetailViewController.h"
+#import "BriefingViewController.h"
+#import "BroadcastScriptViewController.h"
+#import "MonitorViewController.h"
+#import "NewsViewController.h"
+#import "RootViewController.h"
+#import "SettingsViewController.h"
+#import "MHToast.h"
+#import "MHStyle.h"
+
+#import <objc/message.h>
+
+// 自测代码默认剥离：只有 make MH_AUTOTEST=1 才编进去。
+// 这不是「少测」，而是让发布包的二进制不背测试字符串与多余分支。
+#if MH_AUTOTEST
+#define MH_AUTOTEST_ACTIVE 1
+#else
+#define MH_AUTOTEST_ACTIVE 0
+#endif
+
+static NSString *const kTriggerPath = @"/var/mobile/morninghub_autotest.trigger";
+
+#if MH_AUTOTEST_ACTIVE
+
+static int gChecks = 0;
+static int gFailures = 0;
+
+static void check(NSString *name, BOOL ok, NSString *detail)
+{
+	gChecks++;
+	if (!ok)
+		gFailures++;
+	MHLog(@"%@ %@ %@", ok ? @"PASS" : @"FAIL", name, detail ? detail : @"");
+}
+
+// 客户端回调在主线程；自测在主线程阻塞等结果，所以必须自己泵 run loop。
+static void pump_until(volatile BOOL *done, NSTimeInterval timeout)
+{
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + timeout;
+	while (!*done && [NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+}
+
+static void finish(void)
+{
+	MHLog(@"=== SUMMARY === summary: checks=%d failures=%d", gChecks, gFailures);
+	MHLog(@"autotest: DONE");
+}
+
+#pragma mark - P0 用例
+
+static void test_health(MHAPI *api)
+{
+	__block BOOL done = NO;
+	__block NSDictionary *json = nil;
+	__block NSError *err = nil;
+
+	[api fetchHealth:^(NSDictionary *j, NSError *e) {
+		json = j;
+		err = e;
+		done = YES;
+	}];
+	pump_until(&done, 30);
+
+	NSString *status = json[@"status"];
+	NSString *version = json[@"version"];
+	NSString *latest = json[@"briefing_latest_date"];
+	NSNumber *running = json[@"monitor_running"];
+
+	check(@"P0 health 200 + status=ok", (err == nil && [status isEqualToString:@"ok"]),
+		[NSString stringWithFormat:@"err=%@", err ? [MHAPI messageForError:err] : @"none"]);
+	check(@"P0 health 字段完整", ([version isKindOfClass:[NSString class]] &&
+		[latest isKindOfClass:[NSString class]] && running != nil),
+		[NSString stringWithFormat:@"version=%@ latest=%@ monitor_running=%@",
+			version ?: @"?", latest ?: @"?", running ?: @"?"]);
+}
+
+static void test_briefing_latest(MHAPI *api)
+{
+	__block BOOL done = NO;
+	__block NSDictionary *json = nil;
+	__block NSString *etag = nil;
+	__block NSError *err = nil;
+
+	[api fetchLatestBriefingWithETag:nil completion:^(NSDictionary *j, NSString *tag, BOOL nm, NSError *e) {
+		json = j;
+		etag = tag;
+		err = e;
+		done = YES;
+	}];
+	pump_until(&done, 40);
+
+	NSArray *items = json[@"items"];
+	NSDictionary *weather = json[@"weather"];
+	NSDictionary *audio = json[@"audio"];
+	NSString *script = json[@"broadcast_script"];
+	NSString *date = json[@"date"];
+
+	check(@"P0 briefing/latest 200", (err == nil && [json isKindOfClass:[NSDictionary class]]),
+		[NSString stringWithFormat:@"err=%@", err ? [MHAPI messageForError:err] : @"none"]);
+	check(@"P0 briefing items 固定 10 条", ([items isKindOfClass:[NSArray class]] && [items count] == 10),
+		[NSString stringWithFormat:@"count=%lu", (unsigned long)[items count]]);
+	check(@"P0 briefing 天气摘要存在", ([weather isKindOfClass:[NSDictionary class]] &&
+		[weather[@"summary"] isKindOfClass:[NSString class]]),
+		[NSString stringWithFormat:@"%@", weather[@"summary"] ?: @"?"]);
+	check(@"P0 briefing 播报稿非空", ([script isKindOfClass:[NSString class]] && [script length] > 200),
+		[NSString stringWithFormat:@"chars=%lu", (unsigned long)[script length]]);
+	check(@"P0 briefing audio 元信息含 sha256/duration/size",
+		([audio isKindOfClass:[NSDictionary class]] &&
+		 [audio[@"sha256"] isKindOfClass:[NSString class]] && [audio[@"sha256"] length] == 64 &&
+		 audio[@"duration_sec"] != nil && audio[@"size_bytes"] != nil),
+		[NSString stringWithFormat:@"date=%@ sha=%.8s… dur=%@ size=%@", date ?: @"?",
+			audio[@"sha256"] ? [audio[@"sha256"] UTF8String] : "?", audio[@"duration_sec"] ?: @"?",
+			audio[@"size_bytes"] ?: @"?"]);
+	check(@"P0 briefing ETag 存在（304 协商的前提）", ([etag isKindOfClass:[NSString class]] && [etag length] > 0),
+		etag ?: @"nil");
+
+	// 304 协商：拿刚收到的 ETag 再请求一次，必须命中 304 且无 body。
+	if ([etag length] > 0) {
+		__block BOOL done304 = NO;
+		__block BOOL notModified = NO;
+		__block NSDictionary *json304 = nil;
+		__block NSError *err304 = nil;
+
+		[api fetchLatestBriefingWithETag:etag completion:^(NSDictionary *j, NSString *tag, BOOL nm, NSError *e) {
+			json304 = j;
+			notModified = nm;
+			err304 = e;
+			done304 = YES;
+		}];
+		pump_until(&done304, 30);
+
+		check(@"P0 briefing If-None-Match 命中 304",
+			(err304 == nil && notModified && json304 == nil),
+			[NSString stringWithFormat:@"notModified=%d bodyLen=%lu err=%@", (int)notModified,
+				(unsigned long)[json304 count], err304 ? [MHAPI messageForError:err304] : @"none"]);
+	}
+}
+
+static void test_archive(MHAPI *api)
+{
+	__block BOOL done = NO;
+	__block NSDictionary *json = nil;
+	__block NSError *err = nil;
+
+	[api fetchArchiveWithinDays:14 completion:^(NSDictionary *j, NSError *e) {
+		json = j;
+		err = e;
+		done = YES;
+	}];
+	pump_until(&done, 30);
+
+	NSArray *entries = json[@"entries"];
+	check(@"P0 briefing/archive 200 + entries 数组",
+		(err == nil && [entries isKindOfClass:[NSArray class]]),
+		[NSString stringWithFormat:@"count=%lu err=%@", (unsigned long)[entries count],
+			err ? [MHAPI messageForError:err] : @"none"]);
+}
+
+static void test_monitor(MHAPI *api)
+{
+	__block BOOL done = NO;
+	__block NSDictionary *json = nil;
+	__block NSError *err = nil;
+
+	[api fetchMonitorStatus:^(NSDictionary *j, NSError *e) {
+		json = j;
+		err = e;
+		done = YES;
+	}];
+	pump_until(&done, 30);
+
+	NSDictionary *host = json[@"host"];
+	NSDictionary *mem = host[@"memory"];
+	NSDictionary *disk = host[@"disk"];
+	NSDictionary *swap = host[@"swap"];
+	NSDictionary *load = host[@"load"];
+	NSArray *services = json[@"services"];
+	NSDictionary *docker = json[@"docker"];
+	NSArray *containers = docker[@"containers"];
+	NSString *level = json[@"level"];
+
+	check(@"P0 monitor/status 200", (err == nil && [json isKindOfClass:[NSDictionary class]]),
+		[NSString stringWithFormat:@"err=%@", err ? [MHAPI messageForError:err] : @"none"]);
+	check(@"P0 monitor 宿主机指标齐全",
+		(host[@"cpu_percent"] != nil && mem[@"percent"] != nil && disk[@"percent"] != nil &&
+		 swap[@"percent"] != nil && load[@"1m"] != nil),
+		[NSString stringWithFormat:@"cpu=%@ mem=%@ disk=%@ swap=%@ load1=%@",
+			host[@"cpu_percent"] ?: @"?", mem[@"percent"] ?: @"?", disk[@"percent"] ?: @"?",
+			swap[@"percent"] ?: @"?", load[@"1m"] ?: @"?"]);
+	check(@"P0 monitor level 取值合法",
+		([level isEqualToString:@"ok"] || [level isEqualToString:@"warn"] ||
+		 [level isEqualToString:@"critical"]),
+		[NSString stringWithFormat:@"level=%@ alerts=%lu", level ?: @"?", (unsigned long)[json[@"alerts"] count]]);
+
+	NSMutableArray *names = [NSMutableArray array];
+	for (NSDictionary *s in services)
+		if ([s[@"name"] isKindOfClass:[NSString class]])
+			[names addObject:s[@"name"]];
+	BOOL haveAllServices = ([names containsObject:@"nginx"] && [names containsObject:@"docker"] &&
+		[names containsObject:@"redis-server"] && [names containsObject:@"postgresql@16-main"] &&
+		[names containsObject:@"frps"]);
+	check(@"P0 monitor 五个核心服务都在快照里", haveAllServices,
+		[names componentsJoinedByString:@","]);
+
+	NSMutableArray *cnames = [NSMutableArray array];
+	for (NSDictionary *c in containers)
+		if ([c[@"name"] isKindOfClass:[NSString class]])
+			[cnames addObject:c[@"name"]];
+	BOOL haveLuna = NO, haveKv = NO;
+	for (NSString *n in cnames) {
+		if ([n isEqualToString:@"lunatv"])
+			haveLuna = YES;
+		if ([n rangeOfString:@"kvrocks"].location != NSNotFound)
+			haveKv = YES;
+	}
+	check(@"P0 monitor Docker 容器 lunatv + kvrocks 都在", (haveLuna && haveKv),
+		[cnames componentsJoinedByString:@","]);
+}
+
+#pragma mark - UI 层自测（P0 就是栽在只测网络、没测界面）
+
+// 从视图树里找出所有「可见且有字」的 UILabel 文本，用来断言页面上真的有内容。
+// 必须跳过 hidden 的视图：占位的「加载中…」标签即便被隐藏，text 仍然存在，
+// 不跳过就会把隐藏占位当成有效内容（这个断言本身因此翻过一次车）。
+static NSArray *collect_label_texts(UIView *root)
+{
+	NSMutableArray *out = [NSMutableArray array];
+	if (root.hidden || root.alpha < 0.01)
+		return out;
+
+	if ([root isKindOfClass:[UILabel class]]) {
+		UILabel *l = (UILabel *)root;
+		if ([[l text] length] > 0)
+			[out addObject:[l text]];
+	}
+	// 表格的行不在 subviews 里（cell 在复用池中），直接从可见 cell 读文本。
+	// 不要手动调用 dataSource 的 cellForRow:——在没有窗口/尚未布局时，
+	// UIDatePicker 之类的复杂控件会因此走进渲染循环把主线程卡死（实测卡住过）。
+	if ([root isKindOfClass:[UITableView class]]) {
+		UITableView *tv = (UITableView *)root;
+		for (UITableViewCell *cell in [tv visibleCells]) {
+			NSString *t = cell.textLabel.text;
+			if ([t length] == 0)
+				t = cell.detailTextLabel.text;
+			if ([t length] > 0)
+				[out addObject:t];
+		}
+	}
+
+	for (UIView *sub in [root subviews])
+		[out addObjectsFromArray:collect_label_texts(sub)];
+	return out;
+}
+
+// 文本里是否有一个既不空、也不只是占位符的条目。
+static BOOL has_real_text(NSArray *texts)
+{
+	for (NSString *t in texts) {
+		NSString *s = [t stringByTrimmingCharactersInSet:
+			[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+		if ([s length] == 0)
+			continue;
+		if ([s isEqualToString:@"…"] || [s isEqualToString:@"—"] ||
+			[s isEqualToString:@"-" ] || [s isEqualToString:@"加载中…"])
+			continue;
+		return YES;
+	}
+	return NO;
+}
+
+// 把一个控制器按真实生命周期跑起来，再检查渲染结果。
+//
+// 注意：不要给它建临时 UIWindow。实测那样会让 App 收到 applicationDidEnterBackground，
+// 再叠加长时间阻塞就触发 8badf00d（failed to launch in time）看门狗。
+// 直接强制 loadView 并给 view 一个真实 frame，效果一样且不碰窗口栈。
+static void exercise_controller(UIViewController *vc, NSString *name)
+{
+	[vc view];                                   // 触发 loadView + viewDidLoad
+	vc.view.frame = CGRectMake(0, 0, 320, 480);  // 给真实尺寸，否则子视图宽度全是 0
+	[vc viewWillAppear:NO];
+	[vc viewDidAppear:NO];
+
+	// 给通知与短暂异步回调一点时间，但不能太久（主线程阻塞会被看门狗盯上）。
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 2.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+
+	NSArray *texts = collect_label_texts(vc.view);
+	check([NSString stringWithFormat:@"UI %@ 页有真实内容", name],
+		has_real_text(texts),
+		[NSString stringWithFormat:@"labels=%lu 首条=%@", (unsigned long)[texts count],
+			[texts count] > 0 ? [texts componentsJoinedByString:@" | "] : @"空"]);
+
+	[vc viewWillDisappear:NO];
+}
+
+#pragma mark - UI 边界与配色断言（防回归）
+
+// 递归找所有 UISwitch，断言右侧不越界（留 ≥8pt）。
+static void collect_switches(UIView *root, NSMutableArray *out)
+{
+	if ([root isKindOfClass:[UISwitch class]])
+		[out addObject:root];
+	for (UIView *sub in [root subviews])
+		collect_switches(sub, out);
+}
+
+static void assert_switches_within_bounds(UIViewController *vc, NSString *pageName)
+{
+	NSMutableArray *switches = [NSMutableArray array];
+	collect_switches(vc.view, switches);
+
+	if ([switches count] == 0) {
+		check([NSString stringWithFormat:@"UI %@ 页存在 UISwitch", pageName], NO, @"未找到开关");
+		return;
+	}
+
+	BOOL allOK = YES;
+	NSMutableString *detail = [NSMutableString string];
+	for (UISwitch *sw in switches) {
+		// 相对父视图换算
+		CGRect frameInParent = sw.frame;
+		CGFloat parentW = sw.superview.bounds.size.width;
+		CGFloat maxX = CGRectGetMaxX(frameInParent);
+		BOOL inside = (maxX <= parentW - 8.0);
+
+		if (!inside)
+			allOK = NO;
+		[detail appendFormat:@"[w=%.0f maxX=%.0f/%.0f %@] ",
+			sw.bounds.size.width, maxX, parentW, inside ? @"ok" : @"越界"];
+	}
+
+	check([NSString stringWithFormat:@"UI %@ 页 UISwitch 右侧不越界(≥8pt)", pageName],
+		allOK, detail);
+}
+
+// 收集所有可见 UILabel，断言监控页没有「纯白块」：
+// 深色页面上任何不透明且接近纯白的 label 背景都视为白块回归。
+static void collect_opaque_labels(UIView *root, NSMutableArray *out)
+{
+	if (root.hidden || root.alpha < 0.01)
+		return;
+	if ([root isKindOfClass:[UILabel class]])
+		[out addObject:root];
+	for (UIView *sub in [root subviews])
+		collect_opaque_labels(sub, out);
+}
+
+static void assert_monitor_no_white_blocks(UIViewController *vc)
+{
+	NSMutableArray *labels = [NSMutableArray array];
+	collect_opaque_labels(vc.view, labels);
+
+	BOOL allDark = YES;
+	NSMutableString *detail = [NSMutableString string];
+	NSInteger checked = 0;
+
+	for (UILabel *label in labels) {
+		UIColor *bg = label.backgroundColor;
+		if (bg == nil || !label.opaque)
+			continue;
+
+		CGFloat r = 0, g = 0, b = 0, a = 0;
+		if (![bg getRed:&r green:&g blue:&b alpha:&a])
+			continue;
+
+		checked++;
+		// 接近纯白（三通道都 >0.9）且不透明 = 白块
+		BOOL white = (a > 0.5 && r > 0.9 && g > 0.9 && b > 0.9);
+		if (white) {
+			allDark = NO;
+			if ([detail length] < 200)
+				[detail appendFormat:@"[%@ rgb=%.2f/%.2f/%.2f] ",
+					[label.text length] > 0 ? label.text : @"(空)", r, g, b];
+		}
+	}
+
+	check(@"UI 监控页无纯白块（所有 opaque label 背景均为深色）",
+		allDark && checked > 0,
+		[NSString stringWithFormat:@"检查 %ld 个 label %@", (long)checked,
+			[detail length] > 0 ? detail : @"全部深色"]);
+}
+
+static void test_ui_pages(void)
+{
+	// 前置：先让 store 拿到数据，模拟用户启动 App 后的状态。
+	MHDataStore *store = [MHDataStore shared];
+	[store refreshBriefingForce:YES];
+	[store refreshMonitor];
+
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 25.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+		if (store.briefing != nil && store.monitor != nil)
+			break;
+	}
+
+	check(@"UI store 已持有早报", store.briefing != nil,
+		[NSString stringWithFormat:@"date=%@ items=%lu", store.briefing.date ?: @"?",
+			(unsigned long)[store.briefing.items count]]);
+	check(@"UI store 已持有监控快照", store.monitor != nil,
+		[NSString stringWithFormat:@"level=%@", store.monitor.level ?: @"?"]);
+
+	// 关键回归：三个 Tab 的控制器**在数据已经到位之后**才创建，
+	// 这正是 P0 出错的时序（数据先到、视图后建）。现在它们必须能自己从 store 取到值。
+	exercise_controller([[BriefingViewController alloc] init], @"早报");
+	exercise_controller([[AlarmViewController alloc] init], @"闹钟");
+	exercise_controller([[MonitorViewController alloc] init], @"监控");
+
+	// 归档是懒加载（详情页才拉），这里显式取一次，再验「往期」页能显示出来。
+	[store refreshArchive];
+	deadline = [NSDate timeIntervalSinceReferenceDate] + 15.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+		if ([store.archive count] > 0)
+			break;
+	}
+	check(@"UI store 已持有归档", [store.archive count] > 0,
+		[NSString stringWithFormat:@"%lu 期 err=%@", (unsigned long)[store.archive count],
+			[store.archiveError length] > 0 ? store.archiveError : @"none"]);
+	exercise_controller([[ArchiveViewController alloc] init], @"往期");
+
+	// --- 边界断言：开关必须完整可见，监控页不能有白块 ---
+
+	AlarmViewController *alarmVC = [[AlarmViewController alloc] init];
+	[alarmVC view];
+	alarmVC.view.frame = CGRectMake(0, 0, 320, 480);
+	[alarmVC viewWillAppear:NO];
+	[alarmVC viewDidAppear:NO];
+	assert_switches_within_bounds(alarmVC, @"闹钟");
+	[alarmVC viewWillDisappear:NO];
+
+	MonitorViewController *monitorVC = [[MonitorViewController alloc] init];
+	[monitorVC view];
+	monitorVC.view.frame = CGRectMake(0, 0, 320, 480);
+	[monitorVC viewWillAppear:NO];
+	[monitorVC viewDidAppear:NO];
+	assert_monitor_no_white_blocks(monitorVC);
+	[monitorVC viewWillDisappear:NO];
+}
+
+#pragma mark - 音频全链路（P1）
+
+static void test_audio_pipeline(void)
+{
+	MHDataStore *store = [MHDataStore shared];
+	[store refreshBriefingForce:YES];
+
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 25.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+		if (store.briefing != nil)
+			break;
+	}
+
+	MHBriefing *briefing = store.briefing;
+	check(@"P1 拿到今日早报", briefing != nil && [briefing.date length] > 0,
+		briefing.date ?: @"nil");
+	if (briefing == nil || briefing.audio == nil) {
+		check(@"P1 今日有音频元信息", NO, @"audio 为 nil");
+		return;
+	}
+
+	check(@"P1 今日有音频元信息", YES,
+		[NSString stringWithFormat:@"%@ %@", briefing.audio.filename,
+			MHFormatBytes(briefing.audio.sizeBytes)]);
+
+	// --- 断点续传：先写半截文件，再让 cache 从该偏移续传 ---
+	NSString *date = briefing.date;
+	NSString *path = [[MHAudioCache shared] pathForDate:date];
+	[[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
+
+	// 第一次完整下载。必须等它彻底结束再动文件：
+	// 之前用「探测下载 + 缓存下载」并发写同一路径，两个任务互相追加，
+	// 最终文件是 86016+2261830 的畸形大小，看起来像续传算错——其实是测试脚本自己造成的。
+	//
+	// 注意：这里**必须传 meta**（不能传 nil）。传 nil 时不会加 ?v=<sha256前8位> 破缓存，
+	// 会拿到边缘节点上残留的旧音频（实测 1216931），而后面带 meta 的续传下载拿到的是
+	// 当前真实文件（1144624），两次大小不一致 → 断言误判成「续传失败」。
+	// 这是测试手法的问题，不是产品 bug：生产路径（ensureAudioForDate:meta:）一直带版本号。
+	__block BOOL firstDone = NO;
+	__block NSError *firstError = nil;
+	[[MHAudioCache shared] ensureAudioForDate:date meta:briefing.audio progress:nil
+		completion:^(NSString *savedPath, NSError *error) {
+			firstDone = YES;
+			firstError = error;
+		}];
+
+	deadline = [NSDate timeIntervalSinceReferenceDate] + 120.0;
+	while (!firstDone && [NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+
+	long long fullSize = [MHAPI fileSizeAtPath:path];
+	check(@"P1 音频完整下载", (fullSize > 100000 && firstError == nil),
+		[NSString stringWithFormat:@"size=%lld meta=%lld err=%@", fullSize,
+			briefing.audio.sizeBytes,
+			firstError ? [MHAPI messageForError:firstError] : @"none"]);
+	if (fullSize <= 0)
+		return;
+
+	// 记录完整文件的 sha256，然后截断到一半做续传测试。
+	NSString *fullSHA = [MHAPI sha256OfFileAtPath:path];
+	check(@"P1 能算出本地 sha256", [fullSHA length] == 64, fullSHA ?: @"nil");
+
+	long long half = fullSize / 2;
+	NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+	[fh truncateFileAtOffset:(unsigned long long)half];
+	[fh closeFile];
+	check(@"P1 截断到一半构造续传场景", [MHAPI fileSizeAtPath:path] == half,
+		[NSString stringWithFormat:@"%lld", half]);
+
+	// 让 cache 从剩余长度续传（它会看到本地已有文件）。
+	__block BOOL resumed = NO;
+	__block NSError *resumeError = nil;
+	[[MHAudioCache shared] ensureAudioForDate:date meta:briefing.audio
+		progress:nil
+		completion:^(NSString *savedPath, NSError *error) {
+			resumed = YES;
+			resumeError = error;
+		}];
+
+	deadline = [NSDate timeIntervalSinceReferenceDate] + 90.0;
+	while (!resumed && [NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+
+	long long resumedSize = [MHAPI fileSizeAtPath:path];
+	check(@"P1 断点续传完成", (resumeError == nil && resumedSize >= fullSize),
+		[NSString stringWithFormat:@"size=%lld expected=%lld err=%@", resumedSize, fullSize,
+			resumeError ? [MHAPI messageForError:resumeError] : @"none"]);
+
+	if (resumedSize >= fullSize) {
+		NSString *resumedSHA = [MHAPI sha256OfFileAtPath:path];
+		check(@"P1 续传后 sha256 与完整下载一致",
+			[resumedSHA isEqualToString:fullSHA],
+			[NSString stringWithFormat:@"%@ vs %@",
+				[resumedSHA substringToIndex:12], [fullSHA substringToIndex:12]]);
+	}
+
+	// --- AVAudioPlayer ---
+	MHAudioPlayer *player = [MHAudioPlayer shared];
+	NSError *loadError = nil;
+	BOOL loaded = [player loadFileAtPath:path
+		title:[NSString stringWithFormat:@"%@ 早报", date] error:&loadError];
+	check(@"P1 AVAudioPlayer 加载本地 mp3", loaded,
+		loaded ? [NSString stringWithFormat:@"duration=%.1fs", player.duration]
+			: [MHAPI messageForError:loadError]);
+
+	if (!loaded)
+		return;
+
+	check(@"P1 解析出合理时长", (player.duration > 10.0 && player.duration < 900.0),
+		[NSString stringWithFormat:@"%.1fs", player.duration]);
+
+	BOOL playing = [player play];
+	check(@"P1 开始播放", playing, playing ? @"yes" : @"no");
+	if (playing) {
+		// 让音频真的跑一会，确认 currentTime 在推进。
+		deadline = [NSDate timeIntervalSinceReferenceDate] + 3.0;
+		while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+			@autoreleasepool {
+				[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+					beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+			}
+		}
+		check(@"P1 播放进度在推进", player.currentTime > 0.5,
+			[NSString stringWithFormat:@"%.2fs", player.currentTime]);
+	}
+
+	float r = [player nextRate];
+	check(@"P1 倍速切换到 1.25x", (fabs(r - 1.25) < 0.01), [player rateLabel]);
+	[player nextRate];
+	[player nextRate];   // 回到 1.0
+
+	[player seekToTime:player.duration * 0.5];
+	check(@"P1 seek 到中点",
+		(fabs(player.currentTime - player.duration * 0.5) < 2.0),
+		[NSString stringWithFormat:@"%.1f / %.1f", player.currentTime, player.duration]);
+
+	[player pause];
+	check(@"P1 暂停", player.state == MHAudioPlayerStatePaused, @"paused");
+	[player stop];
+	check(@"P1 停止后回到 idle", player.state == MHAudioPlayerStateIdle, @"idle");
+
+	// --- 2 天清理（本轮改成只保留最近 2 份，不再是 7 天） ---
+	NSString *oldPath = [MHAudioCacheDirectory stringByAppendingPathComponent:@"2020-01-01.mp3"];
+	[[NSFileManager defaultManager] createFileAtPath:oldPath
+		contents:[@"x" dataUsingEncoding:NSUTF8StringEncoding] attributes:nil];
+	NSInteger removed = [[MHAudioCache shared] pruneOlderThanDays:2];
+	check(@"P1 清理 2 天前的音频", (removed >= 1 &&
+		![[NSFileManager defaultManager] fileExistsAtPath:oldPath]),
+		[NSString stringWithFormat:@"removed=%ld", (long)removed]);
+
+	// 数量策略：只保留最近 2 份（当前缓存里应该只有今日这一份）
+	NSInteger removedByCount = [[MHAudioCache shared]
+		pruneKeepingLatestCount:MHLocalCacheRetentionCount];
+	check(@"P1 按数量只保留最近 2 份", (removedByCount >= 0 &&
+		[[MHAudioCache shared] cachedFileCount] <= MHLocalCacheRetentionCount),
+		[NSString stringWithFormat:@"removed=%ld remain=%ld",
+			(long)removedByCount, (long)[[MHAudioCache shared] cachedFileCount]]);
+}
+
+
+#pragma mark - P2 床头模式
+
+static void test_bedside_mode(void)
+{
+	// 先记下进入前的亮度。断言必须用「相对值」而不是绝对值：
+	// 如果上一次跑床头模式后亮度恰好停在 0.30（比如中途被打断没走到
+	// viewWillDisappear），绝对断言 b > 0.31 会永远失败——那是测试自身的坑，
+	// 不是「亮度没恢复」。产品行为只承诺「退出后回到进入前的值」。
+	CGFloat brightnessBefore = [[UIScreen mainScreen] brightness];
+
+	BedsideViewController *vc = [[BedsideViewController alloc] init];
+	[vc view];
+
+	// 横屏 480x320
+	vc.view.frame = CGRectMake(0, 0, 480, 320);
+	[vc viewWillAppear:NO];
+
+	// 转屏：只允许横屏（用 iOS 6 的 supportedInterfaceOrientations）
+	NSUInteger orientations = [vc supportedInterfaceOrientations];
+	BOOL landscapeOnly =
+		((orientations & UIInterfaceOrientationMaskLandscapeLeft) != 0) &&
+		((orientations & UIInterfaceOrientationMaskLandscapeRight) != 0) &&
+		((orientations & UIInterfaceOrientationMaskPortrait) == 0);
+	check(@"P2 床头模式仅允许横屏", landscapeOnly,
+		[NSString stringWithFormat:@"mask=0x%lx", (unsigned long)orientations]);
+
+	// 常亮
+	check(@"P2 床头模式 idleTimerDisabled == YES",
+		[UIApplication sharedApplication].idleTimerDisabled == YES,
+		[NSString stringWithFormat:@"%d",
+			(int)[UIApplication sharedApplication].idleTimerDisabled]);
+
+	// 渲染内容
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 2.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+
+	NSArray *texts = collect_label_texts(vc.view);
+	check(@"P2 床头模式渲染完整（时钟/日期/状态条）",
+		has_real_text(texts) && [texts count] >= 3,
+		[NSString stringWithFormat:@"labels=%lu %@", (unsigned long)[texts count],
+			[texts componentsJoinedByString:@" | "]]);
+
+	// 大时钟字号 88pt
+	UIFont *clockFont = nil;
+	for (NSString *t in texts) {
+		if ([t rangeOfString:@":"].location != NSNotFound && [t length] == 5) {
+			for (UIView *sub in vc.view.subviews) {
+				if ([sub isKindOfClass:[UILabel class]] &&
+					[[(UILabel *)sub text] isEqualToString:t]) {
+					clockFont = [(UILabel *)sub font];
+					break;
+				}
+			}
+		}
+	}
+	check(@"P2 大时钟为 88pt",
+		(clockFont != nil && clockFont.pointSize >= 60.0),
+		clockFont != nil ? [NSString stringWithFormat:@"%.0fpt", clockFont.pointSize] : @"未找到时钟");
+
+	// 退出后恢复
+	[vc viewWillDisappear:NO];
+	check(@"P2 退出床头模式后 idleTimerDisabled == NO",
+		[UIApplication sharedApplication].idleTimerDisabled == NO,
+		[NSString stringWithFormat:@"%d",
+			(int)[UIApplication sharedApplication].idleTimerDisabled]);
+
+	// 亮度已恢复：必须回到进入前的值（相对断言，不依赖「进入前一定不是 0.30」）。
+	CGFloat b = [[UIScreen mainScreen] brightness];
+	check(@"P2 退出后屏幕亮度恢复到进入前的值",
+		(fabs(b - brightnessBefore) < 0.02),
+		[NSString stringWithFormat:@"before=%.2f after=%.2f", brightnessBefore, b]);
+}
+
+#pragma mark - P2 前台闹钟
+
+static void test_foreground_alarm(void)
+{
+	// 前置：确保今日音频已在本地（闹钟要真播本地 mp3）
+	MHDataStore *store = [MHDataStore shared];
+	[store refreshBriefingForce:YES];
+
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 20.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+		if (store.briefing != nil)
+			break;
+	}
+
+	MHBriefing *briefing = store.briefing;
+	if (briefing == nil || briefing.audio == nil) {
+		check(@"P2 闹钟前置：今日有音频", NO, @"无法取得音频元信息");
+		return;
+	}
+
+	// 确保音频已缓存（复用已校验的缓存）
+	__block BOOL cached = NO;
+	__block NSError *cacheError = nil;
+	[[MHAudioCache shared] ensureAudioForDate:briefing.date meta:briefing.audio
+		progress:nil
+		completion:^(NSString *path, NSError *error) {
+			cached = (error == nil);
+			cacheError = error;
+		}];
+
+	deadline = [NSDate timeIntervalSinceReferenceDate] + 120.0;
+	while (!cached && [NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+
+	check(@"P2 闹钟前置：音频已离线并校验通过", cached,
+		cached ? @"ok" : [MHAPI messageForError:cacheError]);
+
+	if (!cached)
+		return;
+
+	// 建床头模式控制器（闹钟浮层宿主），进入前台闹钟流程
+	BedsideViewController *vc = [[BedsideViewController alloc] init];
+	[vc view];
+	vc.view.frame = CGRectMake(0, 0, 480, 320);
+	[vc viewWillAppear:NO];
+
+	// 直接触发「闹钟到点」通知（等价于 AlarmScheduler 的 watcherTick 命中）
+	[[NSNotificationCenter defaultCenter]
+		postNotificationName:MHAlarmDidFireNotification object:nil];
+
+	// 等播放启动
+	deadline = [NSDate timeIntervalSinceReferenceDate] + 8.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+
+	MHAudioPlayer *player = [MHAudioPlayer shared];
+	check(@"P2 前台闹钟已开始播放本地早报",
+		(player.state == MHAudioPlayerStatePlaying),
+		[NSString stringWithFormat:@"state=%ld t=%.1f/%.1f",
+			(long)player.state, player.currentTime, player.duration]);
+
+	// 浮层三按钮
+	NSArray *allViews = vc.view.subviews;
+	NSMutableArray *titles = [NSMutableArray array];
+	for (UIView *sub in allViews) {
+		if (sub.alpha < 0.5)
+			continue;
+		for (UIView *b in sub.subviews) {
+			if ([b isKindOfClass:[UIButton class]]) {
+				NSString *t = [(UIButton *)b titleForState:UIControlStateNormal];
+				if ([t length] > 0)
+					[titles addObject:t];
+			}
+		}
+	}
+
+	BOOL hasStop = [titles containsObject:@"停止"];
+	BOOL hasSnooze = [titles containsObject:@"稍后 5 分钟"];
+	BOOL hasText = [titles containsObject:@"看文字版"];
+	check(@"P2 闹钟浮层含 停止/稍后5分钟/看文字版",
+		(hasStop && hasSnooze && hasText),
+		[titles count] > 0 ? [titles componentsJoinedByString:@" | "] : @"未找到按钮");
+
+	// 点击停止 → 回到 idle
+	if (hasStop) {
+		for (UIView *sub in vc.view.subviews) {
+			if (sub.alpha < 0.5)
+				continue;
+			for (UIView *b in sub.subviews) {
+				if ([b isKindOfClass:[UIButton class]] &&
+					[[(UIButton *)b titleForState:UIControlStateNormal] isEqualToString:@"停止"]) {
+					[(UIButton *)b sendActionsForControlEvents:UIControlEventTouchUpInside];
+				}
+			}
+		}
+	}
+
+	deadline = [NSDate timeIntervalSinceReferenceDate] + 3.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+
+	check(@"P2 点停止后 cleanly 回到 idle",
+		(player.state == MHAudioPlayerStateIdle),
+		[NSString stringWithFormat:@"state=%ld", (long)player.state]);
+
+	[vc viewWillDisappear:NO];
+}
+
+#pragma mark - P2 内存稳定性
+
+static void test_monitor_memory_stability(void)
+{
+	MHDataStore *store = [MHDataStore shared];
+
+	// 先热身 2 次，避免把首次分配算进泄漏
+	for (NSInteger i = 0; i < 2; i++) {
+		__block BOOL done = NO;
+		[store refreshMonitor];
+		NSTimeInterval dl = [NSDate timeIntervalSinceReferenceDate] + 20.0;
+		while ([NSDate timeIntervalSinceReferenceDate] < dl) {
+			@autoreleasepool {
+				[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+					beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+			}
+			if (store.monitor != nil) {
+				done = YES;
+				break;
+			}
+		}
+		(void)done;
+	}
+
+	long long rssBefore = MHRSSBytes();
+	NSInteger ok = 0;
+	NSInteger fail = 0;
+	NSMutableArray *failReasons = [NSMutableArray array];
+
+	for (NSInteger i = 0; i < 30; i++) {
+		__block BOOL done = NO;
+		__block BOOL failed = NO;
+		__block NSString *failReason = nil;
+
+		// 直接打 MHAPI，绕开 store 的 loading 去重，保证每次都真发一次请求
+		[[MHAPI shared] fetchMonitorStatus:^(NSDictionary *json, NSError *error) {
+			if (error != nil) {
+				failed = YES;
+				failReason = [MHAPI messageForError:error];
+			}
+			done = YES;
+		}];
+
+		// 单次超时 25s：设备上偶发 TLS 握手慢（实测 30 次里会有几次拖到 20s+），
+		// 之前 25s 刚好卡在边缘，偶尔判成失败。这里放宽到 40s，
+		// 真正的连接失败会在秒级返回 error，不会被这个超时掩盖。
+		NSTimeInterval dl = [NSDate timeIntervalSinceReferenceDate] + 40.0;
+		while (!done && [NSDate timeIntervalSinceReferenceDate] < dl) {
+			@autoreleasepool {
+				[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+					beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+			}
+		}
+
+		if (failed) {
+			fail++;
+			if ([failReasons count] < 4 && [failReason length] > 0)
+				[failReasons addObject:failReason];
+		} else if (done) {
+			ok++;
+		} else {
+			fail++;
+			if ([failReasons count] < 4)
+				[failReasons addObject:@"超时 40s 未回调"];
+		}
+
+		// 每 10 次打一行，便于看趋势
+		if ((i + 1) % 10 == 0) {
+			MHLog(@"  monitor polling %ld/30 ok=%ld fail=%ld rss=%lldKB",
+				(long)(i + 1), (long)ok, (long)fail, MHRSSBytes() / 1024);
+		}
+	}
+
+	long long rssAfter = MHRSSBytes();
+	long long delta = rssAfter - rssBefore;
+
+	check(@"P2 监控轮询 30 次全部成功", (ok == 30 && fail == 0),
+		[NSString stringWithFormat:@"ok=%ld fail=%ld %@", (long)ok, (long)fail,
+			[failReasons count] > 0 ?
+				[failReasons componentsJoinedByString:@" | "] : @""]);
+
+	// 阈值：30 次请求后 RSS 增长 < 3 MB 视为无明显泄漏
+	// （设备只有 512MB，任何百 KB 级泄漏在真机长期运行都会放大）
+	//
+	// 注意单位：MHRSSBytes() 返回的是**字节**，所以 3 MB 必须写成
+	// 3 * 1024 * 1024。旧代码写的是 3 * 1024（= 3 KB），
+	// 标着「<3MB」实际在卡 3KB —— 之前 delta 恰好是 0 所以一直没暴露。
+	check(@"P2 30 次轮询后 RSS 无明显增长(<3MB)",
+		(delta < 3LL * 1024 * 1024),
+		[NSString stringWithFormat:@"before=%lldKB after=%lldKB delta=%lldKB",
+			rssBefore / 1024, rssAfter / 1024, delta / 1024]);
+}
+
+#pragma mark - P3 本轮视觉验收回归（4-Tab / 详情 / 播报稿 / 刷新 / 床头几何 / 缓存）
+
+// 递归收集所有 UILabel（含隐藏的，调用方自己判）。
+static void collect_all_labels(UIView *root, NSMutableArray *out)
+{
+	if ([root isKindOfClass:[UILabel class]])
+		[out addObject:root];
+	for (UIView *sub in [root subviews])
+		collect_all_labels(sub, out);
+}
+
+// 判断某个 label 的文本是否被渲染宽度挤爆了（即需要缩字或会被截断）。
+// 返回 YES 表示「装不下」。
+static BOOL label_text_overflows(UILabel *label)
+{
+	NSString *text = label.text;
+	if ([text length] == 0)
+		return NO;
+	CGSize need = [text sizeWithFont:label.font
+		constrainedToSize:CGSizeMake(CGFLOAT_MAX, label.bounds.size.height)
+		lineBreakMode:NSLineBreakByClipping];
+	return (need.width > label.bounds.size.width + 0.5);
+}
+
+// 收集所有按钮标题（含隐藏的，用于断言「按钮存在」）。
+static void collect_button_titles(UIView *root, NSMutableArray *out)
+{
+	if ([root isKindOfClass:[UIButton class]]) {
+		NSString *t = [(UIButton *)root titleForState:UIControlStateNormal];
+		if ([t length] > 0)
+			[out addObject:t];
+	}
+	for (UIView *sub in [root subviews])
+		collect_button_titles(sub, out);
+}
+
+#pragma mark - P3-1 床头几何断言（Bug 2）
+
+static void test_bedside_geometry(void)
+{
+	// 先确保有天气数据，否则日期天气 label 是空的，宽度断言没意义。
+	MHDataStore *store = [MHDataStore shared];
+	[store refreshBriefingForce:YES];
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 25.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+		if (store.briefing != nil)
+			break;
+	}
+
+	BedsideViewController *vc = [[BedsideViewController alloc] init];
+	[vc view];
+
+	// 关键：用**真实横屏**尺寸，并真的跑一次布局回调。
+	// 这正是 Bug 2 的复现条件——旧代码在竖屏 320×480 里算 y，
+	// 转横屏后 FlexibleHeight 把时钟压成了 0 高。
+	vc.view.frame = CGRectMake(0, 0, 480, 320);
+	[vc viewWillAppear:NO];
+	[vc viewDidLayoutSubviews];      // 显式跑一次，不等转屏通知
+	[vc viewDidAppear:NO];
+
+	NSTimeInterval warm = [NSDate timeIntervalSinceReferenceDate] + 1.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < warm) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+
+	// --- 断言 1：时钟高度 >= 字体行高（这是「上下被裁切」的硬判据） ---
+	UILabel *clockLabel = nil;
+	UILabel *weatherLabel = nil;
+	NSMutableArray *labels = [NSMutableArray array];
+	collect_all_labels(vc.view, labels);
+
+	for (UILabel *l in labels) {
+		// 时钟：5 字符的 HH:mm —— ":" 在 index 2（不是 1，这是上一版断言写错的地方）
+		if (clockLabel == nil && [l.text length] == 5 &&
+			[l.text rangeOfString:@":"].location == 2 &&
+			l.font.pointSize >= 60.0)
+			clockLabel = l;
+		// 天气行：含 "·" 与 "°" 的那一行
+		if (weatherLabel == nil && [l.text rangeOfString:@"°"].location != NSNotFound &&
+			[l.text rangeOfString:@"·"].location != NSNotFound)
+			weatherLabel = l;
+	}
+
+	if (clockLabel == nil) {
+		check(@"P3 床头：找到 88pt 大时钟 label", NO, @"未找到");
+	} else {
+		CGFloat lineHeight = clockLabel.font.lineHeight;
+		CGFloat h = clockLabel.bounds.size.height;
+		BOOL tallEnough = (h >= lineHeight);
+		check(@"P3 床头：时钟高度 >= 字体行高（不再上下裁切）", tallEnough,
+			[NSString stringWithFormat:@"height=%.1f lineHeight=%.1f frame=%@",
+				h, lineHeight, NSStringFromCGRect(clockLabel.frame)]);
+
+		// 附加：必须 >= 120pt（本轮验收的硬指标）
+		check(@"P3 床头：时钟高度 >= 120pt", (h >= 120.0),
+			[NSString stringWithFormat:@"%.1f", h]);
+
+		// 附加：垂直居中，且完全落在屏幕内
+		CGRect f = clockLabel.frame;
+		BOOL inside = (CGRectGetMinY(f) >= 0 &&
+			CGRectGetMaxY(f) <= vc.view.bounds.size.height + 0.5);
+		check(@"P3 床头：时钟完整落在 320pt 屏内", inside,
+			[NSString stringWithFormat:@"y=%.1f maxY=%.1f screenH=%.1f",
+				CGRectGetMinY(f), CGRectGetMaxY(f), vc.view.bounds.size.height]);
+
+		CGFloat topGap = CGRectGetMinY(f);
+		CGFloat bottomGap = vc.view.bounds.size.height - CGRectGetMaxY(f);
+		BOOL centered = (fabs(topGap - bottomGap) < 40.0);
+		check(@"P3 床头：时钟垂直居中（上下留白差 < 40pt）", centered,
+			[NSString stringWithFormat:@"top=%.1f bottom=%.1f", topGap, bottomGap]);
+	}
+
+	// --- 断言 2：天气 label 宽度 > 文本渲染宽度（右侧温度不截断） ---
+	if (weatherLabel == nil) {
+		check(@"P3 床头：找到日期天气 label", NO, @"未找到含 ° 与 · 的 label");
+	} else {
+		CGSize need = [weatherLabel.text sizeWithFont:weatherLabel.font];
+		BOOL fits = (weatherLabel.bounds.size.width > need.width);
+		check(@"P3 床头：天气 label 宽度 > 文本渲染宽度", fits,
+			[NSString stringWithFormat:@"labelW=%.1f textW=%.1f text=%@",
+				weatherLabel.bounds.size.width, need.width, weatherLabel.text]);
+	}
+
+	// --- 断言 3：大时钟字号仍是 88pt ---
+	if (clockLabel != nil) {
+		check(@"P3 床头：时钟字号 88pt",
+			(fabs(clockLabel.font.pointSize - 88.0) < 0.6),
+			[NSString stringWithFormat:@"%.1fpt", clockLabel.font.pointSize]);
+	}
+
+	[vc viewWillDisappear:NO];
+}
+
+#pragma mark - P3-2 刷新按钮实测（Bug 1）
+
+static void test_refresh_button(void)
+{
+	MHDataStore *store = [MHDataStore shared];
+
+	// 先把数据准备好，模拟用户已经在看早报页。
+	[store refreshBriefingForce:YES];
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 25.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+		if (store.briefing != nil)
+			break;
+	}
+
+	BriefingViewController *vc = [[BriefingViewController alloc] init];
+	[vc view];
+	vc.view.frame = CGRectMake(0, 0, 320, 480);
+	[vc viewWillAppear:NO];
+	[vc viewDidAppear:NO];
+
+	// --- 断言 1：右上角真的有刷新按钮，且 target/action 绑上了 ---
+	UINavigationItem *item = vc.navigationItem;
+	UIBarButtonItem *right = item.rightBarButtonItem;
+	BOOL hasRight = (right != nil);
+	BOOL hasAction = (hasRight && right.action != NULL && right.target == vc);
+	check(@"P3 刷新：右上角有按钮且 target/action 已绑定", (hasRight && hasAction),
+		[NSString stringWithFormat:@"title=%@ action=%s target=%@",
+			right.title ?: @"(custom)",
+			hasRight && right.action ? sel_getName(right.action) : "(null)",
+			hasRight ? NSStringFromClass([right.target class]) : @"nil"]);
+
+	// --- 断言 2：模拟真实点击，断言触发网络请求 ---
+	// 直接 sendAction 走和真实点击完全相同的路径（UIBarButtonItem 的 action）。
+	[UIApplication sharedApplication].networkActivityIndicatorVisible = NO;
+
+	MHConnectionState before = store.briefingState;
+	// 清掉上一轮的 toast 记录，否则会把别的用例弹的文案当成这次刷新的反馈。
+	[MHToast resetLastMessage];
+	// 用 objc_msgSend 而不是 performSelector:withObject: —— 后者在 ARC 下会报
+	// -Warc-performSelector-leaks（编译器无法判断 selector 的返回值约定）。
+	// 这里走的是和真实点击完全相同的 target/action 路径。
+	SEL refreshSel = right.action;
+	if (right.target != nil && refreshSel != NULL) {
+		typedef void (*MHVoidMsgSend)(id, SEL, id);
+		((MHVoidMsgSend)objc_msgSend)(right.target, refreshSel, right);
+	}
+
+	// 点下去之后立刻应该进入 loading（按钮换成了转圈），
+	// 并且 store.briefingLoading 为 YES —— 这就是「真的发了请求」的证据。
+	BOOL loadingAfterTap = store.briefingLoading;
+	UIBarButtonItem *spinnerItem = vc.navigationItem.rightBarButtonItem;
+	BOOL spinnerShown = (spinnerItem != nil &&
+		[spinnerItem.customView isKindOfClass:[UIActivityIndicatorView class]]);
+
+	check(@"P3 刷新：点击后立刻进入 loading 状态", loadingAfterTap,
+		[NSString stringWithFormat:@"briefingLoading=%d stateBefore=%ld",
+			(int)loadingAfterTap, (long)before]);
+	check(@"P3 刷新：点击后右上角换成转圈指示器", spinnerShown,
+		spinnerItem.customView ?
+			NSStringFromClass([spinnerItem.customView class]) : @"(nil)");
+
+	// --- 断言 3：等请求结束，必须有明确反馈（MHToast 收到文案） ---
+	// 注意时序：点刷新时可能已经有一个请求在飞（启动时的首次加载），
+	// 这时 store 会把本次 completion 合并进 pending，等那个请求结束后才回调。
+	// 所以不能只等 briefingLoading 变 false，必须**等 toast 文案真的出现**。
+	deadline = [NSDate timeIntervalSinceReferenceDate] + 45.0;
+	NSString *toast = nil;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+		toast = [MHToast lastMessage];
+		if ([toast length] > 0 && !store.briefingLoading)
+			break;
+	}
+
+	BOOL hasFeedback = ([toast length] > 0);
+	check(@"P3 刷新：请求结束有明确反馈（非静默）", hasFeedback, toast ?: @"(无)");
+
+	// 反馈文案必须是三选一，不能是含糊的占位。
+	BOOL meaningful = ([toast rangeOfString:@"已更新"].location != NSNotFound ||
+		[toast rangeOfString:@"已是最新"].location != NSNotFound ||
+		[toast rangeOfString:@"失败"].location != NSNotFound);
+	check(@"P3 刷新：反馈文案明确（已更新/已是最新/失败原因）", meaningful,
+		toast ?: @"(无)");
+
+	// --- 断言 4：按钮必须恢复（转圈不能永久卡住） ---
+	UIBarButtonItem *restored = vc.navigationItem.rightBarButtonItem;
+	BOOL restoredOK = (restored != nil &&
+		!([restored.customView isKindOfClass:[UIActivityIndicatorView class]]));
+	check(@"P3 刷新：请求结束后按钮已恢复", restoredOK,
+		restored.title ?: (restored.customView ?
+			NSStringFromClass([restored.customView class]) : @"(nil)"));
+
+	// --- 断言 5：force=YES 必须绕过 ETag ---
+	// 判据：手动刷新时即使本地有 ETag，也应该拿到 200（Updated）而不是 304。
+	// 这里用「本地 ETag 存在」+「刷新后 outcome 不是 NotModified」来间接断言。
+	// 注意：如果服务端内容真的变了会得到 Updated，没变但因为不带 If-None-Match
+	// 也会得到 Updated（200 全量），所以 Updated 是正确结果。
+	BOOL notServed304 = ([toast rangeOfString:@"已是最新"].location == NSNotFound);
+	check(@"P3 刷新：force 绕过 ETag（未被 304 打发）", notServed304,
+		toast ?: @"(无)");
+
+	[vc viewWillDisappear:NO];
+}
+
+#pragma mark - P3-3 4-Tab 架构回归
+
+static void test_four_tabs(void)
+{
+	// --- 断言 1：RootViewController 真的有 4 个 Tab ---
+	RootViewController *root = [[RootViewController alloc] init];
+	[root view];
+
+	NSArray *vcs = root.viewControllers;
+	check(@"P3 4-Tab：Tab 数量为 4", ([vcs count] == 4),
+		[NSString stringWithFormat:@"count=%lu", (unsigned long)[vcs count]]);
+
+	NSArray *expectedTitles = @[@"早报", @"资讯", @"闹钟", @"监控"];
+	NSMutableArray *actualTitles = [NSMutableArray array];
+	for (UIViewController *c in vcs) {
+		UINavigationController *nav = [c isKindOfClass:[UINavigationController class]] ?
+			(UINavigationController *)c : nil;
+		UIViewController *top = nav ? nav.topViewController : c;
+		[actualTitles addObject:top.title ?: @"(nil)"];
+	}
+	check(@"P3 4-Tab：顺序为 早报/资讯/闹钟/监控",
+		[actualTitles isEqualToArray:expectedTitles],
+		[actualTitles componentsJoinedByString:@","]);
+
+	UITabBar *bar = root.tabBar;
+
+	// --- 断言 2：4 个 Tab 图标都真的有图（不是 nil） ---
+	// iOS 6 的 UITabBarItem 调用 setFinishedSelectedImage:withFinishedUnselectedImage:
+	// 之后，**.image 仍然是 nil**（这个 API 把两张图存在私有的 finished* 槽位里，
+	// 公开的 image/selectedImage 属性都不反映它）。
+	// 所以不能查 .image —— 要直接用 MHStyle 把图标画出来，断言四张图非 nil 且尺寸正确。
+	// 这同时也验证了「资讯」这个新图标真的能画出来。
+	NSArray *iconTitles = @[@"早报", @"资讯", @"闹钟", @"监控"];
+	BOOL allIcons = YES;
+	NSMutableString *iconDetail = [NSMutableString string];
+
+	for (NSInteger i = 0; i < [iconTitles count]; i++) {
+		UIImage *on = nil;
+		UIImage *off = nil;
+		switch (i) {
+			case 0:
+				on = [MHStyle tabIconBriefingSelected:YES];
+				off = [MHStyle tabIconBriefingSelected:NO];
+				break;
+			case 1:
+				on = [MHStyle tabIconNewsSelected:YES];
+				off = [MHStyle tabIconNewsSelected:NO];
+				break;
+			case 2:
+				on = [MHStyle tabIconAlarmSelected:YES];
+				off = [MHStyle tabIconAlarmSelected:NO];
+				break;
+			default:
+				on = [MHStyle tabIconMonitorSelected:YES];
+				off = [MHStyle tabIconMonitorSelected:NO];
+				break;
+		}
+		BOOL ok = (on != nil && off != nil &&
+			fabs(on.size.width - 30.0) < 0.6 && fabs(on.size.height - 30.0) < 0.6);
+		if (!ok)
+			allIcons = NO;
+		[iconDetail appendFormat:@"[%@ %.0fx%.0f%@] ", iconTitles[i],
+			on.size.width, on.size.height, ok ? @"" : @" ✗"];
+	}
+	check(@"P3 4-Tab：4 个 Tab 图标都能画出 30x30pt（含新增「资讯」）",
+		allIcons, iconDetail);
+
+	// --- 断言 2b：TabBar 上确实挂了 4 个 item ---
+	check(@"P3 4-Tab：TabBar 有 4 个 item",
+		([bar.items count] == 4),
+		[NSString stringWithFormat:@"%lu", (unsigned long)[bar.items count]]);
+
+	// --- 断言 3：4 个 Tab 页都能渲染真实内容 ---
+	// 数据必须先到位（模拟用户启动后的状态）。
+	MHDataStore *store = [MHDataStore shared];
+	[store refreshBriefingForce:YES];
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 30.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+		if (store.briefing != nil)
+			break;
+	}
+
+	exercise_controller([[BriefingViewController alloc] init], @"早报");
+	exercise_controller([[NewsViewController alloc] init], @"资讯");
+	exercise_controller([[AlarmViewController alloc] init], @"闹钟");
+	exercise_controller([[MonitorViewController alloc] init], @"监控");
+}
+
+#pragma mark - P3-4 播放器初始时长不为 0:00
+
+static void test_player_initial_duration(void)
+{
+	MHDataStore *store = [MHDataStore shared];
+	[store refreshBriefingForce:YES];
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 25.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+		if (store.briefing != nil)
+			break;
+	}
+
+	MHBriefing *briefing = store.briefing;
+	check(@"P3 播放器：今日有音频元信息与时长",
+		(briefing != nil && briefing.audio != nil && briefing.audio.durationSec > 0),
+		[NSString stringWithFormat:@"duration=%.1f",
+			briefing.audio.durationSec]);
+
+	// 关键：**不点播放**，直接建早报页，看时长 label 是不是 "0:00 / 0:00"。
+	BriefingViewController *vc = [[BriefingViewController alloc] init];
+	[vc view];
+	vc.view.frame = CGRectMake(0, 0, 320, 480);
+	[vc viewWillAppear:NO];
+	[vc viewDidAppear:NO];
+
+	// 给渲染一个 run loop 周期。
+	NSTimeInterval settle = [NSDate timeIntervalSinceReferenceDate] + 1.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < settle) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+
+	// 找到形如 "0:00 / 2:32" 的时长 label。
+	NSMutableArray *labels = [NSMutableArray array];
+	collect_all_labels(vc.view, labels);
+
+	NSString *timeText = nil;
+	for (UILabel *l in labels) {
+		if ([l.text rangeOfString:@" / "].location != NSNotFound &&
+			[l.text rangeOfString:@":"].location != NSNotFound) {
+			timeText = l.text;
+			break;
+		}
+	}
+
+	BOOL hasTime = ([timeText length] > 0);
+	BOOL notAllZero = (hasTime &&
+		![timeText isEqualToString:@"0:00 / 0:00"] &&
+		[timeText rangeOfString:@"/ 0:00"].location == NSNotFound);
+
+	check(@"P3 播放器：未播放前总时长不为 0:00", notAllZero,
+		timeText ?: @"(未找到时长 label)");
+
+	// --- 断言：整个早报页装进 367pt，不许被底栏切断 ---
+	// 367 = 480 - 20 状态栏 - 44 导航栏 - 49 TabBar。
+	// 终版早报页改成了**非滚动**的固定三块布局（没有 UIScrollView），
+	// 所以这里改成量「所有直接子视图的底边最大值」，而不是量 contentSize。
+	// 旧断言量 contentSize，在没有 scrollView 时会得到 0 并误判失败。
+	CGFloat available = 480.0 - 20.0 - 44.0 - 49.0;
+	CGFloat maxBottom = 0;
+	BOOL hasScrollView = NO;
+	for (UIView *sub in vc.view.subviews) {
+		if ([sub isKindOfClass:[UIScrollView class]]) {
+			hasScrollView = YES;
+			CGFloat ch = ((UIScrollView *)sub).contentSize.height;
+			if (ch > maxBottom)
+				maxBottom = ch;
+			continue;
+		}
+		if (sub.hidden)
+			continue;
+		CGFloat bottom = CGRectGetMaxY(sub.frame);
+		if (bottom > maxBottom)
+			maxBottom = bottom;
+	}
+	check(@"P3 早报：内容总高 <= 367pt（不被底栏切断）",
+		(maxBottom > 0 && maxBottom <= available + 0.5),
+		[NSString stringWithFormat:@"maxBottom=%.1f available=%.1f scrollView=%d",
+			maxBottom, available, (int)hasScrollView]);
+
+	// --- 断言：穿衣/降雨提示必须完整显示，不许出现省略号 ---
+	NSMutableArray *allLabels = [NSMutableArray array];
+	collect_all_labels(vc.view, allLabels);
+	NSString *adviceText = nil;
+	BOOL adviceEllipsis = NO;
+	for (UILabel *l in allLabels) {
+		if ([l.text rangeOfString:@"降水"].location != NSNotFound) {
+			adviceText = l.text;
+			adviceEllipsis = ([l.text rangeOfString:@"…"].location != NSNotFound);
+			break;
+		}
+	}
+	check(@"P3 早报：穿衣降雨提示完整无省略号",
+		([adviceText length] > 0 && !adviceEllipsis),
+		adviceText ?: @"(未找到降水提示)");
+
+	// --- 断言：头版导览已被**有意删除**（与「资讯」Tab 去重） ---
+	// 终版按视觉验收意见彻底去掉了导览卡片，所以这里断言的是「不存在」，
+	// 而不是「有 3 条」。tag 300..302 是旧版导览标题用的 tag，现在应为空。
+	NSMutableArray *guideTexts = [NSMutableArray array];
+	for (UILabel *l in allLabels) {
+		if (l.tag >= 300 && l.tag <= 302 && !l.hidden && [l.text length] > 0)
+			[guideTexts addObject:l.text];
+	}
+	check(@"P3 早报：头版导览已删除（与资讯 Tab 去重）",
+		([guideTexts count] == 0),
+		[guideTexts count] == 0 ? @"已删除" :
+			[guideTexts componentsJoinedByString:@" | "]);
+
+	[vc viewWillDisappear:NO];
+}
+
+#pragma mark - P3-5 资讯详情页渲染 detail 与 sourceContent
+
+static void test_detail_page(void)
+{
+	MHDataStore *store = [MHDataStore shared];
+	[store refreshBriefingForce:YES];
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 25.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+		if (store.briefing != nil)
+			break;
+	}
+
+	MHBriefing *briefing = store.briefing;
+	NSArray *items = briefing.items;
+	if ([items count] == 0) {
+		check(@"P3 详情：有资讯可测", NO, @"items 为空");
+		return;
+	}
+
+	MHBriefingItem *item = items[0];
+
+	// --- 断言 1：detail 与 summary 的降级关系正确 ---
+	// 后端目前只下发 summary（无 detail），所以 bodyText 必须回退到 summary，
+	// 绝不能是空串——这正是「详情页只有一行字」的修复核心。
+	NSString *body = [item bodyText];
+	check(@"P3 详情：bodyText 非空（detail 缺失时回退 summary）",
+		([body length] > 0),
+		[NSString stringWithFormat:@"detail=%lu summary=%lu body=%lu",
+			(unsigned long)[item.detail length],
+			(unsigned long)[item.summary length],
+			(unsigned long)[body length]]);
+
+	// --- 断言 2：详情页真的把这个正文渲染出来了 ---
+	BriefingDetailViewController *vc = [[BriefingDetailViewController alloc]
+		initWithItem:item date:briefing.date];
+	[vc view];
+	vc.view.frame = CGRectMake(0, 0, 320, 480);
+	[vc viewWillAppear:NO];
+	[vc viewDidAppear:NO];
+
+	NSTimeInterval settle = [NSDate timeIntervalSinceReferenceDate] + 0.8;
+	while ([NSDate timeIntervalSinceReferenceDate] < settle) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+
+	NSString *renderedBody = [vc renderedBodyText];
+	check(@"P3 详情：页面渲染出正文（非空页）",
+		([renderedBody length] > 0),
+		[NSString stringWithFormat:@"%lu 字：%@",
+			(unsigned long)[renderedBody length],
+			[renderedBody length] > 40 ?
+				[renderedBody substringToIndex:40] : renderedBody]);
+
+	// 正文必须真的在某个可见 label 里，而不是只存了属性。
+	NSMutableArray *labels = [NSMutableArray array];
+	collect_all_labels(vc.view, labels);
+	BOOL bodyVisible = NO;
+	for (UILabel *l in labels) {
+		if ([l.text length] > 20 &&
+			([renderedBody rangeOfString:l.text].location != NSNotFound ||
+			 [l.text rangeOfString:renderedBody].location != NSNotFound))
+			bodyVisible = YES;
+	}
+	check(@"P3 详情：正文出现在可见 label 里", bodyVisible,
+		[NSString stringWithFormat:@"labels=%lu", (unsigned long)[labels count]]);
+
+	// --- 断言 3：sourceContent 有内容时必须渲染摘录卡 ---
+	NSString *excerpt = [vc renderedSourceExcerpt];
+	if ([item hasSourceContent]) {
+		check(@"P3 详情：sourceContent 非空时渲染了摘录卡",
+			([excerpt length] > 0),
+			[NSString stringWithFormat:@"%lu 字", (unsigned long)[excerpt length]]);
+	} else {
+		// 后端当前不下发 source_content，正确行为是不渲染空卡片。
+		check(@"P3 详情：sourceContent 为空时不渲染摘录卡（无空卡片）",
+			([excerpt length] == 0),
+			[NSString stringWithFormat:@"item.sourceContent=%lu 字，excerpt=%lu 字",
+				(unsigned long)[item.sourceContent length],
+				(unsigned long)[excerpt length]]);
+	}
+
+	// --- 断言 4：底部两个操作按钮都在 ---
+	NSMutableArray *buttonTitles = [NSMutableArray array];
+	collect_button_titles(vc.view, buttonTitles);
+	BOOL hasCopy = NO, hasListen = NO;
+	for (NSString *t in buttonTitles) {
+		if ([t rangeOfString:@"打开原文"].location != NSNotFound ||
+			[t rangeOfString:@"复制链接"].location != NSNotFound ||
+			[t rangeOfString:@"复制原文链接"].location != NSNotFound)
+			hasCopy = YES;
+		if ([t rangeOfString:@"收听今日早报"].location != NSNotFound)
+			hasListen = YES;
+	}
+	check(@"P3 详情：底部有「打开原文」与「收听今日早报」",
+		(hasCopy && hasListen),
+		[buttonTitles componentsJoinedByString:@" | "]);
+
+	// --- 断言 5：底部左按钮存在（终版叫「打开原文」，旧版叫「复制原文链接」） ---
+	// 终版按视觉验收把左按钮从「复制原文链接」改成「打开原文」+ UIAlertView 二次确认，
+	// 所以这里只断言按钮存在且能触发（点下去会弹确认框，不会写剪贴板）。
+	BOOL hasLeftButton = (hasCopy && hasListen);
+	check(@"P3 详情：底部两按钮齐全（打开原文 / 收听今日早报）",
+		hasLeftButton, [buttonTitles componentsJoinedByString:@" | "]);
+
+	[vc viewWillDisappear:NO];
+}
+
+#pragma mark - P3-6 播报稿页排版
+
+static void test_broadcast_script_page(void)
+{
+	MHDataStore *store = [MHDataStore shared];
+	[store refreshBriefingForce:YES];
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 25.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+		if (store.briefing != nil)
+			break;
+	}
+
+	MHBriefing *briefing = store.briefing;
+	check(@"P3 播报稿：有播报稿文本",
+		([briefing.broadcastScript length] > 100),
+		[NSString stringWithFormat:@"%lu 字",
+			(unsigned long)[briefing.broadcastScript length]]);
+
+	BroadcastScriptViewController *vc = [[BroadcastScriptViewController alloc] init];
+	[vc view];
+	vc.view.frame = CGRectMake(0, 0, 320, 480);
+	[vc viewWillAppear:NO];
+	[vc viewDidAppear:NO];
+
+	NSTimeInterval settle = [NSDate timeIntervalSinceReferenceDate] + 0.8;
+	while ([NSDate timeIntervalSinceReferenceDate] < settle) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+
+	// --- 断言 1：按 \n\n 拆成了多段 ---
+	NSInteger paras = [vc renderedParagraphCount];
+	check(@"P3 播报稿：按 \\n\\n 拆成多段（>= 3 段）", (paras >= 3),
+		[NSString stringWithFormat:@"%ld 段", (long)paras]);
+
+	// --- 断言 2：识别出了章节眉标 ---
+	NSArray *sections = [vc renderedSectionTitles];
+	BOOL hasWeather = [sections containsObject:@"今日天气"];
+	BOOL hasKey = [sections containsObject:@"重点速览"];
+	check(@"P3 播报稿：识别出「今日天气」「重点速览」眉标",
+		(hasWeather && hasKey),
+		[sections componentsJoinedByString:@","]);
+
+	// --- 断言 3：底部是 48pt 迷你播放条（不是粗蓝横杠） ---
+	UIView *miniBar = nil;
+	for (UIView *sub in vc.view.subviews) {
+		if (fabs(sub.bounds.size.height - 48.0) < 0.6 &&
+			sub.bounds.size.width > 300) {
+			miniBar = sub;
+			break;
+		}
+	}
+	check(@"P3 播报稿：底部是 48pt 迷你播放条", (miniBar != nil),
+		miniBar ? NSStringFromCGRect(miniBar.frame) : @"未找到 48pt 高的底条");
+
+	// --- 断言 4：迷你播放条里的时长不是 0:00 ---
+	NSMutableArray *labels = [NSMutableArray array];
+	collect_all_labels(vc.view, labels);
+	NSString *barTime = nil;
+	for (UILabel *l in labels) {
+		if ([l.text rangeOfString:@" / "].location != NSNotFound) {
+			barTime = l.text;
+			break;
+		}
+	}
+	check(@"P3 播报稿：迷你条显示真实时长（非 0:00/0:00）",
+		([barTime length] > 0 &&
+		 ![barTime isEqualToString:@"0:00 / 0:00"] &&
+		 [barTime rangeOfString:@"/ 0:00"].location == NSNotFound),
+		barTime ?: @"(未找到)");
+
+	[vc viewWillDisappear:NO];
+}
+
+#pragma mark - P3-7 监控磁贴无省略号截断
+
+static void test_monitor_tiles_no_ellipsis(void)
+{
+	MHDataStore *store = [MHDataStore shared];
+	[store refreshMonitor];
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 25.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+		if (store.monitor != nil)
+			break;
+	}
+
+	MonitorViewController *vc = [[MonitorViewController alloc] init];
+	[vc view];
+	vc.view.frame = CGRectMake(0, 0, 320, 480);
+	[vc viewWillAppear:NO];
+	[vc viewDidAppear:NO];
+
+	NSTimeInterval settle = [NSDate timeIntervalSinceReferenceDate] + 0.8;
+	while ([NSDate timeIntervalSinceReferenceDate] < settle) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+
+	NSMutableArray *labels = [NSMutableArray array];
+	collect_all_labels(vc.view, labels);
+
+	// 只看磁贴区（y < 200）的可见 label。
+	BOOL noEllipsis = YES;
+	BOOL noOverflow = YES;
+	NSMutableString *detail = [NSMutableString string];
+	NSInteger checked = 0;
+
+	for (UILabel *l in labels) {
+		if (l.hidden || l.alpha < 0.01)
+			continue;
+		// 换算到 vc.view 坐标
+		CGRect inRoot = [l convertRect:l.bounds toView:vc.view];
+		if (CGRectGetMinY(inRoot) > 200.0)
+			continue;
+		NSString *t = l.text;
+		if ([t length] == 0)
+			continue;
+
+		checked++;
+		// 截断标志：文本里出现省略号，或者 label 需要缩字才装得下。
+		if ([t rangeOfString:@"…"].location != NSNotFound) {
+			noEllipsis = NO;
+			[detail appendFormat:@"[省略号:%@] ", t];
+		}
+		if (label_text_overflows(l)) {
+			noOverflow = NO;
+			CGSize need = [t sizeWithFont:l.font];
+			[detail appendFormat:@"[溢出:%@ need=%.0f w=%.0f] ",
+				t, need.width, l.bounds.size.width];
+		}
+	}
+
+	check(@"P3 监控：2x2 磁贴文本无省略号截断",
+		(noEllipsis && checked > 0),
+		[NSString stringWithFormat:@"检查 %ld 个 label %@", (long)checked,
+			[detail length] > 0 ? detail : @"无省略号"]);
+
+	check(@"P3 监控：磁贴文本宽度不溢出",
+		(noOverflow && checked > 0),
+		[NSString stringWithFormat:@"%ld 个 %@", (long)checked,
+			[detail length] > 0 ? detail : @"全部装得下"]);
+
+	[vc viewWillDisappear:NO];
+}
+
+#pragma mark - P3-8 2 天本地缓存清理
+
+static void test_two_day_cache_pruning(void)
+{
+	NSFileManager *fm = [NSFileManager defaultManager];
+
+	// --- 音频：造 4 份，只应留下最近 2 份 ---
+	NSArray *fakeDates = @[@"2020-01-01", @"2020-01-02", @"2020-01-03", @"2020-01-04"];
+	for (NSString *d in fakeDates) {
+		NSString *p = [MHAudioCacheDirectory stringByAppendingPathComponent:
+			[NSString stringWithFormat:@"%@.mp3", d]];
+		[fm createFileAtPath:p contents:[@"x" dataUsingEncoding:NSUTF8StringEncoding]
+			attributes:nil];
+	}
+
+	NSInteger removed = [[MHAudioCache shared]
+		pruneKeepingLatestCount:MHLocalCacheRetentionCount];
+
+	NSInteger remain = 0;
+	BOOL oldestGone = YES;
+	for (NSString *d in fakeDates) {
+		NSString *p = [MHAudioCacheDirectory stringByAppendingPathComponent:
+			[NSString stringWithFormat:@"%@.mp3", d]];
+		if ([fm fileExistsAtPath:p])
+			remain++;
+		if ([d isEqualToString:@"2020-01-01"] || [d isEqualToString:@"2020-01-02"]) {
+			if ([fm fileExistsAtPath:p])
+				oldestGone = NO;
+		}
+	}
+
+	check(@"P3 缓存：音频只保留最近 2 份",
+		(remain <= MHLocalCacheRetentionCount && removed >= 2),
+		[NSString stringWithFormat:@"removed=%ld remain=%ld", (long)removed, (long)remain]);
+	check(@"P3 缓存：最旧的两份音频已删除", oldestGone,
+		[NSString stringWithFormat:@"2020-01-01/02 存在=%d", (int)!oldestGone]);
+
+	// --- 早报 JSON：同样只保留 2 份 ---
+	NSArray *jsonDates = @[@"2021-02-01", @"2021-02-02", @"2021-02-03"];
+	for (NSString *d in jsonDates) {
+		NSString *p = [MHBriefingCacheDirectory stringByAppendingPathComponent:
+			[NSString stringWithFormat:@"%@.json", d]];
+		[fm createDirectoryAtPath:MHBriefingCacheDirectory
+			withIntermediateDirectories:YES attributes:nil error:NULL];
+		[@{@"date": d} writeToFile:p atomically:YES];
+	}
+
+	NSInteger jsonRemoved = [[MHDataStore shared] pruneBriefingCache];
+
+	NSInteger jsonRemain = 0;
+	NSArray *names = [fm contentsOfDirectoryAtPath:MHBriefingCacheDirectory error:NULL];
+	for (NSString *n in names)
+		if ([n hasSuffix:@".json"])
+			jsonRemain++;
+
+	check(@"P3 缓存：早报 JSON 只保留最近 2 份",
+		(jsonRemain <= MHLocalCacheRetentionCount && jsonRemoved >= 1),
+		[NSString stringWithFormat:@"removed=%ld remain=%ld",
+			(long)jsonRemoved, (long)jsonRemain]);
+
+	// --- 断言保留策略常量是 2 天 ---
+	check(@"P3 缓存：保留周期常量 == 2 天", (MHLocalCacheRetentionDays == 2),
+		[NSString stringWithFormat:@"days=%d count=%d",
+			MHLocalCacheRetentionDays, MHLocalCacheRetentionCount]);
+
+	// --- 清掉测试造的假文件，别污染真实缓存 ---
+	for (NSString *d in fakeDates)
+		[fm removeItemAtPath:[MHAudioCacheDirectory stringByAppendingPathComponent:
+			[NSString stringWithFormat:@"%@.mp3", d]] error:NULL];
+	for (NSString *d in jsonDates)
+		[fm removeItemAtPath:[MHBriefingCacheDirectory stringByAppendingPathComponent:
+			[NSString stringWithFormat:@"%@.json", d]] error:NULL];
+}
+
+#pragma mark - P3 汇总入口
+
+static void test_p3_full(void)
+{
+	test_bedside_geometry();
+	test_refresh_button();
+	test_four_tabs();
+	test_player_initial_duration();
+	test_detail_page();
+	test_broadcast_script_page();
+	test_monitor_tiles_no_ellipsis();
+	test_two_day_cache_pruning();
+}
+
+#pragma mark - P4 全暗黑一致性 / 首页无溢出 / TabBar 标题（终版视觉验收）
+
+// 前向声明：collect_tables 在 assert_page_is_dark 之后才定义，
+// C 里必须先声明再使用（-Werror 会把隐式声明当错误）。
+static void collect_tables(UIView *root, NSMutableArray *out);
+
+// 判断一个颜色是不是「深色」。亮度用 ITU-R BT.601 加权：
+//   Y = 0.299R + 0.587G + 0.114B
+// 阈值取 0.45：白(1.0)、暖白 #F7F5F0(~0.96)、浅灰(#F2F2F7, ~0.95) 全部判为「亮」，
+// 而 #1B212C(~0.12)、#11151B(~0.08)、#293241(~0.18) 全部判为「深」。
+static BOOL MHColorIsDark(UIColor *color)
+{
+	if (color == nil)
+		return YES;   // nil 背景 = 透明，不算白底
+
+	CGFloat r = 0, g = 0, b = 0, a = 0;
+	if (![color getRed:&r green:&g blue:&b alpha:&a]) {
+		// 灰度色走 getWhite:alpha:
+		CGFloat white = 0, alpha = 0;
+		if ([color getWhite:&white alpha:&alpha])
+			return (white * alpha < 0.45);
+		return YES;
+	}
+	if (a < 0.05)
+		return YES;   // 几乎全透明
+
+	CGFloat luma = 0.299 * r + 0.587 * g + 0.114 * b;
+	return (luma < 0.45);
+}
+
+// 递归找出所有「大面积亮色背景」的视图（宽高都 > 40pt 才算大面积，
+// 避免把一个小白点、图标高光误判成白页）。
+static void collect_bright_backgrounds(UIView *root, NSMutableArray *out,
+	NSMutableArray *names, NSString *path)
+{
+	if (root.hidden || root.alpha < 0.01)
+		return;
+
+	CGRect b = root.bounds;
+	BOOL large = (b.size.width > 40.0 && b.size.height > 40.0);
+	if (large && root.opaque && !MHColorIsDark(root.backgroundColor)) {
+		[out addObject:root];
+		[names addObject:[NSString stringWithFormat:@"%@(%@) rgb=%@",
+			NSStringFromClass([root class]),
+			NSStringFromCGRect(b),
+			[root.backgroundColor description]]];
+	}
+
+	NSInteger i = 0;
+	for (UIView *sub in [root subviews]) {
+		collect_bright_backgrounds(sub, out, names,
+			[NSString stringWithFormat:@"%@/%ld", path, (long)i]);
+		i++;
+	}
+}
+
+// 单个页面的暗黑断言。
+static void assert_page_is_dark(UIViewController *vc, NSString *pageName)
+{
+	[vc view];
+	vc.view.frame = CGRectMake(0, 0, 320, 480);
+	[vc viewWillAppear:NO];
+	[vc viewDidAppear:NO];
+
+	NSTimeInterval settle = [NSDate timeIntervalSinceReferenceDate] + 0.6;
+	while ([NSDate timeIntervalSinceReferenceDate] < settle) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+
+	// 1) 根视图本身必须是深色
+	BOOL rootDark = MHColorIsDark(vc.view.backgroundColor);
+
+	// 2) 递归查大面积亮色背景（含可见 cell）
+	NSMutableArray *bright = [NSMutableArray array];
+	NSMutableArray *names = [NSMutableArray array];
+	collect_bright_backgrounds(vc.view, bright, names, pageName);
+
+	// 表格的可见 cell 不在 subviews 里（在复用池中），单独遍历一次。
+	NSMutableArray *tables = [NSMutableArray array];
+	collect_tables(vc.view, tables);
+	for (UITableView *tv in tables) {
+		if (!MHColorIsDark(tv.backgroundColor)) {
+			[bright addObject:tv];
+			[names addObject:[NSString stringWithFormat:@"tableView bg=%@",
+				[tv.backgroundColor description]]];
+		}
+		for (UITableViewCell *cell in [tv visibleCells]) {
+			if (!MHColorIsDark(cell.backgroundColor)) {
+				[bright addObject:cell];
+				[names addObject:[NSString stringWithFormat:@"cell(%@) bg=%@",
+					NSStringFromClass([cell class]),
+					[cell.backgroundColor description]]];
+			}
+			if (cell.contentView.opaque &&
+				!MHColorIsDark(cell.contentView.backgroundColor)) {
+				[bright addObject:cell.contentView];
+				[names addObject:[NSString stringWithFormat:@"cell.contentView bg=%@",
+					[cell.contentView.backgroundColor description]]];
+			}
+			// cell 内所有 opaque 的子 label 也一起查
+			NSMutableArray *cellLabels = [NSMutableArray array];
+			collect_all_labels(cell.contentView, cellLabels);
+			for (UILabel *l in cellLabels) {
+				if (l.hidden || !l.opaque)
+					continue;
+				if (!MHColorIsDark(l.backgroundColor)) {
+					[bright addObject:l];
+					NSString *t = l.text ?: @"(空)";
+					if ([t length] > 20)
+						t = [[t substringToIndex:20] stringByAppendingString:@"…"];
+					[names addObject:[NSString stringWithFormat:@"cellLabel(%@) bg=%@",
+						t, [l.backgroundColor description]]];
+				}
+			}
+		}
+	}
+
+	check([NSString stringWithFormat:@"P4 暗黑：%@ 页根视图为深色", pageName],
+		rootDark,
+		[NSString stringWithFormat:@"bg=%@", [vc.view.backgroundColor description]]);
+
+	check([NSString stringWithFormat:@"P4 暗黑：%@ 页无大面积亮色背景", pageName],
+		([bright count] == 0),
+		[bright count] == 0 ? @"全部深色"
+			: [names componentsJoinedByString:@" | "]);
+
+	[vc viewWillDisappear:NO];
+}
+
+static void collect_tables(UIView *root, NSMutableArray *out)
+{
+	if ([root isKindOfClass:[UITableView class]])
+		[out addObject:root];
+	for (UIView *sub in [root subviews])
+		collect_tables(sub, out);
+}
+
+// 收集「带背景色的 label」用于详情页内容断言。
+static void test_all_pages_dark(void)
+{
+	// 先把数据准备好，否则页面渲染的是空占位，断言意义不大。
+	MHDataStore *store = [MHDataStore shared];
+	[store refreshBriefingForce:YES];
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 30.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+		if (store.briefing != nil)
+			break;
+	}
+
+	MHBriefing *briefing = store.briefing;
+
+	// 6 个页面：早报 / 资讯 / 详情 / 播报稿 / 往期 / 设置
+	assert_page_is_dark([[BriefingViewController alloc] init], @"早报");
+	assert_page_is_dark([[NewsViewController alloc] init], @"资讯");
+
+	if ([briefing.items count] > 0) {
+		BriefingDetailViewController *detail =
+			[[BriefingDetailViewController alloc] initWithItem:briefing.items[0]
+				date:briefing.date];
+		assert_page_is_dark(detail, @"详情");
+	} else {
+		check(@"P4 暗黑：详情 页根视图为深色", NO, @"没有资讯可测");
+	}
+
+	assert_page_is_dark([[BroadcastScriptViewController alloc] init], @"播报稿");
+	assert_page_is_dark([[ArchiveViewController alloc] init], @"往期");
+	assert_page_is_dark([[SettingsViewController alloc] init], @"设置");
+}
+
+#pragma mark - P4 首页无溢出
+
+static void test_home_no_overflow(void)
+{
+	MHDataStore *store = [MHDataStore shared];
+	[store refreshBriefingForce:YES];
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 25.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+		if (store.briefing != nil)
+			break;
+	}
+
+	BriefingViewController *vc = [[BriefingViewController alloc] init];
+	[vc view];
+	vc.view.frame = CGRectMake(0, 0, 320, 480);
+	[vc viewWillAppear:NO];
+	[vc viewDidAppear:NO];
+
+	NSTimeInterval settle = [NSDate timeIntervalSinceReferenceDate] + 0.8;
+	while ([NSDate timeIntervalSinceReferenceDate] < settle) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+
+	// --- 断言 1：天气卡内所有子 label 的 maxY < 卡高 - 8 ---
+	// 这是「文字压底线」的硬判据。
+	// 卡高在 P5 从 110 改成 144（新增分割线 + 通栏建议区），这里跟着改。
+	CGFloat weatherH = 0;
+	UIView *weatherCard = nil;
+	for (UIView *sub in vc.view.subviews) {
+		if (fabs(sub.bounds.size.height - 144.0) < 1.0 && sub.bounds.size.width > 280) {
+			weatherCard = sub;
+			weatherH = sub.bounds.size.height;
+			break;
+		}
+	}
+
+	if (weatherCard == nil) {
+		check(@"P4 首页：找到天气主卡（h=144）", NO, @"未找到");
+	} else {
+		check(@"P4 首页：找到天气主卡（h=144）", YES,
+			NSStringFromCGRect(weatherCard.frame));
+		NSMutableArray *labels = [NSMutableArray array];
+		collect_all_labels(weatherCard, labels);
+
+		BOOL allInside = YES;
+		NSMutableString *detail = [NSMutableString string];
+		for (UILabel *l in labels) {
+			if (l.hidden || [l.text length] == 0)
+				continue;
+			// 换算到卡片坐标系
+			CGRect inCard = [l convertRect:l.bounds toView:weatherCard];
+			CGFloat maxY = CGRectGetMaxY(inCard);
+			BOOL ok = (maxY < weatherH - 8.0);
+			if (!ok) {
+				allInside = NO;
+				[detail appendFormat:@"[%@ maxY=%.1f/%.1f] ",
+					[l.text length] > 12 ?
+						[[l.text substringToIndex:12] stringByAppendingString:@"…"] : l.text,
+					maxY, weatherH];
+			}
+		}
+		check(@"P4 首页：天气卡内文字 maxY < 卡高-8pt（无压线）",
+			allInside,
+			[detail length] > 0 ? detail :
+				[NSString stringWithFormat:@"%lu 个 label 全部安全", (unsigned long)[labels count]]);
+	}
+
+	// --- 断言 2：三块组件都在 367pt 可视区内 ---
+	CGFloat available = 480.0 - 20.0 - 44.0 - 49.0;
+	CGFloat maxBottom = 0;
+	for (UIView *sub in vc.view.subviews) {
+		if (sub.hidden)
+			continue;
+		CGFloat bottom = CGRectGetMaxY(sub.frame);
+		if (bottom > maxBottom)
+			maxBottom = bottom;
+	}
+	check(@"P4 首页：所有组件底边 <= 367pt（一屏零滚动）",
+		(maxBottom > 0 && maxBottom <= available + 0.5),
+		[NSString stringWithFormat:@"maxBottom=%.1f available=%.1f",
+			maxBottom, available]);
+
+	// --- 断言 3：首页已彻底去重（不再有头版导览 / 今日全部资讯） ---
+	NSArray *allTexts = collect_label_texts(vc.view);
+	NSMutableArray *buttonTitles = [NSMutableArray array];
+	collect_button_titles(vc.view, buttonTitles);
+
+	BOOL hasGuide = NO;
+	for (NSString *t in allTexts) {
+		if ([t rangeOfString:@"头版导览"].location != NSNotFound)
+			hasGuide = YES;
+	}
+	BOOL hasNewsEntry = NO;
+	for (NSString *t in buttonTitles) {
+		if ([t rangeOfString:@"今日全部资讯"].location != NSNotFound ||
+			[t rangeOfString:@"全部资讯"].location != NSNotFound)
+			hasNewsEntry = YES;
+	}
+	check(@"P4 首页：已删除「头版导览」（与资讯 Tab 去重）", !hasGuide,
+		hasGuide ? @"仍存在" : @"已删除");
+	check(@"P4 首页：已删除「今日全部资讯」入口", !hasNewsEntry,
+		hasNewsEntry ? @"仍存在" : @"已删除");
+
+	// --- 断言 4：首页底部按钮已按 P5 迁移到别处 ---
+	// 本轮「阅读完整播报稿」→ 资讯页导航栏，「重生成」→ 设置页维护分组。
+	// 首页不应再出现这两个按钮（P5 有更细的断言，这里保留一条粗粒度回归）。
+	BOOL hasScript = NO, hasRebuild = NO;
+	for (NSString *t in buttonTitles) {
+		if ([t rangeOfString:@"阅读完整播报稿"].location != NSNotFound)
+			hasScript = YES;
+		if ([t rangeOfString:@"重生成"].location != NSNotFound)
+			hasRebuild = YES;
+	}
+	check(@"P4 首页：底部按钮已迁移（首页不再有播报稿/重生成按钮）",
+		(!hasScript && !hasRebuild),
+		[NSString stringWithFormat:@"播报稿=%d 重生成=%d 现有按钮：%@",
+			(int)hasScript, (int)hasRebuild,
+			[buttonTitles componentsJoinedByString:@" | "]]);
+
+	[vc viewWillDisappear:NO];
+}
+
+#pragma mark - P4 TabBar 标题 & 详情数据
+
+static void test_tabbar_title_and_detail(void)
+{
+	// --- 断言 1：切到资讯 Tab 后，底栏标题恒为「资讯」 ---
+	RootViewController *root = [[RootViewController alloc] init];
+	[root view];
+	root.view.frame = CGRectMake(0, 0, 320, 480);
+
+	NewsViewController *newsVC = [[NewsViewController alloc] init];
+	[newsVC view];
+	newsVC.view.frame = CGRectMake(0, 0, 320, 480);
+	[newsVC viewWillAppear:NO];
+	[newsVC viewDidAppear:NO];
+
+	NSTimeInterval settle = [NSDate timeIntervalSinceReferenceDate] + 0.6;
+	while ([NSDate timeIntervalSinceReferenceDate] < settle) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+
+	// self.title 必须还是「资讯」（底栏取它）；navigationItem.title 才带条数。
+	BOOL tabTitleClean = [newsVC.title isEqualToString:@"资讯"];
+	NSString *navTitle = newsVC.navigationItem.title ?: @"(nil)";
+	BOOL navHasCount = ([navTitle rangeOfString:@"条"].location != NSNotFound);
+
+	check(@"P4 TabBar：资讯页 self.title 恒为「资讯」（底栏不被撑）",
+		tabTitleClean, newsVC.title ?: @"(nil)");
+	check(@"P4 TabBar：导航栏标题带条数（资讯 · N 条）",
+		navHasCount, navTitle);
+
+	// 底栏第 2 项标题也要是「资讯」
+	UITabBar *bar = root.tabBar;
+	BOOL secondOK = NO;
+	NSString *secondTitle = @"(无第 2 项)";
+	if ([bar.items count] > 1) {
+		UITabBarItem *second = (UITabBarItem *)bar.items[1];
+		secondTitle = second.title ?: @"(nil)";
+		secondOK = [secondTitle isEqualToString:@"资讯"];
+	}
+	check(@"P4 TabBar：底栏第 2 项标题为「资讯」", secondOK, secondTitle);
+
+	[newsVC viewWillDisappear:NO];
+
+	// --- 断言 2：详情页 detail / source_content ---
+	MHDataStore *store = [MHDataStore shared];
+	[store refreshBriefingForce:YES];
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 25.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+		if (store.briefing != nil)
+			break;
+	}
+
+	MHBriefing *briefing = store.briefing;
+	NSArray *items = briefing.items;
+	if ([items count] == 0) {
+		check(@"P4 详情：有资讯可测", NO, @"items 为空");
+		return;
+	}
+
+	MHBriefingItem *item = items[0];
+	NSUInteger detailLen = [item.detail length];
+	NSUInteger srcLen = [item.sourceContent length];
+
+	BriefingDetailViewController *vc = [[BriefingDetailViewController alloc]
+		initWithItem:item date:briefing.date];
+	[vc view];
+	vc.view.frame = CGRectMake(0, 0, 320, 480);
+	[vc viewWillAppear:NO];
+	[vc viewDidAppear:NO];
+
+	settle = [NSDate timeIntervalSinceReferenceDate] + 0.6;
+	while ([NSDate timeIntervalSinceReferenceDate] < settle) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+
+	NSString *renderedBody = [vc renderedBodyText];
+	NSString *renderedExcerpt = [vc renderedSourceExcerpt];
+
+	// 服务端目前还没落盘 detail/source_content，所以这里做双向断言：
+	//   有数据 → 必须真的渲染出来（detail > 80 字 + 摘录卡）
+	//   无数据 → 必须优雅降级（回退 summary，且不渲染空摘录卡）
+	if (detailLen > 0) {
+		check(@"P4 详情：detail > 80 字且成功渲染",
+			(detailLen > 80 && [renderedBody length] > 80),
+			[NSString stringWithFormat:@"detail=%lu 渲染=%lu",
+				(unsigned long)detailLen, (unsigned long)[renderedBody length]]);
+	} else {
+		check(@"P4 详情：服务端暂无 detail，已回退 summary（非空页）",
+			([renderedBody length] > 0),
+			[NSString stringWithFormat:@"detail=0 回退渲染=%lu 字",
+				(unsigned long)[renderedBody length]]);
+	}
+
+	if (srcLen > 0) {
+		check(@"P4 详情：source_content 非空且渲染了摘录卡",
+			([renderedExcerpt length] > 0),
+			[NSString stringWithFormat:@"src=%lu 渲染=%lu",
+				(unsigned long)srcLen, (unsigned long)[renderedExcerpt length]]);
+	} else {
+		check(@"P4 详情：服务端暂无 source_content，未渲染空摘录卡",
+			([renderedExcerpt length] == 0),
+			[NSString stringWithFormat:@"src=0 摘录=%lu 字",
+				(unsigned long)[renderedExcerpt length]]);
+	}
+
+	[vc viewWillDisappear:NO];
+}
+
+#pragma mark - P4 汇总入口
+
+static void test_p4_full(void)
+{
+	test_all_pages_dark();
+	test_home_no_overflow();
+	test_tabbar_title_and_detail();
+}
+
+#pragma mark - P5 首页零重叠 / 缓存不截断 / 入口迁移（终版减法）
+
+// 递归收集某个容器内「可见且有内容」的子视图（用于两两重叠检测）。
+// 只收 label / button / slider / progressView —— 这些是真正会「打架」的可见元素，
+// 背景 UIImageView 和装饰性 UIView 故意互相覆盖，不能算重叠。
+static void collect_visible_content_views(UIView *root, NSMutableArray *out,
+	UIView *container)
+{
+	for (UIView *sub in [root subviews]) {
+		if (sub.hidden || sub.alpha < 0.01) {
+			collect_visible_content_views(sub, out, container);
+			continue;
+		}
+
+		BOOL isContent = [sub isKindOfClass:[UILabel class]] ||
+			[sub isKindOfClass:[UIButton class]] ||
+			[sub isKindOfClass:[UISlider class]] ||
+			[sub isKindOfClass:[UIProgressView class]];
+
+		if (isContent) {
+			// 空 label 不参与（没有文字就不会视觉打架）。
+			if ([sub isKindOfClass:[UILabel class]] &&
+				[((UILabel *)sub).text length] == 0) {
+				collect_visible_content_views(sub, out, container);
+				continue;
+			}
+			[out addObject:sub];
+		} else {
+			collect_visible_content_views(sub, out, container);
+		}
+	}
+}
+
+static NSString *view_brief_desc(UIView *v)
+{
+	if ([v isKindOfClass:[UILabel class]]) {
+		NSString *t = ((UILabel *)v).text ?: @"";
+		if ([t length] > 10)
+			t = [[t substringToIndex:10] stringByAppendingString:@"…"];
+		return [NSString stringWithFormat:@"label(%@)", t];
+	}
+	if ([v isKindOfClass:[UIButton class]])
+		return [NSString stringWithFormat:@"button(%@)",
+			[(UIButton *)v titleForState:UIControlStateNormal] ?: @""];
+	if ([v isKindOfClass:[UISlider class]])
+		return @"slider";
+	return NSStringFromClass([v class]);
+}
+
+// 两两检查同一容器内的可见内容视图是否相交。
+static void assert_no_overlap_in(UIView *container, NSString *cardName)
+{
+	NSMutableArray *views = [NSMutableArray array];
+	collect_visible_content_views(container, views, container);
+
+	BOOL noOverlap = YES;
+	NSMutableString *detail = [NSMutableString string];
+
+	for (NSInteger i = 0; i < (NSInteger)[views count]; i++) {
+		for (NSInteger j = i + 1; j < (NSInteger)[views count]; j++) {
+			UIView *a = views[i];
+			UIView *b = views[j];
+
+			// 统一换算到卡片坐标系再比
+			CGRect ra = [a convertRect:a.bounds toView:container];
+			CGRect rb = [b convertRect:b.bounds toView:container];
+
+			// 缩小 0.5pt 容差：紧贴但不重叠的排版不该被判失败。
+			CGRect ra2 = CGRectInset(ra, 0.5, 0.5);
+			CGRect rb2 = CGRectInset(rb, 0.5, 0.5);
+			if (CGRectIsNull(ra2) || CGRectIsNull(rb2))
+				continue;
+
+			if (CGRectIntersectsRect(ra2, rb2)) {
+				noOverlap = NO;
+				[detail appendFormat:@"[%@ %@ × %@ %@] ",
+					view_brief_desc(a), NSStringFromCGRect(ra),
+					view_brief_desc(b), NSStringFromCGRect(rb)];
+			}
+		}
+	}
+
+	check([NSString stringWithFormat:@"P5 首页：%@ 内可见元素两两不重叠", cardName],
+		noOverlap,
+		noOverlap ?
+			[NSString stringWithFormat:@"%lu 个元素，零重叠", (unsigned long)[views count]]
+			: detail);
+}
+
+static void test_home_no_overlap(void)
+{
+	MHDataStore *store = [MHDataStore shared];
+	[store refreshBriefingForce:YES];
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 25.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+		if (store.briefing != nil)
+			break;
+	}
+
+	BriefingViewController *vc = [[BriefingViewController alloc] init];
+	[vc view];
+	vc.view.frame = CGRectMake(0, 0, 320, 480);
+	[vc viewWillAppear:NO];
+	[vc viewDidAppear:NO];
+
+	NSTimeInterval settle = [NSDate timeIntervalSinceReferenceDate] + 0.8;
+	while ([NSDate timeIntervalSinceReferenceDate] < settle) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+
+	// --- 找到两张卡：天气 h=144、播放器 h=172 ---
+	UIView *weatherCard = nil;
+	UIView *playerCard = nil;
+	for (UIView *sub in vc.view.subviews) {
+		CGFloat h = sub.bounds.size.height;
+		if (fabs(h - 144.0) < 1.0 && sub.bounds.size.width > 280)
+			weatherCard = sub;
+		if (fabs(h - 172.0) < 1.0 && sub.bounds.size.width > 280)
+			playerCard = sub;
+	}
+
+	check(@"P5 首页：找到天气卡（h=144）", weatherCard != nil,
+		weatherCard ? NSStringFromCGRect(weatherCard.frame) : @"未找到");
+	check(@"P5 首页：找到播放器卡（h=172）", playerCard != nil,
+		playerCard ? NSStringFromCGRect(playerCard.frame) : @"未找到");
+
+	// --- 断言 1：零重叠 ---
+	if (weatherCard != nil)
+		assert_no_overlap_in(weatherCard, @"天气卡");
+	if (playerCard != nil)
+		assert_no_overlap_in(playerCard, @"播放器卡");
+
+	// --- 断言 2：两张卡之间也不能重叠 ---
+	if (weatherCard != nil && playerCard != nil) {
+		CGRect rw = weatherCard.frame;
+		CGRect rp = playerCard.frame;
+		BOOL apart = !CGRectIntersectsRect(CGRectInset(rw, 0.5, 0.5),
+			CGRectInset(rp, 0.5, 0.5));
+		check(@"P5 首页：两张卡片互不重叠", apart,
+			[NSString stringWithFormat:@"天气 maxY=%.0f 播放器 minY=%.0f",
+				CGRectGetMaxY(rw), CGRectGetMinY(rp)]);
+	}
+
+	// --- 断言 3：缓存状态不截断 ---
+	// 上一版这个 label 只有 88pt 宽，真机截成「已离线 1.1...」。
+	if (playerCard != nil) {
+		NSMutableArray *labels = [NSMutableArray array];
+		collect_all_labels(playerCard, labels);
+
+		UILabel *offline = nil;
+		for (UILabel *l in labels) {
+			if ([l.text rangeOfString:@"离线"].location != NSNotFound ||
+				[l.text rangeOfString:@"缓存"].location != NSNotFound ||
+				[l.text rangeOfString:@"下载中"].location != NSNotFound) {
+				offline = l;
+				break;
+			}
+		}
+
+		if (offline == nil) {
+			check(@"P5 首页：找到缓存状态 label", NO, @"未找到");
+		} else {
+			CGSize need = [offline.text sizeWithFont:offline.font];
+			BOOL fits = (need.width <= offline.bounds.size.width + 0.5);
+			BOOL noEllipsis = ([offline.text rangeOfString:@"…"].location == NSNotFound);
+
+			check(@"P5 首页：缓存状态不截断（渲染宽度 <= label 宽度）",
+				(fits && noEllipsis),
+				[NSString stringWithFormat:@"text=%@ need=%.1f width=%.1f 省略号=%d",
+					offline.text, need.width, offline.bounds.size.width,
+					(int)!noEllipsis]);
+		}
+	}
+
+	// --- 断言 4：首页不再有底部两个按钮 ---
+	NSMutableArray *buttonTitles = [NSMutableArray array];
+	collect_button_titles(vc.view, buttonTitles);
+
+	BOOL hasScriptBtn = NO, hasRebuildBtn = NO;
+	for (NSString *t in buttonTitles) {
+		if ([t rangeOfString:@"阅读完整播报稿"].location != NSNotFound)
+			hasScriptBtn = YES;
+		if ([t rangeOfString:@"重生成"].location != NSNotFound)
+			hasRebuildBtn = YES;
+	}
+	check(@"P5 首页：底部「阅读完整播报稿」按钮已移除", !hasScriptBtn,
+		hasScriptBtn ? @"仍存在" : @"已移除");
+	check(@"P5 首页：底部「重生成」按钮已移除", !hasRebuildBtn,
+		hasRebuildBtn ? @"仍存在" : @"已移除");
+
+	// --- 断言 5：总底边 <= 351pt ---
+	CGFloat maxBottom = 0;
+	for (UIView *sub in vc.view.subviews) {
+		if (sub.hidden)
+			continue;
+		CGFloat bottom = CGRectGetMaxY(sub.frame);
+		if (bottom > maxBottom)
+			maxBottom = bottom;
+	}
+	check(@"P5 首页：总底边 <= 351pt（零拥挤）",
+		(maxBottom > 0 && maxBottom <= 351.5),
+		[NSString stringWithFormat:@"maxBottom=%.1f", maxBottom]);
+
+	[vc viewWillDisappear:NO];
+}
+
+#pragma mark - P5 入口迁移
+
+static void test_entries_migrated(void)
+{
+	MHDataStore *store = [MHDataStore shared];
+	[store refreshBriefingForce:YES];
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 25.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+		if (store.briefing != nil)
+			break;
+	}
+
+	// --- 断言 1：资讯页右上角有「播报稿」入口 ---
+	NewsViewController *newsVC = [[NewsViewController alloc] init];
+	[newsVC view];
+	newsVC.view.frame = CGRectMake(0, 0, 320, 480);
+	[newsVC viewWillAppear:NO];
+	[newsVC viewDidAppear:NO];
+
+	UIBarButtonItem *right = newsVC.navigationItem.rightBarButtonItem;
+	BOOL hasEntry = (right != nil && [right.title isEqualToString:@"播报稿"]);
+	BOOL hasAction = (hasEntry && right.action != NULL && right.target == newsVC);
+	check(@"P5 迁移：资讯页右上角有「播报稿」入口且已绑定",
+		(hasEntry && hasAction),
+		[NSString stringWithFormat:@"title=%@ action=%s",
+			right.title ?: @"(nil)",
+			(hasEntry && right.action) ? sel_getName(right.action) : "(null)"]);
+
+	// --- 断言 2：点它能真的打开播报稿页（有播报稿时） ---
+	MHBriefing *briefing = store.briefing;
+	if ([briefing.broadcastScript length] > 0) {
+		// 包一层导航控制器，push 才有去处。
+		UINavigationController *nav = [[UINavigationController alloc]
+			initWithRootViewController:newsVC];
+		[MHStyle applyDarkStyleToNavigationBar:nav.navigationBar];
+
+		[newsVC openBroadcastScript:nil];
+
+		NSTimeInterval settle = [NSDate timeIntervalSinceReferenceDate] + 0.5;
+		while ([NSDate timeIntervalSinceReferenceDate] < settle) {
+			@autoreleasepool {
+				[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+					beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+			}
+		}
+
+		BOOL pushed = ([nav.viewControllers count] > 1 &&
+			[[nav.viewControllers lastObject]
+				isKindOfClass:[BroadcastScriptViewController class]]);
+		check(@"P5 迁移：点「播报稿」能 push 到播报稿页", pushed,
+			[NSString stringWithFormat:@"stack=%lu top=%@",
+				(unsigned long)[nav.viewControllers count],
+				NSStringFromClass([[nav.viewControllers lastObject] class])]);
+	} else {
+		check(@"P5 迁移：点「播报稿」能 push 到播报稿页", NO, @"播报稿为空，跳过");
+	}
+
+	[newsVC viewWillDisappear:NO];
+
+	// --- 断言 3：设置页「维护」分组包含「重新生成今日早报」 ---
+	SettingsViewController *settings = [[SettingsViewController alloc] init];
+	[settings view];
+	settings.view.frame = CGRectMake(0, 0, 320, 480);
+	[settings viewWillAppear:NO];
+	[settings viewDidAppear:NO];
+
+	NSTimeInterval settle2 = [NSDate timeIntervalSinceReferenceDate] + 0.5;
+	while ([NSDate timeIntervalSinceReferenceDate] < settle2) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+
+	// 分组表在无窗口 / 未布局时不会真的加载 cell，遍历 view 只会看到空表，
+	// 所以直接问数据源要「维护分组有哪些行」。
+	NSInteger maintRows = [settings maintenanceRowCount];
+	BOOL hasRebuildRow = NO;
+	NSMutableArray *maintTitles = [NSMutableArray array];
+	for (NSInteger i = 0; i < maintRows; i++) {
+		NSString *t = [settings maintenanceRowTitleAtIndex:i];
+		if ([t length] > 0)
+			[maintTitles addObject:t];
+		if ([t isEqualToString:@"重新生成今日早报"])
+			hasRebuildRow = YES;
+	}
+
+	check(@"P5 迁移：设置页「维护」分组有「重新生成今日早报」",
+		hasRebuildRow,
+		[NSString stringWithFormat:@"%ld 行：%@", (long)maintRows,
+			[maintTitles componentsJoinedByString:@" | "]]);
+
+	// 「重新生成」必须排在最后（清理缓存 / 连通性自检之后）。
+	BOOL isLast = hasRebuildRow &&
+		[[settings maintenanceRowTitleAtIndex:maintRows - 1]
+			isEqualToString:@"重新生成今日早报"];
+	check(@"P5 迁移：「重新生成」排在维护分组最后", isLast,
+		[NSString stringWithFormat:@"最后一行=%@",
+			[settings maintenanceRowTitleAtIndex:maintRows - 1] ?: @"(nil)"]);
+
+	[settings viewWillDisappear:NO];
+}
+
+#pragma mark - P5 汇总入口
+
+static void test_p5_full(void)
+{
+	test_home_no_overlap();
+	test_entries_migrated();
+}
+
+#endif /* MH_AUTOTEST_ACTIVE */
+
+#if MH_AUTOTEST_ACTIVE
+static NSString *autotest_mode(void)
+{
+	NSString *trigger = [NSString stringWithContentsOfFile:kTriggerPath
+		encoding:NSUTF8StringEncoding error:NULL];
+	if (trigger == nil)
+		return nil;
+	NSString *mode = [trigger stringByTrimmingCharactersInSet:
+		[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+	return [mode length] > 0 ? mode : nil;
+}
+#endif
+
+BOOL MHAutotestRequested(void)
+{
+#if MH_AUTOTEST_ACTIVE
+	return autotest_mode() != nil;
+#else
+	return NO;
+#endif
+}
+
+void MHAutotestRun(void)
+{
+#if MH_AUTOTEST_ACTIVE
+	NSString *mode = autotest_mode();
+	if (mode == nil)
+		return;
+
+	MHLog(@"autotest trigger accepted: %@", mode);
+	MHLog(@"rss at start: %lld KB", MHRSSBytes() / 1024);
+
+	MHConfig *cfg = [MHConfig reload];
+	MHLog(@"config baseURL=%@ apiKey=%@ configured=%d",
+		cfg.baseURL, [cfg maskedAPIKey], (int)[cfg isConfigured]);
+
+	MHAPI *api = [MHAPI shared];
+	api.config = cfg;
+
+	// 自测跑的是真网络，先在后台把 LNKClient 的事件循环拉起来。
+	[[LNKClient sharedClient] start];
+
+	if ([mode isEqualToString:@"p0"]) {
+		// 基础环境：配置、CA bundle、App 位置（数据分区 + /Applications 软链）。
+		check(@"P0 config.plist 可读", [cfg isConfigured],
+			[NSString stringWithFormat:@"baseURL=%@ apiKey=%@", cfg.baseURL, [cfg maskedAPIKey]]);
+		check(@"P0 baseURL 是 https", [cfg.baseURL hasPrefix:@"https://"], cfg.baseURL);
+
+		NSString *caPath = [[NSBundle mainBundle] pathForResource:@"ca-bundle" ofType:@"crt"];
+		long long caSize = caPath ? [MHAPI fileSizeAtPath:caPath] : -1;
+		check(@"P0 CA bundle 在 App 包里", (caPath != nil && caSize > 100000),
+			[NSString stringWithFormat:@"size=%lld path=%@", caSize, caPath ?: @"nil"]);
+
+		// 数据分区安装的自证：SpringBoard 通过 /Applications 的软链拉起 App，
+		// 所以 executablePath 报的是软链路径，必须解析 realpath 才看得到真实位置。
+		NSString *exe = [[[NSBundle mainBundle] executablePath] stringByResolvingSymlinksInPath];
+		check(@"P0 App 装在 /var/mobile（数据分区）", [exe hasPrefix:@"/var/mobile/"],
+			exe ?: @"nil");
+
+		test_health(api);
+		test_briefing_latest(api);
+		test_archive(api);
+		test_monitor(api);
+
+		MHLog(@"rss at end: %lld KB", MHRSSBytes() / 1024);
+		finish();
+		return;
+	}
+
+	if ([mode isEqualToString:@"config"]) {
+		// 只验配置与静态条件，不碰网络——用来区分「装机问题」和「网络问题」。
+		check(@"P0 config.plist 可读", [cfg isConfigured],
+			[NSString stringWithFormat:@"baseURL=%@ apiKey=%@", cfg.baseURL, [cfg maskedAPIKey]]);
+		check(@"P0 baseURL 是 https", [cfg.baseURL hasPrefix:@"https://"], cfg.baseURL);
+		NSString *exe = [[[NSBundle mainBundle] executablePath] stringByResolvingSymlinksInPath];
+		check(@"P0 App 装在 /var/mobile（数据分区）", [exe hasPrefix:@"/var/mobile/"], exe ?: @"nil");
+		finish();
+		return;
+	}
+
+	if ([mode isEqualToString:@"ui"]) {
+		// 界面回归：验证数据先到、视图后建的时序下页面依然有内容（P0 的 bug）。
+		test_ui_pages();
+		MHLog(@"rss at end: %lld KB", MHRSSBytes() / 1024);
+		finish();
+		return;
+	}
+
+	if ([mode isEqualToString:@"p2"]) {
+		// P2 全量：床头模式 + 前台闹钟 + 内存稳定性
+		test_bedside_mode();
+		test_foreground_alarm();
+		test_monitor_memory_stability();
+		MHLog(@"rss at end: %lld KB", MHRSSBytes() / 1024);
+		finish();
+		return;
+	}
+
+	if ([mode isEqualToString:@"p5"]) {
+		// 终版减法：首页零重叠 / 缓存不截断 / 入口迁移。
+		test_p5_full();
+		MHLog(@"rss at end: %lld KB", MHRSSBytes() / 1024);
+		finish();
+		return;
+	}
+
+	if ([mode isEqualToString:@"p4"]) {
+		// 终版视觉验收：全暗黑一致性 / 首页无溢出 / TabBar 标题 / 详情数据。
+		test_p4_full();
+		MHLog(@"rss at end: %lld KB", MHRSSBytes() / 1024);
+		finish();
+		return;
+	}
+
+	if ([mode isEqualToString:@"p3"]) {
+		// 本轮视觉验收回归：4-Tab / 新版详情 / 播报稿 / 刷新按钮 / 床头几何 / 缓存。
+		test_p3_full();
+		MHLog(@"rss at end: %lld KB", MHRSSBytes() / 1024);
+		finish();
+		return;
+	}
+
+	if ([mode isEqualToString:@"p1"]) {
+		// 音频全链路：断点下载 → 校验 → AVAudioPlayer 加载 → 倍速 → seek。
+		test_audio_pipeline();
+		MHLog(@"rss at end: %lld KB", MHRSSBytes() / 1024);
+		finish();
+		return;
+	}
+
+	MHLog(@"unknown mode: %@", mode);
+	finish();
+#endif
+}

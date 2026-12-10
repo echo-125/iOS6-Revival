@@ -1,0 +1,12 @@
+#!/bin/sh
+# MorningHubIOS6 prerm —— 卸载时清掉 /Applications 软链。
+# 数据分区的 App 本体与被 dpkg 记在包的 manifest 里，由 dpkg 自己删。
+# 本文件必须是 LF 换行。
+
+LINK=/Applications/MorningHubIOS6.app
+
+if [ -L "$LINK" ]; then
+	rm -f "$LINK"
+fi
+
+exit 0

@@ -1,0 +1,386 @@
+#import "MHAPI.h"
+#import "MHLog.h"
+
+#import <CommonCrypto/CommonDigest.h>
+
+NSString *const MHUserAgent = @"MorningHub-iOS6/1.0";
+NSString *const MHAPIErrorDomain = @"MHAPIErrorDomain";
+
+@implementation MHAPI
+
+static MHAPI *gShared = nil;
+
++ (instancetype)shared
+{
+	@synchronized([MHAPI class]) {
+		if (gShared == nil) {
+			gShared = [[MHAPI alloc] init];
+			gShared.config = [MHConfig shared];
+		}
+		return gShared;
+	}
+}
+
+- (MHConfig *)config
+{
+	if (_config == nil)
+		_config = [MHConfig shared];
+	return _config;
+}
+
+#pragma mark - request plumbing
+
+// 所有请求的唯一出口：这里保证 https、UA、X-API-Key 三件事，别处不许绕过。
+- (LNKRequest *)requestForPath:(NSString *)path query:(NSDictionary *)query
+{
+	NSString *urlString = [self.config absoluteURLStringForPath:path query:query];
+
+	LNKRequest *r = [LNKRequest requestWithURL:urlString];
+	r.timeout = 30;
+	r.connectTimeout = 15;
+
+	if (![urlString hasPrefix:@"https://"]) {
+		// 契约要求全部 HTTPS；非 https 的 baseURL 是配置错误，不是可降级项。
+		r.url = @"";
+		return r;
+	}
+
+	NSMutableDictionary *headers = [NSMutableDictionary dictionary];
+	headers[@"User-Agent"] = MHUserAgent;
+	headers[@"Accept"] = @"application/json";
+	NSString *key = self.config.apiKey;
+	if ([key length] > 0)
+		headers[@"X-API-Key"] = key;
+	r.headers = headers;
+
+	return r;
+}
+
+- (NSError *)errorWithCode:(MHAPIErrorCode)code message:(NSString *)message
+{
+	return [NSError errorWithDomain:MHAPIErrorDomain code:code
+		userInfo:@{NSLocalizedDescriptionKey: message ?: @"请求失败"}];
+}
+
+// 统一把「HTTP 状态 + 传输错误」压成一种 NSError；json 解析交给调用方。
+- (NSError *)errorForResponse:(LNKResponse *)resp transport:(NSError *)err
+{
+	if (err != nil) {
+		NSString *reason = nil;
+		NSNumber *tlsCode = err.userInfo[LNKTLSErrorCodeKey];
+		if (tlsCode != nil) {
+			reason = err.userInfo[LNKTLSErrorReasonKey];
+			return [NSError errorWithDomain:MHAPIErrorDomain code:MHAPIErrorCodeInsecureURL
+				userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:@"TLS 校验失败（%@）",
+					reason ?: @"证书问题"], NSUnderlyingErrorKey: err}];
+		}
+		return err;
+	}
+	if (resp == nil)
+		return [self errorWithCode:MHAPIErrorCodeNotConfigured message:@"没有收到响应"];
+
+	switch (resp.statusCode) {
+		case 200:
+		case 202:
+		case 206:
+		case 304:
+			return nil;
+		case 400:
+			return [self errorWithCode:MHAPIErrorCodeBadJSON message:@"请求参数格式错误"];
+		case 401:
+			return [self errorWithCode:MHAPIErrorCodeUnauthorized
+				message:@"API Key 无效，请在设置页填入正确的 X-API-Key"];
+		case 404:
+			return [self errorWithCode:MHAPIErrorCodeNotFound message:@"该日期暂无数据"];
+		case 503:
+			return [self errorWithCode:MHAPIErrorCodeServerBusy message:@"服务端监控采样器未启动"];
+		default:
+			return [self errorWithCode:MHAPIErrorCodeBadJSON
+				message:[NSString stringWithFormat:@"服务端返回 HTTP %ld", (long)resp.statusCode]];
+	}
+}
+
+- (NSDictionary *)jsonFromData:(NSData *)data error:(NSError **)outError
+{
+	if ([data length] == 0) {
+		if (outError)
+			*outError = [self errorWithCode:MHAPIErrorCodeBadJSON message:@"响应体为空"];
+		return nil;
+	}
+	NSError *parseError = nil;
+	id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:&parseError];
+	if (![obj isKindOfClass:[NSDictionary class]]) {
+		if (outError)
+			*outError = [self errorWithCode:MHAPIErrorCodeBadJSON
+				message:parseError ? [parseError localizedDescription] : @"响应不是 JSON 对象"];
+		return nil;
+	}
+	return (NSDictionary *)obj;
+}
+
++ (NSString *)messageForError:(NSError *)error
+{
+	if (error == nil)
+		return @"";
+	if ([error.domain isEqualToString:MHAPIErrorDomain])
+		return [error localizedDescription];
+
+	NSNumber *tlsCode = error.userInfo[LNKTLSErrorCodeKey];
+	if (tlsCode != nil)
+		return [NSString stringWithFormat:@"TLS 错误：%@",
+			error.userInfo[LNKTLSErrorReasonKey] ?: @"证书校验失败"];
+
+	return [error localizedDescription];
+}
+
+#pragma mark - health
+
+- (LNKTask *)fetchHealth:(MHJSONBlock)completion
+{
+	// /health 免鉴权，但仍然带 UA（服务端日志据此区分客户端）。
+	NSString *urlString = [self.config absoluteURLStringForPath:@"/api/v1/health" query:nil];
+	LNKRequest *r = [LNKRequest requestWithURL:urlString];
+	r.timeout = 20;
+	r.connectTimeout = 12;
+	NSMutableDictionary *headers = [NSMutableDictionary dictionary];
+	headers[@"User-Agent"] = MHUserAgent;
+	headers[@"Accept"] = @"application/json";
+	if ([self.config.apiKey length] > 0)
+		headers[@"X-API-Key"] = self.config.apiKey;
+	r.headers = headers;
+
+	return [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
+		NSError *fatal = [self errorForResponse:resp transport:e];
+		if (fatal != nil) {
+			if (completion) completion(nil, fatal);
+			return;
+		}
+		NSError *jsonError = nil;
+		NSDictionary *json = [self jsonFromData:data error:&jsonError];
+		if (completion) completion(json, jsonError);
+	}];
+}
+
+#pragma mark - briefing
+
+- (LNKTask *)requestBriefingAtPath:(NSString *)path etag:(NSString *)etag completion:(MHBriefingBlock)completion
+{
+	LNKRequest *r = [self requestForPath:path query:nil];
+	if ([r.url length] == 0) {
+		if (completion) completion(nil, nil, NO,
+			[self errorWithCode:MHAPIErrorCodeInsecureURL message:@"服务器地址必须是 https://"]);
+		return nil;
+	}
+	if ([etag length] > 0) {
+		NSMutableDictionary *headers = [r.headers mutableCopy];
+		headers[@"If-None-Match"] = etag;
+		r.headers = headers;
+	}
+
+	return [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
+		NSError *fatal = [self errorForResponse:resp transport:e];
+		if (fatal != nil) {
+			if (completion) completion(nil, nil, NO, fatal);
+			return;
+		}
+
+		NSString *newETag = [resp headerNamed:@"etag"];
+
+		if (resp.statusCode == 304) {
+			if (completion) completion(nil, newETag ?: etag, YES, nil);
+			return;
+		}
+
+		NSError *jsonError = nil;
+		NSDictionary *json = [self jsonFromData:data error:&jsonError];
+		if (completion) completion(json, newETag, NO, jsonError);
+	}];
+}
+
+- (LNKTask *)fetchLatestBriefingWithETag:(NSString *)etag completion:(MHBriefingBlock)completion
+{
+	return [self requestBriefingAtPath:@"/api/v1/briefing/latest" etag:etag completion:completion];
+}
+
+- (LNKTask *)fetchBriefingForDate:(NSString *)date withETag:(NSString *)etag completion:(MHBriefingBlock)completion
+{
+	NSString *path = [NSString stringWithFormat:@"/api/v1/briefing/%@", date ?: @""];
+	return [self requestBriefingAtPath:path etag:etag completion:completion];
+}
+
+- (LNKTask *)fetchArchiveWithinDays:(NSInteger)days completion:(MHJSONBlock)completion
+{
+	LNKRequest *r = [self requestForPath:@"/api/v1/briefing/archive"
+		query:@{@"days": @(days > 0 ? days : 14)}];
+	if ([r.url length] == 0) {
+		if (completion) completion(nil,
+			[self errorWithCode:MHAPIErrorCodeInsecureURL message:@"服务器地址必须是 https://"]);
+		return nil;
+	}
+
+	return [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
+		NSError *fatal = [self errorForResponse:resp transport:e];
+		if (fatal != nil) {
+			if (completion) completion(nil, fatal);
+			return;
+		}
+		NSError *jsonError = nil;
+		NSDictionary *json = [self jsonFromData:data error:&jsonError];
+		if (completion) completion(json, jsonError);
+	}];
+}
+
+#pragma mark - audio
+
+- (LNKTask *)downloadAudioForDate:(NSString *)date
+                           toPath:(NSString *)path
+                       resumeFrom:(long long)offset
+                         progress:(LNKProgressBlock)progress
+                       completion:(void (^)(NSString *, NSError *))completion
+{
+	NSString *rawPath = [NSString stringWithFormat:@"/api/v1/briefing/audio/%@.mp3", date ?: @""];
+	LNKRequest *r = [self requestForPath:rawPath query:nil];
+	if ([r.url length] == 0) {
+		if (completion) completion(nil,
+			[self errorWithCode:MHAPIErrorCodeInsecureURL message:@"服务器地址必须是 https://"]);
+		return nil;
+	}
+	r.timeout = 300;          // 1.1 MB 音频在慢速 Wi-Fi 下也要留足
+	r.connectTimeout = 15;
+
+	return [[LNKClient sharedClient] downloadRequest:r toPath:path resumeFrom:offset
+		progress:progress
+		completion:^(NSString *savedPath, NSError *err) {
+			if (completion) completion(savedPath, err);
+		}];
+}
+
+// 带缓存破缓存的下载：URL 追加 ?v=<sha256 前 8 位>。
+// 实测发现同一 URL 会被边缘缓存住旧内容，导致下载文件的 sha256/size 与
+// /briefing/latest 里的元信息对不上；加上内容指纹后每次都拿到当前真实文件。
+- (LNKTask *)downloadAudioForDate:(NSString *)date
+                           toPath:(NSString *)path
+                       resumeFrom:(long long)offset
+                          version:(NSString *)version
+                         progress:(LNKProgressBlock)progress
+                       completion:(void (^)(NSString *, NSError *))completion
+{
+	NSMutableDictionary *query = [NSMutableDictionary dictionary];
+	if ([version length] >= 8)
+		query[@"v"] = [version substringToIndex:8];
+	else if ([version length] > 0)
+		query[@"v"] = version;
+
+	NSString *rawPath = [NSString stringWithFormat:@"/api/v1/briefing/audio/%@.mp3", date ?: @""];
+	LNKRequest *r = [self requestForPath:rawPath query:([query count] > 0 ? query : nil)];
+	if ([r.url length] == 0) {
+		if (completion) completion(nil,
+			[self errorWithCode:MHAPIErrorCodeInsecureURL message:@"服务器地址必须是 https://"]);
+		return nil;
+	}
+	r.timeout = 300;
+	r.connectTimeout = 15;
+
+	return [[LNKClient sharedClient] downloadRequest:r toPath:path resumeFrom:offset
+		progress:progress
+		completion:^(NSString *savedPath, NSError *err) {
+			if (completion) completion(savedPath, err);
+		}];
+}
+
++ (long long)fileSizeAtPath:(NSString *)path
+{
+	NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:NULL];
+	NSNumber *size = attrs[NSFileSize];
+	return [size isKindOfClass:[NSNumber class]] ? [size longLongValue] : -1;
+}
+
++ (NSString *)sha256OfFileAtPath:(NSString *)path
+{
+	// 设备上没有 shasum 可借用，校验全部在进程内算。
+	NSData *data = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:NULL];
+	if (data == nil)
+		return nil;
+
+	unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+	if (CC_SHA256([data bytes], (CC_LONG)[data length], digest) == NULL)
+		return nil;
+
+	NSMutableString *hex = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
+	for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++)
+		[hex appendFormat:@"%02x", digest[i]];
+	return hex;
+}
+
+#pragma mark - rebuild
+
+- (LNKTask *)triggerRebuildForDate:(NSString *)date completion:(MHJSONBlock)completion
+{
+	NSDictionary *query = ([date length] > 0) ? @{@"date": date} : nil;
+	LNKRequest *r = [self requestForPath:@"/api/v1/briefing/rebuild" query:query];
+	if ([r.url length] == 0) {
+		if (completion) completion(nil,
+			[self errorWithCode:MHAPIErrorCodeInsecureURL message:@"服务器地址必须是 https://"]);
+		return nil;
+	}
+	r.method = LNKMethodPOST;
+	r.body = [@"" dataUsingEncoding:NSUTF8StringEncoding];
+
+	return [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
+		NSError *fatal = [self errorForResponse:resp transport:e];
+		if (fatal != nil) {
+			if (completion) completion(nil, fatal);
+			return;
+		}
+		NSError *jsonError = nil;
+		NSDictionary *json = [self jsonFromData:data error:&jsonError];
+		if (completion) completion(json, jsonError);
+	}];
+}
+
+- (LNKTask *)fetchRebuildStatus:(MHJSONBlock)completion
+{
+	LNKRequest *r = [self requestForPath:@"/api/v1/briefing/rebuild/status" query:nil];
+	if ([r.url length] == 0) {
+		if (completion) completion(nil,
+			[self errorWithCode:MHAPIErrorCodeInsecureURL message:@"服务器地址必须是 https://"]);
+		return nil;
+	}
+
+	return [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
+		NSError *fatal = [self errorForResponse:resp transport:e];
+		if (fatal != nil) {
+			if (completion) completion(nil, fatal);
+			return;
+		}
+		NSError *jsonError = nil;
+		NSDictionary *json = [self jsonFromData:data error:&jsonError];
+		if (completion) completion(json, jsonError);
+	}];
+}
+
+#pragma mark - monitor
+
+- (LNKTask *)fetchMonitorStatus:(MHJSONBlock)completion
+{
+	LNKRequest *r = [self requestForPath:@"/api/v1/monitor/status" query:nil];
+	if ([r.url length] == 0) {
+		if (completion) completion(nil,
+			[self errorWithCode:MHAPIErrorCodeInsecureURL message:@"服务器地址必须是 https://"]);
+		return nil;
+	}
+	r.timeout = 20;
+
+	return [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
+		NSError *fatal = [self errorForResponse:resp transport:e];
+		if (fatal != nil) {
+			if (completion) completion(nil, fatal);
+			return;
+		}
+		NSError *jsonError = nil;
+		NSDictionary *json = [self jsonFromData:data error:&jsonError];
+		if (completion) completion(json, jsonError);
+	}];
+}
+
+@end

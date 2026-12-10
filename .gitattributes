@@ -1,9 +1,14 @@
 # Preserve Unix LF line endings required by WSL bash, Theos, and iOS dpkg.
 *.sh text eol=lf
 postinst text eol=lf
+preinst text eol=lf
+prerm text eol=lf
 postrm text eol=lf
 Makefile text eol=lf
 control text eol=lf
 # Objective-C 源码同样在 WSL/Theos 下编译，避免 checkout 时被转成 CRLF
 *.m text eol=lf
 *.h text eol=lf
+# 文本类文档与 plist 也用 LF（README 里嵌了大量 shell 片段）
+*.md text eol=lf
+*.plist text eol=lf
