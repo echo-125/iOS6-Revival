@@ -6,11 +6,24 @@
 #import "MHDataStore.h"
 #import "MHLog.h"
 #import "MHModels.h"
+#import "MHPlaylistStore.h"
+
+#include <sys/stat.h>
+#include <signal.h>
+#include <unistd.h>
 
 NSString *const MHAlarmDidFireNotification = @"MHAlarmDidFire";
 
 static NSString *const kAlarmPlanPath =
 	@"/var/mobile/Library/Application Support/MorningHub/alarm.plist";
+// P3：launchd 的 WatchPaths 监听这个文件，App 写完它 mh_sync 就会被拉起。
+static NSString *const kSyncTriggerPath =
+	@"/var/mobile/Library/Application Support/MorningHub/alarm.sync";
+// P3：记录最近一次「已经被谁播过」，用于 mh_alarmd 与前台/床头的防双响。
+static NSString *const kFiredPath =
+	@"/var/mobile/Library/Application Support/MorningHub/alarm_fired.plist";
+static NSString *const kAlarmdPidPath =
+	@"/var/mobile/Library/Application Support/MorningHub/alarmd.pid";
 
 @interface AlarmScheduler ()
 @property (nonatomic, strong) NSTimer *watcherTimer;
@@ -63,7 +76,7 @@ static AlarmScheduler *gShared = nil;
 	note.timeZone = [NSTimeZone localTimeZone];
 	note.alertBody = @"早报时间到了，点开收听今天的早报。";
 	note.alertAction = @"收听";
-	note.soundName = @"alarm.caf";
+	note.soundName = @"alarm_chime.caf";
 	note.applicationIconBadgeNumber = 0;
 	note.repeatInterval = 0;
 
@@ -83,6 +96,8 @@ static AlarmScheduler *gShared = nil;
 	plan[@"weekdays"] = config.weekdays ?: @[];
 	plan[@"fadeIn"] = @(config.fadeIn);
 	plan[@"updatedAt"] = @([[NSDate date] timeIntervalSince1970]);
+	// 闹钟连播队列（mh_alarmd --prefetch/--fire 按此顺序取源）。
+	plan[@"alarmPlaylist"] = [[MHPlaylistStore shared] alarmPlaylistDictionary];
 
 	NSDate *next = [config nextFireDateFrom:[NSDate date]];
 	if (next != nil)
@@ -93,6 +108,105 @@ static AlarmScheduler *gShared = nil;
 		withIntermediateDirectories:YES attributes:nil error:NULL];
 	BOOL ok = [plan writeToFile:kAlarmPlanPath atomically:YES];
 	MHLog(@"alarm.plist 已写入: %d (%@)", (int)ok, kAlarmPlanPath);
+
+	// P3：通知 launchd 重新生成定时任务。
+	// 写完 alarm.plist 必须再写一次 alarm.sync，WatchPaths 才会触发 mh_sync。
+	// 顺序不能反：先 plist 后 trigger，否则 mh_sync 可能读到旧配置。
+	if (ok)
+		[self triggerLaunchdSync];
+}
+
+#pragma mark - P3：launchd 同步触发
+
+// 写 alarm.sync 让 launchd 的 WatchPaths 触发 mh_sync。
+//
+// **必须用 atomically:NO（原地覆写）**。
+// launchd 的 WatchPaths 是基于 kqueue 的 EVFILT_VNODE，它监听的是**那个 inode**。
+// atomically:YES 走的是「写临时文件 + rename」，rename 之后路径指向了**新的 inode**，
+// 而被监听的老 inode 已经消失 —— launchd 收不到事件，mh_sync 就不会被拉起。
+// 真机实测：原子写入时触发率约 1/3，原地覆写稳定 100%。
+//
+// 内容每次写当前时间戳，保证一定有 WRITE 事件（大小也可能变）。
+- (void)triggerLaunchdSync
+{
+	NSString *stamp = [NSString stringWithFormat:@"%.0f\n",
+		[[NSDate date] timeIntervalSince1970]];
+
+	NSFileManager *fm = [NSFileManager defaultManager];
+	[fm createDirectoryAtPath:[kSyncTriggerPath stringByDeletingLastPathComponent]
+		withIntermediateDirectories:YES attributes:nil error:NULL];
+
+	NSError *error = nil;
+	BOOL ok = [stamp writeToFile:kSyncTriggerPath atomically:NO
+		encoding:NSUTF8StringEncoding error:&error];
+
+	// 让 mobile 与 root 都能写这个触发文件（App 与 launchd 两侧都会碰它）。
+	chmod([kSyncTriggerPath fileSystemRepresentation], 0666);
+
+	if (ok) {
+		MHLog(@"alarm.sync 已写入（原地覆写，触发 mh_sync）: %@", kSyncTriggerPath);
+	} else {
+		MHLog(@"alarm.sync 写入失败: %@", [error localizedDescription]);
+	}
+}
+
+#pragma mark - P3：防双响标记
+
+// 前台/床头模式真的开始播报时调用，写当前分钟戳。
+// mh_alarmd --fire 会先读这个文件，同一分钟内就不再重复响。
+- (void)markFiredNow
+{
+	NSDateFormatter *df = [[NSDateFormatter alloc] init];
+	[df setDateFormat:@"yyyy-MM-dd HH:mm"];
+	NSString *stamp = [df stringFromDate:[NSDate date]];
+
+	NSDictionary *d = @{@"firedAt": stamp};
+	[[NSFileManager defaultManager] createDirectoryAtPath:
+		[kFiredPath stringByDeletingLastPathComponent]
+		withIntermediateDirectories:YES attributes:nil error:NULL];
+	[d writeToFile:kFiredPath atomically:YES];
+	MHLog(@"防双响标记已写入: %@", stamp);
+}
+
+#pragma mark - P3：检测后台播报进程
+
+// 读 alarmd.pid 并判断进程是否存活。
+// kill(pid, 0) 返回 0 表示进程存在（我们只是探测，不真的发信号）。
+- (pid_t)runningAlarmdPid
+{
+	NSString *s = [NSString stringWithContentsOfFile:kAlarmdPidPath
+		encoding:NSUTF8StringEncoding error:NULL];
+	if ([s length] == 0)
+		return 0;
+
+	pid_t pid = (pid_t)[[s stringByTrimmingCharactersInSet:
+		[NSCharacterSet whitespaceAndNewlineCharacterSet]] intValue];
+	if (pid <= 0)
+		return 0;
+	if (kill(pid, 0) == 0)
+		return pid;
+	return 0;
+}
+
+// 向前台播报进程发 SIGTERM 让它干净退出。
+- (BOOL)stopBackgroundAlarmd
+{
+	pid_t pid = [self runningAlarmdPid];
+	if (pid <= 0) {
+		[[NSFileManager defaultManager] removeItemAtPath:kAlarmdPidPath error:NULL];
+		return NO;
+	}
+	MHLog(@"向后台播报进程 pid=%d 发送 SIGTERM", (int)pid);
+	kill(pid, SIGTERM);
+
+	// 最多等 2 秒确认退出，再清 pid 文件。
+	for (int i = 0; i < 20; i++) {
+		usleep(100 * 1000);
+		if (kill(pid, 0) != 0)
+			break;
+	}
+	[[NSFileManager defaultManager] removeItemAtPath:kAlarmdPidPath error:NULL];
+	return YES;
 }
 
 #pragma mark - 层 1：前台定时检查
@@ -145,6 +259,13 @@ static AlarmScheduler *gShared = nil;
 
 	_lastFiredDate = now;
 	MHLog(@"alarm 到点触发（前台）");
+
+	// P3：先写防双响标记，再发通知。
+	// 顺序很重要——床头模式的 playAlarmAudio 会在通知回调里立刻开始播放，
+	// 而 launchd 的 mh_alarmd 可能在同一秒被拉起。标记必须先落盘，
+	// 否则两边都读到「还没响过」，就会双响。
+	[self markFiredNow];
+
 	[[NSNotificationCenter defaultCenter] postNotificationName:MHAlarmDidFireNotification
 		object:self];
 }

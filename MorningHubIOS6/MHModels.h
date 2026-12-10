@@ -84,6 +84,91 @@
 + (instancetype)entryWithDictionary:(NSDictionary *)dict;
 @end
 
+#pragma mark - 订阅源 / 单集（Feeds，Phase 1/2）
+
+// 一个 B 站订阅源（/api/v1/feeds/sources）。
+@interface MHFeedSource : NSObject
+@property (nonatomic, copy)   NSString *sourceId;      // 后端 id，如 bili_juya
+@property (nonatomic, copy)   NSString *name;          // 展示名
+@property (nonatomic, copy)   NSString *type;          // bilibili_uid / manual
+@property (nonatomic, copy)   NSString *uid;
+@property (nonatomic, assign) BOOL enabled;
+@property (nonatomic, assign) NSInteger count;         // 已抓取的单集数
+@property (nonatomic, copy)   NSString *latestPublishedAt;
+
++ (instancetype)sourceWithDictionary:(NSDictionary *)dict;
+// 统一音频源 ID：feed:<source_id>
+- (NSString *)sourceKey;
+@end
+
+// 一期订阅单集（/api/v1/feeds/episodes、/api/v1/feeds/episodes/{id}）。
+@interface MHFeedEpisode : NSObject
+@property (nonatomic, copy)   NSString *episodeId;
+@property (nonatomic, copy)   NSString *sourceId;
+@property (nonatomic, copy)   NSString *sourceName;
+@property (nonatomic, copy)   NSString *sourceType;
+@property (nonatomic, copy)   NSString *title;
+@property (nonatomic, copy)   NSString *url;
+@property (nonatomic, copy)   NSString *publishedAt;
+@property (nonatomic, copy)   NSString *fetchedAt;
+@property (nonatomic, assign) double durationSec;
+
+@property (nonatomic, assign) BOOL audioAvailable;
+@property (nonatomic, assign) long long audioSizeBytes;
+@property (nonatomic, copy)   NSString *audioFilename;
+@property (nonatomic, copy)   NSString *audioEtag;
+
+@property (nonatomic, copy)   NSString *transcriptStatus;  // ready / none / pending
+@property (nonatomic, copy)   NSString *summary;
+@property (nonatomic, strong) NSArray *keyPoints;          // NSString 数组
+@property (nonatomic, copy)   NSString *cleanText;         // 详情接口才有的完整文稿
+@property (nonatomic, assign) BOOL hasSegments;
+
++ (instancetype)episodeWithDictionary:(NSDictionary *)dict;
+
+- (BOOL)hasTranscript;                 // transcriptStatus == ready 且非空 keyPoints/summary
+- (NSString *)publishedDay;            // "12-10"
+- (NSString *)durationLine;            // "3:09"
+- (NSString *)transcriptBadge;         // "字幕文稿" / "纯音频"
+// 统一音频源 ID：feed:<source_id>（所有单集同源，队列按源聚合取最新一期）
+- (NSString *)sourceKey;
+@end
+
+// 内容服务（service/status 的 5 个组件：daily_job / llm / bilibili / briefing / tts）。
+@interface MHContentService : NSObject
+@property (nonatomic, copy) NSString *key;
+@property (nonatomic, copy) NSString *displayName;
+@property (nonatomic, copy) NSString *status;   // ok / warn / fail / unknown
+@property (nonatomic, copy) NSString *detail;   // 次要说明
++ (instancetype)serviceWithKey:(NSString *)key dictionary:(NSDictionary *)dict;
+// 从 /api/v1/service/status 的 components 字典一次性构造 5 项（缺失补 unknown）。
++ (NSArray *)contentServicesFromComponents:(NSDictionary *)components;
+- (BOOL)isHealthy;
+@end
+
+// 云端设置（/api/v1/settings）。
+@interface MHServerSettings : NSObject
+@property (nonatomic, copy)   NSString *weatherCity;
+@property (nonatomic, assign) double weatherLatitude;
+@property (nonatomic, assign) double weatherLongitude;
+@property (nonatomic, copy)   NSString *ttsRate;         // -20% / -10% / +0% / +10%
+@property (nonatomic, strong) NSArray *disabledSources;  // NSString source id
++ (instancetype)settingsWithDictionary:(NSDictionary *)dict;
+// 供 PATCH /api/v1/settings 用的最小变更字典。
+- (NSDictionary *)patchDictionary;
+@end
+
+// 城市搜索结果（/api/v1/settings/cities?q=）。
+@interface MHCity : NSObject
+@property (nonatomic, copy)   NSString *name;
+@property (nonatomic, copy)   NSString *admin1;
+@property (nonatomic, copy)   NSString *country;
+@property (nonatomic, assign) double latitude;
+@property (nonatomic, assign) double longitude;
++ (instancetype)cityWithDictionary:(NSDictionary *)dict;
+- (NSString *)displayLine;   // "深圳 · 广东 · 中国"
+@end
+
 #pragma mark - 监控
 
 @interface MHServiceStatus : NSObject
@@ -137,6 +222,10 @@
 @property (nonatomic, strong) NSArray *services;    // MHServiceStatus
 @property (nonatomic, strong) NSArray *containers;  // MHContainerStatus
 @property (nonatomic, assign) BOOL dockerAvailable;
+// 内容服务（来自 /api/v1/service/status，由 MHDataStore 融合，不在 monitor JSON 里）。
+@property (nonatomic, strong) NSArray *contentServices;  // MHContentService
+// service/status 的 issues 融合进顶部告警区（bili_cookie_expired / daily_job_stale / llm_fallback_used）。
+@property (nonatomic, strong) NSArray *serviceIssues;    // NSDictionary（code/message/level）
 
 + (instancetype)snapshotWithDictionary:(NSDictionary *)dict;
 

@@ -92,6 +92,9 @@ static MHAPI *gShared = nil;
 				message:@"API Key 无效，请在设置页填入正确的 X-API-Key"];
 		case 404:
 			return [self errorWithCode:MHAPIErrorCodeNotFound message:@"该日期暂无数据"];
+		case 409:
+			return [self errorWithCode:MHAPIErrorCodeConflict
+				message:@"资源冲突（可能已存在或任务正在运行）"];
 		case 503:
 			return [self errorWithCode:MHAPIErrorCodeServerBusy message:@"服务端监控采样器未启动"];
 		default:
@@ -317,7 +320,7 @@ static MHAPI *gShared = nil;
 - (LNKTask *)triggerRebuildForDate:(NSString *)date completion:(MHJSONBlock)completion
 {
 	NSDictionary *query = ([date length] > 0) ? @{@"date": date} : nil;
-	LNKRequest *r = [self requestForPath:@"/api/v1/briefing/rebuild" query:query];
+	LNKRequest *r = [self writeRequestForPath:@"/api/v1/briefing/rebuild" query:query];
 	if ([r.url length] == 0) {
 		if (completion) completion(nil,
 			[self errorWithCode:MHAPIErrorCodeInsecureURL message:@"服务器地址必须是 https://"]);
@@ -381,6 +384,196 @@ static MHAPI *gShared = nil;
 		NSDictionary *json = [self jsonFromData:data error:&jsonError];
 		if (completion) completion(json, jsonError);
 	}];
+}
+
+#pragma mark - 写接口鉴权 + 通用发送
+
+// 写接口统一加 Authorization: Bearer <adminApiKey ?: apiKey>。
+- (LNKRequest *)writeRequestForPath:(NSString *)path query:(NSDictionary *)query
+{
+	LNKRequest *r = [self requestForPath:path query:query];
+	if ([r.url length] == 0)
+		return r;
+	NSMutableDictionary *headers = [r.headers mutableCopy];
+	NSString *admin = [self.config effectiveAdminKey];
+	if ([admin length] > 0)
+		headers[@"Authorization"] = [NSString stringWithFormat:@"Bearer %@", admin];
+	headers[@"Content-Type"] = @"application/json";
+	r.headers = headers;
+	return r;
+}
+
+- (LNKTask *)sendJSONRequest:(LNKRequest *)r completion:(MHJSONBlock)completion
+{
+	if ([r.url length] == 0) {
+		if (completion) completion(nil,
+			[self errorWithCode:MHAPIErrorCodeInsecureURL message:@"服务器地址必须是 https://"]);
+		return nil;
+	}
+	return [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
+		NSError *fatal = [self errorForResponse:resp transport:e];
+		if (fatal != nil) {
+			if (completion) completion(nil, fatal);
+			return;
+		}
+		NSError *jsonError = nil;
+		NSDictionary *json = [self jsonFromData:data error:&jsonError];
+		if (completion) completion(json, jsonError);
+	}];
+}
+
+#pragma mark - feeds
+
+- (LNKTask *)fetchFeedSources:(MHJSONBlock)completion
+{
+	LNKRequest *r = [self requestForPath:@"/api/v1/feeds/sources" query:nil];
+	return [self sendJSONRequest:r completion:completion];
+}
+
+- (LNKTask *)fetchFeedEpisodesForSource:(NSString *)sourceId
+                                  limit:(NSInteger)limit
+                                 offset:(NSInteger)offset
+                                   etag:(NSString *)etag
+                             completion:(MHBriefingBlock)completion
+{
+	NSMutableDictionary *q = [NSMutableDictionary dictionary];
+	if ([sourceId length] > 0) q[@"source_id"] = sourceId;
+	q[@"limit"] = @(limit > 0 ? limit : 20);
+	q[@"offset"] = @(offset > 0 ? offset : 0);
+
+	LNKRequest *r = [self requestForPath:@"/api/v1/feeds/episodes" query:q];
+	if ([r.url length] == 0) {
+		if (completion) completion(nil, nil, NO,
+			[self errorWithCode:MHAPIErrorCodeInsecureURL message:@"服务器地址必须是 https://"]);
+		return nil;
+	}
+	if ([etag length] > 0) {
+		NSMutableDictionary *headers = [r.headers mutableCopy];
+		headers[@"If-None-Match"] = etag;
+		r.headers = headers;
+	}
+	return [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
+		NSError *fatal = [self errorForResponse:resp transport:e];
+		if (fatal != nil) {
+			if (completion) completion(nil, nil, NO, fatal);
+			return;
+		}
+		NSString *newETag = [resp headerNamed:@"etag"];
+		if (resp.statusCode == 304) {
+			if (completion) completion(nil, newETag ?: etag, YES, nil);
+			return;
+		}
+		NSError *jsonError = nil;
+		NSDictionary *json = [self jsonFromData:data error:&jsonError];
+		if (completion) completion(json, newETag, NO, jsonError);
+	}];
+}
+
+- (LNKTask *)fetchFeedEpisodeWithId:(NSString *)episodeId
+                    includeSegments:(BOOL)includeSegments
+                         completion:(MHJSONBlock)completion
+{
+	NSDictionary *q = includeSegments ? @{@"include_segments": @1} : nil;
+	NSString *path = [NSString stringWithFormat:@"/api/v1/feeds/episodes/%@", episodeId ?: @""];
+	LNKRequest *r = [self requestForPath:path query:q];
+	return [self sendJSONRequest:r completion:completion];
+}
+
+// etag 里带引号和非法字符，清洗成 URL 安全串再拼 ?v=，破边缘缓存。
+static NSString *MHFeedCleanVersion(NSString *raw)
+{
+	if ([raw length] == 0)
+		return @"";
+	NSMutableString *out = [NSMutableString stringWithCapacity:[raw length]];
+	NSCharacterSet *allowed = [NSCharacterSet alphanumericCharacterSet];
+	for (NSUInteger i = 0; i < [raw length]; i++) {
+		unichar c = [raw characterAtIndex:i];
+		if ([allowed characterIsMember:c])
+			[out appendFormat:@"%C", c];
+	}
+	return out;
+}
+
+- (LNKTask *)downloadFeedAudio:(NSString *)episodeId
+                        toPath:(NSString *)path
+                    resumeFrom:(long long)offset
+                       version:(NSString *)version
+                      progress:(LNKProgressBlock)progress
+                    completion:(void (^)(NSString *, NSError *))completion
+{
+	NSString *clean = MHFeedCleanVersion(version);
+	NSDictionary *q = [clean length] > 0 ? @{@"v": clean} : nil;
+	NSString *rawPath = [NSString stringWithFormat:@"/api/v1/feeds/audio/%@.mp3", episodeId ?: @""];
+	LNKRequest *r = [self requestForPath:rawPath query:q];
+	if ([r.url length] == 0) {
+		if (completion) completion(nil,
+			[self errorWithCode:MHAPIErrorCodeInsecureURL message:@"服务器地址必须是 https://"]);
+		return nil;
+	}
+	r.timeout = 300;
+	r.connectTimeout = 15;
+	return [[LNKClient sharedClient] downloadRequest:r toPath:path resumeFrom:offset
+		progress:progress
+		completion:^(NSString *savedPath, NSError *err) {
+			if (completion) completion(savedPath, err);
+		}];
+}
+
+- (LNKTask *)triggerFeedsSync:(MHJSONBlock)completion
+{
+	LNKRequest *r = [self writeRequestForPath:@"/api/v1/feeds/sync" query:nil];
+	r.method = LNKMethodPOST;
+	r.body = [@"" dataUsingEncoding:NSUTF8StringEncoding];
+	return [self sendJSONRequest:r completion:completion];
+}
+
+- (LNKTask *)fetchFeedsSyncStatus:(MHJSONBlock)completion
+{
+	LNKRequest *r = [self requestForPath:@"/api/v1/feeds/sync/status" query:nil];
+	return [self sendJSONRequest:r completion:completion];
+}
+
+- (LNKTask *)ingestFeedWithURL:(NSString *)url completion:(MHJSONBlock)completion
+{
+	LNKRequest *r = [self writeRequestForPath:@"/api/v1/feeds/ingest" query:nil];
+	r.method = LNKMethodPOST;
+	NSData *body = [NSJSONSerialization dataWithJSONObject:@{@"url": url ?: @""} options:0 error:NULL];
+	r.body = body ?: [@"" dataUsingEncoding:NSUTF8StringEncoding];
+	return [self sendJSONRequest:r completion:completion];
+}
+
+#pragma mark - service status
+
+- (LNKTask *)fetchServiceStatus:(MHJSONBlock)completion
+{
+	LNKRequest *r = [self requestForPath:@"/api/v1/service/status" query:nil];
+	r.timeout = 20;
+	return [self sendJSONRequest:r completion:completion];
+}
+
+#pragma mark - settings
+
+- (LNKTask *)fetchSettings:(MHJSONBlock)completion
+{
+	LNKRequest *r = [self requestForPath:@"/api/v1/settings" query:nil];
+	return [self sendJSONRequest:r completion:completion];
+}
+
+- (LNKTask *)patchSettings:(NSDictionary *)patch completion:(MHJSONBlock)completion
+{
+	LNKRequest *r = [self writeRequestForPath:@"/api/v1/settings" query:nil];
+	r.method = @"PATCH";
+	NSData *body = [NSJSONSerialization dataWithJSONObject:patch ?: @{} options:0 error:NULL];
+	r.body = body ?: [@"" dataUsingEncoding:NSUTF8StringEncoding];
+	r.timeout = 25;
+	return [self sendJSONRequest:r completion:completion];
+}
+
+- (LNKTask *)searchCities:(NSString *)query completion:(MHJSONBlock)completion
+{
+	LNKRequest *r = [self requestForPath:@"/api/v1/settings/cities"
+		query:@{@"q": query ?: @""}];
+	return [self sendJSONRequest:r completion:completion];
 }
 
 @end

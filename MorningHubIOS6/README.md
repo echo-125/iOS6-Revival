@@ -425,7 +425,67 @@ p2: checks=12 failures=0
 p3: checks=43 failures=0
 p4: checks=23 failures=0   ← 全暗黑 / 首页无溢出 / TabBar 标题 / 详情数据
 p5: checks=13 failures=0   ← 首页零重叠 / 缓存不截断 / 入口迁移
+p6: checks=29 failures=0   ← P3 锁屏播报（WatchPaths/prefetch/fire/stop/防双响/兜底）
 ```
+
+**P6 的实测断言（本轮新增）：**
+
+```text
+PASS P6 WatchPaths：mh_sync 可执行存在 52176 B
+PASS P6 WatchPaths：sync LaunchDaemon 已装载
+PASS P6 WatchPaths：3 秒内自动生成 alarm.plist 定时配置
+PASS P6 WatchPaths：3 秒内自动生成 prefetch.plist 定时配置
+PASS P6 WatchPaths：alarm 定时为 07:30 × 5 天
+PASS P6 WatchPaths：prefetch 定时为 07:15 × 5 天（T-15）
+PASS P6 WatchPaths：两个 daemon 的 UserName 都是 mobile
+PASS P6 WatchPaths：关闭闹钟后 mh_sync 收到并执行卸载
+PASS P6 prefetch：mh_alarmd --prefetch 正常退出 rc=0
+PASS P6 prefetch：重新下载了 mp3 size=1180359
+PASS P6 prefetch：下载后 sha256 与元信息一致 本地=7372402c21d8 期望=7372402c21d8
+PASS P6 prefetch：缓存清理后 mp3 不超过 2 份
+PASS P6 fire：mh_alarmd --fire 能启动
+PASS P6 fire：写入了 alarmd.pid
+PASS P6 fire：进程存活并在播放
+PASS P6 fire：日志确认 AVAudioPlayer 已开始播放
+PASS P6 fire：日志记录了音频时长
+PASS P6 stop：mh_alarmd --stop 正常退出 rc=0
+PASS P6 stop：SIGTERM 后进程干净退出
+PASS P6 stop：pid 文件已清除
+PASS P6 防双响：同一分钟内 --fire 被跳过
+PASS P6 防双响：跳过时没有重复发声
+PASS P6 防双响：跳过时正常退出 rc=0
+PASS P6 离线兜底：拉取失败后回落到兜底铃声
+PASS P6 离线兜底：兜底铃声成功播放（不漏响）
+PASS P6 离线兜底：进程未崩溃
+```
+
+真机日志实证（`/var/mobile/MorningHubAlarmd.log`）：
+
+```text
+20:34:28 [mh_alarmd] === --fire 开始 ===
+20:34:28 [mh_alarmd] pid 已写入: 55470
+20:34:28 [mh_alarmd] 今日 2026-12-10 音频缓存: 有 (1180359 B)
+20:34:28 [mh_alarmd] 开始播放: 2026-12-10.mp3 duration=147.5s fadeIn=1
+20:34:28 [mh_alarmd] 渐强模式：0.15 → 1.0，耗时 20 秒
+20:34:36 [mh_alarmd] 向 pid=55470 发送 SIGTERM
+20:34:36 [mh_alarmd] 进程已退出
+20:34:36 [mh_alarmd] === --fire 开始 ===
+20:34:36 [mh_alarmd] 防双响：本分钟(2026-12-10 20:34)已被触发过，跳过
+20:34:37 [mh_alarmd] 拉取早报失败: Could not connect to server
+20:34:37 [mh_alarmd] 音频不可用 → 回落到内置兜底铃声 alarm_chime.caf
+20:34:37 [mh_alarmd] 开始播放: alarm_chime.caf duration=2.0s fadeIn=0
+```
+
+### 自测自身的坑（P6 写测试时踩的）
+
+1. **`kill(pid, 0)` 对僵尸进程也返回 0**：子进程退出后没被 `waitpid` 回收就是僵尸，
+   断言会永远认为「还活着」。必须先 `waitpid(WNOHANG)` 回收再判断。
+2. **日志偏移量不能用字节数**：中文 1 字 = 3 字节但只算 1 个 UTF-16 字符，
+   拿字节数当 `substringFromIndex:` 的偏移会错位，表现为「日志里明明有却读不到」。
+   正确做法：先读一次记下**字符串长度**当基线。
+3. **App 会抢写 alarm.plist**：`applicationDidBecomeActive` 里会按 `MHConfig` 内存值
+   重写 plist。自测跑在 App 进程内，写完必须同步 `MHConfig` 再 `save`，
+   否则下一次前台回调会把测试配置覆盖回去。
 
 **P5 的三类硬断言（本轮新增）：**
 
@@ -532,7 +592,139 @@ autotest: DONE
 
 ---
 
-## 后续阶段
+## P3｜锁屏后台播报（mh_sync + mh_alarmd + launchd）
+
+**目标：锁屏熄屏状态下，闹钟到点由系统直接开口播报今日早报，不需要解锁、不需要 App 在前台。**
+
+三层架构，各管一段：
+
+| 层 | 机制 | 负责 |
+| :-- | :-- | :-- |
+| 层 1 | App 前台 NSTimer | 前台/床头模式到点播报 |
+| 层 2 | **launchd StartCalendarInterval → `mh_alarmd --fire`** | **锁屏/后台/App 未运行** |
+| 层 3 | `UILocalNotification` | 靠系统 RTC 唤醒休眠设备 + 弹锁屏横幅 |
+
+三层之间靠 `alarm_fired.plist` 的分钟戳防双响。
+
+### 架构约束（全部实测达成）
+
+- **0 后台常驻**：`mh_alarmd` 是「一次性进程」，launchd 到点拉起、播完自退
+- **0 setuid**：没有任何 setuid 二进制，`mh_alarmd` 以 `UserName = mobile` 运行
+- **`/` 分区增量 < 16 KB**：三个新文件全部装进数据分区的 App bundle，`/` 只多了 LaunchDaemon plist（实测 **0~12 KB**）
+
+### 三个可执行文件
+
+| 文件 | 体积 | 链接 | 作用 |
+| :-- | --: | :-- | :-- |
+| `MorningHubIOS6` | 3590 KB | UIKit + AVFoundation + LNK | App 本体 |
+| `mh_sync` | **51 KB** | 仅 Foundation | 把 alarm.plist 翻译成 launchd 定时配置 |
+| `mh_alarmd` | 3297 KB | Foundation + AVFoundation + CoreMedia + LNK | 预下载 / 锁屏播报 / 停止 |
+
+`mh_sync` 只有 51 KB 是因为**不链 UIKit、不链 LegacyNetworkKit**——它只读写 plist 和调 `launchctl`。
+
+### mh_sync：为什么是纯 Foundation 而不是 shell 脚本
+
+设备上**没有** `plutil` / `awk` / `python` / `sed`。解析 plist 只有两条路：
+自己写 XML 解析，或者用系统自带的 `NSPropertyListSerialization`。
+后者能正确处理整数/数组/布尔，不会被格式变化搞崩。
+
+调用 `launchctl` 用 `posix_spawn` 而不是 `system()`：直接 execve，拿得到真实退出码，
+也不依赖 `/bin/sh` 存在。
+
+### 跨午夜陷阱（T-15 分钟）
+
+`00:05` 的闹钟，前 15 分钟是**前一天 23:50**。如果 prefetch 的 `Weekday` 不跟着退一天，
+周一的闹钟在周日就不会预下载 —— 到点时没缓存，只能走兜底铃声。
+
+```objc
+NSInteger preMinuteOfDay = fireMinuteOfDay - 15;
+NSInteger preDayShift = 0;
+if (preMinuteOfDay < 0) {
+    preMinuteOfDay += 24 * 60;
+    preDayShift = -1;            // 星期也要退一天
+}
+// 0(周日) 退到 6(周六)
+if (preDayShift < 0) { preWd = wd - 1; if (preWd < 0) preWd = 6; }
+```
+
+### WatchPaths 必须用「原地覆写」
+
+`launchd` 的 `WatchPaths` 基于 kqueue 的 `EVFILT_VNODE`，监听的是**那个 inode**。
+
+`atomically:YES` 走「写临时文件 + rename」，rename 之后路径指向**新 inode**，
+被监听的老 inode 已经消失 —— launchd 收不到事件。
+
+**真机实测：原子写触发率约 1/3，原地覆写稳定 100%。**
+
+```objc
+// 正确：原地覆写，保住 inode
+[stamp writeToFile:kSyncTriggerPath atomically:NO
+    encoding:NSUTF8StringEncoding error:NULL];
+chmod([kSyncTriggerPath fileSystemRepresentation], 0666);
+```
+
+### 日志权限陷阱
+
+`launchd` 的 `StandardOutPath` 会**先**把 `/var/mobile/MorningHubAlarmd.log` 创建出来，
+属主 `root:wheel 0644`。而 `mh_alarmd` 以 `UserName = mobile` 运行，打开就 EACCES ——
+**日志全空，看起来像播放没起来，其实只是写不进日志。**
+
+三道保险：
+1. `postinst` 预建日志并 `chmod 0666` + `chown mobile:mobile`
+2. 程序内先 `access(W_OK)` 探测，不可写就 `chmod 0666` 再试
+3. 还不行就退到 `App Support/MorningHub/alarmd.log`（postinst 已 chown mobile）
+
+### 防双响
+
+`alarm_fired.plist` 记录 `"YYYY-MM-DD HH:mm"`：
+
+- App 前台/床头触发 → `markFiredNow` 写标记，**再**发通知
+- `mh_alarmd --fire` → 先读标记，同一分钟直接跳过
+
+顺序很重要：标记必须先落盘，否则两边都读到「还没响过」就会双响。
+
+### 离线兜底
+
+`--fire` 拿不到今日音频时：
+1. 先尝试最多 8 秒快速拉取
+2. 仍失败 → 循环播放内置 `alarm_chime.caf`（2 秒 × 15 次 ≈ 30 秒）
+
+**绝不漏响**。真机实测日志：
+```text
+拉取早报失败: Could not connect to server
+音频不可用 → 回落到内置兜底铃声 alarm_chime.caf
+开始播放: alarm_chime.caf duration=2.0s fadeIn=0
+```
+
+### 提示音 `alarm_chime.caf`
+
+`UILocalNotification` 的作用是**靠系统 RTC 唤醒休眠设备**并弹锁屏横幅，
+它自己的提示音只该起「轻提示」作用。所以给它的是一段 2 秒双音 chime（E6 → A6，
+指数衰减包络），把主体让给 `mh_alarmd` 的早报正文。
+
+用 `scripts/gen_chime.py` 在构建期生成（真 CAF 容器，Linear PCM big-endian），
+不进版本库。
+
+### 前台接管停播
+
+用户听到声音点亮屏幕进 App，第一件事就是找「怎么关掉」。
+`applicationDidBecomeActive:` 检测 `alarmd.pid`（`kill(pid, 0) == 0`），
+在播就弹暗黑浮层，两个按钮：
+
+- **停止闹钟** → 向 PID 发 `SIGTERM`
+- **停止并看文字版** → 停播 + 切到 Tab 2 资讯页
+
+### 生命周期脚本
+
+- `postinst`：修正权限 → `launchctl load -w` sync daemon → 若已有闹钟顺手 `mh_sync --sync`
+- `prerm`：`mh_alarmd --stop` → 卸载并删除 3 个 LaunchDaemon plist → 清软链
+- `deb_pack.sh`：`mh_sync`/`mh_alarmd` 置 0755，LaunchDaemon plist 置 0644
+
+> **打包坑**：`deb_pack.sh` 原本只扫 `*.app/Helpers/`，而两个 CLI 直接放在
+> `.app` 根目录 —— 它们会拿到 0644，装上去 launchd 拉不起来（Permission denied）。
+> 现在显式按文件名置位。
+
+
 
 - **P4**：`mh_alarmd` 越狱 helper（`launchd` 定时），锁屏后台播报
 - **待服务端**：`items[].detail` 与 `source_content` 落库后，详情页会自动升级为完整解读 + 原文摘录

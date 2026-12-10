@@ -2,61 +2,27 @@
 
 #import "BriefingDetailViewController.h"
 #import "BroadcastScriptViewController.h"
+#import "FeedDetailViewController.h"
+#import "ArchiveViewController.h"
 #import "MHDataStore.h"
 #import "MHLog.h"
 #import "MHModels.h"
+#import "MHAPI.h"
 #import "MHStyle.h"
 #import "MHToast.h"
 
-static const CGFloat kFilterBarHeight = 36.0;
+static const CGFloat kSourceBarHeight = 38.0;
 static const CGFloat kNewsRowHeight = 108.0;
 static const CGFloat kCategoryBarWidth = 3.0;
 
-#pragma mark - 分类筛选
-
-// 后端给的 category 是自由字符串（实测有 "AI/大模型" 与 "科技数码/开发工程" 两种），
-// 这里把它归一成 4 个筛选桶。匹配顺序即优先级，必须写死：
-//   AI/大模型  >  数码硬件  >  工程/行业  >  其它（归到工程/行业）
-// 所以 "科技数码/开发工程" 会落进「数码硬件」——这是刻意的，
-// 否则同一篇稿子会同时出现在两个桶里，用户点哪个都看到重复内容。
-typedef NS_ENUM(NSInteger, MHNewsBucket) {
-	MHNewsBucketAll = 0,
-	MHNewsBucketAIModel,
-	MHNewsBucketHardware,
-	MHNewsBucketEngineering
-};
-
-static MHNewsBucket MHBucketForCategory(NSString *category)
-{
-	NSString *c = [category lowercaseString];
-	if ([c rangeOfString:@"ai"].location != NSNotFound ||
-		[c rangeOfString:@"模型"].location != NSNotFound)
-		return MHNewsBucketAIModel;
-	if ([c rangeOfString:@"数码"].location != NSNotFound ||
-		[c rangeOfString:@"硬件"].location != NSNotFound ||
-		[c rangeOfString:@"芯片"].location != NSNotFound)
-		return MHNewsBucketHardware;
-	return MHNewsBucketEngineering;
-}
-
-static NSString *MHBucketTitle(MHNewsBucket bucket)
-{
-	switch (bucket) {
-		case MHNewsBucketAIModel:     return @"AI/大模型";
-		case MHNewsBucketHardware:    return @"数码硬件";
-		case MHNewsBucketEngineering: return @"工程/行业";
-		default:                      return @"全部";
-	}
-}
-
-#pragma mark - 报纸行 Cell
+#pragma mark - 早报报纸 Cell
 
 @interface MHNewsCell : UITableViewCell
 @property (nonatomic, strong) UIView *categoryBar;
-@property (nonatomic, strong) UILabel *metaLabel;      // 分类 · 来源
-@property (nonatomic, strong) UILabel *titleLabel;     // 15pt 粗体，2 行
-@property (nonatomic, strong) UILabel *summaryLabel;   // 12pt，2 行
-@property (nonatomic, strong) UIView *rule;            // 底部 1px 细线
+@property (nonatomic, strong) UILabel *metaLabel;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UILabel *summaryLabel;
+@property (nonatomic, strong) UIView *rule;
 @end
 
 @implementation MHNewsCell
@@ -65,8 +31,6 @@ static NSString *MHBucketTitle(MHNewsBucket bucket)
 {
 	self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
 	if (self) {
-		// 全暗黑：cell / contentView / 所有子 label 统一 #1B212C + opaque，
-		// 选中态用 #242D3C（MHStyle 里统一定义），杜绝任何白块。
 		self.opaque = YES;
 		self.backgroundColor = MHColorCardDark;
 		self.contentView.opaque = YES;
@@ -75,27 +39,21 @@ static NSString *MHBucketTitle(MHNewsBucket bucket)
 		UIView *sel = [[UIView alloc] initWithFrame:self.bounds];
 		sel.opaque = YES;
 		sel.backgroundColor = MHColorCardSelected;
-		sel.autoresizingMask = UIViewAutoresizingFlexibleWidth |
-			UIViewAutoresizingFlexibleHeight;
+		sel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 		self.selectedBackgroundView = sel;
 
 		CGFloat w = 320.0;
-
-		// 左侧 3pt 分类亮色竖条
-		_categoryBar = [[UIView alloc] initWithFrame:
-			CGRectMake(0, 0, kCategoryBarWidth, kNewsRowHeight)];
+		_categoryBar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kCategoryBarWidth, kNewsRowHeight)];
 		_categoryBar.opaque = YES;
 		[self.contentView addSubview:_categoryBar];
 
-		// 分类 / 来源：12pt
-		_metaLabel = [[UILabel alloc] initWithFrame:CGRectMake(13, 10, w - 13 - 10, 15)];
+		_metaLabel = [[UILabel alloc] initWithFrame:CGRectMake(13, 10, w - 23, 15)];
 		_metaLabel.font = MHFontRegular(12.0);
 		_metaLabel.backgroundColor = MHColorCardDark;
 		_metaLabel.opaque = YES;
 		[self.contentView addSubview:_metaLabel];
 
-		// 标题：16pt 粗体 #F1F5F9，最多 2 行
-		_titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(13, 28, w - 13 - 12, 42)];
+		_titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(13, 28, w - 25, 42)];
 		_titleLabel.font = MHFontBold(16.0);
 		_titleLabel.numberOfLines = 2;
 		_titleLabel.textColor = MHColorTextTitle;
@@ -104,8 +62,7 @@ static NSString *MHBucketTitle(MHNewsBucket bucket)
 		_titleLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
 		[self.contentView addSubview:_titleLabel];
 
-		// 摘要：13.5pt #94A3B8，最多 2 行，底部留 10pt 余白（108 - 72 - 26 = 10）
-		_summaryLabel = [[UILabel alloc] initWithFrame:CGRectMake(13, 72, w - 13 - 12, 26)];
+		_summaryLabel = [[UILabel alloc] initWithFrame:CGRectMake(13, 72, w - 25, 26)];
 		_summaryLabel.font = MHFontRegular(13.5);
 		_summaryLabel.numberOfLines = 2;
 		_summaryLabel.textColor = MHColorTextMuted;
@@ -114,7 +71,6 @@ static NSString *MHBucketTitle(MHNewsBucket bucket)
 		_summaryLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
 		[self.contentView addSubview:_summaryLabel];
 
-		// 底部分割线 #293241
 		_rule = [[UIView alloc] initWithFrame:CGRectMake(13, kNewsRowHeight - 1, w - 13, 1)];
 		_rule.backgroundColor = MHColorBorderDark;
 		_rule.opaque = YES;
@@ -128,20 +84,14 @@ static NSString *MHBucketTitle(MHNewsBucket bucket)
 {
 	UIColor *catColor = [MHStyle categoryColor:item.category];
 	_categoryBar.backgroundColor = catColor;
-
 	NSString *source = [item sourceHost];
 	_metaLabel.text = [source length] > 0 ?
 		[NSString stringWithFormat:@"%@ · %@", item.category, source] : item.category;
 	_metaLabel.textColor = catColor;
-
 	_titleLabel.text = item.title;
-
-	// 摘要优先用 summary（编辑压过的短句）；旧数据只有 detail 时退回它。
 	NSString *summary = item.summary;
 	if ([summary length] == 0)
 		summary = [item bodyText];
-	// 摘要显示 2 行，13.5pt 在 295pt 宽下约每行 21 字，两行约 42 字，
-	// 截到 60 字留出省略余量（多出的由 label 自己省略，不预先砍断句子）。
 	if ([summary length] > 60)
 		summary = [[summary substringToIndex:60] stringByAppendingString:@"…"];
 	_summaryLabel.text = summary;
@@ -149,28 +99,108 @@ static NSString *MHBucketTitle(MHNewsBucket bucket)
 
 @end
 
+#pragma mark - 订阅单集 Cell
+
+@interface MHFeedCell : UITableViewCell
+@property (nonatomic, strong) UIView *bar;
+@property (nonatomic, strong) UILabel *metaLabel;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UILabel *summaryLabel;
+@property (nonatomic, strong) UIView *rule;
+@end
+
+@implementation MHFeedCell
+
+- (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier
+{
+	self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+	if (self) {
+		self.opaque = YES;
+		self.backgroundColor = MHColorCardDark;
+		self.contentView.opaque = YES;
+		self.contentView.backgroundColor = MHColorCardDark;
+		UIView *sel = [[UIView alloc] initWithFrame:self.bounds];
+		sel.opaque = YES;
+		sel.backgroundColor = MHColorCardSelected;
+		sel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+		self.selectedBackgroundView = sel;
+
+		CGFloat w = 320.0;
+		_bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kCategoryBarWidth, kNewsRowHeight)];
+		_bar.backgroundColor = MHColorAccent;
+		_bar.opaque = YES;
+		[self.contentView addSubview:_bar];
+
+		_metaLabel = [[UILabel alloc] initWithFrame:CGRectMake(13, 8, w - 23, 16)];
+		_metaLabel.font = MHFontRegular(12.0);
+		_metaLabel.textColor = MHColorTextMuted;
+		_metaLabel.backgroundColor = MHColorCardDark;
+		_metaLabel.opaque = YES;
+		[self.contentView addSubview:_metaLabel];
+
+		_titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(13, 26, w - 25, 42)];
+		_titleLabel.font = MHFontBold(16.0);
+		_titleLabel.numberOfLines = 2;
+		_titleLabel.textColor = MHColorTextTitle;
+		_titleLabel.backgroundColor = MHColorCardDark;
+		_titleLabel.opaque = YES;
+		_titleLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+		[self.contentView addSubview:_titleLabel];
+
+		_summaryLabel = [[UILabel alloc] initWithFrame:CGRectMake(13, 70, w - 25, 28)];
+		_summaryLabel.font = MHFontRegular(13.5);
+		_summaryLabel.numberOfLines = 2;
+		_summaryLabel.textColor = MHColorTextMuted;
+		_summaryLabel.backgroundColor = MHColorCardDark;
+		_summaryLabel.opaque = YES;
+		_summaryLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+		[self.contentView addSubview:_summaryLabel];
+
+		_rule = [[UIView alloc] initWithFrame:CGRectMake(13, kNewsRowHeight - 1, w - 13, 1)];
+		_rule.backgroundColor = MHColorBorderDark;
+		_rule.opaque = YES;
+		_rule.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+		[self.contentView addSubview:_rule];
+	}
+	return self;
+}
+
+- (void)configureWithEpisode:(MHFeedEpisode *)ep
+{
+	_bar.backgroundColor = [MHStyle categoryColor:ep.sourceName];
+	_metaLabel.text = [NSString stringWithFormat:@"%@ · %@ · %@ · %@",
+		ep.sourceName ?: @"", ep.publishedDay ?: @"", ep.durationLine ?: @"", ep.transcriptBadge ?: @""];
+	_titleLabel.text = ep.title;
+	NSString *summary = ep.summary;
+	if ([summary length] > 60)
+		summary = [[summary substringToIndex:60] stringByAppendingString:@"…"];
+	_summaryLabel.text = summary;
+	_rule.backgroundColor = MHColorBorderDark;
+}
+
+@end
+
 #pragma mark - 主控制器
 
-@interface NewsViewController () <UITableViewDataSource, UITableViewDelegate>
-
-@property (nonatomic, strong) UIView *filterBar;
-@property (nonatomic, strong) NSMutableArray *filterButtons;   // UIButton
+@interface NewsViewController () <UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate,
+	UIScrollViewDelegate>
+@property (nonatomic, strong) UIScrollView *sourceBar;
+@property (nonatomic, strong) NSMutableArray *sourceButtons;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UILabel *emptyLabel;
 
-@property (nonatomic, assign) MHNewsBucket bucket;
-@property (nonatomic, strong) NSArray *filteredItems;          // MHBriefingItem
-
+@property (nonatomic, assign) BOOL showingBriefing;     // YES=今日早报
+@property (nonatomic, copy) NSString *selectedSourceId;  // nil=全部订阅
+@property (nonatomic, strong) NSArray *feedSources;      // MHFeedSource
+@property (nonatomic, strong) NSArray *displayEpisodes;  // MHFeedEpisode
+@property (nonatomic, strong) NSArray *displayBriefingItems;
 @end
 
 @implementation NewsViewController
 
-#pragma mark - lifecycle
-
 - (void)viewDidLoad
 {
 	[super viewDidLoad];
-
 	self.title = @"资讯";
 	self.view.opaque = YES;
 	self.view.backgroundColor = MHColorPageDark;
@@ -179,80 +209,31 @@ static NSString *MHBucketTitle(MHNewsBucket bucket)
 	CGFloat w = bounds.size.width;
 	CGFloat h = bounds.size.height;
 
-	_bucket = MHNewsBucketAll;
-	_filterButtons = [NSMutableArray array];
+	_showingBriefing = YES;
+	_sourceButtons = [NSMutableArray array];
 
-	// --- 顶部紧凑分类筛选栏 ---
-	_filterBar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, kFilterBarHeight)];
-	_filterBar.opaque = YES;
-	_filterBar.backgroundColor = MHColorHex(0x1B212C);
-	_filterBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[self.view addSubview:_filterBar];
-
-	// 底部 1px 分割线，把筛选栏和列表分开（用 #293241，与全 App 一致）。
-	UIView *barRule = [[UIView alloc] initWithFrame:
-		CGRectMake(0, kFilterBarHeight - 1, w, 1)];
+	_sourceBar = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, w, kSourceBarHeight)];
+	_sourceBar.showsHorizontalScrollIndicator = NO;
+	_sourceBar.backgroundColor = MHColorCardDark;
+	_sourceBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+	_sourceBar.delegate = self;
+	[self.view addSubview:_sourceBar];
+	UIView *barRule = [[UIView alloc] initWithFrame:CGRectMake(0, kSourceBarHeight - 1, w, 1)];
 	barRule.backgroundColor = MHColorBorderDark;
 	barRule.opaque = YES;
 	barRule.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[_filterBar addSubview:barRule];
+	[_sourceBar addSubview:barRule];
 
-	NSArray *titles = @[MHBucketTitle(MHNewsBucketAll),
-		MHBucketTitle(MHNewsBucketAIModel),
-		MHBucketTitle(MHNewsBucketHardware),
-		MHBucketTitle(MHNewsBucketEngineering)];
-
-	CGFloat pad = 10.0, gap = 6.0;
-	CGFloat chipH = 24.0;
-	CGFloat chipY = (kFilterBarHeight - 1 - chipH) / 2.0;
-
-	// 四个胶囊按内容宽度排布；剩余宽度平均分配，不做滚动视图（320pt 放得下）。
-	NSMutableArray *widths = [NSMutableArray array];
-	CGFloat total = pad * 2 + gap * ([titles count] - 1);
-	for (NSString *t in titles) {
-		UIFont *f = MHFontMedium(12.0);
-		CGSize s = [t sizeWithFont:f];
-		CGFloat cw = s.width + 20.0;
-		if (cw < 52)
-			cw = 52;
-		[widths addObject:@(cw)];
-		total += cw;
-	}
-	CGFloat slack = (w - total);
-	if (slack < 0)
-		slack = 0;
-	CGFloat extra = ([titles count] > 0) ? slack / [titles count] : 0;
-
-	CGFloat x = pad;
-	for (NSInteger i = 0; i < [titles count]; i++) {
-		CGFloat cw = [widths[i] doubleValue] + extra;
-		UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-		b.frame = CGRectMake(x, chipY, cw, chipH);
-		[b setTitle:titles[i] forState:UIControlStateNormal];
-		b.titleLabel.font = MHFontMedium(12.0);
-		b.tag = i;
-		[b addTarget:self action:@selector(filterTapped:)
-			forControlEvents:UIControlEventTouchUpInside];
-		[_filterBar addSubview:b];
-		[_filterButtons addObject:b];
-		x += cw + gap;
-	}
-
-	// --- 列表（占满剩余高度） ---
-	CGFloat tableTop = kFilterBarHeight;
 	_tableView = [[UITableView alloc] initWithFrame:
-		CGRectMake(0, tableTop, w, h - tableTop) style:UITableViewStylePlain];
+		CGRectMake(0, kSourceBarHeight, w, h - kSourceBarHeight) style:UITableViewStylePlain];
 	_tableView.dataSource = self;
 	_tableView.delegate = self;
-	_tableView.rowHeight = kNewsRowHeight;      // 固定行高，不实现 heightForRow
+	_tableView.rowHeight = kNewsRowHeight;
 	[MHStyle applyDarkThemeToTableView:_tableView grouped:NO];
-	_tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth |
-		UIViewAutoresizingFlexibleHeight;
+	_tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 	[self.view addSubview:_tableView];
 
-	// 空态 / 加载态提示（居中，不参与「有内容」断言——断言会跳过 hidden 视图）。
-	_emptyLabel = [[UILabel alloc] initWithFrame:
-		CGRectMake(20, tableTop + 60, w - 40, 60)];
+	_emptyLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, kSourceBarHeight + 60, w - 40, 60)];
 	_emptyLabel.font = MHFontRegular(13.5);
 	_emptyLabel.textColor = MHColorTextMuted;
 	_emptyLabel.textAlignment = NSTextAlignmentCenter;
@@ -260,24 +241,148 @@ static NSString *MHBucketTitle(MHNewsBucket bucket)
 	_emptyLabel.backgroundColor = MHColorPageDark;
 	_emptyLabel.opaque = YES;
 	_emptyLabel.hidden = YES;
-	_emptyLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
 	[self.view addSubview:_emptyLabel];
 
-	// --- 导航栏右上角：「播报稿」入口 ---
-	// 「阅读完整播报稿」本轮从早报首页搬到这里——资讯页是文字阅读场景，
-	// 逐字稿放这儿比放在首页更合理，首页因此可以只留 2 张卡片。
-	// 用深岩灰 tintColor（继承自 RootViewController 的导航栏配置）。
-	UIBarButtonItem *scriptItem = [[UIBarButtonItem alloc] initWithTitle:@"播报稿"
-		style:UIBarButtonItemStyleBordered target:self
-		action:@selector(openBroadcastScript:)];
-	self.navigationItem.rightBarButtonItem = scriptItem;
-
-	[[NSNotificationCenter defaultCenter] addObserver:self
-		selector:@selector(briefingDidUpdate:)
+	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(didUpdate:)
 		name:MHBriefingDidUpdateNotification object:nil];
+	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(didUpdate:)
+		name:MHFeedsDidUpdateNotification object:nil];
 
-	[self refreshFilterChips];
+	[self rebuildSourceBar];
 	[self render];
+}
+
+- (void)viewWillAppear:(BOOL)animated
+{
+	[super viewWillAppear:animated];
+	[self rebuildSourceBar];
+	[self render];
+}
+
+- (void)dealloc
+{
+	[[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (NSString *)currentFilter
+{
+	return _showingBriefing ? @"今日早报" : (_selectedSourceId ?: @"全部订阅");
+}
+
+- (void)didUpdate:(NSNotification *)note
+{
+	[self rebuildSourceBar];
+	[self render];
+}
+
+#pragma mark - 源切换栏
+
+- (void)rebuildSourceBar
+{
+	_feedSources = [MHDataStore shared].feedSources ?: @[];
+
+	for (UIButton *b in _sourceButtons)
+		[b removeFromSuperview];
+	[_sourceButtons removeAllObjects];
+
+	NSMutableArray *names = [NSMutableArray arrayWithObjects:@"今日早报", @"全部订阅", nil];
+	for (MHFeedSource *s in _feedSources)
+		[names addObject:s.name ?: s.sourceId];
+
+	CGFloat x = 8, gap = 6, chipH = 26, chipY = (kSourceBarHeight - 1 - chipH) / 2.0;
+	for (NSInteger i = 0; i < (NSInteger)[names count]; i++) {
+		NSString *title = names[i];
+		UIFont *f = MHFontMedium(12.5);
+		CGSize sz = [title sizeWithFont:f];
+		CGFloat cw = MAX(52, sz.width + 22);
+		UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+		b.frame = CGRectMake(x, chipY, cw, chipH);
+		[b setTitle:title forState:UIControlStateNormal];
+		b.titleLabel.font = f;
+		// tag: 0=今日早报, 1=全部订阅, >=2=第 (tag-2) 个源
+		b.tag = i;
+		[b addTarget:self action:@selector(sourceTapped:) forControlEvents:UIControlEventTouchUpInside];
+		[_sourceBar addSubview:b];
+		[_sourceButtons addObject:b];
+		x += cw + gap;
+	}
+	_sourceBar.contentSize = CGSizeMake(x + 8, kSourceBarHeight);
+	[self refreshSourceChips];
+}
+
+- (void)refreshSourceChips
+{
+	NSInteger selectedTag = 0;
+	if (!_showingBriefing) {
+		if (_selectedSourceId == nil)
+			selectedTag = 1;
+		else {
+			for (NSInteger i = 0; i < (NSInteger)[_feedSources count]; i++) {
+				MHFeedSource *s = _feedSources[i];
+				if ([s.sourceId isEqualToString:_selectedSourceId]) {
+					selectedTag = i + 2;
+					break;
+				}
+			}
+		}
+	}
+	for (NSInteger i = 0; i < (NSInteger)[_sourceButtons count]; i++) {
+		UIButton *b = _sourceButtons[i];
+		BOOL on = (i == selectedTag);
+		[b setTitleColor:(on ? MHColorHex(0x0F172A) : MHColorHex(0xB6C0CE))
+			forState:UIControlStateNormal];
+		[b setBackgroundImage:[MHStyle roundedImageWithSize:b.bounds.size
+			radius:b.bounds.size.height / 2.0
+			fill:(on ? MHColorAccent : MHColorHex(0x27303D))
+			border:(on ? nil : MHColorBorderDark) borderWidth:(on ? 0 : 1)]
+			forState:UIControlStateNormal];
+	}
+}
+
+- (void)sourceTapped:(UIButton *)sender
+{
+	NSInteger tag = sender.tag;
+	if (tag == 0) {
+		_showingBriefing = YES;
+		_selectedSourceId = nil;
+	} else if (tag == 1) {
+		_showingBriefing = NO;
+		_selectedSourceId = nil;
+	} else {
+		_showingBriefing = NO;
+		MHFeedSource *s = _feedSources[tag - 2];
+		_selectedSourceId = s.sourceId;
+	}
+	[self refreshSourceChips];
+	[self updateNavItems];
+	[self render];
+}
+
+#pragma mark - 上下文导航
+
+- (void)updateNavItems
+{
+	UIBarButtonItem *left = nil;
+	UIBarButtonItem *right = nil;
+	if (_showingBriefing) {
+		left = [[UIBarButtonItem alloc] initWithTitle:@"往期"
+			style:UIBarButtonItemStyleBordered target:self action:@selector(openArchive:)];
+		right = [[UIBarButtonItem alloc] initWithTitle:@"播报稿"
+			style:UIBarButtonItemStyleBordered target:self action:@selector(openBroadcastScript:)];
+	} else {
+		left = [[UIBarButtonItem alloc] initWithTitle:@"同步"
+			style:UIBarButtonItemStyleBordered target:self action:@selector(doSync:)];
+		right = [[UIBarButtonItem alloc] initWithTitle:@"投喂"
+			style:UIBarButtonItemStyleBordered target:self action:@selector(doIngest:)];
+	}
+	self.navigationItem.leftBarButtonItem = left;
+	self.navigationItem.rightBarButtonItem = right;
+}
+
+- (void)openArchive:(id)sender
+{
+	ArchiveViewController *vc = [[ArchiveViewController alloc] init];
+	[self.navigationController pushViewController:vc animated:YES];
 }
 
 - (void)openBroadcastScript:(id)sender
@@ -291,140 +396,127 @@ static NSString *MHBucketTitle(MHNewsBucket bucket)
 	[self.navigationController pushViewController:vc animated:YES];
 }
 
-- (void)viewWillAppear:(BOOL)animated
+- (void)doSync:(id)sender
 {
-	[super viewWillAppear:animated];
-	// 每次都从 store 拉：别的页可能刚刷新过数据。
-	[self render];
+	[MHToast show:@"正在触发订阅同步…"];
+	[[MHDataStore shared] syncFeedsWithCompletion:^(NSString *message, NSError *error) {
+		[MHToast show:error ? [MHAPI messageForError:error] : (message ?: @"同步完成")];
+	}];
 }
 
-- (void)dealloc
+- (void)doIngest:(id)sender
 {
-	[[NSNotificationCenter defaultCenter] removeObserver:self];
+	UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"投喂新视频"
+		message:@"输入 B 站 BV 号或视频链接" delegate:self
+		cancelButtonTitle:@"取消" otherButtonTitles:@"投喂", nil];
+	alert.alertViewStyle = UIAlertViewStylePlainTextInput;
+	[alert show];
 }
 
-#pragma mark - 筛选
-
-- (NSString *)currentFilter
+- (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)buttonIndex
 {
-	return MHBucketTitle(_bucket);
-}
-
-- (void)refreshFilterChips
-{
-	for (NSInteger i = 0; i < [_filterButtons count]; i++) {
-		UIButton *b = _filterButtons[i];
-		BOOL on = ((MHNewsBucket)i == _bucket);
-		[b setTitleColor:(on ? MHColorHex(0x0F172A) : MHColorHex(0xB6C0CE))
-			forState:UIControlStateNormal];
-		[b setBackgroundImage:[MHStyle roundedImageWithSize:b.bounds.size
-			radius:b.bounds.size.height / 2.0
-			fill:(on ? MHColorAccent : MHColorHex(0x27303D))
-			border:(on ? nil : MHColorBorderDark)
-			borderWidth:(on ? 0 : 1)] forState:UIControlStateNormal];
-	}
-}
-
-- (void)filterTapped:(id)sender
-{
-	UIButton *b = (UIButton *)sender;
-	MHNewsBucket bucket = (MHNewsBucket)b.tag;
-	if (bucket == _bucket)
+	if (buttonIndex == alertView.cancelButtonIndex)
 		return;
-	_bucket = bucket;
-	[self refreshFilterChips];
-	[self render];
-	MHLog(@"资讯 筛选切换: %@", MHBucketTitle(_bucket));
+	NSString *text = [[alertView textFieldAtIndex:0].text
+		stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+	if ([text length] == 0) {
+		[MHToast show:@"请输入 BV 号或链接"];
+		return;
+	}
+	__weak NewsViewController *weakSelf = self;
+	[[MHDataStore shared] ingestFeed:text completion:^(NSString *message, NSError *error) {
+		[MHToast show:error ? message : (message ?: @"已接受投喂")];
+		if (!error)
+			[weakSelf performSelector:@selector(reloadAfterIngest) withObject:nil afterDelay:2.0];
+	}];
+}
+
+- (void)reloadAfterIngest
+{
+	[[MHDataStore shared] refreshFeedsForce:YES completion:nil];
 }
 
 #pragma mark - 渲染
 
 - (void)render
 {
-	MHBriefing *briefing = [MHDataStore shared].briefing;
-	NSArray *all = briefing.items ?: @[];
-
-	if (_bucket == MHNewsBucketAll) {
-		_filteredItems = all;
+	MHDataStore *store = [MHDataStore shared];
+	if (_showingBriefing) {
+		MHBriefing *b = store.briefing;
+		_displayBriefingItems = b.items ?: @[];
 	} else {
-		NSMutableArray *picked = [NSMutableArray array];
-		for (MHBriefingItem *item in all) {
-			if (MHBucketForCategory(item.category) == _bucket)
-				[picked addObject:item];
+		NSMutableArray *eps = [NSMutableArray array];
+		for (MHFeedEpisode *ep in store.feedEpisodes) {
+			if (_selectedSourceId == nil ||
+				[ep.sourceId isEqualToString:_selectedSourceId])
+				[eps addObject:ep];
 		}
-		_filteredItems = picked;
+		_displayEpisodes = eps;
 	}
 
-	// **关键**：只改 navigationItem.title，绝不改 self.title。
-	// UIViewController.title 同时被 UITabBarItem 和 UINavigationItem 用作标题来源，
-	// 一旦写成 "资讯 · 10 条"，底栏标签也会变成 "资讯 · 10 条"（上一轮真机就是
-	// 底栏被撑成 "资讯 · 10 条" 覆盖掉了简洁的 "资讯"）。
-	// navigationItem.title 只影响导航栏，底栏仍取 self.title = @"资讯"。
-	self.navigationItem.title = [NSString stringWithFormat:@"资讯 · %lu 条",
-		(unsigned long)[_filteredItems count]];
+	// 只改 navigationItem.title，底栏标签恒为「资讯」。
+	NSInteger count = _showingBriefing ? (NSInteger)[_displayBriefingItems count]
+		: (NSInteger)[_displayEpisodes count];
+	self.navigationItem.title = [NSString stringWithFormat:@"资讯 · %ld 条", (long)count];
 
+	[self updateNavItems];
 	[_tableView reloadData];
 
-	if ([_filteredItems count] > 0) {
-		_emptyLabel.hidden = YES;
-		return;
-	}
-
-	// 空态：区分「还没数据」和「这个分类确实没有」。
-	MHDataStore *store = [MHDataStore shared];
-	NSString *text = nil;
-	if (briefing == nil) {
-		if (store.briefingState == MHConnectionStateLoading)
-			text = @"正在获取今日资讯…";
-		else if ([store.briefingError length] > 0)
-			text = store.briefingError;
+	BOOL empty = (count == 0);
+	_emptyLabel.hidden = !empty;
+	if (empty) {
+		if (!_showingBriefing)
+			_emptyLabel.text = @"暂无订阅内容，点右上角「同步」拉取";
 		else
-			text = @"暂无资讯";
-	} else {
-		text = [NSString stringWithFormat:@"「%@」分类下暂无资讯\n试试左上角的「全部」",
-			MHBucketTitle(_bucket)];
+			_emptyLabel.text = @"正在获取今日资讯…";
 	}
-	_emptyLabel.text = text;
-	_emptyLabel.hidden = NO;
-}
-
-- (void)briefingDidUpdate:(NSNotification *)note
-{
-	[self render];
 }
 
 #pragma mark - 表格
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
-	return [_filteredItems count];
+	return _showingBriefing ? (NSInteger)[_displayBriefingItems count]
+		: (NSInteger)[_displayEpisodes count];
 }
 
-- (UITableViewCell *)tableView:(UITableView *)tableView
-	cellForRowAtIndexPath:(NSIndexPath *)indexPath
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
 {
-	static NSString *cellId = @"MHNewsCell";
-	MHNewsCell *cell = (MHNewsCell *)[tableView dequeueReusableCellWithIdentifier:cellId];
+	if (_showingBriefing) {
+		static NSString *cid = @"MHNewsCell";
+		MHNewsCell *cell = (MHNewsCell *)[tableView dequeueReusableCellWithIdentifier:cid];
+		if (cell == nil)
+			cell = [[MHNewsCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:cid];
+		if (indexPath.row < (NSInteger)[_displayBriefingItems count])
+			[cell configureWithItem:_displayBriefingItems[indexPath.row]];
+		return cell;
+	}
+	static NSString *fid = @"MHFeedCell";
+	MHFeedCell *cell = (MHFeedCell *)[tableView dequeueReusableCellWithIdentifier:fid];
 	if (cell == nil)
-		cell = [[MHNewsCell alloc] initWithStyle:UITableViewCellStyleDefault
-			reuseIdentifier:cellId];
-
-	if (indexPath.row < (NSInteger)[_filteredItems count])
-		[cell configureWithItem:_filteredItems[indexPath.row]];
+		cell = [[MHFeedCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:fid];
+	if (indexPath.row < (NSInteger)[_displayEpisodes count])
+		[cell configureWithEpisode:_displayEpisodes[indexPath.row]];
 	return cell;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
 {
 	[tableView deselectRowAtIndexPath:indexPath animated:YES];
-
-	if (indexPath.row >= (NSInteger)[_filteredItems count])
-		return;
-
-	MHBriefing *briefing = [MHDataStore shared].briefing;
-	BriefingDetailViewController *vc = [[BriefingDetailViewController alloc]
-		initWithItem:_filteredItems[indexPath.row] date:briefing.date];
-	[self.navigationController pushViewController:vc animated:YES];
+	if (_showingBriefing) {
+		if (indexPath.row >= (NSInteger)[_displayBriefingItems count])
+			return;
+		MHBriefing *briefing = [MHDataStore shared].briefing;
+		BriefingDetailViewController *vc = [[BriefingDetailViewController alloc]
+			initWithItem:_displayBriefingItems[indexPath.row] date:briefing.date];
+		[self.navigationController pushViewController:vc animated:YES];
+	} else {
+		if (indexPath.row >= (NSInteger)[_displayEpisodes count])
+			return;
+		FeedDetailViewController *vc = [[FeedDetailViewController alloc]
+			initWithEpisode:_displayEpisodes[indexPath.row]];
+		[self.navigationController pushViewController:vc animated:YES];
+	}
 }
 
 @end

@@ -49,7 +49,7 @@ mkdir -p evidence
 	echo
 	echo "### 3. 配置（密钥已脱敏，只看结构）"
 	R 'ls -l "/var/mobile/Library/Application Support/MorningHub/config.plist"'
-	R 'cat "/var/mobile/Library/Application Support/MorningHub/config.plist" | grep -v "<string>voJsfS4r" '
+	echo "（config.plist 内容省略，避免泄露密钥；仅确认文件存在即可）"
 	echo
 	echo "### 4. 二进制体积（设备侧实测）"
 	R "ls -l /var/mobile/LegacyApps/$APP.app/$APP"

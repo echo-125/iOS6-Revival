@@ -7,8 +7,15 @@
 #import "MHConfig.h"
 #import "MHDataStore.h"
 #import "MHLog.h"
+#import "MHStyle.h"
+#import "MHToast.h"
 #import "MHAutotest.h"
 #import "RootViewController.h"
+
+@interface AppDelegate ()
+// P3：锁屏后台播报进行中时，前台弹出的接管浮层。
+@property (nonatomic, strong) UIView *backgroundAlarmOverlay;
+@end
 
 @implementation AppDelegate
 
@@ -91,6 +98,129 @@ didFinishLaunchingWithOptions:(NSDictionary *)launchOptions
 {
 	// 每次回到前台都重算一次下一次闹钟（跨天/改配置后要滚动）。
 	[[AlarmScheduler shared] scheduleNotificationsForConfig:[MHConfig shared].alarmConfig];
+
+	// P3：如果锁屏后台播报正在进行，立刻让用户能一键停掉。
+	[self checkBackgroundAlarmPlaying];
+}
+
+#pragma mark - P3：前台接管后台播报
+
+// 检测 mh_alarmd 是否正在播（读 alarmd.pid + kill(pid,0)）。
+// 在播就弹一个暗黑浮层，提供「停止闹钟」与「停止并看文字版」。
+//
+// 为什么必须在 applicationDidBecomeActive 里做：
+//   用户听到声音点亮屏幕解锁进 App，第一件事就是找「怎么关掉」。
+//   如果这一步没有入口，用户只能等它自己播完 2 分钟，体验很差。
+- (void)checkBackgroundAlarmPlaying
+{
+	pid_t pid = [[AlarmScheduler shared] runningAlarmdPid];
+	if (pid <= 0) {
+		// 没有在播：顺手把可能残留的浮层撤掉。
+		[self dismissBackgroundAlarmOverlay];
+		return;
+	}
+
+	// 已经有浮层就不重复弹。
+	if (_backgroundAlarmOverlay != nil)
+		return;
+
+	MHLog(@"检测到锁屏后台播报进行中 pid=%d，弹出接管浮层", (int)pid);
+
+	UIWindow *window = self.window;
+	if (window == nil)
+		return;
+
+	CGRect bounds = window.bounds;
+	UIView *overlay = [[UIView alloc] initWithFrame:bounds];
+	overlay.backgroundColor = [UIColor colorWithWhite:0 alpha:0.88];
+	overlay.opaque = NO;
+	overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth |
+		UIViewAutoresizingFlexibleHeight;
+	[window addSubview:overlay];
+	_backgroundAlarmOverlay = overlay;
+
+	// 标题
+	UILabel *title = [[UILabel alloc] initWithFrame:
+		CGRectMake(20, bounds.size.height * 0.22, bounds.size.width - 40, 30)];
+	title.font = MHFontBold(20.0);
+	title.textAlignment = NSTextAlignmentCenter;
+	title.textColor = MHColorTextPrimaryDark;
+	title.backgroundColor = [UIColor clearColor];
+	title.opaque = NO;
+	title.text = @"早报闹钟播报中";
+	[overlay addSubview:title];
+
+	// 副标
+	UILabel *sub = [[UILabel alloc] initWithFrame:
+		CGRectMake(20, bounds.size.height * 0.22 + 34, bounds.size.width - 40, 20)];
+	sub.font = MHFontRegular(13.5);
+	sub.textAlignment = NSTextAlignmentCenter;
+	sub.textColor = MHColorTextMuted;
+	sub.backgroundColor = [UIColor clearColor];
+	sub.opaque = NO;
+	sub.text = @"正在锁屏播放今日早报";
+	[overlay addSubview:sub];
+
+	// 两个按钮
+	CGFloat margin = 24, gap = 12;
+	CGFloat bw = bounds.size.width - margin * 2;
+	CGFloat bh = 48;
+	CGFloat by = bounds.size.height * 0.46;
+
+	UIButton *stopBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+	stopBtn.frame = CGRectMake(margin, by, bw, bh);
+	[stopBtn setTitle:@"停止闹钟" forState:UIControlStateNormal];
+	[stopBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+	stopBtn.titleLabel.font = MHFontBold(16.0);
+	[stopBtn setBackgroundImage:[MHStyle blueButtonImageWithSize:
+		CGSizeMake(bw, bh) radius:10] forState:UIControlStateNormal];
+	[stopBtn addTarget:self action:@selector(stopAlarmOnly:)
+		forControlEvents:UIControlEventTouchUpInside];
+	[overlay addSubview:stopBtn];
+
+	UIButton *stopAndReadBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+	stopAndReadBtn.frame = CGRectMake(margin, by + bh + gap, bw, bh);
+	[stopAndReadBtn setTitle:@"停止并看文字版" forState:UIControlStateNormal];
+	[stopAndReadBtn setTitleColor:MHColorTextTitle forState:UIControlStateNormal];
+	stopAndReadBtn.titleLabel.font = MHFontRegular(15.0);
+	[stopAndReadBtn setBackgroundImage:[MHStyle darkButtonImageWithSize:
+		CGSizeMake(bw, bh) radius:10 border:MHColorBorderStrong]
+		forState:UIControlStateNormal];
+	[stopAndReadBtn addTarget:self action:@selector(stopAndRead:)
+		forControlEvents:UIControlEventTouchUpInside];
+	[overlay addSubview:stopAndReadBtn];
+}
+
+- (void)dismissBackgroundAlarmOverlay
+{
+	if (_backgroundAlarmOverlay != nil) {
+		[_backgroundAlarmOverlay removeFromSuperview];
+		_backgroundAlarmOverlay = nil;
+	}
+}
+
+- (void)stopAlarmOnly:(id)sender
+{
+	BOOL stopped = [[AlarmScheduler shared] stopBackgroundAlarmd];
+	MHLog(@"用户在前台停止后台播报: %d", (int)stopped);
+	[self dismissBackgroundAlarmOverlay];
+	[MHToast show:stopped ? @"闹钟已停止" : @"闹钟已结束"];
+}
+
+- (void)stopAndRead:(id)sender
+{
+	BOOL stopped = [[AlarmScheduler shared] stopBackgroundAlarmd];
+	MHLog(@"用户在前台停止后台播报并跳转文字版: %d", (int)stopped);
+	[self dismissBackgroundAlarmOverlay];
+
+	// 切到「资讯」Tab（Tab 2）。
+	UIViewController *root = self.window.rootViewController;
+	if ([root isKindOfClass:[UITabBarController class]]) {
+		UITabBarController *tabs = (UITabBarController *)root;
+		if ([tabs.viewControllers count] > 1)
+			tabs.selectedIndex = 1;
+	}
+	[MHToast show:stopped ? @"已停止，正在看文字版" : @"已切到文字版"];
 }
 
 #pragma mark - 远程控制

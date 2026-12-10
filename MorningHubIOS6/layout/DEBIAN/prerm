@@ -1,10 +1,29 @@
 #!/bin/sh
-# MorningHubIOS6 prerm —— 卸载时清掉 /Applications 软链。
+# MorningHubIOS6 prerm —— 卸载时先停播报、卸定时任务，再清软链。
 # 数据分区的 App 本体与被 dpkg 记在包的 manifest 里，由 dpkg 自己删。
 # 本文件必须是 LF 换行。
 
 LINK=/Applications/MorningHubIOS6.app
+LEGACY_APP=/var/mobile/LegacyApps/MorningHubIOS6.app
+SYNC_PLIST=/Library/LaunchDaemons/com.he2000.morninghub.sync.plist
+PREFETCH_PLIST=/Library/LaunchDaemons/com.he2000.morninghub.prefetch.plist
+ALARM_PLIST=/Library/LaunchDaemons/com.he2000.morninghub.alarm.plist
 
+# 1) 停止正在播报的实例（否则卸载后音频还在响，用户以为卸载失败）。
+if [ -x "$LEGACY_APP/mh_alarmd" ]; then
+	"$LEGACY_APP/mh_alarmd" --stop >/dev/null 2>&1 || true
+fi
+
+# 2) 卸载三个 LaunchDaemon 并删除 plist。
+#    sync 是本包自带的，prefetch/alarm 是运行时由 mh_sync 生成的。
+for p in "$ALARM_PLIST" "$PREFETCH_PLIST" "$SYNC_PLIST"; do
+	if [ -f "$p" ]; then
+		/bin/launchctl unload "$p" >/dev/null 2>&1 || true
+		rm -f "$p"
+	fi
+done
+
+# 3) 清软链。
 if [ -L "$LINK" ]; then
 	rm -f "$LINK"
 fi

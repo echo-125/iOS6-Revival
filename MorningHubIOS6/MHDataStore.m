@@ -3,11 +3,16 @@
 #import "MHAPI.h"
 #import "MHConfig.h"
 #import "MHLog.h"
+#import "MHPlaylistStore.h"
+#import "MHAudioCache.h"
+#import "MHFeedCache.h"
 
 NSString *const MHBriefingDidUpdateNotification = @"MHBriefingDidUpdate";
 NSString *const MHMonitorDidUpdateNotification = @"MHMonitorDidUpdate";
 NSString *const MHArchiveDidUpdateNotification = @"MHArchiveDidUpdate";
 NSString *const MHConnectionStateDidChangeNotification = @"MHConnectionStateDidChange";
+NSString *const MHFeedsDidUpdateNotification = @"MHFeedsDidUpdate";
+NSString *const MHSettingsDidUpdateNotification = @"MHSettingsDidUpdate";
 
 static NSString *const kETagDefaultsKey = @"MHBriefingETag";
 
@@ -23,6 +28,13 @@ static NSString *const kETagDefaultsKey = @"MHBriefingETag";
 @property (nonatomic, readwrite) NSString *monitorError;
 @property (nonatomic, readwrite) NSDate *monitorLastUpdate;
 @property (nonatomic, readwrite) BOOL isMonitorPolling;
+@property (nonatomic, readwrite) NSArray *feedSources;
+@property (nonatomic, readwrite) NSArray *feedEpisodes;
+@property (nonatomic, readwrite) NSString *feedsError;
+@property (nonatomic, readwrite) BOOL feedsLoading;
+@property (nonatomic, readwrite) NSArray *contentServices;
+@property (nonatomic, readwrite) MHServerSettings *serverSettings;
+@property (nonatomic, strong) NSString *feedETag;
 
 @property (nonatomic, strong) NSTimer *monitorTimer;
 @property (nonatomic, assign) BOOL monitorLoading;
@@ -52,9 +64,13 @@ static MHDataStore *gShared = nil;
 		_briefingState = MHConnectionStateUnknown;
 		_monitorState = MHConnectionStateUnknown;
 		_archive = @[];
+		_feedSources = @[];
+		_feedEpisodes = @[];
+		_contentServices = @[];
 		_pendingBriefingCompletions = [NSMutableArray array];
 		[self migrateLegacyBriefingCache];
 		[self loadCachedBriefing];
+		[self installAudioTrackPreparer];
 	}
 	return self;
 }
@@ -331,18 +347,36 @@ static MHDataStore *gShared = nil;
 	_monitorLoading = YES;
 	_monitorState = MHConnectionStateLoading;
 
-	[[MHAPI shared] fetchMonitorStatus:^(NSDictionary *json, NSError *error) {
+	// 并发拉取 monitor/status 与 service/status，两者都回来后再统一渲染。
+	__block NSDictionary *monJSON = nil;
+	__block NSError *monErr = nil;
+	__block NSDictionary *svcJSON = nil;
+	__block int pending = 2;
+
+	void (^finishOne)(void) = ^{
+		pending--;
+		if (pending > 0)
+			return;
 		_monitorLoading = NO;
 
-		if (error != nil) {
+		// 内容服务 + issues 来自 service/status。
+		if ([svcJSON isKindOfClass:[NSDictionary class]]) {
+			NSDictionary *components = svcJSON[@"components"];
+			self.contentServices = [MHContentService contentServicesFromComponents:components];
+			id issues = svcJSON[@"issues"];
+			self->_contentServices = self.contentServices;
+			(void)issues;
+		}
+
+		if (monErr != nil) {
 			_monitorState = MHConnectionStateError;
-			_monitorError = [MHAPI messageForError:error];
+			_monitorError = [MHAPI messageForError:monErr];
 			MHLog(@"monitor 刷新失败: %@", _monitorError);
 			[self post:MHMonitorDidUpdateNotification];
 			return;
 		}
 
-		MHMonitorSnapshot *snap = [MHMonitorSnapshot snapshotWithDictionary:json];
+		MHMonitorSnapshot *snap = [MHMonitorSnapshot snapshotWithDictionary:monJSON];
 		if (![snap isUsable]) {
 			_monitorState = MHConnectionStateError;
 			_monitorError = @"监控数据不完整";
@@ -350,14 +384,29 @@ static MHDataStore *gShared = nil;
 			return;
 		}
 
+		// 把内容服务与 service issues 融合进快照。
+		snap.contentServices = self.contentServices ?: @[];
+		id svcIssues = [svcJSON isKindOfClass:[NSDictionary class]] ? svcJSON[@"issues"] : nil;
+		snap.serviceIssues = [svcIssues isKindOfClass:[NSArray class]] ? svcIssues : @[];
+
 		_monitor = snap;
 		_monitorState = MHConnectionStateOK;
 		_monitorError = nil;
 		_monitorLastUpdate = [NSDate date];
-		MHLog(@"monitor 已更新: level=%@ cpu=%.1f%% services=%lu containers=%lu",
+		MHLog(@"monitor 已更新: level=%@ cpu=%.1f%% services=%lu containers=%lu 内容服务=%lu",
 			snap.level, snap.cpuPercent, (unsigned long)[snap.services count],
-			(unsigned long)[snap.containers count]);
+			(unsigned long)[snap.containers count], (unsigned long)[snap.contentServices count]);
 		[self post:MHMonitorDidUpdateNotification];
+	};
+
+	[[MHAPI shared] fetchMonitorStatus:^(NSDictionary *json, NSError *error) {
+		monJSON = json;
+		monErr = error;
+		finishOne();
+	}];
+	[[MHAPI shared] fetchServiceStatus:^(NSDictionary *json, NSError *error) {
+		svcJSON = json;
+		finishOne();
 	}];
 }
 
@@ -415,6 +464,318 @@ static MHDataStore *gShared = nil;
 		if (completion)
 			completion(message, nil);
 	}];
+}
+
+#pragma mark - 多源 Feeds
+
+- (void)refreshFeedsForce:(BOOL)force completion:(void (^)(NSError *))completion
+{
+	if (_feedsLoading) {
+		if (completion)
+			completion(nil);
+		return;
+	}
+	_feedsLoading = YES;
+	[self post:MHFeedsDidUpdateNotification];
+
+	[[MHAPI shared] fetchFeedSources:^(NSDictionary *json, NSError *error) {
+		if (error != nil) {
+			self->_feedsLoading = NO;
+			self->_feedsError = [MHAPI messageForError:error];
+			MHLog(@"feeds sources 刷新失败: %@", self->_feedsError);
+			[self post:MHFeedsDidUpdateNotification];
+			if (completion)
+				completion(error);
+			return;
+		}
+
+		NSMutableArray *sources = [NSMutableArray array];
+		id raw = json[@"sources"];
+		if ([raw isKindOfClass:[NSArray class]]) {
+			for (id one in (NSArray *)raw) {
+				MHFeedSource *s = [MHFeedSource sourceWithDictionary:one];
+				if (s)
+					[sources addObject:s];
+			}
+		}
+		self.feedSources = sources;
+
+		// 增量发现源，驱动两套队列（briefing 首位，新源追加）。
+		MHBriefing *b = self.briefing;
+		[[MHPlaylistStore shared] syncWithSources:sources
+			briefingDate:(b ? b.date : @"")
+			briefingDuration:(b && b.audio ? (NSInteger)b.audio.durationSec : 0)];
+
+		NSString *etag = force ? nil : self.feedETag;
+		[[MHAPI shared] fetchFeedEpisodesForSource:nil limit:50 offset:0 etag:etag
+			completion:^(NSDictionary *j2, NSString *tag, BOOL notModified, NSError *e2) {
+				self->_feedsLoading = NO;
+				if (e2 != nil) {
+					self->_feedsError = [MHAPI messageForError:e2];
+					MHLog(@"feeds episodes 刷新失败: %@", self->_feedsError);
+					[self post:MHFeedsDidUpdateNotification];
+					if (completion) completion(e2);
+					return;
+				}
+				if (!notModified && [j2 isKindOfClass:[NSDictionary class]]) {
+					if ([tag length] > 0) self.feedETag = tag;
+					NSMutableArray *eps = [NSMutableArray array];
+					id rawEps = j2[@"entries"];
+					if ([rawEps isKindOfClass:[NSArray class]]) {
+						for (id one in (NSArray *)rawEps) {
+							MHFeedEpisode *ep = [MHFeedEpisode episodeWithDictionary:one];
+							if (ep) [eps addObject:ep];
+						}
+					}
+					[eps sortUsingComparator:^NSComparisonResult(MHFeedEpisode *a, MHFeedEpisode *b2) {
+						return [b2.publishedAt compare:a.publishedAt];
+					}];
+					self.feedEpisodes = eps;
+				}
+				self->_feedsError = nil;
+				MHLog(@"feeds 已更新: sources=%lu episodes=%lu",
+					(unsigned long)[self.feedSources count],
+					(unsigned long)[self.feedEpisodes count]);
+				[self post:MHFeedsDidUpdateNotification];
+				if (completion) completion(nil);
+			}];
+	}];
+}
+
+- (MHFeedEpisode *)latestEpisodeForSourceId:(NSString *)sourceId
+{
+	if ([sourceId length] == 0)
+		return nil;
+	for (MHFeedEpisode *ep in _feedEpisodes)
+		if ([ep.sourceId isEqualToString:sourceId])
+			return ep;   // 已按发布时间倒序
+	return nil;
+}
+
+- (void)syncFeedsWithCompletion:(void (^)(NSString *, NSError *))completion
+{
+	[[MHAPI shared] triggerFeedsSync:^(NSDictionary *json, NSError *error) {
+		if (error != nil) {
+			if (error.code == MHAPIErrorCodeConflict) {
+				if (completion) completion(@"已有同步任务在运行，稍后自动刷新", nil);
+				[self pollFeedsSyncAttempt:0 completion:nil];
+				return;
+			}
+			if (completion) completion(nil, error);
+			return;
+		}
+		NSString *status = json[@"status"];
+		if (completion)
+			completion([NSString stringWithFormat:@"同步已开始（%@），正在轮询…", status ?: @"accepted"], nil);
+		[self pollFeedsSyncAttempt:0 completion:nil];
+	}];
+}
+
+- (void)pollFeedsSyncAttempt:(NSInteger)attempt completion:(void (^)(NSError *))completion
+{
+	if (attempt >= 15) {
+		[self refreshFeedsForce:YES completion:completion];
+		return;
+	}
+	__weak MHDataStore *weakSelf = self;
+	[[MHAPI shared] fetchFeedsSyncStatus:^(NSDictionary *json, NSError *error) {
+		MHDataStore *ss = weakSelf;
+		if (ss == nil) return;
+		BOOL running = NO;
+		if ([json isKindOfClass:[NSDictionary class]]) {
+			id r = json[@"running"];
+			if ([r isKindOfClass:[NSNumber class]]) running = [r boolValue];
+			NSString *st = json[@"status"];
+			if ([st isEqualToString:@"running"] || [st isEqualToString:@"pending"]) running = YES;
+		}
+		if (error == nil && !running) {
+			[ss refreshFeedsForce:YES completion:completion];
+			return;
+		}
+		[ss performSelector:@selector(retryPollFeedsSync:) withObject:@(attempt) afterDelay:2.0];
+		(ss) ? (void)0 : (void)0;
+	}];
+}
+
+- (void)retryPollFeedsSync:(NSNumber *)attempt
+{
+	[self pollFeedsSyncAttempt:[attempt integerValue] + 1 completion:nil];
+}
+
+- (void)ingestFeed:(NSString *)url completion:(void (^)(NSString *, NSError *))completion
+{
+	[[MHAPI shared] ingestFeedWithURL:url completion:^(NSDictionary *json, NSError *error) {
+		if (error != nil) {
+			NSString *msg = nil;
+			if (error.code == MHAPIErrorCodeBadJSON)
+				msg = @"链接或 BV 号格式不正确";
+			else if (error.code == MHAPIErrorCodeConflict)
+				msg = @"该视频已投喂过";
+			if (completion) completion(msg, error);
+			return;
+		}
+		NSString *st = json[@"status"];
+		if (completion)
+			completion([NSString stringWithFormat:@"已接受投喂（%@）", st ?: @"accepted"], nil);
+		[self pollFeedsSyncAttempt:0 completion:nil];
+	}];
+}
+
+#pragma mark - 内容服务 + 云端设置
+
+- (void)refreshServiceStatus
+{
+	[[MHAPI shared] fetchServiceStatus:^(NSDictionary *json, NSError *error) {
+		if (error != nil) {
+			MHLog(@"service/status 刷新失败: %@", [MHAPI messageForError:error]);
+			return;
+		}
+		id comps = json[@"components"];
+		self.contentServices = [MHContentService contentServicesFromComponents:
+			([comps isKindOfClass:[NSDictionary class]] ? comps : nil)];
+		MHLog(@"内容服务已更新: %lu 项", (unsigned long)[self.contentServices count]);
+		[self post:MHMonitorDidUpdateNotification];
+	}];
+}
+
+- (void)refreshSettingsWithCompletion:(void (^)(NSError *))completion
+{
+	[[MHAPI shared] fetchSettings:^(NSDictionary *json, NSError *error) {
+		if (error != nil) {
+			if (completion) completion(error);
+			return;
+		}
+		self.serverSettings = [MHServerSettings settingsWithDictionary:json];
+		MHLog(@"settings 已更新: city=%@ rate=%@ disabled=%lu",
+			self.serverSettings.weatherCity, self.serverSettings.ttsRate,
+			(unsigned long)[self.serverSettings.disabledSources count]);
+		[self post:MHSettingsDidUpdateNotification];
+		if (completion) completion(nil);
+	}];
+}
+
+- (void)patchSettings:(NSDictionary *)patch completion:(void (^)(NSError *))completion
+{
+	[[MHAPI shared] patchSettings:patch completion:^(NSDictionary *json, NSError *error) {
+		if (error != nil) {
+			if (completion) completion(error);
+			return;
+		}
+		// PATCH 返回的就是最新完整设置，直接用它刷新，省一次往返。
+		if ([json isKindOfClass:[NSDictionary class]]) {
+			self.serverSettings = [MHServerSettings settingsWithDictionary:json];
+			[self post:MHSettingsDidUpdateNotification];
+		}
+		MHLog(@"settings PATCH ok: city=%@", self.serverSettings.weatherCity);
+		if (completion) completion(nil);
+	}];
+}
+
+- (void)searchCities:(NSString *)query completion:(void (^)(NSArray *, NSError *))completion
+{
+	[[MHAPI shared] searchCities:query completion:^(NSDictionary *json, NSError *error) {
+		if (error != nil) {
+			if (completion) completion(nil, error);
+			return;
+		}
+		NSMutableArray *cities = [NSMutableArray array];
+		id raw = json[@"cities"];
+		if ([raw isKindOfClass:[NSArray class]]) {
+			for (id one in (NSArray *)raw) {
+				MHCity *c = [MHCity cityWithDictionary:one];
+				if (c) [cities addObject:c];
+			}
+		}
+		if (completion) completion(cities, nil);
+	}];
+}
+
+#pragma mark - 连播队列
+
+- (void)installAudioTrackPreparer
+{
+	__weak MHDataStore *weakSelf = self;
+	[MHAudioPlayer shared].trackPreparer = ^(MHAudioTrack *track, void (^done)(NSString *, NSError *)) {
+		(void)weakSelf;
+		id ctx = track.context;
+		if ([ctx isKindOfClass:[MHFeedEpisode class]]) {
+			MHFeedEpisode *ep = (MHFeedEpisode *)ctx;
+			[[MHFeedCache shared] ensureAudioForEpisode:ep.episodeId meta:ep
+				progress:nil completion:^(NSString *path, NSError *error) {
+					done(path, error);
+				}];
+			return;
+		}
+		if ([ctx isKindOfClass:[NSDictionary class]] &&
+			[ctx[@"kind"] isEqualToString:@"briefing"]) {
+			NSString *date = ctx[@"date"];
+			MHAudioMeta *meta = ctx[@"meta"];
+			[[MHAudioCache shared] ensureAudioForDate:date meta:meta
+				progress:nil completion:^(NSString *path, NSError *error) {
+					done(path, error);
+				}];
+			return;
+		}
+		done(nil, [NSError errorWithDomain:MHAPIErrorDomain code:MHAPIErrorCodeNotConfigured
+			userInfo:@{NSLocalizedDescriptionKey: @"未知音频源"}]);
+	};
+}
+
+- (NSArray *)buildAudioQueueAlarm:(BOOL)alarm
+{
+	NSMutableArray *tracks = [NSMutableArray array];
+	NSArray *items = [[MHPlaylistStore shared] enabledItemsAlarm:alarm];
+	for (MHQueueItem *it in items) {
+		if ([it isBriefing]) {
+			MHBriefing *b = _briefing;
+			if (b == nil || [b.date length] == 0)
+				continue;
+			MHAudioTrack *t = [[MHAudioTrack alloc] init];
+			t.title = @"每日科技早报";
+			t.durationSec = (NSInteger)(b.audio ? b.audio.durationSec : 0);
+			t.context = @{@"kind": @"briefing", @"date": b.date ?: @"",
+				@"meta": b.audio ?: [[MHAudioMeta alloc] init]};
+			if ([[MHAudioCache shared] isCachedForDate:b.date])
+				t.localPath = [[MHAudioCache shared] pathForDate:b.date];
+			[tracks addObject:t];
+		} else {
+			NSString *sid = [it.sourceId hasPrefix:@"feed:"]
+				? [it.sourceId substringFromIndex:5] : it.sourceId;
+			MHFeedEpisode *ep = [self latestEpisodeForSourceId:sid];
+			if (ep == nil)
+				continue;
+			MHAudioTrack *t = [[MHAudioTrack alloc] init];
+			t.title = [ep.title length] > 0 ? ep.title : it.title;
+			t.durationSec = (NSInteger)ep.durationSec;
+			t.context = ep;
+			if ([[MHFeedCache shared] isCachedForEpisode:ep.episodeId])
+				t.localPath = [[MHFeedCache shared] pathForEpisode:ep.episodeId];
+			[tracks addObject:t];
+		}
+	}
+	MHLog(@"buildAudioQueue alarm=%d tracks=%lu", (int)alarm, (unsigned long)[tracks count]);
+	return tracks;
+}
+
+- (NSInteger)pruneFeedCacheProtectingEnabled
+{
+	NSMutableSet *protected = [NSMutableSet set];
+	for (NSNumber *alarmNum in @[@NO, @YES]) {
+		for (MHQueueItem *it in [[MHPlaylistStore shared] enabledItemsAlarm:[alarmNum boolValue]]) {
+			if ([it isBriefing])
+				continue;
+			NSString *sid = [it.sourceId hasPrefix:@"feed:"]
+				? [it.sourceId substringFromIndex:5] : it.sourceId;
+			MHFeedEpisode *ep = [self latestEpisodeForSourceId:sid];
+			if (ep.episodeId)
+				[protected addObject:ep.episodeId];
+		}
+	}
+	NSInteger removed = [[MHFeedCache shared] pruneProtecting:protected maxBytes:MHFeedCacheMaxBytes];
+	MHLog(@"feed 受保护 LRU：保护 %lu 项，清理 %ld 项，当前 %.1f MB",
+		(unsigned long)[protected count], (long)removed,
+		[[MHFeedCache shared] totalCacheBytes] / 1048576.0);
+	return removed;
 }
 
 #pragma mark - post

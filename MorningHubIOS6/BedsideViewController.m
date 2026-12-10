@@ -135,36 +135,7 @@ static const CGFloat kDateWeatherWidth = 300.0;
 	_secondsLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
 	[self.view addSubview:_secondsLabel];
 
-	// 底部监控胶囊条
-	CGFloat pillH = 30.0;
-	CGFloat pillW = w - 40;
-	_statusPill = [[UIView alloc] initWithFrame:
-		CGRectMake(20, h - pillH - 14, pillW, pillH)];
-	_statusPill.opaque = YES;
-	_statusPill.backgroundColor = MHColorHex(0x0F1319);
-	_statusPill.autoresizingMask = UIViewAutoresizingFlexibleWidth |
-		UIViewAutoresizingFlexibleTopMargin;
-	[self.view addSubview:_statusPill];
-
-	_statusPillBg = [[UIImageView alloc] initWithFrame:_statusPill.bounds];
-	_statusPillBg.image = [MHStyle cardImageWithSize:CGSizeMake(pillW, pillH)
-		radius:pillH / 2.0 topColor:MHColorHex(0x0F1319) bottomColor:MHColorHex(0x0F1319)
-		border:MHColorHex(0x1F2937) borderWidth:1];
-	_statusPillBg.opaque = YES;
-	_statusPillBg.autoresizingMask = UIViewAutoresizingFlexibleWidth |
-		UIViewAutoresizingFlexibleHeight;
-	[_statusPill addSubview:_statusPillBg];
-
-	_statusLabel = [[UILabel alloc] initWithFrame:
-		CGRectMake(0, 0, pillW, pillH)];
-	_statusLabel.font = MHFontMonoBold(11.5);
-	_statusLabel.textAlignment = NSTextAlignmentCenter;
-	_statusLabel.textColor = MHColorHex(0x9CA3AF);
-	_statusLabel.backgroundColor = [UIColor clearColor];
-	_statusLabel.opaque = NO;
-	_statusLabel.text = @"CPU — · RAM — · DISK —";
-	_statusLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[_statusPill addSubview:_statusLabel];
+	// 纯净床头模式：不再显示任何服务器监控胶囊条（本轮删除）。
 
 	// 亮度 HUD
 	_brightnessHUD = [[UILabel alloc] initWithFrame:
@@ -199,8 +170,6 @@ static const CGFloat kDateWeatherWidth = 300.0;
 	[[NSNotificationCenter defaultCenter] addObserver:self
 		selector:@selector(briefingDidUpdate:) name:MHBriefingDidUpdateNotification object:nil];
 	[[NSNotificationCenter defaultCenter] addObserver:self
-		selector:@selector(monitorDidUpdate:) name:MHMonitorDidUpdateNotification object:nil];
-	[[NSNotificationCenter defaultCenter] addObserver:self
 		selector:@selector(alarmDidFire:) name:MHAlarmDidFireNotification object:nil];
 	[[NSNotificationCenter defaultCenter] addObserver:self
 		selector:@selector(playerStateChanged:) name:MHAudioPlayerStateChangedNotification object:nil];
@@ -223,8 +192,8 @@ static const CGFloat kDateWeatherWidth = 300.0;
 
 	[[UIApplication sharedApplication] setStatusBarHidden:YES withAnimation:NO];
 
-	[[MHDataStore shared] startMonitorPollingWithInterval:
-		[MHConfig shared].monitorIntervalSec];
+	// 纯净床头模式：进入时暂停监控轮询（监控仅在监控 Tab 可见时轮询）。
+	[[MHDataStore shared] stopMonitorPolling];
 	[[MHDataStore shared] refreshBriefingForce:NO];
 }
 
@@ -324,18 +293,6 @@ static const CGFloat kDateWeatherWidth = 300.0;
 
 	// 秒数：贴在时钟下沿 2pt 处，不侵占时钟高度。
 	_secondsLabel.frame = CGRectMake(0, CGRectGetMaxY(_clockLabel.frame) + 2.0, w, 16.0);
-
-	// ---------- 底部状态胶囊 ----------
-	CGFloat pillH = 30.0;
-	CGFloat pillW = w - 40.0;
-	CGFloat pillY = h - pillH - 12.0;
-	_statusPill.frame = CGRectMake(20.0, pillY, pillW, pillH);
-	_statusPillBg.frame = _statusPill.bounds;
-	_statusPillBg.image = [MHStyle cardImageWithSize:_statusPill.bounds.size
-		radius:pillH / 2.0
-		topColor:MHColorHex(0x0F1319) bottomColor:MHColorHex(0x0F1319)
-		border:MHColorHex(0x1F2937) borderWidth:1];
-	_statusLabel.frame = _statusPill.bounds;
 
 	// ---------- 亮度 HUD ----------
 	_brightnessHUD.frame = CGRectMake(w / 2.0 - 60.0, h / 2.0 - 40.0, 120.0, 80.0);
@@ -439,31 +396,7 @@ static const CGFloat kDateWeatherWidth = 300.0;
 		}
 	}
 
-	[self refreshStatusPill];
-}
-
-- (void)refreshStatusPill
-{
-	MHMonitorSnapshot *snap = [MHDataStore shared].monitor;
-	if (snap == nil)
-		return;
-
-	_statusLabel.text = [NSString stringWithFormat:
-		@"CPU %.1f%% · RAM %.0f%% · DISK %.0f%% · %ld/%ld 服务 · %ld/%ld 容器",
-		snap.cpuPercent, snap.memPercent, snap.diskPercent,
-		(long)[snap healthyServiceCount], (long)[snap.services count],
-		(long)[snap healthyContainerCount], (long)[snap.containers count]];
-
-	BOOL abnormal = ![snap.level isEqualToString:@"ok"];
-	UIColor *border = abnormal ? [MHStyle levelColorForLevelName:snap.level] :
-		MHColorHex(0x1F2937);
-	UIColor *text = abnormal ? border : MHColorHex(0x9CA3AF);
-
-	_statusPillBg.image = [MHStyle cardImageWithSize:_statusPill.bounds.size
-		radius:_statusPill.bounds.size.height / 2.0
-		topColor:MHColorHex(0x0F1319) bottomColor:MHColorHex(0x0F1319)
-		border:border borderWidth:(abnormal ? 1.5 : 1)];
-	_statusLabel.textColor = text;
+	// 纯净床头模式：不再刷新服务器状态条。
 }
 
 #pragma mark - 通知
@@ -471,11 +404,6 @@ static const CGFloat kDateWeatherWidth = 300.0;
 - (void)briefingDidUpdate:(NSNotification *)note
 {
 	[self refreshInfo];
-}
-
-- (void)monitorDidUpdate:(NSNotification *)note
-{
-	[self refreshStatusPill];
 }
 
 - (void)playerStateChanged:(NSNotification *)note

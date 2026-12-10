@@ -171,8 +171,12 @@ UIFont *MHFontMonoBold(CGFloat size);
 // grouped 为 YES 时额外处理 iOS 6 分组表的浅灰条纹底。
 + (void)applyDarkThemeToTableView:(UITableView *)tableView grouped:(BOOL)grouped;
 
-// 把 UITableViewCell 整体切成暗黑（含选中态）。
+// 把 UITableViewCell 整体切成暗黑（含选中态与 textLabel/detailTextLabel 底色）。
 + (void)applyDarkThemeToCell:(UITableViewCell *)cell;
+
+// 列表右箭头「>」：CoreGraphics 绘制的浅灰矢量。
+// 系统默认的 accessoryType = DisclosureIndicator 在深色 cell 上是近黑色，几乎看不见。
++ (UIImage *)disclosureArrowImageWithSize:(CGSize)size color:(UIColor *)color;
 
 // Tab 图标 30x30pt 画布、22x22pt 图形，纯线框矢量。
 // 四个 Tab：早报（报纸）/ 资讯（文档列表）/ 闹钟 / 监控。

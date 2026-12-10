@@ -15,11 +15,14 @@
 #import <Foundation/Foundation.h>
 
 #import "MHModels.h"
+#import "MHAudioPlayer.h"
 
 extern NSString *const MHBriefingDidUpdateNotification;
 extern NSString *const MHMonitorDidUpdateNotification;
 extern NSString *const MHArchiveDidUpdateNotification;
 extern NSString *const MHConnectionStateDidChangeNotification;
+extern NSString *const MHFeedsDidUpdateNotification;
+extern NSString *const MHSettingsDidUpdateNotification;
 
 typedef NS_ENUM(NSInteger, MHConnectionState) {
 	MHConnectionStateUnknown = 0,
@@ -87,5 +90,37 @@ typedef void (^MHRefreshCompletion)(MHRefreshOutcome outcome,
 
 // 只保留最近 2 份日期的早报 JSON（与音频缓存同策略），返回删掉的文件数。
 - (NSInteger)pruneBriefingCache;
+
+#pragma mark - 多源 Feeds（Phase 1/2）
+
+@property (nonatomic, readonly) NSArray *feedSources;     // MHFeedSource
+@property (nonatomic, readonly) NSArray *feedEpisodes;    // MHFeedEpisode（按发布时间倒序）
+@property (nonatomic, readonly) NSString *feedsError;
+@property (nonatomic, readonly) BOOL feedsLoading;
+
+// 强制/协商刷新 sources + episodes（并驱动 MHPlaylistStore 增量发现）。
+- (void)refreshFeedsForce:(BOOL)force completion:(void (^)(NSError *error))completion;
+- (MHFeedEpisode *)latestEpisodeForSourceId:(NSString *)sourceId;
+
+// 写接口：触发同步 + 轮询状态；投喂单个视频。
+- (void)syncFeedsWithCompletion:(void (^)(NSString *message, NSError *error))completion;
+- (void)ingestFeed:(NSString *)url completion:(void (^)(NSString *message, NSError *error))completion;
+
+#pragma mark - 内容服务 + 云端设置
+
+@property (nonatomic, readonly) NSArray *contentServices;      // MHContentService
+@property (nonatomic, readonly) MHServerSettings *serverSettings;
+- (void)refreshServiceStatus;
+- (void)refreshSettingsWithCompletion:(void (^)(NSError *error))completion;
+// PATCH 往返：先读原值（调用方负责），这里只发 patch 并刷新。
+- (void)patchSettings:(NSDictionary *)patch completion:(void (^)(NSError *error))completion;
+- (void)searchCities:(NSString *)query completion:(void (^)(NSArray *cities, NSError *error))completion;
+
+#pragma mark - 连播队列
+
+// 按队列顺序构建已启用源的音频轨道（已缓存的填 localPath）。
+- (NSArray *)buildAudioQueueAlarm:(BOOL)alarm;
+// 计算受保护单集（两套队列已启用源的最新一期）并执行受保护 LRU（上限 35MB）。
+- (NSInteger)pruneFeedCacheProtectingEnabled;
 
 @end

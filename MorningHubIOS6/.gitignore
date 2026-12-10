@@ -6,3 +6,6 @@ evidence/
 
 # 本地密钥：push_config.sh 从这里读 API Key，绝不入库
 .mh_secrets
+
+# 构建期生成的二进制资源（gen_chime.py / ca-bundle 拷贝），由 Makefile before-all 重建
+Resources/alarm_chime.caf

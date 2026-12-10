@@ -42,20 +42,62 @@ PLIST="$APP/Info.plist"
 echo "=== 安装路径（期望数据分区 var/mobile/LegacyApps）==="
 echo "$APP" | sed "s|^$T||"
 
-echo "=== mach-o header (expect ARM V7 EXECUTE PIE) ==="
-$OTOOL -hv "$BIN" | tail -1
+# ---------------------------------------------------------------------------
+# 三个二进制都要过同样的门禁：App 本体 + mh_sync + mh_alarmd
+# ---------------------------------------------------------------------------
+check_binary() {
+	local label="$1"
+	local bin="$2"
 
-echo "=== LC_VERSION_MIN (expect version 6.0 / sdk 6.1) ==="
-$OTOOL -l "$BIN" | grep -A 4 LC_VERSION_MIN
+	if [ ! -f "$bin" ]; then
+		printf '  %-12s 缺失！\n' "$label"
+		return 1
+	fi
 
-echo "=== signature (expect Hash choices=sha1) ==="
-$LDID -h "$BIN" 2>&1 | grep -E 'Hash type|Hash choices|CDHash='
+	echo
+	echo "--- $label ---"
+	printf '  %-12s ' "mach-o:"
+	$OTOOL -hv "$bin" | tail -1 | awk '{print $3, $5, $NF}'
 
-echo "=== forbidden iOS 7+ symbols (expect all 0) ==="
-for sym in NSURLSession MPRemoteCommandCenter UIVisualEffectView NSLayoutConstraint CIQRCodeGenerator UIAlertController; do
-	printf '  %-24s %s\n' "$sym" "$($OTOOL -oV "$BIN" 2>/dev/null | grep -c "$sym" || true)"
-done
+	printf '  %-12s ' "version:"
+	$OTOOL -l "$bin" | grep -A 3 LC_VERSION_MIN | grep -E 'version|sdk' \
+		| tr -d ' ' | tr '\n' ' '
+	echo
 
+	printf '  %-12s ' "sign:"
+	$LDID -h "$bin" 2>&1 | grep 'Hash choices' | tr -d ' '
+
+	printf '  %-12s ' "iOS7+符号:"
+	local bad=0
+	for sym in NSURLSession MPRemoteCommandCenter UIVisualEffectView \
+		NSLayoutConstraint CIQRCodeGenerator UIAlertController; do
+		local n=$($OTOOL -oV "$bin" 2>/dev/null | grep -c "$sym" || true)
+		if [ "$n" -ne 0 ]; then
+			printf '%s=%s ' "$sym" "$n"
+			bad=1
+		fi
+	done
+	[ "$bad" -eq 0 ] && printf '全 0'
+	echo
+
+	printf '  %-12s ' "体积:"
+	ls -l "$bin" | awk '{printf "%.1f KB\n", $5/1024}'
+}
+
+echo
+echo "=========================================================="
+echo "=== 二进制门禁（App + mh_sync + mh_alarmd）==="
+echo "=========================================================="
+
+BIN="$APP/$(basename "$APP" .app)"
+SYNC_BIN="$APP/mh_sync"
+ALARMD_BIN="$APP/mh_alarmd"
+
+check_binary "MorningHubIOS6" "$BIN"
+check_binary "mh_sync" "$SYNC_BIN"
+check_binary "mh_alarmd" "$ALARMD_BIN"
+
+echo
 echo "=== Info.plist ==="
 for key in CFBundleIdentifier CFBundleExecutable MinimumOSVersion; do
 	printf '%s = ' "$key"

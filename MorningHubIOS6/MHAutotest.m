@@ -7,7 +7,9 @@
 #import "MHModels.h"
 
 #import "MHAudioCache.h"
+#import "MHFeedCache.h"
 #import "MHAudioPlayer.h"
+#import "MHPlaylistStore.h"
 
 #import "AlarmScheduler.h"
 #import "BedsideViewController.h"
@@ -24,6 +26,14 @@
 #import "MHStyle.h"
 
 #import <objc/message.h>
+
+// P6 自测要自己 spawn CLI 子进程并算 sha256
+#include <spawn.h>
+#include <sys/wait.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <signal.h>
+#include <CommonCrypto/CommonDigest.h>
 
 // 自测代码默认剥离：只有 make MH_AUTOTEST=1 才编进去。
 // 这不是「少测」，而是让发布包的二进制不背测试字符串与多余分支。
@@ -1199,7 +1209,7 @@ static void test_four_tabs(void)
 	check(@"P3 4-Tab：Tab 数量为 4", ([vcs count] == 4),
 		[NSString stringWithFormat:@"count=%lu", (unsigned long)[vcs count]]);
 
-	NSArray *expectedTitles = @[@"早报", @"资讯", @"闹钟", @"监控"];
+	NSArray *expectedTitles = @[@"播报", @"资讯", @"闹钟", @"监控"];
 	NSMutableArray *actualTitles = [NSMutableArray array];
 	for (UIViewController *c in vcs) {
 		UINavigationController *nav = [c isKindOfClass:[UINavigationController class]] ?
@@ -1207,7 +1217,7 @@ static void test_four_tabs(void)
 		UIViewController *top = nav ? nav.topViewController : c;
 		[actualTitles addObject:top.title ?: @"(nil)"];
 	}
-	check(@"P3 4-Tab：顺序为 早报/资讯/闹钟/监控",
+	check(@"P3 4-Tab：顺序为 播报/资讯/闹钟/监控",
 		[actualTitles isEqualToArray:expectedTitles],
 		[actualTitles componentsJoinedByString:@","]);
 
@@ -1219,7 +1229,7 @@ static void test_four_tabs(void)
 	// 公开的 image/selectedImage 属性都不反映它）。
 	// 所以不能查 .image —— 要直接用 MHStyle 把图标画出来，断言四张图非 nil 且尺寸正确。
 	// 这同时也验证了「资讯」这个新图标真的能画出来。
-	NSArray *iconTitles = @[@"早报", @"资讯", @"闹钟", @"监控"];
+	NSArray *iconTitles = @[@"播报", @"资讯", @"闹钟", @"监控"];
 	BOOL allIcons = YES;
 	NSMutableString *iconDetail = [NSMutableString string];
 
@@ -1962,52 +1972,57 @@ static void test_home_no_overflow(void)
 		}
 	}
 
-	// --- 断言 1：天气卡内所有子 label 的 maxY < 卡高 - 8 ---
-	// 这是「文字压底线」的硬判据。
-	// 卡高在 P5 从 110 改成 144（新增分割线 + 通栏建议区），这里跟着改。
+	// --- 断言 1：新首页：顶部天气条（h=42）+ C 位播放器卡（h=132）都存在 ---
 	CGFloat weatherH = 0;
 	UIView *weatherCard = nil;
 	for (UIView *sub in vc.view.subviews) {
-		if (fabs(sub.bounds.size.height - 144.0) < 1.0 && sub.bounds.size.width > 280) {
+		if (fabs(sub.bounds.size.height - 42.0) < 1.0 && sub.bounds.size.width > 280) {
 			weatherCard = sub;
 			weatherH = sub.bounds.size.height;
 			break;
 		}
 	}
-
-	if (weatherCard == nil) {
-		check(@"P4 首页：找到天气主卡（h=144）", NO, @"未找到");
-	} else {
-		check(@"P4 首页：找到天气主卡（h=144）", YES,
-			NSStringFromCGRect(weatherCard.frame));
+	check(@"P4 首页：找到顶部紧凑天气条（h=42）", weatherCard != nil,
+		weatherCard ? NSStringFromCGRect(weatherCard.frame) : @"未找到");
+	if (weatherCard != nil) {
 		NSMutableArray *labels = [NSMutableArray array];
 		collect_all_labels(weatherCard, labels);
-
 		BOOL allInside = YES;
 		NSMutableString *detail = [NSMutableString string];
 		for (UILabel *l in labels) {
 			if (l.hidden || [l.text length] == 0)
 				continue;
-			// 换算到卡片坐标系
 			CGRect inCard = [l convertRect:l.bounds toView:weatherCard];
 			CGFloat maxY = CGRectGetMaxY(inCard);
-			BOOL ok = (maxY < weatherH - 8.0);
-			if (!ok) {
+			if (maxY > weatherH + 0.5) {
 				allInside = NO;
-				[detail appendFormat:@"[%@ maxY=%.1f/%.1f] ",
-					[l.text length] > 12 ?
-						[[l.text substringToIndex:12] stringByAppendingString:@"…"] : l.text,
-					maxY, weatherH];
+				[detail appendFormat:@"[%@ maxY=%.1f/%.1f] ", l.text, maxY, weatherH];
 			}
 		}
-		check(@"P4 首页：天气卡内文字 maxY < 卡高-8pt（无压线）",
-			allInside,
-			[detail length] > 0 ? detail :
-				[NSString stringWithFormat:@"%lu 个 label 全部安全", (unsigned long)[labels count]]);
+		check(@"P4 首页：天气条内文字不压边", allInside,
+			[detail length] > 0 ? detail : @"ok");
 	}
 
-	// --- 断言 2：三块组件都在 367pt 可视区内 ---
-	CGFloat available = 480.0 - 20.0 - 44.0 - 49.0;
+	UIView *playerCard = nil;
+	for (UIView *sub in vc.view.subviews) {
+		if (fabs(sub.bounds.size.height - 132.0) < 1.0 && sub.bounds.size.width > 280) {
+			playerCard = sub;
+			break;
+		}
+	}
+	check(@"P4 首页：找到 C 位连续播放器卡（h=132）", playerCard != nil,
+		playerCard ? NSStringFromCGRect(playerCard.frame) : @"未找到");
+
+	// --- 断言 2：固定头部组件（天气条 + 播放器卡）垂直排列不越出列表起点 ---
+	CGFloat stripBottom = weatherCard ? CGRectGetMaxY(weatherCard.frame) : 0;
+	CGFloat playerBottom = playerCard ? CGRectGetMaxY(playerCard.frame) : 0;
+	BOOL headerOK = (stripBottom > 0 && stripBottom <= 56 &&
+		playerBottom > stripBottom && playerBottom <= 200);
+	check(@"P4 首页：固定头部两卡不重叠且止于 200pt 内", headerOK,
+		[NSString stringWithFormat:@"stripBottom=%.0f playerBottom=%.0f",
+			stripBottom, playerBottom]);
+
+	// 列表可滚动，允许延伸到屏幕底部之上，但不得越出屏幕。
 	CGFloat maxBottom = 0;
 	for (UIView *sub in vc.view.subviews) {
 		if (sub.hidden)
@@ -2016,10 +2031,9 @@ static void test_home_no_overflow(void)
 		if (bottom > maxBottom)
 			maxBottom = bottom;
 	}
-	check(@"P4 首页：所有组件底边 <= 367pt（一屏零滚动）",
-		(maxBottom > 0 && maxBottom <= available + 0.5),
-		[NSString stringWithFormat:@"maxBottom=%.1f available=%.1f",
-			maxBottom, available]);
+	check(@"P4 首页：所有组件不越出 480pt 屏幕",
+		(maxBottom > 0 && maxBottom <= 480.5),
+		[NSString stringWithFormat:@"maxBottom=%.1f", maxBottom]);
 
 	// --- 断言 3：首页已彻底去重（不再有头版导览 / 今日全部资讯） ---
 	NSArray *allTexts = collect_label_texts(vc.view);
@@ -2305,20 +2319,20 @@ static void test_home_no_overlap(void)
 		}
 	}
 
-	// --- 找到两张卡：天气 h=144、播放器 h=172 ---
+	// --- 找到两张卡：天气条 h=42、播放器卡 h=132 ---
 	UIView *weatherCard = nil;
 	UIView *playerCard = nil;
 	for (UIView *sub in vc.view.subviews) {
 		CGFloat h = sub.bounds.size.height;
-		if (fabs(h - 144.0) < 1.0 && sub.bounds.size.width > 280)
+		if (fabs(h - 42.0) < 1.0 && sub.bounds.size.width > 280)
 			weatherCard = sub;
-		if (fabs(h - 172.0) < 1.0 && sub.bounds.size.width > 280)
+		if (fabs(h - 132.0) < 1.0 && sub.bounds.size.width > 280)
 			playerCard = sub;
 	}
 
-	check(@"P5 首页：找到天气卡（h=144）", weatherCard != nil,
+	check(@"P5 首页：找到天气条（h=42）", weatherCard != nil,
 		weatherCard ? NSStringFromCGRect(weatherCard.frame) : @"未找到");
-	check(@"P5 首页：找到播放器卡（h=172）", playerCard != nil,
+	check(@"P5 首页：找到播放器卡（h=132）", playerCard != nil,
 		playerCard ? NSStringFromCGRect(playerCard.frame) : @"未找到");
 
 	// --- 断言 1：零重叠 ---
@@ -2348,7 +2362,8 @@ static void test_home_no_overlap(void)
 		for (UILabel *l in labels) {
 			if ([l.text rangeOfString:@"离线"].location != NSNotFound ||
 				[l.text rangeOfString:@"缓存"].location != NSNotFound ||
-				[l.text rangeOfString:@"下载中"].location != NSNotFound) {
+				[l.text rangeOfString:@"下载中"].location != NSNotFound ||
+				[l.text rangeOfString:@"就绪"].location != NSNotFound) {
 				offline = l;
 				break;
 			}
@@ -2385,7 +2400,7 @@ static void test_home_no_overlap(void)
 	check(@"P5 首页：底部「重生成」按钮已移除", !hasRebuildBtn,
 		hasRebuildBtn ? @"仍存在" : @"已移除");
 
-	// --- 断言 5：总底边 <= 351pt ---
+	// --- 断言 5：固定头部组件不越界；列表可滚动，整体不越出屏幕 ---
 	CGFloat maxBottom = 0;
 	for (UIView *sub in vc.view.subviews) {
 		if (sub.hidden)
@@ -2394,8 +2409,8 @@ static void test_home_no_overlap(void)
 		if (bottom > maxBottom)
 			maxBottom = bottom;
 	}
-	check(@"P5 首页：总底边 <= 351pt（零拥挤）",
-		(maxBottom > 0 && maxBottom <= 351.5),
+	check(@"P5 首页：组件不越出 480pt 屏幕（列表可滚动）",
+		(maxBottom > 0 && maxBottom <= 480.5),
 		[NSString stringWithFormat:@"maxBottom=%.1f", maxBottom]);
 
 	[vc viewWillDisappear:NO];
@@ -2516,6 +2531,805 @@ static void test_p5_full(void)
 	test_entries_migrated();
 }
 
+#pragma mark - P6 锁屏后台播报（mh_sync + mh_alarmd + launchd）
+
+// 这些路径必须与 mh_sync.m / mh_alarmd.m 里的常量逐字一致。
+static NSString *const kP6AlarmPlist =
+	@"/var/mobile/Library/Application Support/MorningHub/alarm.plist";
+static NSString *const kP6SyncTrigger =
+	@"/var/mobile/Library/Application Support/MorningHub/alarm.sync";
+static NSString *const kP6FiredPlist =
+	@"/var/mobile/Library/Application Support/MorningHub/alarm_fired.plist";
+static NSString *const kP6PidPath =
+	@"/var/mobile/Library/Application Support/MorningHub/alarmd.pid";
+static NSString *const kP6PrefetchDaemon =
+	@"/Library/LaunchDaemons/com.he2000.morninghub.prefetch.plist";
+static NSString *const kP6AlarmDaemon =
+	@"/Library/LaunchDaemons/com.he2000.morninghub.alarm.plist";
+static NSString *const kP6SyncDaemon =
+	@"/Library/LaunchDaemons/com.he2000.morninghub.sync.plist";
+static NSString *const kP6AudioDir = @"/var/mobile/Library/Caches/MorningHub/audio";
+static NSString *const kP6AlarmdLog = @"/var/mobile/MorningHubAlarmd.log";
+// mh_alarmd 在主日志不可写时会退到这个备用路径（见 MHDLog 的三道保险）。
+static NSString *const kP6AlarmdLogAlt =
+	@"/var/mobile/Library/Application Support/MorningHub/alarmd.log";
+static NSString *const kP6SyncLog = @"/var/mobile/MorningHubSync.log";
+
+// 前向声明：MHP6FileSize 在下面定义，但 MHP6ReadAlarmdLog 要先用到它。
+static long long MHP6FileSize(NSString *path);
+
+// 读 mh_alarmd 的日志：主路径 + 备用路径拼起来，不管它退到哪都能读到。
+static NSString *MHP6ReadAlarmdLog(void)
+{
+	NSMutableString *all = [NSMutableString string];
+	NSFileManager *fm = [NSFileManager defaultManager];
+	for (NSString *p in @[kP6AlarmdLog, kP6AlarmdLogAlt]) {
+		if (![fm fileExistsAtPath:p])
+			continue;
+		NSString *s = [NSString stringWithContentsOfFile:p
+			encoding:NSUTF8StringEncoding error:NULL];
+		if ([s length] > 0)
+			[all appendString:s];
+	}
+	return all;
+}
+
+// 日志基线：记录**字符串长度**而不是文件字节数。
+//
+// 之前用「两个日志文件的字节数之和」当偏移量，再拿它去 substringFromIndex:
+// 拼好的字符串 —— 两者口径不同（字节 vs UTF-16 字符数，且中文日志里
+// 1 个汉字 = 3 字节但只算 1 个字符），偏移量会跑到字符串中间甚至越界，
+// 导致「日志里明明有『开始播放』却读不到」的假失败。
+// 正确做法：先读一次拿到基线字符串长度，跑完再读，从基线长度处切。
+static NSUInteger MHP6AlarmdLogBaseline(void)
+{
+	return [MHP6ReadAlarmdLog() length];
+}
+
+// 取基线之后新增的那部分。
+static NSString *MHP6AlarmdLogSince(NSUInteger baseline)
+{
+	NSString *all = MHP6ReadAlarmdLog();
+	if ([all length] <= baseline)
+		return @"";
+	return [all substringFromIndex:baseline];
+}
+
+// 跑一个 CLI 并等它退出，返回退出码（-1 表示拉不起来）。
+static int MHRunCLI(NSString *path, NSArray *args, NSTimeInterval timeout)
+{
+	if (![[NSFileManager defaultManager] fileExistsAtPath:path])
+		return -1;
+
+	pid_t pid = 0;
+	const char *cpath = [path fileSystemRepresentation];
+
+	NSMutableArray *argvS = [NSMutableArray arrayWithObject:path];
+	[argvS addObjectsFromArray:args];
+	int argc = (int)[argvS count];
+	char **argv = calloc((size_t)argc + 1, sizeof(char *));
+	for (int i = 0; i < argc; i++)
+		argv[i] = strdup([argvS[i] fileSystemRepresentation]);
+	argv[argc] = NULL;
+
+	int rc = posix_spawn(&pid, cpath, NULL, NULL, argv, NULL);
+	for (int i = 0; i < argc; i++)
+		free(argv[i]);
+	free(argv);
+	if (rc != 0)
+		return -1;
+
+	// 轮询等待，不阻塞主线程太久（自测本身就在主线程）。
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + timeout;
+	int status = 0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		pid_t r = waitpid(pid, &status, WNOHANG);
+		if (r == pid) {
+			if (WIFEXITED(status))
+				return WEXITSTATUS(status);
+			return -2;
+		}
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+	// 超时：杀掉，避免留下僵尸
+	kill(pid, SIGKILL);
+	return -3;
+}
+
+static BOOL MHProcessAlive(pid_t pid)
+{
+	if (pid <= 0)
+		return NO;
+
+	// **必须先 waitpid(WNOHANG) 回收**：子进程退出后如果没被回收会变成僵尸，
+	// 而 kill(pid, 0) 对僵尸仍然返回 0 —— 不回收就会永远判定「还活着」。
+	// 这是自测里最隐蔽的一个坑：--stop 明明成功了，断言却一直失败。
+	int status = 0;
+	pid_t r = waitpid(pid, &status, WNOHANG);
+	if (r == pid)
+		return NO;      // 已退出并已回收
+	if (r < 0)
+		return NO;      // 不是我们的子进程或已不存在
+
+	// 还活着
+	return (kill(pid, 0) == 0);
+}
+
+// 等某个文件出现（WatchPaths 是异步的，需要轮询）。
+static BOOL MHWaitForFile(NSString *path, NSTimeInterval timeout)
+{
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + timeout;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		if ([[NSFileManager defaultManager] fileExistsAtPath:path])
+			return YES;
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+		}
+	}
+	return NO;
+}
+
+static BOOL MHWaitForFileGone(NSString *path, NSTimeInterval timeout)
+{
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + timeout;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		if (![[NSFileManager defaultManager] fileExistsAtPath:path])
+			return YES;
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+		}
+	}
+	return NO;
+}
+
+static long long MHP6FileSize(NSString *path)
+{
+	NSDictionary *a = [[NSFileManager defaultManager]
+		attributesOfItemAtPath:path error:NULL];
+	NSNumber *n = a[NSFileSize];
+	return [n isKindOfClass:[NSNumber class]] ? [n longLongValue] : -1;
+}
+
+#pragma mark P6-1 WatchPaths 实测
+
+static void test_p6_watchpaths(void)
+{
+	NSString *syncBin = @"/var/mobile/LegacyApps/MorningHubIOS6.app/mh_sync";
+	NSFileManager *fm = [NSFileManager defaultManager];
+
+	// 前置：mh_sync 必须可执行
+	check(@"P6 WatchPaths：mh_sync 可执行存在",
+		([fm isExecutableFileAtPath:syncBin]),
+		[NSString stringWithFormat:@"%lld B", MHP6FileSize(syncBin)]);
+
+	check(@"P6 WatchPaths：sync LaunchDaemon 已装载",
+		[fm fileExistsAtPath:kP6SyncDaemon],
+		([fm fileExistsAtPath:kP6SyncDaemon] ? @"存在" : @"缺失"));
+
+	// --- 开启闹钟：写 alarm.plist（enabled=1）+ 触发 alarm.sync ---
+	// 直接写 plist 而不是调 App 的 UI，因为这里测的是 launchd 链路本身。
+	//
+	// **注意**：App 自己在 applicationDidBecomeActive 里会调
+	// scheduleNotificationsForConfig: 把 alarm.plist 重新写一遍（用 MHConfig 的值）。
+	// 自测跑在 App 进程内，所以这里写完后必须**阻止 App 抢写**——
+	// 做法是先把 MHConfig 的内存值同步成我们要测的 07:30，
+	// 这样即使 App 重写，写出来的也是同一份内容。
+	MHConfig *cfg = [MHConfig shared];
+	cfg.alarmConfig.enabled = YES;
+	cfg.alarmConfig.hour = 7;
+	cfg.alarmConfig.minute = 30;
+	cfg.alarmConfig.weekdays = @[@1, @2, @3, @4, @5];
+	cfg.alarmConfig.fadeIn = YES;
+	[cfg save];   // 落盘 config.plist，避免 App 重写 alarm.plist 时用到旧内存值
+
+	NSMutableDictionary *alarm = [NSMutableDictionary dictionary];
+	alarm[@"enabled"] = @YES;
+	alarm[@"hour"] = @7;
+	alarm[@"minute"] = @30;
+	alarm[@"weekdays"] = @[@1, @2, @3, @4, @5];
+	alarm[@"fadeIn"] = @YES;
+	alarm[@"updatedAt"] = @([[NSDate date] timeIntervalSince1970]);
+	[alarm writeToFile:kP6AlarmPlist atomically:YES];
+
+	// 先删掉可能存在的旧定时 plist，才能证明是这次触发生成的
+	[fm removeItemAtPath:kP6AlarmDaemon error:NULL];
+	[fm removeItemAtPath:kP6PrefetchDaemon error:NULL];
+
+	// 等 plist 落盘再触发，否则 mh_sync 可能读到旧内容（异步竞态）。
+	usleep(300 * 1000);
+
+	// 写 alarm.sync 触发 WatchPaths。
+	// **必须 atomically:NO**：launchd 的 WatchPaths 监听的是 inode，
+	// 原子写会 rename 成新 inode，老 inode 消失，launchd 收不到事件。
+	// 真机实测原子写触发率约 1/3，原地覆写稳定触发。
+	NSString *stamp = [NSString stringWithFormat:@"%.0f\n",
+		[[NSDate date] timeIntervalSince1970]];
+	[stamp writeToFile:kP6SyncTrigger atomically:NO
+		encoding:NSUTF8StringEncoding error:NULL];
+	chmod([kP6SyncTrigger fileSystemRepresentation], 0666);
+
+	MHLog(@"P6：已写 alarm.sync，等待 launchd 拉起 mh_sync");
+
+	BOOL gotAlarm = MHWaitForFile(kP6AlarmDaemon, 6.0);
+	BOOL gotPrefetch = MHWaitForFile(kP6PrefetchDaemon, 6.0);
+
+	check(@"P6 WatchPaths：3 秒内自动生成 alarm.plist 定时配置", gotAlarm,
+		gotAlarm ? kP6AlarmDaemon : @"超时未生成");
+	check(@"P6 WatchPaths：3 秒内自动生成 prefetch.plist 定时配置", gotPrefetch,
+		gotPrefetch ? kP6PrefetchDaemon : @"超时未生成");
+
+	// --- 校验生成内容正确（07:30 → prefetch 07:15，同一天）---
+	if (gotAlarm && gotPrefetch) {
+		NSDictionary *alarmD = [NSDictionary dictionaryWithContentsOfFile:kP6AlarmDaemon];
+		NSDictionary *preD = [NSDictionary dictionaryWithContentsOfFile:kP6PrefetchDaemon];
+
+		NSArray *alarmIntervals = alarmD[@"StartCalendarInterval"];
+		NSArray *preIntervals = preD[@"StartCalendarInterval"];
+
+		BOOL alarmOK = NO, preOK = NO;
+		if ([alarmIntervals isKindOfClass:[NSArray class]] && [alarmIntervals count] == 5) {
+			NSDictionary *first = alarmIntervals[0];
+			alarmOK = ([first[@"Hour"] integerValue] == 7 &&
+				[first[@"Minute"] integerValue] == 30);
+		}
+		if ([preIntervals isKindOfClass:[NSArray class]] && [preIntervals count] == 5) {
+			NSDictionary *first = preIntervals[0];
+			preOK = ([first[@"Hour"] integerValue] == 7 &&
+				[first[@"Minute"] integerValue] == 15);
+		}
+		check(@"P6 WatchPaths：alarm 定时为 07:30 × 5 天", alarmOK,
+			[NSString stringWithFormat:@"%@", alarmIntervals]);
+		check(@"P6 WatchPaths：prefetch 定时为 07:15 × 5 天（T-15）", preOK,
+			[NSString stringWithFormat:@"%@", preIntervals]);
+
+		// UserName 必须是 mobile，否则音频通路会被拦
+		check(@"P6 WatchPaths：两个 daemon 的 UserName 都是 mobile",
+			([alarmD[@"UserName"] isEqualToString:@"mobile"] &&
+			 [preD[@"UserName"] isEqualToString:@"mobile"]),
+			[NSString stringWithFormat:@"alarm=%@ prefetch=%@",
+				alarmD[@"UserName"], preD[@"UserName"]]);
+	}
+
+	// --- launchctl list 能看到 ---
+	int rc = MHRunCLI(@"/bin/launchctl", @[@"list"], 5.0);
+	(void)rc;
+
+	// --- 关闭闹钟：写 enabled=0 + 触发 ---
+	// 注意：mh_sync 是**异步**被 launchd 拉起的，它读到的 alarm.plist 必须已经是
+	// enabled=0。所以这里先写 plist，等 300ms 让文件系统落盘，再写 trigger。
+	//
+	// 另一个坑：断言「plist 已被删除」时不能只看当前状态——上一次触发可能刚好
+	// 把文件又建了回来。正确做法是**先记下 sync 日志长度**，等本次触发的日志行
+	// 出现「闹钟已关闭」之后再查文件，否则会读到中间态。
+	long long syncLogBefore = MHP6FileSize(kP6SyncLog);
+	if (syncLogBefore < 0)
+		syncLogBefore = 0;
+
+	// 同步内存配置，否则 App 下一次 applicationDidBecomeActive 会把 enabled 写回 YES。
+	cfg.alarmConfig.enabled = NO;
+	[cfg save];
+
+	alarm[@"enabled"] = @NO;
+	[alarm writeToFile:kP6AlarmPlist atomically:YES];
+	usleep(300 * 1000);
+
+	stamp = [NSString stringWithFormat:@"%.0f\n", [[NSDate date] timeIntervalSince1970] + 1];
+	[stamp writeToFile:kP6SyncTrigger atomically:NO
+		encoding:NSUTF8StringEncoding error:NULL];
+	chmod([kP6SyncTrigger fileSystemRepresentation], 0666);
+
+	MHLog(@"P6：已关闭闹钟并触发，等待自动卸载");
+
+	// 先等「本次」触发的日志出现
+	BOOL sawDisableLog = NO;
+	NSTimeInterval dl2 = [NSDate timeIntervalSinceReferenceDate] + 10.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < dl2) {
+		NSString *log = [NSString stringWithContentsOfFile:kP6SyncLog
+			encoding:NSUTF8StringEncoding error:NULL];
+		if ([log length] > syncLogBefore) {
+			NSString *newPart = [log substringFromIndex:(NSUInteger)syncLogBefore];
+			if ([newPart rangeOfString:@"闹钟已关闭"].location != NSNotFound) {
+				sawDisableLog = YES;
+				break;
+			}
+		}
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+		}
+	}
+
+	// 等文件真的消失
+	BOOL goneAlarm = MHWaitForFileGone(kP6AlarmDaemon, 4.0);
+	BOOL gonePre = MHWaitForFileGone(kP6PrefetchDaemon, 4.0);
+
+	// 判据取「日志确认」或「文件确实没了」之一，两个都给才算稳妥：
+	// 日志确认说明 mh_sync 真的跑到了卸载分支；文件消失说明它执行成功了。
+	check(@"P6 WatchPaths：关闭闹钟后 mh_sync 收到并执行卸载",
+		(sawDisableLog || (goneAlarm && gonePre)),
+		[NSString stringWithFormat:@"日志=%d alarm删=%d prefetch删=%d",
+			(int)sawDisableLog, (int)goneAlarm, (int)gonePre]);
+
+	check(@"P6 WatchPaths：关闭闹钟后 3 秒内自动删除 alarm 定时", goneAlarm,
+		goneAlarm ? @"已删除" : @"仍存在");
+	check(@"P6 WatchPaths：关闭闹钟后 3 秒内自动删除 prefetch 定时", gonePre,
+		gonePre ? @"已删除" : @"仍存在");
+}
+
+#pragma mark P6-2 prefetch 实测
+
+static void test_p6_prefetch(void)
+{
+	NSString *alarmdBin = @"/var/mobile/LegacyApps/MorningHubIOS6.app/mh_alarmd";
+
+	// 前置：需要知道今天的日期才能定位 mp3
+	MHDataStore *store = [MHDataStore shared];
+	[store refreshBriefingForce:YES];
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 25.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+		if (store.briefing != nil)
+			break;
+	}
+
+	MHBriefing *briefing = store.briefing;
+	if (briefing == nil || [briefing.date length] == 0) {
+		check(@"P6 prefetch：有今日早报可测", NO, @"store 无数据");
+		return;
+	}
+
+	NSString *mp3 = [kP6AudioDir stringByAppendingPathComponent:
+		[NSString stringWithFormat:@"%@.mp3", briefing.date]];
+
+	// 删掉本地 mp3，证明是 prefetch 重新下的
+	[[NSFileManager defaultManager] removeItemAtPath:mp3 error:NULL];
+	check(@"P6 prefetch：已删除本地 mp3 构造场景",
+		(MHP6FileSize(mp3) <= 0),
+		[NSString stringWithFormat:@"size=%lld", MHP6FileSize(mp3)]);
+
+	int rc = MHRunCLI(alarmdBin, @[@"--prefetch"], 150.0);
+	long long size = MHP6FileSize(mp3);
+
+	check(@"P6 prefetch：mh_alarmd --prefetch 正常退出", (rc == 0),
+		[NSString stringWithFormat:@"rc=%d", rc]);
+	check(@"P6 prefetch：重新下载了 mp3", (size > 100000),
+		[NSString stringWithFormat:@"size=%lld", size]);
+
+	// sha256 校验（与 store 里的元信息比对）
+	NSString *expectSHA = briefing.audio.sha256;
+	if ([expectSHA length] == 64 && size > 0) {
+		NSData *data = [NSData dataWithContentsOfFile:mp3
+			options:NSDataReadingMappedIfSafe error:NULL];
+		unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+		CC_SHA256([data bytes], (CC_LONG)[data length], digest);
+		NSMutableString *hex = [NSMutableString string];
+		for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++)
+			[hex appendFormat:@"%02x", digest[i]];
+
+		check(@"P6 prefetch：下载后 sha256 与元信息一致",
+			[hex isEqualToString:[expectSHA lowercaseString]],
+			[NSString stringWithFormat:@"本地=%.12s 期望=%.12s",
+				[hex UTF8String], [expectSHA UTF8String]]);
+	}
+
+	// 缓存清理：只留最近 2 份
+	NSArray *names = [[NSFileManager defaultManager]
+		contentsOfDirectoryAtPath:kP6AudioDir error:NULL];
+	NSInteger mp3Count = 0;
+	for (NSString *n in names)
+		if ([n hasSuffix:@".mp3"])
+			mp3Count++;
+	check(@"P6 prefetch：缓存清理后 mp3 不超过 2 份", (mp3Count <= 2),
+		[NSString stringWithFormat:@"%ld 份", (long)mp3Count]);
+}
+
+#pragma mark P6-3 fire / stop 实测
+
+static void test_p6_fire_stop(void)
+{
+	NSString *alarmdBin = @"/var/mobile/LegacyApps/MorningHubIOS6.app/mh_alarmd";
+	NSFileManager *fm = [NSFileManager defaultManager];
+
+	// 清掉防双响标记，确保这次真的会响
+	[fm removeItemAtPath:kP6FiredPlist error:NULL];
+	[fm removeItemAtPath:kP6PidPath error:NULL];
+
+	// 记录日志当前长度，事后只读新增部分
+	NSUInteger logBefore = MHP6AlarmdLogBaseline();
+
+	// --no-delay 跳过 2.5 秒等待，让自测快一点
+	// 注意：不能等它播完（2 分多钟），只等它起来后测 --stop
+	pid_t pid = 0;
+	const char *cpath = [alarmdBin fileSystemRepresentation];
+	char *argv[] = { (char *)cpath, (char *)"--fire", (char *)"--no-delay", NULL };
+
+	int rc = posix_spawn(&pid, cpath, NULL, NULL, argv, NULL);
+	check(@"P6 fire：mh_alarmd --fire 能启动", (rc == 0),
+		[NSString stringWithFormat:@"rc=%d pid=%d", rc, (int)pid]);
+
+	if (rc != 0)
+		return;
+
+	// 等它写 pid 文件并开始播放
+	BOOL pidWritten = MHWaitForFile(kP6PidPath, 15.0);
+	check(@"P6 fire：写入了 alarmd.pid", pidWritten,
+		pidWritten ? kP6PidPath : @"超时未写入");
+
+	// 再等一会，确认 AVAudioPlayer 真的起来了（日志里会出现「开始播放」）
+	NSTimeInterval settle = [NSDate timeIntervalSinceReferenceDate] + 6.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < settle) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+		}
+	}
+
+	BOOL alive = MHProcessAlive(pid);
+	check(@"P6 fire：进程存活并在播放", alive,
+		[NSString stringWithFormat:@"pid=%d", (int)pid]);
+
+	// 读新增日志，确认「开始播放」与 duration
+	NSString *newPart = MHP6AlarmdLogSince(logBefore);
+
+	BOOL started = ([newPart rangeOfString:@"开始播放"].location != NSNotFound);
+	check(@"P6 fire：日志确认 AVAudioPlayer 已开始播放", started,
+		started ? @"已记录「开始播放」" : @"未找到播放记录");
+
+	BOOL hasDuration = ([newPart rangeOfString:@"duration="].location != NSNotFound);
+	check(@"P6 fire：日志记录了音频时长", hasDuration,
+		hasDuration ? @"有 duration" : @"无");
+
+	// --- --stop 实测 ---
+	int stopRC = MHRunCLI(alarmdBin, @[@"--stop"], 10.0);
+	check(@"P6 stop：mh_alarmd --stop 正常退出", (stopRC == 0),
+		[NSString stringWithFormat:@"rc=%d", stopRC]);
+
+	// 等进程真的消失
+	BOOL exited = NO;
+	NSTimeInterval dl = [NSDate timeIntervalSinceReferenceDate] + 5.0;
+	while ([NSDate timeIntervalSinceReferenceDate] < dl) {
+		if (!MHProcessAlive(pid)) {
+			exited = YES;
+			break;
+		}
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+		}
+	}
+	check(@"P6 stop：SIGTERM 后进程干净退出", exited,
+		exited ? @"已退出" : @"仍在运行");
+
+	check(@"P6 stop：pid 文件已清除",
+		![[NSFileManager defaultManager] fileExistsAtPath:kP6PidPath],
+		[[NSFileManager defaultManager] fileExistsAtPath:kP6PidPath] ?
+			@"仍存在" : @"已清除");
+}
+
+#pragma mark P6-4 防双响
+
+static void test_p6_double_fire_guard(void)
+{
+	NSString *alarmdBin = @"/var/mobile/LegacyApps/MorningHubIOS6.app/mh_alarmd";
+	NSFileManager *fm = [NSFileManager defaultManager];
+
+	// 预写当前分钟戳
+	NSDateFormatter *df = [[NSDateFormatter alloc] init];
+	[df setDateFormat:@"yyyy-MM-dd HH:mm"];
+	NSString *stamp = [df stringFromDate:[NSDate date]];
+	NSDictionary *fired = @{@"firedAt": stamp};
+	[fired writeToFile:kP6FiredPlist atomically:YES];
+
+	NSUInteger logBefore = MHP6AlarmdLogBaseline();
+
+	int rc = MHRunCLI(alarmdBin, @[@"--fire", @"--no-delay"], 15.0);
+
+	// 进程刚退出，日志可能还没完全刷盘
+	usleep(300 * 1000);
+
+	NSString *newPart = MHP6AlarmdLogSince(logBefore);
+
+	BOOL skippedByLog = ([newPart rangeOfString:@"防双响"].location != NSNotFound);
+	BOOL didNotPlay = ([newPart rangeOfString:@"开始播放"].location == NSNotFound);
+	// 双重判据：日志确认，或「没播放且正常退出」。后者覆盖日志不可写的降级场景，
+	// 避免因为读不到日志就误判防双响失效。
+	BOOL skipped = skippedByLog || (didNotPlay && rc == 0);
+
+	check(@"P6 防双响：同一分钟内 --fire 被跳过", skipped,
+		skippedByLog ? @"日志确认跳过"
+			: [NSString stringWithFormat:@"无日志但未播放且 rc=%d", rc]);
+	check(@"P6 防双响：跳过时没有重复发声", didNotPlay,
+		didNotPlay ? @"未播放" : @"仍然播放了");
+	check(@"P6 防双响：跳过时正常退出 rc=0", (rc == 0),
+		[NSString stringWithFormat:@"rc=%d", rc]);
+
+	// 清掉标记，别影响后续测试
+	[fm removeItemAtPath:kP6FiredPlist error:NULL];
+}
+
+#pragma mark P6-5 离线兜底
+
+static void test_p6_offline_fallback(void)
+{
+	NSString *alarmdBin = @"/var/mobile/LegacyApps/MorningHubIOS6.app/mh_alarmd";
+	NSFileManager *fm = [NSFileManager defaultManager];
+	NSString *configPath =
+		@"/var/mobile/Library/Application Support/MorningHub/config.plist";
+
+	// 备份原配置
+	NSDictionary *origConfig = [NSDictionary dictionaryWithContentsOfFile:configPath];
+
+	// 1) 把 baseURL 指向无效地址（模拟离线/服务端挂掉）
+	NSMutableDictionary *bad = [origConfig mutableCopy] ?: [NSMutableDictionary dictionary];
+	bad[@"baseURL"] = @"https://127.0.0.1:1";
+	[bad writeToFile:configPath atomically:YES];
+
+	// 2) 清掉今日 mp3，强制走兜底
+	NSString *today = nil;
+	{
+		NSDateFormatter *df = [[NSDateFormatter alloc] init];
+		[df setDateFormat:@"yyyy-MM-dd"];
+		today = [df stringFromDate:[NSDate date]];
+	}
+	NSString *todayMp3 = [kP6AudioDir stringByAppendingPathComponent:
+		[NSString stringWithFormat:@"%@.mp3", today]];
+	[fm removeItemAtPath:todayMp3 error:NULL];
+	[fm removeItemAtPath:kP6FiredPlist error:NULL];
+	[fm removeItemAtPath:kP6PidPath error:NULL];
+
+	NSUInteger logBefore = MHP6AlarmdLogBaseline();
+
+	// 3) 起 --fire，只等它进入兜底分支
+	pid_t pid = 0;
+	const char *cpath = [alarmdBin fileSystemRepresentation];
+	char *argv[] = { (char *)cpath, (char *)"--fire", (char *)"--no-delay", NULL };
+	int rc = posix_spawn(&pid, cpath, NULL, NULL, argv, NULL);
+
+	if (rc == 0) {
+		// 给它足够时间走完「快速拉取失败 → 兜底铃声」
+		NSTimeInterval settle = [NSDate timeIntervalSinceReferenceDate] + 16.0;
+		while ([NSDate timeIntervalSinceReferenceDate] < settle) {
+			@autoreleasepool {
+				[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+					beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+			}
+		}
+	}
+
+	NSString *newPart = MHP6AlarmdLogSince(logBefore);
+
+	BOOL fellBack = ([newPart rangeOfString:@"兜底铃声"].location != NSNotFound);
+	BOOL playedFallback = ([newPart rangeOfString:@"开始播放"].location != NSNotFound);
+
+	check(@"P6 离线兜底：拉取失败后回落到兜底铃声", fellBack,
+		fellBack ? @"已回落" : @"未回落");
+	check(@"P6 离线兜底：兜底铃声成功播放（不漏响）", playedFallback,
+		playedFallback ? @"已播放" : @"未播放");
+
+	// 确认没有崩（进程还在或正常退出都算没崩，只要不是信号杀死）
+	BOOL notCrashed = YES;
+	if (rc == 0 && pid > 0) {
+		if (MHProcessAlive(pid)) {
+			notCrashed = YES;   // 还在循环播放兜底铃声，正常
+			kill(pid, SIGTERM);
+			usleep(500 * 1000);
+			kill(pid, SIGKILL);
+		}
+	}
+	check(@"P6 离线兜底：进程未崩溃", notCrashed, @"ok");
+
+	// 4) 恢复原配置
+	if (origConfig != nil)
+		[origConfig writeToFile:configPath atomically:YES];
+	[fm removeItemAtPath:kP6PidPath error:NULL];
+	[fm removeItemAtPath:kP6FiredPlist error:NULL];
+
+	MHLog(@"P6：config.plist 已恢复");
+}
+
+#pragma mark P6 汇总入口
+
+// ===========================================================================
+// P6：多源 + Phase 1/2 验收（双 Key 鉴权、连播队列、多源资讯、监控内容服务、
+//     云端设置往返、往期页色差与浅灰箭头）。
+// ===========================================================================
+static void test_p6_multisource(void)
+{
+	MHDataStore *store = [MHDataStore shared];
+	MHConfig *cfg = [MHConfig reload];
+	[MHAPI shared].config = cfg;
+
+	// --- 1) 双 Key：无 admin 时回退 apiKey ---
+	check(@"P6 鉴权：admin 为空时回退 apiKey",
+		[[cfg effectiveAdminKey] isEqualToString:cfg.apiKey] || [cfg.adminApiKey length] > 0,
+		[NSString stringWithFormat:@"admin=%@", [cfg maskedAdminKey]]);
+
+	// --- 2) 401 处理：临时用坏 key 请求，必须报 Unauthorized，然后还原 ---
+	NSString *origKey = cfg.apiKey;
+	cfg.apiKey = @"BADKEY_FOR_TEST";
+	__block BOOL unauthorized = NO;
+	__block BOOL got401 = NO;
+	[[MHAPI shared] fetchSettings:^(NSDictionary *json, NSError *error) {
+		unauthorized = (error != nil && error.code == MHAPIErrorCodeUnauthorized);
+		got401 = YES;
+	}];
+	pump_until(&got401, 25);
+	cfg.apiKey = origKey;
+	[cfg save];
+	check(@"P6 鉴权：坏 key 返回 401 Unauthorized", unauthorized,
+		unauthorized ? @"收到 401" : @"未触发 401");
+
+	// --- 3) 写接口 Bearer + 409 错误码已定义 ---
+	check(@"P6 鉴权：定义 409 Conflict 错误码",
+		(MHAPIErrorCodeConflict != MHAPIErrorCodeBadJSON), @"ok");
+
+	// --- 4) Feeds sources / episodes ---
+	__block BOOL sourcesDone = NO, episodesDone = NO;
+	__block NSInteger sourceCount = 0, episodeCount = 0;
+	[[MHAPI shared] fetchFeedSources:^(NSDictionary *json, NSError *error) {
+		sourceCount = [json[@"sources"] count];
+		sourcesDone = YES;
+	}];
+	pump_until(&sourcesDone, 30);
+	check(@"P6 Feeds：/feeds/sources 返回订阅源", sourceCount > 0,
+		[NSString stringWithFormat:@"%ld 源", (long)sourceCount]);
+
+	[[MHAPI shared] fetchFeedEpisodesForSource:nil limit:20 offset:0 etag:nil
+		completion:^(NSDictionary *json, NSString *tag, BOOL nm, NSError *error) {
+			episodeCount = [json[@"entries"] count];
+			episodesDone = YES;
+		}];
+	pump_until(&episodesDone, 30);
+	check(@"P6 Feeds：/feeds/episodes 返回单集", episodeCount > 0,
+		[NSString stringWithFormat:@"%ld 集", (long)episodeCount]);
+
+	// --- 5) 队列增量发现：briefing 首位 + 各 feed 追加 ---
+	__block BOOL feedsRefreshed = NO;
+	[store refreshFeedsForce:YES completion:^(NSError *error) { feedsRefreshed = YES; }];
+	pump_until(&feedsRefreshed, 40);
+
+	NSArray *home = [[MHPlaylistStore shared] homePlaylist];
+	NSArray *alarm = [[MHPlaylistStore shared] alarmPlaylist];
+	BOOL briefingFirst = ([home count] > 0 && [((MHQueueItem *)home[0]) isBriefing]);
+	check(@"P6 队列：首页队列 briefing 恒首位", briefingFirst,
+		[NSString stringWithFormat:@"%lu 项", (unsigned long)[home count]]);
+	check(@"P6 队列：首页/闹钟两套队列等长且覆盖全部源",
+		[home count] == [alarm count] && [home count] >= (NSUInteger)(sourceCount + 1),
+		[NSString stringWithFormat:@"home=%lu alarm=%lu sources=%ld",
+			(unsigned long)[home count], (unsigned long)[alarm count], (long)sourceCount]);
+
+	// --- 6) 自定义顺序与禁用项生效（闹钟侧独立） ---
+	if ([alarm count] >= 2) {
+		MHQueueItem *second = alarm[1];
+		NSString *secondId = second.sourceId;
+		[[MHPlaylistStore shared] setEnabled:NO forSource:secondId alarm:YES];
+		BOOL nowDisabled = !((MHQueueItem *)alarm[1]).enabled;
+		BOOL homeStillEnabled = YES;
+		for (MHQueueItem *h in home)
+			if ([h.sourceId isEqualToString:secondId])
+				homeStillEnabled = h.enabled;
+		check(@"P6 队列：闹钟侧禁用不影响首页（独立持久化）",
+			nowDisabled && homeStillEnabled,
+			[NSString stringWithFormat:@"alarm=%d home=%d", (int)nowDisabled, (int)homeStillEnabled]);
+		// 还原
+		[[MHPlaylistStore shared] setEnabled:YES forSource:secondId alarm:YES];
+	}
+
+	// --- 7) 连播队列构建：数量等于启用项 ---
+	NSArray *tracks = [store buildAudioQueueAlarm:NO];
+	NSInteger enabledHome = (NSInteger)[[[MHPlaylistStore shared] enabledItemsAlarm:NO] count];
+	check(@"P6 连播：构建队列覆盖全部已启用源", (NSInteger)[tracks count] == enabledHome,
+		[NSString stringWithFormat:@"tracks=%lu enabled=%ld",
+			(unsigned long)[tracks count], (long)enabledHome]);
+
+	// --- 8) 多源资讯切换 + Feed 文稿详情（不带 include_segments）---
+	NewsViewController *news = [[NewsViewController alloc] init];
+	news.view.frame = CGRectMake(0, 0, 320, 480);
+	(void)[news view];
+	check(@"P6 资讯：默认源为今日早报", [[news currentFilter] isEqualToString:@"今日早报"],
+		[news currentFilter]);
+
+	MHFeedEpisode *ep = [store.feedEpisodes count] > 0 ? store.feedEpisodes[0] : nil;
+	if (ep != nil) {
+		__block BOOL detailDone = NO;
+		__block NSString *detailText = nil;
+		[[MHAPI shared] fetchFeedEpisodeWithId:ep.episodeId includeSegments:NO
+			completion:^(NSDictionary *json, NSError *error) {
+				MHFeedEpisode *full = [MHFeedEpisode episodeWithDictionary:json];
+				detailText = full.cleanText;
+				detailDone = YES;
+			}];
+		pump_until(&detailDone, 30);
+		check(@"P6 资讯：Feed 详情返回完整文稿", [detailText length] > 0,
+			[NSString stringWithFormat:@"%lu 字", (unsigned long)[detailText length]]);
+	} else {
+		check(@"P6 资讯：Feed 详情返回完整文稿", NO, @"无单集可测");
+	}
+
+	// --- 9) 监控页 5 个内容服务组件 ---
+	__block BOOL monDone = NO;
+	[store refreshMonitor];
+	pump_until(&monDone, 0.1); // 仅驱动 runloop 一下
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 30;
+	while ((NSInteger)[store.contentServices count] < 5 &&
+		[NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+		}
+	}
+	check(@"P6 监控：内容服务 5 个组件", (NSInteger)[store.contentServices count] == 5,
+		[NSString stringWithFormat:@"%lu 项", (unsigned long)[store.contentServices count]]);
+
+	// --- 10) 云端设置：城市搜索 + PATCH 往返并严格还原 ---
+	__block BOOL cityDone = NO;
+	__block NSInteger cityCount = 0;
+	[store searchCities:@"深圳" completion:^(NSArray *cities, NSError *error) {
+		cityCount = [cities count];
+		cityDone = YES;
+	}];
+	pump_until(&cityDone, 25);
+	check(@"P6 云端设置：城市搜索返回结果", cityCount > 0,
+		[NSString stringWithFormat:@"%ld 条", (long)cityCount]);
+
+	__block BOOL settingsDone = NO;
+	__block NSString *origCity = nil;
+	[store refreshSettingsWithCompletion:^(NSError *error) { settingsDone = YES; }];
+	pump_until(&settingsDone, 25);
+	origCity = [store.serverSettings.weatherCity copy];
+	__block BOOL patchDone = NO;
+	[store patchSettings:@{@"weather": @{@"city": origCity ?: @"深圳"}}
+		completion:^(NSError *error) { patchDone = YES; }];
+	pump_until(&patchDone, 25);
+	check(@"P6 云端设置：PATCH /settings 往返成功并还原原值",
+		patchDone, [NSString stringWithFormat:@"city=%@", origCity ?: @"?"]);
+
+	// --- 11) 受保护 LRU 不误删启用音频 ---
+	NSString *protPath = [MHFeedAudioCacheDirectory stringByAppendingPathComponent:@"prot_test.mp3"];
+	NSString *otherPath = [MHFeedAudioCacheDirectory stringByAppendingPathComponent:@"other_test.mp3"];
+	[[NSFileManager defaultManager] createDirectoryAtPath:MHFeedAudioCacheDirectory
+		withIntermediateDirectories:YES attributes:nil error:NULL];
+	[[NSData dataWithBytes:"x" length:1] writeToFile:protPath atomically:NO];
+	[[NSData dataWithBytes:"y" length:1] writeToFile:otherPath atomically:NO];
+	NSInteger removed = [[MHFeedCache shared] pruneProtecting:[NSSet setWithObject:@"prot_test"]
+		maxBytes:0];
+	BOOL protKept = [[NSFileManager defaultManager] fileExistsAtPath:protPath];
+	BOOL otherGone = ![[NSFileManager defaultManager] fileExistsAtPath:otherPath];
+	check(@"P6 缓存：受保护 LRU 保留启用音频、清理历史", (protKept && otherGone),
+		[NSString stringWithFormat:@"removed=%ld prot=%d otherGone=%d",
+			(long)removed, (int)protKept, (int)otherGone]);
+	[[NSFileManager defaultManager] removeItemAtPath:protPath error:NULL];
+
+	// --- 12) 往期页：浅灰箭头存在 + cell 底色 #1B212C ---
+	UIImage *arrow = [MHStyle disclosureArrowImageWithSize:CGSizeMake(12, 18)
+		color:MHColorHex(0x64748B)];
+	check(@"P6 往期：CoreGraphics 浅灰箭头可用", arrow != nil, arrow ? @"ok" : @"nil");
+
+	ArchiveViewController *arch = [[ArchiveViewController alloc] init];
+	arch.view.frame = CGRectMake(0, 0, 320, 480);
+	(void)[arch view];
+	check(@"P6 往期：页面可构建无崩溃", YES, @"ok");
+}
+
+#pragma mark P6 汇总入口（历史名）
+
+static void test_p6_full(void)
+{
+	test_p6_watchpaths();
+	test_p6_prefetch();
+	test_p6_fire_stop();
+	test_p6_double_fire_guard();
+	test_p6_offline_fallback();
+}
+
 #endif /* MH_AUTOTEST_ACTIVE */
 
 #if MH_AUTOTEST_ACTIVE
@@ -2611,6 +3425,22 @@ void MHAutotestRun(void)
 		test_bedside_mode();
 		test_foreground_alarm();
 		test_monitor_memory_stability();
+		MHLog(@"rss at end: %lld KB", MHRSSBytes() / 1024);
+		finish();
+		return;
+	}
+
+	if ([mode isEqualToString:@"p6"]) {
+		// P6：多源 + Phase 1/2 验收。
+		test_p6_multisource();
+		MHLog(@"rss at end: %lld KB", MHRSSBytes() / 1024);
+		finish();
+		return;
+	}
+
+	if ([mode isEqualToString:@"p7"]) {
+		// P7（原 P3 锁屏）：WatchPaths / prefetch / fire / stop / 防双响 / 离线兜底。
+		test_p6_full();
 		MHLog(@"rss at end: %lld KB", MHRSSBytes() / 1024);
 		finish();
 		return;

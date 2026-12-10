@@ -62,7 +62,14 @@ exec fakeroot -- bash -c '
 		if [[ -f "$bin" ]]; then
 			chmod 0755 "$bin"
 		fi
-		# 打包进去的 helper / launchd 可执行文件（P3 mh_alarmd）同样置位。
+		# P3 的 CLI（mh_sync / mh_alarmd）直接放在 .app 根目录，
+		# 不是 Helpers 子目录 —— 早期只扫 Helpers 会让它们拿到 0644，
+		# 装到设备上 launchd 拉不起来（Permission denied）。
+		for cli in mh_sync mh_alarmd; do
+			if [[ -f "$appdir/$cli" ]]; then
+				chmod 0755 "$appdir/$cli"
+			fi
+		done
 		if [[ -d "$appdir/Helpers" ]]; then
 			find "$appdir/Helpers" -type f -exec chmod 0755 {} +
 		fi

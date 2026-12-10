@@ -363,8 +363,17 @@ static NSMutableDictionary *gImageCache = nil;
 	cell.backgroundColor = MHColorCardDark;
 	cell.contentView.opaque = YES;
 	cell.contentView.backgroundColor = MHColorCardDark;
-	// 行文字颜色统一到新色板；detail 用次要灰。
+
+	// **关键**：textLabel / detailTextLabel 在 iOS 6 上默认 opaque = YES 但背景色是
+	// 系统给的近黑色，不是 clearColor。只改 cell 底色不改它俩，文字背后就会浮出
+	// 一块比 cell 更深的矩形（往期早报页真机截图上的那种「暗色文字块」）。
+	// 必须显式把它们的底色也刷成与 cell 完全一致的 #1B212C。
+	cell.textLabel.opaque = YES;
+	cell.textLabel.backgroundColor = MHColorCardDark;
 	cell.textLabel.textColor = MHColorTextTitle;
+
+	cell.detailTextLabel.opaque = YES;
+	cell.detailTextLabel.backgroundColor = MHColorCardDark;
 	cell.detailTextLabel.textColor = MHColorTextMuted;
 
 	// 选中态：深一档的 #242D3C，不是系统默认的蓝。
@@ -376,6 +385,43 @@ static NSMutableDictionary *gImageCache = nil;
 	sel.autoresizingMask = UIViewAutoresizingFlexibleWidth |
 		UIViewAutoresizingFlexibleHeight;
 	cell.selectedBackgroundView = sel;
+}
+
+#pragma mark - 列表右箭头（替代系统默认的黑箭头）
+
++ (UIImage *)disclosureArrowImageWithSize:(CGSize)size color:(UIColor *)color
+{
+	if (size.width <= 0 || size.height <= 0)
+		return nil;
+
+	NSString *key = [NSString stringWithFormat:@"arrow_%.1fx%.1f_%@",
+		size.width, size.height, [color description]];
+
+	return [self cachedImageForKey:key build:^UIImage *{
+		UIGraphicsBeginImageContextWithOptions(size, NO, 0);
+		CGContextRef ctx = UIGraphicsGetCurrentContext();
+		UIColor *t = color ?: MHColorHex(0x64748B);
+
+		// 一个「>」形状：两段等长线段，圆头圆角。
+		// 系统默认的 UIAccessoryDisclosureIndicator 在深色 cell 上是近黑色，
+		// 几乎看不见——必须自己画。
+		CGContextSetStrokeColorWithColor(ctx, [t CGColor]);
+		CGContextSetLineWidth(ctx, 2.0);
+		CGContextSetLineCap(ctx, kCGLineCapRound);
+		CGContextSetLineJoin(ctx, kCGLineJoinRound);
+
+		CGFloat w = size.width, h = size.height;
+		CGFloat x0 = w * 0.28;
+		CGFloat x1 = w * 0.72;
+		CGContextMoveToPoint(ctx, x0, h * 0.20);
+		CGContextAddLineToPoint(ctx, x1, h * 0.50);
+		CGContextAddLineToPoint(ctx, x0, h * 0.80);
+		CGContextStrokePath(ctx);
+
+		UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+		UIGraphicsEndImageContext();
+		return image;
+	}];
 }
 
 #pragma mark - 导航栏按钮

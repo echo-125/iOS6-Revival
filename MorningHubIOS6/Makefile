@@ -38,17 +38,21 @@ MorningHubIOS6_FILES = main.m \
 	MHStyle.m \
 	MHToast.m \
 	MHAudioCache.m \
+	MHFeedCache.m \
 	MHAudioPlayer.m \
+	MHPlaylistStore.m \
 	AlarmScheduler.m \
 	BriefingViewController.m \
 	NewsViewController.m \
 	BriefingDetailViewController.m \
+	FeedDetailViewController.m \
 	BroadcastScriptViewController.m \
 	ArchiveViewController.m \
 	AlarmViewController.m \
 	MonitorViewController.m \
 	BedsideViewController.m \
 	SettingsViewController.m \
+	MHQueueEditorViewController.m \
 	$(LNK_FILES)
 
 # AVFoundation 与 CoreMedia 必须成对链接：AVFoundation 只前向声明 CMTime，
@@ -66,9 +70,36 @@ endif
 
 include $(THEOS_MAKE_PATH)/application.mk
 
+# ===========================================================================
+# P3 锁屏后台播报：两个 CLI 可执行文件
+# ---------------------------------------------------------------------------
+# 都用 TOOL 类型编成独立可执行文件，装进 App bundle（数据分区，不占 /）。
+# 关键约束：
+#   * **不链接 UIKit** —— CLI 没有 UI，链 UIKit 只会白白胖 1MB 并引入无关符号；
+#   * mh_alarmd 需要 AVFoundation + CoreMedia（AVAudioPlayer 依赖 CMTime）；
+#   * 两者都走 LegacyNetworkKit（自带 OpenSSL 3.5.8），与 App 同一套 HTTPS 栈。
+# ===========================================================================
+
+TOOL_NAME = mh_sync
+mh_sync_INSTALL_PATH = /var/mobile/LegacyApps/MorningHubIOS6.app
+mh_sync_FILES = cli/mh_sync.m
+mh_sync_FRAMEWORKS = Foundation
+mh_sync_CFLAGS = -fobjc-arc
+include $(THEOS_MAKE_PATH)/tool.mk
+
+TOOL_NAME = mh_alarmd
+mh_alarmd_INSTALL_PATH = /var/mobile/LegacyApps/MorningHubIOS6.app
+mh_alarmd_FILES = cli/mh_alarmd.m $(LNK_FILES)
+mh_alarmd_FRAMEWORKS = Foundation AVFoundation CoreMedia
+mh_alarmd_CFLAGS = -fobjc-arc $(LNK_CFLAGS)
+mh_alarmd_LDFLAGS = $(LNK_LDFLAGS)
+include $(THEOS_MAKE_PATH)/tool.mk
+
 # CA bundle 是运行时资源，必须进 App 包，否则所有 HTTPS 请求都因无根证书失败。
+# 提示音在构建期生成（scripts/gen_chime.py），不进版本库。
 before-all::
 	@cp -f $(LNK_CA_BUNDLE) Resources/ca-bundle.crt
+	@python3 scripts/gen_chime.py Resources/alarm_chime.caf
 
 # 顺带产出 .ipa（内容就是数据分区那份 .app）。
 after-package::

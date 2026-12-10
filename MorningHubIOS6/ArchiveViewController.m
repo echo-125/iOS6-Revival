@@ -129,11 +129,32 @@
 	if (cell == nil) {
 		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
 			reuseIdentifier:cellId];
-		cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+		// 不用系统 DisclosureIndicator（深色 cell 上是近黑色，几乎看不见），
+		// 换成 CoreGraphics 绘制的浅灰箭头。
+		UIImageView *arrow = [[UIImageView alloc] initWithImage:
+			[MHStyle disclosureArrowImageWithSize:CGSizeMake(12, 18)
+				color:MHColorHex(0x64748B)]];
+		arrow.opaque = NO;
+		arrow.backgroundColor = [UIColor clearColor];
+		cell.accessoryView = arrow;
 		cell.textLabel.font = [UIFont boldSystemFontOfSize:16.0];
 		cell.detailTextLabel.font = [UIFont systemFontOfSize:12.5];
 		[MHStyle applyDarkThemeToCell:cell];
 	}
+
+	// 往期页色差修复：cell / contentView / 所有子 label 统一 #1B212C 且 opaque，
+	// 再压一层同色 backgroundView，彻底消除深色补丁与右侧暗条。
+	cell.backgroundColor = MHColorCardDark;
+	cell.contentView.backgroundColor = MHColorCardDark;
+	cell.contentView.opaque = YES;
+	cell.textLabel.backgroundColor = MHColorCardDark;
+	cell.textLabel.opaque = YES;
+	cell.detailTextLabel.backgroundColor = MHColorCardDark;
+	cell.detailTextLabel.opaque = YES;
+	UIView *bg = [[UIView alloc] initWithFrame:cell.bounds];
+	bg.backgroundColor = MHColorCardDark;
+	bg.opaque = YES;
+	cell.backgroundView = bg;
 
 	MHArchiveEntry *e = _entries[indexPath.row];
 	cell.textLabel.text = [NSString stringWithFormat:@"%@  %@", e.date,
@@ -151,8 +172,9 @@
 		[detail appendFormat:@" · %@", MHFormatDuration(e.durationSec)];
 
 	cell.detailTextLabel.text = detail;
-	cell.accessoryType = e.hasAudio ?
-		UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
+
+	// 无音频的期次不显示箭头（accessoryView 是自定义视图，用 hidden 控制）。
+	cell.accessoryView.hidden = !e.hasAudio;
 	return cell;
 }
 

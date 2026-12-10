@@ -4,6 +4,9 @@
 #import "BedsideViewController.h"
 #import "MHAPI.h"
 #import "MHAudioCache.h"
+#import "MHFeedCache.h"
+#import "MHPlaylistStore.h"
+#import "MHQueueEditorViewController.h"
 #import "MHAudioPlayer.h"
 #import "MHConfig.h"
 #import "MHDataStore.h"
@@ -200,6 +203,10 @@ static const CGFloat kCardX = 12.0;
 @property (nonatomic, strong) UIView *statusDot;
 @property (nonatomic, strong) UILabel *audioStatusLabel;
 @property (nonatomic, strong) UIButton *audioActionButton;
+// 「闹钟播报清单」双行卡
+@property (nonatomic, strong) UILabel *audioSummaryLabel;
+@property (nonatomic, strong) UILabel *audioReadyLabel;
+@property (nonatomic, strong) UIButton *queueTapButton;
 
 @property (nonatomic, strong) UIButton *bedsideButton;
 @property (nonatomic, strong) MHTimePickerSheet *pickerSheet;
@@ -230,8 +237,8 @@ static const CGFloat kCardX = 12.0;
 	// 布局：hero y=10 h=104 / repeat y=124 h=116 / audio y=250 h=46 / button y=306 h=46
 	[self buildHeroCard:CGRectMake(kCardX, 10, cardW, 104)];
 	[self buildRepeatCard:CGRectMake(kCardX, 124, cardW, 116)];
-	[self buildAudioCard:CGRectMake(kCardX, 250, cardW, 46)];
-	[self buildBedsideButton:CGRectMake(kCardX, 306, cardW, 46)];
+	[self buildAudioCard:CGRectMake(kCardX, 250, cardW, 56)];
+	[self buildBedsideButton:CGRectMake(kCardX, 314, cardW, 46)];
 
 	[[NSNotificationCenter defaultCenter] addObserver:self
 		selector:@selector(configDidChange:)
@@ -395,35 +402,66 @@ static const CGFloat kCardX = 12.0;
 
 	CGFloat w = frame.size.width;
 
-	_statusDot = [[UIView alloc] initWithFrame:CGRectMake(14, 19, 8, 8)];
+	// 顶行：已选摘要（点击进入队列编辑页）
+	_audioSummaryLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 9, w - 60, 20)];
+	_audioSummaryLabel.font = MHFontBold(13.5);
+	_audioSummaryLabel.textColor = MHColorTextPrimaryDark;
+	_audioSummaryLabel.backgroundColor = MHColorCardDark;
+	_audioSummaryLabel.opaque = YES;
+	_audioSummaryLabel.text = @"闹钟播报清单";
+	[_audioCard addSubview:_audioSummaryLabel];
+
+	UILabel *arrow = [[UILabel alloc] initWithFrame:CGRectMake(w - 40, 9, 28, 20)];
+	arrow.text = @"›";
+	arrow.font = MHFontBold(18.0);
+	arrow.textColor = MHColorTextMuted;
+	arrow.textAlignment = NSTextAlignmentRight;
+	arrow.backgroundColor = MHColorCardDark;
+	arrow.opaque = YES;
+	arrow.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+	[_audioCard addSubview:arrow];
+
+	// 底行：整体离线就绪度 + 一键预缓存
+	_statusDot = [[UIView alloc] initWithFrame:CGRectMake(14, 40, 8, 8)];
 	_statusDot.backgroundColor = MHColorOrange;
 	_statusDot.opaque = YES;
 	[_audioCard addSubview:_statusDot];
 
-	CGFloat btnW = 66, btnH = 26;
-	CGFloat labelW = w - 14 - 14 - btnW - 8;
+	_audioReadyLabel = [[UILabel alloc] initWithFrame:CGRectMake(28, 32, w - 28 - 78, 18)];
+	_audioReadyLabel.font = MHFontRegular(12.0);
+	_audioReadyLabel.textColor = MHColorTextSecondaryDark;
+	_audioReadyLabel.backgroundColor = MHColorCardDark;
+	_audioReadyLabel.opaque = YES;
+	_audioReadyLabel.text = @"检查中…";
+	[_audioCard addSubview:_audioReadyLabel];
 
-	_audioStatusLabel = [[UILabel alloc] initWithFrame:
-		CGRectMake(28, 14, labelW, 18)];
-	_audioStatusLabel.font = MHFontRegular(12.0);
-	_audioStatusLabel.textColor = MHColorOrange;
-	_audioStatusLabel.backgroundColor = MHColorCardDark;
-	_audioStatusLabel.opaque = YES;
-	_audioStatusLabel.text = @"检查中…";
-	[_audioCard addSubview:_audioStatusLabel];
-
+	// 复用旧的按钮引用名，作为「预缓存」按钮
 	_audioActionButton = [UIButton buttonWithType:UIButtonTypeCustom];
-	_audioActionButton.frame = CGRectMake(w - 14 - btnW, 10, btnW, btnH);
-	[_audioActionButton setTitle:@"立即缓存" forState:UIControlStateNormal];
+	_audioActionButton.frame = CGRectMake(w - 14 - 66, 30, 66, 22);
+	[_audioActionButton setTitle:@"预缓存" forState:UIControlStateNormal];
 	[_audioActionButton setTitleColor:MHColorAccent forState:UIControlStateNormal];
-	_audioActionButton.titleLabel.font = MHFontBold(11.5);
-	[_audioActionButton setBackgroundImage:[MHStyle roundedImageWithSize:CGSizeMake(btnW, btnH)
-		radius:btnH / 2.0 fill:MHColorHex(0x1E2A3A)
-		border:MHColorHex(0x2F4257) borderWidth:1] forState:UIControlStateNormal];
+	_audioActionButton.titleLabel.font = MHFontBold(11.0);
+	[_audioActionButton setBackgroundImage:[MHStyle roundedImageWithSize:_audioActionButton.bounds.size
+		radius:11 fill:MHColorHex(0x1E2A3A) border:MHColorHex(0x2F4257) borderWidth:1]
+		forState:UIControlStateNormal];
 	_audioActionButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
 	[_audioActionButton addTarget:self action:@selector(audioActionTapped:)
 		forControlEvents:UIControlEventTouchUpInside];
 	[_audioCard addSubview:_audioActionButton];
+
+	// 整卡上半区点击 → 队列编辑页
+	_queueTapButton = [UIButton buttonWithType:UIButtonTypeCustom];
+	_queueTapButton.frame = CGRectMake(0, 0, w, 30);
+	_queueTapButton.backgroundColor = [UIColor clearColor];
+	[_queueTapButton addTarget:self action:@selector(openQueueEditor:)
+		forControlEvents:UIControlEventTouchUpInside];
+	[_audioCard addSubview:_queueTapButton];
+}
+
+- (void)openQueueEditor:(id)sender
+{
+	MHQueueEditorViewController *vc = [[MHQueueEditorViewController alloc] initWithAlarmMode:YES];
+	[self.navigationController pushViewController:vc animated:YES];
 }
 
 - (void)buildBedsideButton:(CGRect)frame
@@ -629,91 +667,89 @@ static const CGFloat kCardX = 12.0;
 - (void)refreshAudioStatus
 {
 	MHDataStore *store = [MHDataStore shared];
-	MHBriefing *b = store.briefing;
+	NSArray *items = [[MHPlaylistStore shared] enabledItemsAlarm:YES];
+	NSInteger total = (NSInteger)[items count];
+	NSInteger ready = 0;
+	NSMutableArray *names = [NSMutableArray array];
 
-	if (b == nil || [b.date length] == 0) {
-		_audioStatusLabel.text = (store.briefingState == MHConnectionStateLoading) ?
-			@"正在获取今日早报…" : @"尚未获取今日早报";
-		_audioStatusLabel.textColor = MHColorTextSecondaryDark;
-		_statusDot.backgroundColor = MHColorTextSecondaryDark;
-		_audioActionButton.hidden = YES;
-		return;
+	for (MHQueueItem *it in items) {
+		[names addObject:it.title ?: @""];
+		BOOL cached = NO;
+		if ([it isBriefing]) {
+			MHBriefing *b = store.briefing;
+			if (b != nil && [b.date length] > 0)
+				cached = [[MHAudioCache shared] isCachedForDate:b.date];
+		} else {
+			NSString *sid = [it.sourceId hasPrefix:@"feed:"]
+				? [it.sourceId substringFromIndex:5] : it.sourceId;
+			MHFeedEpisode *ep = [store latestEpisodeForSourceId:sid];
+			if (ep != nil)
+				cached = [[MHFeedCache shared] isCachedForEpisode:ep.episodeId];
+		}
+		if (cached)
+			ready++;
 	}
 
-	MHAudioCache *cache = [MHAudioCache shared];
-
-	if ([cache isDownloadingForDate:b.date]) {
-		_audioStatusLabel.text = [NSString stringWithFormat:@"正在缓存 %.0f%%…",
-			[cache progressForDate:b.date] * 100];
-		_audioStatusLabel.textColor = MHColorAccent;
-		_statusDot.backgroundColor = MHColorAccent;
-		_audioActionButton.hidden = YES;
-		return;
+	NSString *summary;
+	if (total == 0) {
+		summary = @"未选择播报源 · 点击配置";
+	} else {
+		summary = [NSString stringWithFormat:@"%ld 项 · %@", (long)total,
+			[names componentsJoinedByString:@" → "]];
 	}
+	if ([summary length] > 26)
+		summary = [[summary substringToIndex:26] stringByAppendingString:@"…"];
+	_audioSummaryLabel.text = summary;
 
-	if ([cache isCachedForDate:b.date]) {
-		long long size = [cache cachedSizeForDate:b.date];
-		_audioStatusLabel.text = [NSString stringWithFormat:@"今日早报音频已离线 (%@)",
-			MHFormatBytes(size)];
-		_audioStatusLabel.textColor = MHColorGreen;
-		_statusDot.backgroundColor = MHColorGreen;
-		_audioActionButton.hidden = NO;
-		[_audioActionButton setTitle:@"试听" forState:UIControlStateNormal];
-		return;
-	}
-
-	_audioStatusLabel.text = (b.audio != nil) ?
-		@"今日音频未缓存，建议先离线" : @"本期尚未生成音频";
-	_audioStatusLabel.textColor = MHColorOrange;
-	_statusDot.backgroundColor = MHColorOrange;
-	_audioActionButton.hidden = (b.audio == nil);
-	[_audioActionButton setTitle:@"立即缓存" forState:UIControlStateNormal];
+	BOOL allReady = (total > 0 && ready == total);
+	_audioReadyLabel.text = [NSString stringWithFormat:@"%ld/%ld 音频已离线%s",
+		(long)ready, (long)total, allReady ? "" : "（点预缓存下载缺口）"];
+	_audioReadyLabel.textColor = allReady ? MHColorGreen : MHColorOrange;
+	_statusDot.backgroundColor = allReady ? MHColorGreen : MHColorOrange;
+	_audioActionButton.hidden = (total == 0 || allReady);
 }
 
 - (void)audioActionTapped:(id)sender
 {
-	MHBriefing *b = [MHDataStore shared].briefing;
-	if (b == nil || b.audio == nil) {
-		[self alert:@"暂无音频" message:@"本期早报还没有生成音频。"];
+	// 一键预缓存：把闹钟队列里所有缺失音频逐条下载（复用 trackPreparer 的下载逻辑）。
+	NSArray *tracks = [[MHDataStore shared] buildAudioQueueAlarm:YES];
+	if ([tracks count] == 0) {
+		[self alert:@"暂无音频" message:@"闹钟播报清单为空，请先选择播报源。"];
 		return;
 	}
-
-	MHAudioCache *cache = [MHAudioCache shared];
-
-	// 已缓存 → 试听
-	if ([cache isCachedForDate:b.date]) {
-		MHAudioPlayer *player = [MHAudioPlayer shared];
-		NSError *error = nil;
-		NSString *path = [cache pathForDate:b.date];
-		NSString *title = [NSString stringWithFormat:@"%@ 早报", b.date];
-		if ([player loadFileAtPath:path title:title error:&error]) {
-			if (player.state == MHAudioPlayerStatePlaying)
-				[player pause];
-			else
-				[player play];
-			[self refreshAudioStatus];
-		} else {
-			[self alert:@"无法播放" message:[MHAPI messageForError:error]];
-		}
-		return;
-	}
-
-	// 未缓存 → 下载
-	_audioStatusLabel.text = @"正在缓存 0%…";
-	_audioStatusLabel.textColor = MHColorAccent;
+	_audioReadyLabel.text = @"正在预缓存…";
+	_audioReadyLabel.textColor = MHColorAccent;
 	_statusDot.backgroundColor = MHColorAccent;
 	_audioActionButton.hidden = YES;
 
-	[cache ensureAudioForDate:b.date meta:b.audio
-		progress:^(double fraction, long long received, long long expected) {
-			_audioStatusLabel.text = [NSString stringWithFormat:@"正在缓存 %.0f%% (%@/%@)",
-				fraction * 100, MHFormatBytes(received), MHFormatBytes(expected)];
+	__block NSInteger remaining = (NSInteger)[tracks count];
+	__block NSInteger failed = 0;
+	for (MHAudioTrack *t in tracks) {
+		if ([t.localPath length] > 0) {
+			remaining--;
+			if (remaining == 0) [self finishPrefetchFailed:failed];
+			continue;
 		}
-		completion:^(NSString *path, NSError *error) {
-			[self refreshAudioStatus];
-			if (error != nil)
-				[self alert:@"缓存失败" message:[MHAPI messageForError:error]];
-		}];
+		MHAudioTrackPreparer preparer = [MHAudioPlayer shared].trackPreparer;
+		if (preparer == nil) {
+			remaining--; failed++;
+			if (remaining == 0) [self finishPrefetchFailed:failed];
+			continue;
+		}
+		preparer(t, ^(NSString *path, NSError *error) {
+			remaining--;
+			if (error != nil || [path length] == 0) failed++;
+			if (remaining == 0)
+				[self finishPrefetchFailed:failed];
+		});
+	}
+}
+
+- (void)finishPrefetchFailed:(NSInteger)failed
+{
+	[self refreshAudioStatus];
+	if (failed > 0)
+		[self alert:@"部分缓存失败" message:@"有音频未能离线，闹钟到点可能降级播放。"];
 }
 
 - (void)promptPrefetch

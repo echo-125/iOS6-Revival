@@ -22,7 +22,8 @@ typedef NS_ENUM(NSInteger, MHAPIErrorCode) {
 	MHAPIErrorCodeBadJSON,
 	MHAPIErrorCodeUnauthorized,
 	MHAPIErrorCodeNotFound,
-	MHAPIErrorCodeServerBusy
+	MHAPIErrorCodeServerBusy,
+	MHAPIErrorCodeConflict
 };
 
 // json 为 nil 表示该响应没有可解析的 JSON（例如 304）。
@@ -75,6 +76,38 @@ typedef void (^MHBriefingBlock)(NSDictionary *json, NSString *etag, BOOL notModi
 
 // --- 监控 ---
 - (LNKTask *)fetchMonitorStatus:(MHJSONBlock)completion;
+
+// --- 服务状态（5 个内容服务组件 + issues）---
+- (LNKTask *)fetchServiceStatus:(MHJSONBlock)completion;
+
+// --- Feeds（Phase 1/2 多源）---
+- (LNKTask *)fetchFeedSources:(MHJSONBlock)completion;
+// entries + 分页；etag 命中 304 时 json=nil、notModified=YES。
+- (LNKTask *)fetchFeedEpisodesForSource:(NSString *)sourceId
+                                  limit:(NSInteger)limit
+                                 offset:(NSInteger)offset
+                                   etag:(NSString *)etag
+                             completion:(MHBriefingBlock)completion;
+// 详情。默认**不传 include_segments=1**（契约要求）。
+- (LNKTask *)fetchFeedEpisodeWithId:(NSString *)episodeId
+                    includeSegments:(BOOL)includeSegments
+                         completion:(MHJSONBlock)completion;
+- (LNKTask *)downloadFeedAudio:(NSString *)episodeId
+                        toPath:(NSString *)path
+                    resumeFrom:(long long)offset
+                       version:(NSString *)version
+                      progress:(LNKProgressBlock)progress
+                    completion:(void (^)(NSString *savedPath, NSError *error))completion;
+
+// 4 个写接口之三：sync / ingest（Bearer 鉴权，202/400/409）。
+- (LNKTask *)triggerFeedsSync:(MHJSONBlock)completion;
+- (LNKTask *)fetchFeedsSyncStatus:(MHJSONBlock)completion;
+- (LNKTask *)ingestFeedWithURL:(NSString *)url completion:(MHJSONBlock)completion;
+
+// --- 云端设置（GET/PATCH /api/v1/settings）---
+- (LNKTask *)fetchSettings:(MHJSONBlock)completion;
+- (LNKTask *)patchSettings:(NSDictionary *)patch completion:(MHJSONBlock)completion;
+- (LNKTask *)searchCities:(NSString *)query completion:(MHJSONBlock)completion;
 
 // 供界面显示的统一错误文案（含 401 的「API Key 无效」提示）。
 + (NSString *)messageForError:(NSError *)error;

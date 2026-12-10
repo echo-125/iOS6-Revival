@@ -1,5 +1,5 @@
 #!/bin/sh
-# MorningHubIOS6 postinst —— 数据分区安装 + 软链 + 刷图标。
+# MorningHubIOS6 postinst —— 数据分区安装 + 软链 + 刷图标 + P3 launchd 装载。
 #
 # 背景：本机 / 只剩约 30 MB，App 二进制（含静态 OpenSSL/libcurl）体积远超该余量。
 # 因此 .deb 把 MorningHubIOS6.app 装到 /var/mobile/LegacyApps/（数据分区），
@@ -9,6 +9,10 @@
 
 LEGACY_APP=/var/mobile/LegacyApps/MorningHubIOS6.app
 LINK=/Applications/MorningHubIOS6.app
+APPSUPPORT="/var/mobile/Library/Application Support/MorningHub"
+SYNC_PLIST=/Library/LaunchDaemons/com.he2000.morninghub.sync.plist
+SYNC_BIN="$LEGACY_APP/mh_sync"
+ALARMD_BIN="$LEGACY_APP/mh_alarmd"
 
 # 1) 目录与属主：App 以 mobile 身份运行，资源必须可读可执行。
 mkdir -p /var/mobile/LegacyApps
@@ -18,6 +22,9 @@ if [ -d "$LEGACY_APP" ]; then
 	find "$LEGACY_APP" -type d -exec /bin/chmod 0755 {} + >/dev/null 2>&1 || true
 	find "$LEGACY_APP" -type f -exec /bin/chmod 0644 {} + >/dev/null 2>&1 || true
 	/bin/chmod 0755 "$LEGACY_APP/MorningHubIOS6" >/dev/null 2>&1 || true
+	# P3 的两个 CLI 必须是可执行
+	/bin/chmod 0755 "$SYNC_BIN" >/dev/null 2>&1 || true
+	/bin/chmod 0755 "$ALARMD_BIN" >/dev/null 2>&1 || true
 	# 可执行文件与整个 bundle 归 mobile，避免 App 读写自身资源时被拒。
 	/bin/chown -R mobile:mobile "$LEGACY_APP" >/dev/null 2>&1 || true
 fi
@@ -29,12 +36,49 @@ fi
 ln -sfn "$LEGACY_APP" "$LINK"
 
 # 3) 配置与缓存目录：App 首次启动会自己建，这里预建可省一次失败重试。
-mkdir -p "/var/mobile/Library/Application Support/MorningHub"
+mkdir -p "$APPSUPPORT"
 mkdir -p /var/mobile/Library/Caches/MorningHub/audio
-/bin/chown -R mobile:mobile "/var/mobile/Library/Application Support/MorningHub" >/dev/null 2>&1 || true
+/bin/chown -R mobile:mobile "$APPSUPPORT" >/dev/null 2>&1 || true
 /bin/chown -R mobile:mobile /var/mobile/Library/Caches/MorningHub >/dev/null 2>&1 || true
+
+# 3b) P3 日志文件：mh_alarmd 以 UserName=mobile 运行，日志必须 mobile 可写。
+#     如果让 launchd 的 StandardOutPath 去创建，属主会是 root:wheel 0644，
+#     mobile 打开就 EACCES —— 日志永远空白，自测读不到「开始播放」。
+#     这里预先建好并设成 0666，两个身份都能追加。
+for logf in /var/mobile/MorningHubAlarmd.log /var/mobile/MorningHubSync.log; do
+	if [ ! -f "$logf" ]; then
+		: > "$logf"
+	fi
+	/bin/chmod 0666 "$logf" >/dev/null 2>&1 || true
+	/bin/chown mobile:mobile "$logf" >/dev/null 2>&1 || true
+done
+
+# 3c) 触发文件同样要两个身份都能写（App 写、launchd 读）。
+SYNC_TRIGGER="$APPSUPPORT/alarm.sync"
+if [ ! -f "$SYNC_TRIGGER" ]; then
+	: > "$SYNC_TRIGGER"
+fi
+/bin/chmod 0666 "$SYNC_TRIGGER" >/dev/null 2>&1 || true
 
 # 4) 刷图标缓存。软链方式同样需要这一步，否则桌面看不到图标。
 su mobile -c /usr/bin/uicache >/dev/null 2>&1 || /usr/bin/uicache >/dev/null 2>&1 || true
+
+# ---------------------------------------------------------------------------
+# 5) P3：装载 WatchPaths 守护
+# ---------------------------------------------------------------------------
+# launchd 对 plist 权限极挑：必须 root:wheel 0644，否则拒绝加载。
+if [ -f "$SYNC_PLIST" ]; then
+	/bin/chown root:wheel "$SYNC_PLIST" >/dev/null 2>&1 || true
+	/bin/chmod 0644 "$SYNC_PLIST" >/dev/null 2>&1 || true
+
+	# 先 unload 再 load -w，确保升级安装时用的是新版本 plist。
+	/bin/launchctl unload "$SYNC_PLIST" >/dev/null 2>&1 || true
+	/bin/launchctl load -w "$SYNC_PLIST" >/dev/null 2>&1 || true
+fi
+
+# 6) 若已有开启的闹钟，顺手同步一次，让定时任务立刻生效。
+if [ -x "$SYNC_BIN" ] && [ -f "$APPSUPPORT/alarm.plist" ]; then
+	"$SYNC_BIN" --sync >/dev/null 2>&1 || true
+fi
 
 exit 0

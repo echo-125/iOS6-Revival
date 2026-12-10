@@ -2,11 +2,16 @@
 
 #import "MHAPI.h"
 #import "MHAudioCache.h"
+#import "MHFeedCache.h"
 #import "MHConfig.h"
 #import "MHDataStore.h"
 #import "MHLog.h"
 #import "MHModels.h"
 #import "MHStyle.h"
+#import "MHToast.h"
+
+@class MHCitySearchViewController;
+@class MHCloudFeedsViewController;
 
 // 设置页：全暗黑。
 // iOS 6 的 UITableViewStyleGrouped 默认是浅灰条纹 + 白底分组卡片，
@@ -63,16 +68,18 @@
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView
 {
-	return 3;
+	return 4;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
 	if (section == 0)
-		return 2;   // baseURL + apiKey
+		return 3;   // baseURL + apiKey + adminApiKey
 	if (section == 1)
+		return 3;   // 天气城市 / 早报语速 / 云端订阅源
+	if (section == 2)
 		return [_intervals count];
-	return 3;       // 清理缓存 + 连通性自检 + 重新生成今日早报
+	return 4;       // 清理音频缓存 + 清理订阅缓存 + 连通性自检 + 重新生成今日早报
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section
@@ -80,6 +87,8 @@
 	if (section == 0)
 		return @"服务器";
 	if (section == 1)
+		return @"云端设置";
+	if (section == 2)
 		return @"监控轮询间隔";
 	return @"维护";
 }
@@ -148,12 +157,31 @@
 			cell.textLabel.text = @"服务器地址";
 			cell.detailTextLabel.text = cfg.baseURL;
 			cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-		} else {
+		} else if (indexPath.row == 1) {
 			cell.textLabel.text = @"API Key";
 			cell.detailTextLabel.text = [cfg maskedAPIKey];
 			cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+		} else {
+			cell.textLabel.text = @"Admin Key";
+			cell.detailTextLabel.text = [cfg maskedAdminKey];
+			cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
 		}
 	} else if (indexPath.section == 1) {
+		MHServerSettings *s = [MHDataStore shared].serverSettings;
+		cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+		if (indexPath.row == 0) {
+			cell.textLabel.text = @"天气城市";
+			cell.detailTextLabel.text = [s.weatherCity length] > 0 ? s.weatherCity : @"深圳";
+		} else if (indexPath.row == 1) {
+			cell.textLabel.text = @"早报语速";
+			cell.detailTextLabel.text = s.ttsRate ?: @"+0%";
+		} else {
+			cell.textLabel.text = @"云端订阅源";
+			NSInteger disabled = (NSInteger)[s.disabledSources count];
+			cell.detailTextLabel.text = [NSString stringWithFormat:@"%lu 源 · 禁用 %ld",
+				(unsigned long)[[MHDataStore shared].feedSources count], (long)disabled];
+		}
+	} else if (indexPath.section == 2) {
 		NSInteger interval = [cfg monitorIntervalSec];
 		NSNumber *value = _intervals[indexPath.row];
 		cell.textLabel.text = [NSString stringWithFormat:@"%@ 秒", value];
@@ -168,10 +196,14 @@
 			cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld 个 · %@",
 				(long)[[MHAudioCache shared] cachedFileCount], MHFormatBytes(bytes)];
 		} else if (indexPath.row == 1) {
+			cell.textLabel.text = @"清理订阅缓存";
+			long long bytes = [[MHFeedCache shared] totalCacheBytes];
+			cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld 个 · %@",
+				(long)[[MHFeedCache shared] cachedFileCount], MHFormatBytes(bytes)];
+		} else if (indexPath.row == 2) {
 			cell.textLabel.text = @"连通性自检";
 			cell.detailTextLabel.text = @"";
 		} else {
-			// 「重新生成今日早报」：本轮从早报首页搬到这里。
 			cell.textLabel.text = @"重新生成今日早报";
 			cell.detailTextLabel.text = @"服务端异步 · 约 1-2 分钟";
 		}
@@ -199,16 +231,32 @@
 			[self promptForValue:@"服务器地址"
 				current:[MHConfig shared].baseURL
 				hint:@"必须以 https:// 开头"];
-		} else {
+		} else if (indexPath.row == 1) {
 			_pendingAlert = 1;
 			[self promptForValue:@"API Key"
 				current:[MHConfig shared].apiKey
-				hint:@"服务端 .env 里的 API_KEY"];
+				hint:@"服务端 .env 里的 API_KEY（只读接口）"];
+		} else {
+			_pendingAlert = 3;
+			[self promptForValue:@"Admin Key"
+				current:[MHConfig shared].adminApiKey
+				hint:@"写接口用；留空则回退 API Key"];
 		}
 		return;
 	}
 
 	if (indexPath.section == 1) {
+		if (indexPath.row == 0) {
+			[self openCitySearch];
+		} else if (indexPath.row == 1) {
+			[self chooseTTSRate];
+		} else {
+			[self openCloudFeeds];
+		}
+		return;
+	}
+
+	if (indexPath.section == 2) {
 		NSNumber *value = _intervals[indexPath.row];
 		[MHConfig shared].monitorIntervalSec = [value integerValue];
 		[[MHConfig shared] save];
@@ -226,11 +274,53 @@
 		alert.tag = 100;
 		[alert show];
 	} else if (indexPath.row == 1) {
+		long long bytes = [[MHFeedCache shared] totalCacheBytes];
+		UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"清理订阅缓存"
+			message:[NSString stringWithFormat:@"将删除全部已缓存订阅音频（%@）。",
+				MHFormatBytes(bytes)]
+			delegate:self cancelButtonTitle:@"取消" otherButtonTitles:@"清理", nil];
+		alert.tag = 101;
+		[alert show];
+	} else if (indexPath.row == 2) {
 		[self runConnectivityCheck];
 	} else {
-		// 「重新生成今日早报」：本轮从早报首页搬到设置页维护分组。
 		[self confirmRebuild];
 	}
+}
+
+#pragma mark - 云端设置动作
+
+- (void)openCitySearch
+{
+	UIViewController *vc = [(UIViewController *)[NSClassFromString(@"MHCitySearchViewController") alloc] init];
+	[self.navigationController pushViewController:vc animated:YES];
+}
+
+- (void)chooseTTSRate
+{
+	NSArray *rates = @[@"-20%", @"-10%", @"+0%", @"+10%"];
+	UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"早报语速"
+		delegate:self cancelButtonTitle:@"取消" destructiveButtonTitle:nil
+		otherButtonTitles:rates[0], rates[1], rates[2], rates[3], nil];
+	sheet.tag = 900;
+	[sheet showInView:self.view];
+}
+
+- (void)applyTTSRate:(NSString *)rate
+{
+	[MHDataStore shared].serverSettings.ttsRate = rate;
+	NSDictionary *patch = @{@"briefing": @{@"tts_rate": rate}};
+	[[MHDataStore shared] patchSettings:patch completion:^(NSError *error) {
+		[self.tableView reloadData];
+		if (error != nil)
+			MHLog(@"PATCH tts_rate 失败: %@", [MHAPI messageForError:error]);
+	}];
+}
+
+- (void)openCloudFeeds
+{
+	UIViewController *vc = [(UIViewController *)[NSClassFromString(@"MHCloudFeedsViewController") alloc] init];
+	[self.navigationController pushViewController:vc animated:YES];
 }
 
 #pragma mark - 自测可查（不依赖 cell 真的被渲染）
@@ -239,15 +329,16 @@
 // 遍历 view 只会看到空表。所以给自测留两个直接查数据源的入口。
 - (NSInteger)maintenanceRowCount
 {
-	return 3;   // 清理缓存 / 连通性自检 / 重新生成今日早报
+	return 4;   // 清理音频缓存 / 清理订阅缓存 / 连通性自检 / 重新生成今日早报
 }
 
 - (NSString *)maintenanceRowTitleAtIndex:(NSInteger)index
 {
 	switch (index) {
 		case 0:  return @"清理音频缓存";
-		case 1:  return @"连通性自检";
-		case 2:  return @"重新生成今日早报";
+		case 1:  return @"清理订阅缓存";
+		case 2:  return @"连通性自检";
+		case 3:  return @"重新生成今日早报";
 		default: return nil;
 	}
 }
@@ -267,6 +358,12 @@
 
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex
 {
+	if (actionSheet.tag == 900) {
+		NSArray *rates = @[@"-20%", @"-10%", @"+0%", @"+10%"];
+		if (buttonIndex >= 0 && buttonIndex < (NSInteger)[rates count])
+			[self applyTTSRate:rates[buttonIndex]];
+		return;
+	}
 	if (buttonIndex != 0)
 		return;
 
@@ -332,13 +429,33 @@
 		return;
 	}
 
+		if (alertView.tag == 101) {
+		if (buttonIndex == 0)
+			return;
+		NSFileManager *fm = [NSFileManager defaultManager];
+		NSArray *names = [fm contentsOfDirectoryAtPath:MHFeedAudioCacheDirectory error:NULL];
+		NSInteger removed = 0;
+		for (NSString *name in names) {
+			if ([fm removeItemAtPath:
+				[MHFeedAudioCacheDirectory stringByAppendingPathComponent:name] error:NULL])
+				removed++;
+		}
+		MHLog(@"设置页清空订阅缓存: %ld 个", (long)removed);
+		[_tableView reloadData];
+		UIAlertView *done = [[UIAlertView alloc] initWithTitle:@"已清理"
+			message:[NSString stringWithFormat:@"删除 %ld 个订阅音频", (long)removed]
+			delegate:nil cancelButtonTitle:@"好" otherButtonTitles:nil];
+		[done show];
+		return;
+	}
+
 	if (alertView.tag == 200) {
 		if (buttonIndex == 0)
 			return;
 
 		NSString *value = [_inputField.text stringByTrimmingCharactersInSet:
 			[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-		if ([value length] == 0) {
+		if (_pendingAlert != 3 && [value length] == 0) {
 			UIAlertView *warn = [[UIAlertView alloc] initWithTitle:@"不能为空"
 				message:nil delegate:nil cancelButtonTitle:@"好" otherButtonTitles:nil];
 			[warn show];
@@ -355,11 +472,14 @@
 				return;
 			}
 			cfg.baseURL = value;
-		} else {
+		} else if (_pendingAlert == 1) {
 			cfg.apiKey = value;
+		} else if (_pendingAlert == 3) {
+			cfg.adminApiKey = value;   // 允许留空 → 回退 apiKey
 		}
 		[cfg save];
-		MHLog(@"设置已更新: baseURL=%@ apiKey=%@", cfg.baseURL, [cfg maskedAPIKey]);
+		MHLog(@"设置已更新: baseURL=%@ apiKey=%@ adminKey=%@", cfg.baseURL,
+			[cfg maskedAPIKey], [cfg maskedAdminKey]);
 		[_tableView reloadData];
 
 		// 配置变了，立刻重试一次连通性。
@@ -389,10 +509,198 @@
 			message:[NSString stringWithFormat:
 				@"服务版本 %@\n运行 %.0f 分钟\n最新早报 %@",
 				json[@"version"] ?: @"?",
-				[json[@"uptime_sec"] doubleValue] / 60.0,
+				[json[@"uptime_seconds"] ?: json[@"uptime_sec"] doubleValue] / 60.0,
 				json[@"briefing_latest_date"] ?: @"—"]
 			delegate:nil cancelButtonTitle:@"好" otherButtonTitles:nil];
 		[alert show];
+	}];
+}
+
+@end
+
+#pragma mark - 城市搜索页
+
+@interface MHCitySearchViewController : UIViewController <UITableViewDataSource,
+	UITableViewDelegate, UITextFieldDelegate>
+@property (nonatomic, strong) UITextField *field;
+@property (nonatomic, strong) UITableView *table;
+@property (nonatomic, strong) NSArray *cities;
+@end
+
+@implementation MHCitySearchViewController
+
+- (void)viewDidLoad
+{
+	[super viewDidLoad];
+	self.title = @"天气城市";
+	self.view.backgroundColor = MHColorPageDark;
+
+	CGFloat w = self.view.bounds.size.width;
+	CGFloat h = self.view.bounds.size.height;
+
+	_field = [[UITextField alloc] initWithFrame:CGRectMake(12, 10, w - 24, 36)];
+	_field.borderStyle = UITextBorderStyleRoundedRect;
+	_field.placeholder = @"输入城市名，如 深圳 / 北京";
+	_field.textColor = MHColorTextTitle;
+	_field.backgroundColor = MHColorCardDark;
+	_field.delegate = self;
+	_field.returnKeyType = UIReturnKeySearch;
+	_field.autocorrectionType = UITextAutocorrectionTypeNo;
+	[_field addTarget:self action:@selector(textChanged:)
+		forControlEvents:UIControlEventEditingChanged];
+	[self.view addSubview:_field];
+
+	_table = [[UITableView alloc] initWithFrame:CGRectMake(0, 54, w, h - 54)
+		style:UITableViewStylePlain];
+	_table.dataSource = self;
+	_table.delegate = self;
+	_table.rowHeight = 52;
+	[MHStyle applyDarkThemeToTableView:_table grouped:NO];
+	_table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+	[self.view addSubview:_table];
+
+	_cities = @[];
+}
+
+- (void)textChanged:(UITextField *)f
+{
+	NSString *q = [f.text stringByTrimmingCharactersInSet:
+		[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+	if ([q length] == 0) {
+		self.cities = @[];
+		[self.table reloadData];
+		return;
+	}
+	__weak MHCitySearchViewController *weakSelf = self;
+	[[MHDataStore shared] searchCities:q completion:^(NSArray *cities, NSError *error) {
+		MHCitySearchViewController *ss = weakSelf;
+		if (ss == nil) return;
+		ss.cities = cities ?: @[];
+		[ss.table reloadData];
+	}];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
+{
+	return [_cities count];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+	static NSString *cid = @"MHCityCell";
+	UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:cid];
+	if (cell == nil) {
+		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:cid];
+		[MHStyle applyDarkThemeToCell:cell];
+	}
+	MHCity *c = _cities[indexPath.row];
+	cell.textLabel.text = [c displayLine];
+	cell.accessoryType = UITableViewCellAccessoryNone;
+	return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
+{
+	[tableView deselectRowAtIndexPath:indexPath animated:YES];
+	MHCity *c = _cities[indexPath.row];
+	NSDictionary *patch = @{@"weather": @{@"city": c.name ?: @""}};
+	[[MHDataStore shared] patchSettings:patch completion:^(NSError *error) {
+		if (error != nil) {
+			UIAlertView *a = [[UIAlertView alloc] initWithTitle:@"设置失败"
+				message:[MHAPI messageForError:error] delegate:nil
+				cancelButtonTitle:@"好" otherButtonTitles:nil];
+			[a show];
+			return;
+		}
+		[MHToast show:@"天气城市已更新"];
+		[self.navigationController popViewControllerAnimated:YES];
+	}];
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField *)textField
+{
+	[textField resignFirstResponder];
+	[self textChanged:textField];
+	return YES;
+}
+
+@end
+
+#pragma mark - 云端订阅源开关页
+
+@interface MHCloudFeedsViewController : UIViewController <UITableViewDataSource, UITableViewDelegate>
+@property (nonatomic, strong) UITableView *table;
+@property (nonatomic, strong) NSArray *sources;
+@end
+
+@implementation MHCloudFeedsViewController
+
+- (void)viewDidLoad
+{
+	[super viewDidLoad];
+	self.title = @"云端订阅源";
+	self.view.backgroundColor = MHColorPageDark;
+	CGFloat w = self.view.bounds.size.width;
+	CGFloat h = self.view.bounds.size.height;
+	_table = [[UITableView alloc] initWithFrame:CGRectMake(0, 0, w, h) style:UITableViewStylePlain];
+	_table.dataSource = self;
+	_table.delegate = self;
+	_table.rowHeight = 56;
+	[MHStyle applyDarkThemeToTableView:_table grouped:NO];
+	_table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+	[self.view addSubview:_table];
+	self.sources = [MHDataStore shared].feedSources ?: @[];
+	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refreshList)
+		name:MHFeedsDidUpdateNotification object:nil];
+}
+
+- (void)refreshList
+{
+	self.sources = [MHDataStore shared].feedSources ?: @[];
+	[_table reloadData];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
+{
+	return [_sources count];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+	static NSString *cid = @"MHCloudFeedCell";
+	UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:cid];
+	if (cell == nil) {
+		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:cid];
+		[MHStyle applyDarkThemeToCell:cell];
+	}
+	MHFeedSource *s = _sources[indexPath.row];
+	NSArray *disabled = [MHDataStore shared].serverSettings.disabledSources ?: @[];
+	cell.textLabel.text = s.name;
+	UISwitch *sw = [[UISwitch alloc] init];
+	[sw sizeToFit];
+	[sw setOn:![disabled containsObject:s.sourceId] animated:NO];
+	sw.tag = indexPath.row;
+	[sw addTarget:self action:@selector(toggleSource:) forControlEvents:UIControlEventValueChanged];
+	cell.accessoryView = sw;
+	return cell;
+}
+
+- (void)toggleSource:(UISwitch *)sw
+{
+	MHFeedSource *s = _sources[sw.tag];
+	NSMutableArray *m = [[MHDataStore shared].serverSettings.disabledSources mutableCopy];
+	if (m == nil)
+		m = [NSMutableArray array];
+	if (sw.isOn) {
+		[m removeObject:s.sourceId];
+	} else if (![m containsObject:s.sourceId]) {
+		[m addObject:s.sourceId];
+	}
+	[MHDataStore shared].serverSettings.disabledSources = m;
+	NSDictionary *patch = @{@"feeds": @{@"disabled_sources": m}};
+	[[MHDataStore shared] patchSettings:patch completion:^(NSError *error) {
+		if (error != nil)
+			MHLog(@"PATCH disabled_sources 失败: %@", [MHAPI messageForError:error]);
 	}];
 }
 

@@ -5,12 +5,13 @@
 #import "MHModels.h"
 #import <QuartzCore/QuartzCore.h>
 #import "MHStyle.h"
+#import "MHToast.h"
 
 static const CGFloat kSideMargin = 12.0;
 static const CGFloat kTileGap = 8.0;
 static const CGFloat kTileHeight = 56.0;
 static const CGFloat kStatusBannerHeight = 34.0;
-static const CGFloat kRowHeight = 50.0;
+static const CGFloat kRowHeight = 52.0;
 static const CGFloat kSectionHeaderHeight = 26.0;
 
 #pragma mark - 指标磁贴
@@ -291,6 +292,7 @@ static const CGFloat kSectionHeaderHeight = 26.0;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) NSArray *services;
 @property (nonatomic, strong) NSArray *containers;
+@property (nonatomic, strong) NSArray *contentServices;   // MHContentService（内容服务 5 项）
 @property (nonatomic, assign) BOOL pollingSuspendedByParent;
 
 @end
@@ -306,6 +308,10 @@ static const CGFloat kSectionHeaderHeight = 26.0;
 	self.title = @"监控";
 	self.view.opaque = YES;
 	self.view.backgroundColor = MHColorPageDark;
+
+	// 右上角「刷新」：并发刷新 monitor + service 状态。
+	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"刷新"
+		style:UIBarButtonItemStyleBordered target:self action:@selector(manualRefresh)];
 
 	CGRect bounds = self.view.bounds;
 	CGFloat w = bounds.size.width;
@@ -511,10 +517,21 @@ static const CGFloat kSectionHeaderHeight = 26.0;
 		border:([snap.level isEqualToString:@"ok"] ? MHColorBorderDark : levelColor)
 		borderWidth:([snap.level isEqualToString:@"ok"] ? 1 : 1.5)];
 
-	// alerts
+	// alerts：融合 monitor.alerts 与 service.issues（bili_cookie_expired / daily_job_stale / llm_fallback_used）
+	NSMutableArray *alertParts = [NSMutableArray array];
 	NSString *alertText = [snap alertSummary];
-	if ([alertText length] > 0) {
-		_alertLabel.text = [NSString stringWithFormat:@"告警：%@", alertText];
+	if ([alertText length] > 0)
+		[alertParts addObject:alertText];
+	for (NSDictionary *iss in snap.serviceIssues) {
+		if (![iss isKindOfClass:[NSDictionary class]])
+			continue;
+		NSString *m = iss[@"message"];
+		if ([m length] == 0) m = iss[@"code"];
+		if ([m length] > 0) [alertParts addObject:m];
+	}
+	NSString *mergedAlerts = [alertParts componentsJoinedByString:@"；"];
+	if ([mergedAlerts length] > 0) {
+		_alertLabel.text = [NSString stringWithFormat:@"告警：%@", mergedAlerts];
 		_alertLabel.textColor = levelColor;
 		_alertLabel.hidden = NO;
 		[self layoutBannerAlerts:YES];
@@ -559,7 +576,17 @@ static const CGFloat kSectionHeaderHeight = 26.0;
 
 	_services = snap.services;
 	_containers = snap.containers;
+	_contentServices = store.contentServices ?: snap.contentServices ?: @[];
 	[_tableView reloadData];
+}
+
+- (void)manualRefresh
+{
+	MHDataStore *store = [MHDataStore shared];
+	[store refreshMonitor];
+	[store refreshServiceStatus];
+	[self render];
+	[MHToast show:@"正在刷新监控…"];
 }
 
 // 有 alerts 时把磁贴整体下移，保证告警不被磁贴盖住。
@@ -592,12 +619,14 @@ static const CGFloat kSectionHeaderHeight = 26.0;
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView
 {
-	return 2;
+	return 3;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
-	return (section == 0) ? [_services count] : [_containers count];
+	if (section == 0) return [_services count];
+	if (section == 1) return [_containers count];
+	return [_contentServices count];
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section
@@ -613,10 +642,13 @@ static const CGFloat kSectionHeaderHeight = 26.0;
 	if (section == 0) {
 		header.label.text = [NSString stringWithFormat:@"核心服务 (%lu)",
 			(unsigned long)[_services count]];
-	} else {
+	} else if (section == 1) {
 		header.label.text = [_containers count] > 0 ?
 			[NSString stringWithFormat:@"Docker 容器 (%lu)", (unsigned long)[_containers count]] :
 			@"Docker 容器 (无)";
+	} else {
+		header.label.text = [NSString stringWithFormat:@"内容服务 (%lu)",
+			(unsigned long)[_contentServices count]];
 	}
 	return header;
 }
@@ -638,7 +670,7 @@ static const CGFloat kSectionHeaderHeight = 26.0;
 		cell.detailLabel.text = (s.memoryBytes > 0) ?
 			[NSString stringWithFormat:@"内存 %@", MHFormatBytes(s.memoryBytes)] : @"内存 —";
 		[cell.statusBadge configureText:[s statusText] good:healthy];
-	} else {
+	} else if (indexPath.section == 1) {
 		MHContainerStatus *c = _containers[indexPath.row];
 		BOOL healthy = [c isHealthy];
 		cell.dot.backgroundColor = healthy ? MHColorGreen : MHColorOrange;
@@ -655,6 +687,13 @@ static const CGFloat kSectionHeaderHeight = 26.0;
 		}
 		cell.detailLabel.text = [parts componentsJoinedByString:@"  ·  "];
 		[cell.statusBadge configureText:[c healthLabel] good:healthy];
+	} else {
+		MHContentService *cs = _contentServices[indexPath.row];
+		BOOL ok = [cs isHealthy];
+		cell.dot.backgroundColor = ok ? MHColorGreen : MHColorRed;
+		cell.nameLabel.text = cs.displayName;
+		cell.detailLabel.text = cs.detail ?: @"";
+		[cell.statusBadge configureText:cs.status good:ok];
 	}
 
 	return cell;

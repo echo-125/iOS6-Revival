@@ -62,6 +62,9 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<!-- 锁屏通知音：2 秒轻柔 chime，只起提示作用，主体让给 mh_alarmd 播报 -->
+	<key>UILocalNotificationSound</key>
+	<string>alarm_chime.caf</string>
 	<!-- 允许 App 在锁屏界面显示播放信息 -->
 	<key>UIStatusBarHidden</key>
 	<false/>

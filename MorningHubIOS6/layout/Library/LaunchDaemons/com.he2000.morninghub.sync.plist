@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.he2000.morninghub.sync —— 唯一的「常驻」LaunchDaemon。
+
+  它自己不做任何业务，只在 alarm.sync 文件被写时拉起 mh_sync，
+  把 alarm.plist 翻译成两个定时 LaunchDaemon（prefetch / alarm）。
+
+  为什么用 WatchPaths 而不是 StartInterval 轮询：
+    WatchPaths 由 launchd 在文件系统事件上触发，App 写完立刻生效（实测 <1 秒），
+    而且没事件时零开销。StartInterval 最短也要 10 秒，还会有空转。
+
+  安装位置：/Library/LaunchDaemons/com.he2000.morninghub.sync.plist
+  权限：root:wheel 0644（launchd 对权限很挑）
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.he2000.morninghub.sync</string>
+
+	<key>ProgramArguments</key>
+	<array>
+		<string>/var/mobile/LegacyApps/MorningHubIOS6.app/mh_sync</string>
+		<string>--sync</string>
+	</array>
+
+	<!-- 以 root 跑：要写 /Library/LaunchDaemons 并调 launchctl -->
+	<key>UserName</key>
+	<string>root</string>
+
+	<!-- 文件被写入时触发 -->
+	<key>WatchPaths</key>
+	<array>
+		<string>/var/mobile/Library/Application Support/MorningHub/alarm.sync</string>
+	</array>
+
+	<!-- 开机时也同步一次，覆盖「关机期间闹钟配置被改」的情况 -->
+	<key>RunAtLoad</key>
+	<true/>
+
+	<key>StandardOutPath</key>
+	<string>/var/mobile/MorningHubSync.log</string>
+	<key>StandardErrorPath</key>
+	<string>/var/mobile/MorningHubSync.log</string>
+</dict>
+</plist>

@@ -44,6 +44,8 @@ extern NSString *const MHDefaultBaseURL;
 
 @property (nonatomic, copy)   NSString *baseURL;
 @property (nonatomic, copy)   NSString *apiKey;
+// 可选管理员 Key：4 个写接口用它做 Bearer；为空时回退 apiKey。
+@property (nonatomic, copy)   NSString *adminApiKey;
 @property (nonatomic, assign) NSInteger monitorIntervalSec;   // 15 / 30 / 60
 @property (nonatomic, strong) MHAlarmConfig *alarmConfig;
 
@@ -51,11 +53,14 @@ extern NSString *const MHDefaultBaseURL;
 + (instancetype)reload;
 
 - (BOOL)isConfigured;                 // baseURL 与 apiKey 都非空
+// 写接口实际使用的 admin key（adminApiKey 非空则用它，否则回退 apiKey）。
+- (NSString *)effectiveAdminKey;
 - (NSURL *)URLForPath:(NSString *)path query:(NSDictionary *)query;
 - (NSString *)absoluteURLStringForPath:(NSString *)path query:(NSDictionary *)query;
 
 - (BOOL)save;                         // 写回 config.plist（仅本机，含密钥）
 - (NSDictionary *)dictionaryRepresentation;
 - (NSString *)maskedAPIKey;
+- (NSString *)maskedAdminKey;
 
 @end

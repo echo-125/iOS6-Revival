@@ -5,6 +5,18 @@
 
 NSString *const MHAudioPlayerStateChangedNotification = @"MHAudioPlayerStateChanged";
 
+@implementation MHAudioTrack
+
++ (instancetype)trackWithTitle:(NSString *)title localPath:(NSString *)path
+{
+	MHAudioTrack *t = [[MHAudioTrack alloc] init];
+	t.title = title ?: @"";
+	t.localPath = path ?: @"";
+	return t;
+}
+
+@end
+
 @interface MHAudioPlayer ()
 // state / rate / nowPlayingTitle 在头文件里就是 readwrite，这里不重复声明，
 // 否则会报「illegal redeclaration of property in class extension」。
@@ -13,6 +25,11 @@ NSString *const MHAudioPlayerStateChangedNotification = @"MHAudioPlayerStateChan
 @property (nonatomic, assign) NSTimeInterval fadeStart;
 @property (nonatomic, assign) NSTimeInterval fadeDuration;
 @property (nonatomic, assign) float fadeFrom;
+// 连续队列
+@property (nonatomic, strong) NSMutableArray *mutableQueue;
+@property (nonatomic, assign) NSInteger queueIndex;
+@property (nonatomic, assign) BOOL queueActive;
+@property (nonatomic, assign) BOOL preparing;
 @end
 
 @implementation MHAudioPlayer
@@ -68,7 +85,7 @@ static MHAudioPlayer *gShared = nil;
 	}
 
 	// 换曲前先停掉旧的并停用 session，否则 iOS 6 上偶尔会两路并行出声。
-	[self stop];
+	[self unloadPlayer];
 	[[AVAudioSession sharedInstance] setActive:YES error:NULL];
 
 	NSError *error = nil;
@@ -125,6 +142,15 @@ static MHAudioPlayer *gShared = nil;
 }
 
 - (void)stop
+{
+	[self unloadPlayer];
+	[self.mutableQueue removeAllObjects];
+	_queueActive = NO;
+	_queueIndex = -1;
+}
+
+// 只卸载当前播放器，不动队列（连播推进时用）。
+- (void)unloadPlayer
 {
 	[self stopFadeIn];
 	if (_player != nil) {
@@ -248,11 +274,22 @@ static MHAudioPlayer *gShared = nil;
 
 - (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag
 {
-	MHLog(@"audio finished successfully=%d", (int)flag);
+	MHLog(@"audio finished successfully=%d index=%ld/%lu", (int)flag,
+		(long)_queueIndex, (unsigned long)[_mutableQueue count]);
 	[self stopFadeIn];
+
+	if (_queueActive && _queueIndex + 1 < (NSInteger)[_mutableQueue count]) {
+		// 自动无缝推进到下一条启用曲目。
+		[self playTrackAtIndex:_queueIndex + 1 fadeIn:NO];
+		return;
+	}
+
+	// 队列播完（或单曲模式）：停用 session 并结束队列。
 	_state = MHAudioPlayerStateIdle;
 	[[AVAudioSession sharedInstance] setActive:NO
 		withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:NULL];
+	_queueActive = NO;
+	_queueIndex = -1;
 	[self notifyStateChanged];
 }
 
@@ -273,6 +310,16 @@ static MHAudioPlayer *gShared = nil;
 
 - (void)handleRemoteControlEvent:(UIEvent *)event
 {
+	switch (event.subtype) {
+		case UIEventSubtypeRemoteControlNextTrack:
+			[self nextTrack];
+			return;
+		case UIEventSubtypeRemoteControlPreviousTrack:
+			[self previousTrack];
+			return;
+		default:
+			break;
+	}
 	if (event.subtype != UIEventSubtypeRemoteControlTogglePlayPause &&
 		event.subtype != UIEventSubtypeRemoteControlPlay &&
 		event.subtype != UIEventSubtypeRemoteControlPause) {
@@ -283,6 +330,140 @@ static MHAudioPlayer *gShared = nil;
 		[self pause];
 	else
 		[self play];
+}
+
+#pragma mark - 连续连播队列
+
+- (NSArray *)queue
+{
+	return [_mutableQueue copy] ?: @[];
+}
+
+- (NSInteger)currentIndex
+{
+	return _queueIndex;
+}
+
+- (MHAudioTrack *)currentTrack
+{
+	if (!_queueActive || _queueIndex < 0 || _queueIndex >= (NSInteger)[_mutableQueue count])
+		return nil;
+	return _mutableQueue[_queueIndex];
+}
+
+- (void)playQueue:(NSArray *)tracks startIndex:(NSInteger)startIndex fadeIn:(BOOL)fadeIn
+{
+	[self stop];
+	_mutableQueue = [tracks mutableCopy] ?: [NSMutableArray array];
+	if ([_mutableQueue count] == 0) {
+		MHLog(@"playQueue: 空队列");
+		return;
+	}
+	if (startIndex < 0) startIndex = 0;
+	if (startIndex >= (NSInteger)[_mutableQueue count])
+		startIndex = [(_mutableQueue) count] - 1;
+	_queueActive = YES;
+	[self playTrackAtIndex:startIndex fadeIn:fadeIn];
+}
+
+- (void)playFromIndex:(NSInteger)index
+{
+	if (index < 0 || index >= (NSInteger)[_mutableQueue count])
+		return;
+	_queueActive = YES;
+	[self playTrackAtIndex:index fadeIn:NO];
+}
+
+- (void)nextTrack
+{
+	if ([_mutableQueue count] == 0)
+		return;
+	NSInteger n = _queueIndex + 1;
+	if (n < (NSInteger)[_mutableQueue count]) {
+		_queueActive = YES;
+		[self playTrackAtIndex:n fadeIn:NO];
+	}
+}
+
+- (void)previousTrack
+{
+	if ([_mutableQueue count] == 0)
+		return;
+	NSInteger n = _queueIndex - 1;
+	if (n < 0) n = 0;
+	_queueActive = YES;
+	[self playTrackAtIndex:n fadeIn:NO];
+}
+
+// 播第 index 轨：本地有就直接放；没有就交给 preparer 下载，失败自动跳过下一轨。
+- (void)playTrackAtIndex:(NSInteger)index fadeIn:(BOOL)fadeIn
+{
+	if (index < 0 || index >= (NSInteger)[_mutableQueue count]) {
+		[self stop];
+		return;
+	}
+	_queueIndex = index;
+	MHAudioTrack *track = _mutableQueue[index];
+	MHLog(@"queue 准备播放 %ld/%lu: %@", (long)(index + 1),
+		(unsigned long)[_mutableQueue count], track.title);
+
+	if ([track.localPath length] > 0 &&
+		[[NSFileManager defaultManager] fileExistsAtPath:track.localPath]) {
+		[self startTrack:track fadeIn:fadeIn];
+		return;
+	}
+
+	MHAudioTrackPreparer preparer = self.trackPreparer;
+	if (preparer == nil) {
+		MHLog(@"queue 无 preparer，跳过：%@", track.title);
+		[self skipToNextFrom:index];
+		return;
+	}
+
+	if (_preparing) {
+		return;
+	}
+	_preparing = YES;
+	__weak MHAudioPlayer *weakSelf = self;
+	preparer(track, ^(NSString *localPath, NSError *error) {
+		MHAudioPlayer *strongSelf = weakSelf;
+		if (strongSelf == nil)
+			return;
+		strongSelf->_preparing = NO;
+		if ([localPath length] > 0 &&
+			[[NSFileManager defaultManager] fileExistsAtPath:localPath]) {
+			track.localPath = localPath;
+			[strongSelf startTrack:track fadeIn:fadeIn];
+		} else {
+			// 单条异常：记日志并跳过，不中断整条队列。
+			MHLog(@"queue 单条失败，跳过：%@ err=%@", track.title,
+				error ? [error localizedDescription] : @"nil");
+			[strongSelf skipToNextFrom:strongSelf->_queueIndex];
+		}
+	});
+}
+
+- (void)skipToNextFrom:(NSInteger)index
+{
+	if (index + 1 < (NSInteger)[_mutableQueue count]) {
+		[self playTrackAtIndex:index + 1 fadeIn:NO];
+	} else {
+		MHLog(@"queue 全部结束（含跳过）");
+		[self stop];
+	}
+}
+
+- (void)startTrack:(MHAudioTrack *)track fadeIn:(BOOL)fadeIn
+{
+	if (![self loadFileAtPath:track.localPath title:track.title error:NULL]) {
+		MHLog(@"queue 载入失败，跳过：%@", track.title);
+		[self skipToNextFrom:_queueIndex];
+		return;
+	}
+	[self play];
+	if (fadeIn) {
+		[self startFadeInFrom:0.05 duration:20.0];
+	}
 }
 
 #pragma mark - notify

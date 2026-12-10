@@ -23,6 +23,18 @@ typedef NS_ENUM(NSInteger, MHAudioPlayerState) {
 	MHAudioPlayerStatePaused
 };
 
+// 连续连播队列里的一轨。localPath 为空时，由 trackPreparer 负责下载后再播（可前台起播）。
+@interface MHAudioTrack : NSObject
+@property (nonatomic, copy)   NSString *title;
+@property (nonatomic, copy)   NSString *localPath;   // 已离线路径；空则需 preparer 下载
+@property (nonatomic, assign) NSInteger durationSec;
+@property (nonatomic, strong) id context;            // 供 preparer 用（date / episode 元信息）
++ (instancetype)trackWithTitle:(NSString *)title localPath:(NSString *)path;
+@end
+
+// preparer：把一轨准备成本地文件后回调 localPath（失败回 nil）。
+typedef void (^MHAudioTrackPreparer)(MHAudioTrack *track, void (^done)(NSString *localPath, NSError *error));
+
 @interface MHAudioPlayer : NSObject <AVAudioPlayerDelegate>
 
 + (instancetype)shared;
@@ -54,5 +66,19 @@ typedef NS_ENUM(NSInteger, MHAudioPlayerState) {
 
 // 线控：AppDelegate 收到 remoteControlReceivedWithEvent: 后转进来。
 - (void)handleRemoteControlEvent:(UIEvent *)event;
+
+#pragma mark - 连续连播队列（首页 / 闹钟 / 详情页共用）
+
+// 设置队列并立即从 startIndex 开始播。fadeIn 为 YES 时首条 20 秒渐强。
+- (void)playQueue:(NSArray *)tracks startIndex:(NSInteger)startIndex fadeIn:(BOOL)fadeIn;
+@property (nonatomic, copy) MHAudioTrackPreparer trackPreparer;
+@property (nonatomic, readonly) NSArray *queue;
+@property (nonatomic, readonly) NSInteger currentIndex;     // -1 表示无
+@property (nonatomic, readonly) BOOL queueActive;
+- (MHAudioTrack *)currentTrack;
+- (void)nextTrack;
+- (void)previousTrack;
+// 从队列中某一项起播（点列表任意行）。
+- (void)playFromIndex:(NSInteger)index;
 
 @end

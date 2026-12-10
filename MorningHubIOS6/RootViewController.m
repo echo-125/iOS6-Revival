@@ -39,7 +39,7 @@ typedef NS_ENUM(NSUInteger, MHTabIndex) {
 	_monitorVC = [[MonitorViewController alloc] init];
 
 	NSArray *roots = @[_briefingVC, _newsVC, _alarmVC, _monitorVC];
-	NSArray *titles = @[@"早报", @"资讯", @"闹钟", @"监控"];
+	NSArray *titles = @[@"播报", @"资讯", @"闹钟", @"监控"];
 
 	NSMutableArray *tabs = [NSMutableArray array];
 	for (NSInteger i = 0; i < [roots count]; i++) {
@@ -138,6 +138,8 @@ typedef NS_ENUM(NSUInteger, MHTabIndex) {
 	MHDataStore *store = [MHDataStore shared];
 	[store refreshBriefingForce:NO];
 	[store refreshArchive];
+	[store refreshFeedsForce:NO completion:nil];
+	[store refreshSettingsWithCompletion:nil];
 }
 
 - (void)showBriefingTab:(NSNotification *)note

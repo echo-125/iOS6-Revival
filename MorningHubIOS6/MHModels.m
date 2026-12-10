@@ -496,3 +496,292 @@ NSString *MHFormatDuration(double seconds)
 }
 
 @end
+
+#pragma mark - MHFeedSource
+
+@implementation MHFeedSource
+
++ (instancetype)sourceWithDictionary:(NSDictionary *)dict
+{
+	if (![dict isKindOfClass:[NSDictionary class]])
+		return nil;
+	NSString *sid = MHString(dict[@"id"]);
+	if ([sid length] == 0)
+		return nil;
+
+	MHFeedSource *s = [[MHFeedSource alloc] init];
+	s.sourceId = sid;
+	s.name = MHString(dict[@"name"]) ?: sid;
+	s.type = MHString(dict[@"type"]) ?: @"";
+	s.uid = MHString(dict[@"uid"]) ?: @"";
+	s.enabled = [dict[@"enabled"] isKindOfClass:[NSNumber class]] ?
+		[dict[@"enabled"] boolValue] : YES;
+	s.count = (NSInteger)MHNumber(dict[@"count"], 0);
+	s.latestPublishedAt = MHString(dict[@"latest_published_at"]) ?: @"";
+	return s;
+}
+
+- (NSString *)sourceKey
+{
+	return [NSString stringWithFormat:@"feed:%@", _sourceId ?: @""];
+}
+
+@end
+
+#pragma mark - MHFeedEpisode
+
+@implementation MHFeedEpisode
+
++ (instancetype)episodeWithDictionary:(NSDictionary *)dict
+{
+	if (![dict isKindOfClass:[NSDictionary class]])
+		return nil;
+	NSString *eid = MHString(dict[@"id"]);
+	if ([eid length] == 0)
+		return nil;
+
+	MHFeedEpisode *e = [[MHFeedEpisode alloc] init];
+	e.episodeId = eid;
+	e.sourceId = MHString(dict[@"source_id"]) ?: @"";
+	e.sourceName = MHString(dict[@"source_name"]) ?: @"";
+	e.sourceType = MHString(dict[@"source_type"]) ?: @"";
+	e.title = MHString(dict[@"title"]) ?: @"";
+	e.url = MHString(dict[@"url"]) ?: @"";
+	e.publishedAt = MHString(dict[@"published_at"]) ?: @"";
+	e.fetchedAt = MHString(dict[@"fetched_at"]) ?: @"";
+	e.durationSec = MHNumber(dict[@"duration_sec"], 0);
+
+	NSDictionary *audio = dict[@"audio"];
+	if ([audio isKindOfClass:[NSDictionary class]]) {
+		e.audioAvailable = [audio[@"available"] isKindOfClass:[NSNumber class]] ?
+			[audio[@"available"] boolValue] : NO;
+		e.audioSizeBytes = MHLongLong(audio[@"size_bytes"], -1);
+		e.audioFilename = MHString(audio[@"filename"]) ?: @"";
+		e.audioEtag = MHString(audio[@"etag"]) ?: @"";
+	}
+
+	NSDictionary *tr = dict[@"transcript"];
+	if ([tr isKindOfClass:[NSDictionary class]]) {
+		e.transcriptStatus = MHString(tr[@"status"]) ?: @"none";
+		e.summary = MHString(tr[@"summary"]) ?: @"";
+		id kp = tr[@"key_points"];
+		e.keyPoints = [kp isKindOfClass:[NSArray class]] ? kp : @[];
+		if ([tr[@"segments"] isKindOfClass:[NSArray class]])
+			e.hasSegments = [(NSArray *)tr[@"segments"] count] > 0;
+	} else {
+		e.keyPoints = @[];
+	}
+
+	// 详情接口可能直接给顶层 clean_text / transcript_text。
+	e.cleanText = MHString(dict[@"clean_text"]);
+	if ([e.cleanText length] == 0)
+		e.cleanText = MHString(dict[@"transcript_text"]);
+	if ([e.cleanText length] == 0)
+		e.cleanText = e.summary;
+
+	return e;
+}
+
+- (BOOL)hasTranscript
+{
+	return ([_transcriptStatus isEqualToString:@"ready"] &&
+		([_keyPoints count] > 0 || [_cleanText length] > 0));
+}
+
+- (NSString *)publishedDay
+{
+	// published_at: 2026-12-10T19:04:26+08:00 → 12-10
+	if ([_publishedAt length] >= 10)
+		return [_publishedAt substringWithRange:NSMakeRange(5, 5)];
+	return _publishedAt ?: @"";
+}
+
+- (NSString *)durationLine
+{
+	NSInteger total = (NSInteger)(_durationSec + 0.5);
+	if (total <= 0)
+		return @"--:--";
+	return [NSString stringWithFormat:@"%ld:%02ld", (long)(total / 60), (long)(total % 60)];
+}
+
+- (NSString *)transcriptBadge
+{
+	return [self hasTranscript] ? @"字幕文稿" : @"纯音频";
+}
+
+- (NSString *)sourceKey
+{
+	return [NSString stringWithFormat:@"feed:%@", _sourceId ?: @""];
+}
+
+@end
+
+#pragma mark - MHContentService
+
+@implementation MHContentService
+
++ (instancetype)serviceWithKey:(NSString *)key dictionary:(NSDictionary *)dict
+{
+	MHContentService *s = [[MHContentService alloc] init];
+	s.key = key;
+	s.displayName = key;
+	s.status = @"unknown";
+	s.detail = @"";
+
+	if (![dict isKindOfClass:[NSDictionary class]]) {
+		switch ([key isEqualToString:@"daily_job"] ? 1 : [key isEqualToString:@"llm"] ? 2 :
+			[key isEqualToString:@"bilibili"] ? 3 : [key isEqualToString:@"briefing"] ? 4 : 5) {
+			case 1: s.displayName = @"每日任务"; break;
+			case 2: s.displayName = @"大模型"; break;
+			case 3: s.displayName = @"B 站抓取"; break;
+			case 4: s.displayName = @"早报生成"; break;
+			default: s.displayName = @"语音合成"; break;
+		}
+		return s;
+	}
+
+	s.status = MHString(dict[@"status"]) ?: @"unknown";
+
+	if ([key isEqualToString:@"daily_job"]) {
+		s.displayName = @"每日任务";
+		NSString *last = MHString(dict[@"last_success_at"]);
+		NSNumber *dur = dict[@"duration_sec"];
+		NSString *mode = MHString(dict[@"mode"]) ?: @"";
+		if ([last length] >= 16)
+			s.detail = [NSString stringWithFormat:@"%@ · %@s", [last substringToIndex:16],
+				dur ? [NSString stringWithFormat:@"%.0f", [dur doubleValue]] : @"?"];
+		else
+			s.detail = mode;
+	} else if ([key isEqualToString:@"llm"]) {
+		s.displayName = @"大模型";
+		NSString *model = MHString(dict[@"model"]) ?: @"";
+		BOOL fb = [dict[@"fallback"] isKindOfClass:[NSNumber class]] ? [dict[@"fallback"] boolValue] : NO;
+		s.detail = fb ? [NSString stringWithFormat:@"%@ · 已降级", model] : model;
+	} else if ([key isEqualToString:@"bilibili"]) {
+		s.displayName = @"B 站抓取";
+		NSString *uname = MHString(dict[@"cookie_uname"]) ?: @"";
+		NSNumber *total = dict[@"sources_total"];
+		NSNumber *failed = dict[@"sources_failed"];
+		if ([uname length] > 0)
+			s.detail = [NSString stringWithFormat:@"%@ · %@/%@ 源", uname,
+				total ?: @0, total ?: @0];
+		else
+			s.detail = [NSString stringWithFormat:@"%@/%@ 源", total ?: @0, failed ?: @0];
+		if ([failed isKindOfClass:[NSNumber class]] && [failed integerValue] > 0 && s.status == nil)
+			s.status = @"warn";
+	} else if ([key isEqualToString:@"briefing"]) {
+		s.displayName = @"早报生成";
+		NSString *latest = MHString(dict[@"latest_date"]) ?: @"";
+		BOOL ready = [dict[@"audio_ready"] isKindOfClass:[NSNumber class]] ?
+			[dict[@"audio_ready"] boolValue] : NO;
+		s.detail = latest ? [NSString stringWithFormat:@"%@ · 音频%@", latest, ready ? @"就绪" : @"缺"] : @"";
+	} else {
+		s.displayName = @"语音合成";
+		BOOL ok = [dict[@"ok"] isKindOfClass:[NSNumber class]] ? [dict[@"ok"] boolValue] : NO;
+		NSString *err = MHString(dict[@"error"]) ?: @"";
+		s.detail = [err length] > 0 ? err : (ok ? @"正常" : @"未知");
+	}
+
+	// 服务端 status 可能是 ok / warn / fail；bilibili 的 failed 计数另行标记。
+	if ([s.status isEqualToString:@"ok"] && [key isEqualToString:@"bilibili"] &&
+		[dict[@"cookie_valid"] isKindOfClass:[NSNumber class]] &&
+		![dict[@"cookie_valid"] boolValue])
+		s.status = @"warn";
+	return s;
+}
+
++ (NSArray *)contentServicesFromComponents:(NSDictionary *)components
+{
+	NSArray *keys = @[@"daily_job", @"llm", @"bilibili", @"briefing", @"tts"];
+	NSMutableArray *out = [NSMutableArray array];
+	for (NSString *k in keys) {
+		id comp = [components isKindOfClass:[NSDictionary class]] ? components[k] : nil;
+		[out addObject:[MHContentService serviceWithKey:k dictionary:
+			([comp isKindOfClass:[NSDictionary class]] ? comp : nil)]];
+	}
+	return out;
+}
+
+- (BOOL)isHealthy
+{
+	return ([_status isEqualToString:@"ok"] || [_status isEqualToString:@"unknown"]);
+}
+
+@end
+
+#pragma mark - MHServerSettings
+
+@implementation MHServerSettings
+
++ (instancetype)settingsWithDictionary:(NSDictionary *)dict
+{
+	MHServerSettings *s = [[MHServerSettings alloc] init];
+	s.ttsRate = @"+0%";
+	s.disabledSources = @[];
+	if (![dict isKindOfClass:[NSDictionary class]])
+		return s;
+
+	NSDictionary *weather = dict[@"weather"];
+	if ([weather isKindOfClass:[NSDictionary class]]) {
+		s.weatherCity = MHString(weather[@"city"]) ?: @"";
+		s.weatherLatitude = MHNumber(weather[@"latitude"], 0);
+		s.weatherLongitude = MHNumber(weather[@"longitude"], 0);
+	}
+	NSDictionary *briefing = dict[@"briefing"];
+	if ([briefing isKindOfClass:[NSDictionary class]]) {
+		NSString *rate = MHString(briefing[@"tts_rate"]);
+		if ([rate length] > 0)
+			s.ttsRate = rate;
+	}
+	NSDictionary *feeds = dict[@"feeds"];
+	if ([feeds isKindOfClass:[NSDictionary class]]) {
+		id ds = feeds[@"disabled_sources"];
+		if ([ds isKindOfClass:[NSArray class]])
+			s.disabledSources = ds;
+	}
+	return s;
+}
+
+- (NSDictionary *)patchDictionary
+{
+	NSMutableDictionary *d = [NSMutableDictionary dictionary];
+	if ([_weatherCity length] > 0) {
+		d[@"weather"] = @{@"city": _weatherCity};
+	}
+	d[@"briefing"] = @{@"tts_rate": _ttsRate ?: @"+0%"};
+	d[@"feeds"] = @{@"disabled_sources": _disabledSources ?: @[]};
+	return d;
+}
+
+@end
+
+#pragma mark - MHCity
+
+@implementation MHCity
+
++ (instancetype)cityWithDictionary:(NSDictionary *)dict
+{
+	if (![dict isKindOfClass:[NSDictionary class]])
+		return nil;
+	NSString *name = MHString(dict[@"name"]);
+	if ([name length] == 0)
+		return nil;
+	MHCity *c = [[MHCity alloc] init];
+	c.name = name;
+	c.admin1 = MHString(dict[@"admin1"]) ?: @"";
+	c.country = MHString(dict[@"country"]) ?: @"";
+	c.latitude = MHNumber(dict[@"latitude"], 0);
+	c.longitude = MHNumber(dict[@"longitude"], 0);
+	return c;
+}
+
+- (NSString *)displayLine
+{
+	NSMutableArray *parts = [NSMutableArray array];
+	if ([_name length] > 0) [parts addObject:_name];
+	if ([_admin1 length] > 0 && ![_admin1 isEqualToString:_name]) [parts addObject:_admin1];
+	if ([_country length] > 0) [parts addObject:_country];
+	return [parts componentsJoinedByString:@" · "];
+}
+
+@end

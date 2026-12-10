@@ -120,6 +120,7 @@ static MHConfig *gShared = nil;
 	MHConfig *c = [[MHConfig alloc] init];
 	c.baseURL = MHDefaultBaseURL;
 	c.apiKey = @"";
+	c.adminApiKey = @"";
 	c.monitorIntervalSec = 30;
 	c.alarmConfig = [MHAlarmConfig defaultConfig];
 
@@ -132,6 +133,9 @@ static MHConfig *gShared = nil;
 	NSString *key = dict[@"apiKey"];
 	if ([key isKindOfClass:[NSString class]])
 		c.apiKey = key;
+	NSString *admin = dict[@"adminApiKey"];
+	if ([admin isKindOfClass:[NSString class]])
+		c.adminApiKey = admin;
 	NSNumber *interval = dict[@"monitorIntervalSec"];
 	if ([interval isKindOfClass:[NSNumber class]])
 		c.monitorIntervalSec = [interval integerValue];
@@ -160,11 +164,17 @@ static MHConfig *gShared = nil;
 	return ([_baseURL length] > 0 && [_apiKey length] > 0);
 }
 
+- (NSString *)effectiveAdminKey
+{
+	return ([_adminApiKey length] > 0) ? _adminApiKey : _apiKey;
+}
+
 - (NSDictionary *)dictionaryRepresentation
 {
 	NSMutableDictionary *d = [NSMutableDictionary dictionary];
 	d[@"baseURL"] = _baseURL ?: MHDefaultBaseURL;
 	d[@"apiKey"] = _apiKey ?: @"";
+	d[@"adminApiKey"] = _adminApiKey ?: @"";
 	d[@"monitorIntervalSec"] = @(_monitorIntervalSec);
 	d[@"alarmConfig"] = @{
 		@"enabled": @(_alarmConfig.enabled),
@@ -197,6 +207,16 @@ static MHConfig *gShared = nil;
 		return @"已配置";
 	return [NSString stringWithFormat:@"%@…%@", [_apiKey substringToIndex:4],
 		[_apiKey substringFromIndex:[_apiKey length] - 4]];
+}
+
+- (NSString *)maskedAdminKey
+{
+	if ([_adminApiKey length] == 0)
+		return @"未配置（回退 API Key）";
+	if ([_adminApiKey length] <= 8)
+		return @"已配置";
+	return [NSString stringWithFormat:@"%@…%@", [_adminApiKey substringToIndex:4],
+		[_adminApiKey substringFromIndex:[_adminApiKey length] - 4]];
 }
 
 + (NSString *)queryString:(NSDictionary *)query
