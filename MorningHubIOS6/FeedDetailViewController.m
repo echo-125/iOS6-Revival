@@ -167,40 +167,35 @@ static CGFloat MHTextHeight(NSString *text, CGFloat width, UIFont *font, CGFloat
 	[bar addSubview:self.playStatus];
 	y += 54 + 12;
 
-	// 3) 核心要点卡
+	// 3) 核心要点卡（与「完整文稿」完全一致的 #1B212C 底 + #293241 描边圆角 + 相同内边距）
 	NSArray *points = _episode.keyPoints;
 	if ([points count] > 0) {
-		CGFloat cardY = y;
-		CGFloat innerY = 12;
-		NSMutableArray *pointLabels = [NSMutableArray array];
+		CGFloat cardW = w - kPad * 2;
+		CGFloat innerX = 12;
+		CGFloat innerW = cardW - innerX * 2;
+		UIView *card = [[UIView alloc] initWithFrame:CGRectMake(kPad, y, cardW, 10)];
+		card.backgroundColor = MHColorCardDark;
+		card.opaque = YES;
+		[content addSubview:card];
+
+		UILabel *hdr = [self labelWithText:@"核心要点" frame:CGRectMake(innerX, 10, 120, 16)
+			font:MHFontBold(12.5) color:MHColorAccent lineSpacing:0 bg:MHColorCardDark];
+		[card addSubview:hdr];
+
+		CGFloat py = 30;
 		for (NSString *p in points) {
 			NSString *line = [NSString stringWithFormat:@"· %@", p];
-			CGFloat ph = MHTextHeight(line, w - kPad * 2 - 24, MHFontRegular(14.0), 3);
+			CGFloat ph = MHTextHeight(line, innerW, MHFontRegular(14.0), 3);
 			UILabel *pl = [self labelWithText:line
-				frame:CGRectMake(12, innerY, w - kPad * 2 - 24, ph)
-				font:MHFontRegular(14.0) color:MHColorTextBody lineSpacing:3 bg:MHColorQuoteDark];
-			[pointLabels addObject:pl];
-			innerY += ph + 6;
-		}
-		CGFloat cardH = innerY + 4;
-		UIView *card = [[UIView alloc] initWithFrame:CGRectMake(kPad, cardY, w - kPad * 2, cardH)];
-		card.backgroundColor = MHColorQuoteDark;
-		card.opaque = YES;
-		card.layer.contents = (id)[MHStyle darkQuoteImageWithSize:card.bounds.size radius:10].CGImage;
-		for (UILabel *pl in pointLabels)
+				frame:CGRectMake(innerX, py, innerW, ph)
+				font:MHFontRegular(14.0) color:MHColorTextBody lineSpacing:3 bg:MHColorCardDark];
 			[card addSubview:pl];
-		UILabel *hdr = [self labelWithText:@"核心要点" frame:CGRectMake(12, -1, 120, 16)
-			font:MHFontBold(12.5) color:MHColorAccent lineSpacing:0 bg:MHColorQuoteDark];
-		[card addSubview:hdr];
-		// 下移内容避开标题
-		for (UILabel *pl in pointLabels) {
-			CGRect f = pl.frame; f.origin.y += 18; pl.frame = f;
+			py += ph + 6;
 		}
-		CGFloat ch = cardH + 18;
-		card.frame = CGRectMake(kPad, cardY, w - kPad * 2, ch);
-		card.layer.contents = (id)[MHStyle darkQuoteImageWithSize:card.bounds.size radius:10].CGImage;
-		[content addSubview:card];
-		y = cardY + ch + 12;
+		CGFloat cardH = py + 4;
+		card.frame = CGRectMake(kPad, y, cardW, cardH);
+		card.layer.contents = (id)[MHStyle darkCardImageWithSize:card.bounds.size radius:10].CGImage;
+		y = CGRectGetMaxY(card.frame) + 12;
 	}
 
 	// 4) 完整文稿卡
@@ -261,10 +256,11 @@ static CGFloat MHTextHeight(NSString *text, CGFloat width, UIFont *font, CGFloat
 	if (![self.playStatus isKindOfClass:[UILabel class]])
 		return;
 	NSString *status;
-	if ([[MHFeedCache shared] isCachedForEpisode:_episode.episodeId])
-		status = [NSString stringWithFormat:@"已离线 · %@",
-			[[MHFeedCache shared] statusLabelForEpisode:_episode.episodeId]];
-	else
+	if ([[MHFeedCache shared] isCachedForEpisode:_episode.episodeId]) {
+		// 只拼一次「已离线 · 2.2 MB」，不再套用已含「已离线」前缀的 statusLabel。
+		long long size = [[MHFeedCache shared] cachedSizeForEpisode:_episode.episodeId];
+		status = [NSString stringWithFormat:@"已离线 · %@", MHFormatBytes(size)];
+	} else
 		status = @"未缓存（播放时自动下载）";
 	self.playStatus.text = status;
 }

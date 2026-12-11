@@ -524,6 +524,7 @@
 	UITableViewDelegate, UITextFieldDelegate>
 @property (nonatomic, strong) UITextField *field;
 @property (nonatomic, strong) UITableView *table;
+@property (nonatomic, strong) UILabel *hint;
 @property (nonatomic, strong) NSArray *cities;
 @end
 
@@ -540,7 +541,7 @@
 
 	_field = [[UITextField alloc] initWithFrame:CGRectMake(12, 10, w - 24, 36)];
 	_field.borderStyle = UITextBorderStyleRoundedRect;
-	_field.placeholder = @"输入城市名，如 深圳 / 北京";
+	_field.placeholder = @"输入至少 2 个字，如 深圳 / 上海";
 	_field.textColor = MHColorTextTitle;
 	_field.backgroundColor = MHColorCardDark;
 	_field.delegate = self;
@@ -559,6 +560,16 @@
 	_table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 	[self.view addSubview:_table];
 
+	_hint = [[UILabel alloc] initWithFrame:CGRectMake(16, 64, w - 32, 44)];
+	_hint.numberOfLines = 0;
+	_hint.textAlignment = NSTextAlignmentCenter;
+	_hint.font = [UIFont systemFontOfSize:13.5];
+	_hint.textColor = MHColorTextMuted;
+	_hint.backgroundColor = MHColorPageDark;
+	_hint.opaque = YES;
+	_hint.text = @"输入至少 2 个字，如 深圳 / 上海";
+	[self.view addSubview:_hint];
+
 	_cities = @[];
 }
 
@@ -566,17 +577,23 @@
 {
 	NSString *q = [f.text stringByTrimmingCharactersInSet:
 		[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-	if ([q length] == 0) {
+	if ([q length] < 2) {
+		// 单字/空：直接给提示，不发请求（避免 0 条被误判为接口故障）。
 		self.cities = @[];
 		[self.table reloadData];
+		self.hint.text = @"输入至少 2 个字，如 深圳 / 上海";
+		self.hint.hidden = NO;
 		return;
 	}
+	self.hint.hidden = YES;
 	__weak MHCitySearchViewController *weakSelf = self;
 	[[MHDataStore shared] searchCities:q completion:^(NSArray *cities, NSError *error) {
 		MHCitySearchViewController *ss = weakSelf;
 		if (ss == nil) return;
 		ss.cities = cities ?: @[];
 		[ss.table reloadData];
+		ss.hint.text = [ss.cities count] > 0 ? @"" : @"未找到匹配城市，换个关键词试试";
+		ss.hint.hidden = ([ss.cities count] > 0);
 	}];
 }
 

@@ -568,16 +568,24 @@ NSString *MHFormatDuration(double seconds)
 		e.keyPoints = [kp isKindOfClass:[NSArray class]] ? kp : @[];
 		if ([tr[@"segments"] isKindOfClass:[NSArray class]])
 			e.hasSegments = [(NSArray *)tr[@"segments"] count] > 0;
+		// 关键：详情接口的完整正文在 transcript.clean_text 里（不是顶层）。
+		NSString *ct = MHString(tr[@"clean_text"]);
+		if ([ct length] > 0)
+			e.cleanText = ct;
 	} else {
 		e.keyPoints = @[];
 	}
 
-	// 详情接口可能直接给顶层 clean_text / transcript_text。
-	e.cleanText = MHString(dict[@"clean_text"]);
-	if ([e.cleanText length] == 0)
-		e.cleanText = MHString(dict[@"transcript_text"]);
-	if ([e.cleanText length] == 0)
-		e.cleanText = e.summary;
+	// 兼容：少数接口把完整正文放在顶层 clean_text / transcript_text。
+	// **绝不能回退到 summary** —— summary 只有几十字，当成「完整文稿」会误导。
+	NSString *topClean = MHString(dict[@"clean_text"]);
+	if ([topClean length] > 0)
+		e.cleanText = topClean;
+	if ([e.cleanText length] == 0) {
+		NSString *legacy = MHString(dict[@"transcript_text"]);
+		if ([legacy length] > 0)
+			e.cleanText = legacy;
+	}
 
 	return e;
 }

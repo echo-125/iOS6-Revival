@@ -10,6 +10,7 @@ NSString *const MHFeedAudioCacheDirectory =
 @interface MHFeedCache ()
 @property (nonatomic, strong) NSMutableDictionary *tasks;      // episodeId -> LNKTask
 @property (nonatomic, strong) NSMutableDictionary *progress;   // episodeId -> NSNumber
+@property (nonatomic, strong) NSMutableSet *recovering416;     // 正在做 416 恢复的 episodeId
 @end
 
 @implementation MHFeedCache
@@ -31,6 +32,7 @@ static MHFeedCache *gShared = nil;
 	if (self) {
 		_tasks = [NSMutableDictionary dictionary];
 		_progress = [NSMutableDictionary dictionary];
+		_recovering416 = [NSMutableSet set];
 		[[NSFileManager defaultManager] createDirectoryAtPath:MHFeedAudioCacheDirectory
 			withIntermediateDirectories:YES attributes:nil error:NULL];
 	}
@@ -136,6 +138,21 @@ static MHFeedCache *gShared = nil;
 				[_progress removeObjectForKey:episodeId];
 			}
 			if (error != nil) {
+				// HTTP 416：删除本地越界残留分片，去掉 Range 整份重下一次。
+				NSNumber *st = error.userInfo[@"LNKHTTPStatus"];
+				if (st != nil && [st integerValue] == 416 &&
+					![_recovering416 containsObject:episodeId]) {
+					[_recovering416 addObject:episodeId];
+					[[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
+					MHLog(@"feed audio 416 恢复：删除残留并整份重下 %@", episodeId);
+					__weak MHFeedCache *weakSelf = self;
+					[self ensureAudioForEpisode:episodeId meta:episode progress:progress
+						completion:^(NSString *p2, NSError *e2) {
+							[weakSelf.recovering416 removeObject:episodeId];
+							if (completion) completion(p2, e2);
+						}];
+					return;
+				}
 				MHLog(@"feed audio FAILED: %@ err=%@", episodeId, [MHAPI messageForError:error]);
 				if (completion) completion(nil, error);
 				return;

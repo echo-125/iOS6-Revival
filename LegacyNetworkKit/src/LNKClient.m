@@ -740,7 +740,7 @@ static void *lnk_thread_main(void *arg)
 
 	lnk_debug("pump start active=%lu", (unsigned long)[_active count]);
 
-	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + _defaultTimeout + 5.0;
+	NSTimeInterval pumpStart = [NSDate timeIntervalSinceReferenceDate];
 
 	while ([_active count] > 0) {
 		int running = 0;
@@ -771,10 +771,16 @@ static void *lnk_thread_main(void *arg)
 		if ([_active count] == 0)
 			break;
 
-		// timeout guard for the whole batch: the per-handle timeouts are set
-		// through low speed limits, this is the hard stop
+		// timeout guard for the whole batch: per-handle timeouts are low-speed limits,
+		// this is the hard stop. 用「当前活动请求里最大的 req.timeout」而不是全局默认值，
+		// 否则 req.timeout=300 的大文件下载会在默认 60s 就被误杀（真机 prefetch 实测踩到）。
+		NSTimeInterval maxTO = _defaultTimeout;
+		for (LNKTransfer *t in _active) {
+			NSTimeInterval tt = (t.request.timeout > 0) ? t.request.timeout : _defaultTimeout;
+			if (tt > maxTO) maxTO = tt;
+		}
 		NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-		if (now > deadline) {
+		if (now > pumpStart + maxTO + 5.0) {
 			NSArray *snapshot = [_active copy];
 			for (LNKTransfer *t in snapshot) {
 				[self lnk_completeTransfer:t curlResult:CURLE_OPERATION_TIMEDOUT];
@@ -912,6 +918,17 @@ static void *lnk_thread_main(void *arg)
 		? nil
 		: [self lnk_errorForCurl:(cancelled ? CURLE_ABORTED_BY_CALLBACK : result)
 			transfer:t state:st];
+
+	// 下载模式：HTTP 4xx/5xx（尤其断点续传越界的 416）绝不能当成功。
+	// 否则会把错误响应体（HTML）写进音频文件。这里统一抬成 NSError 并带上状态码，
+	// 由上层缓存层识别 416 后删除残留分片、去掉 Range 重新整份下载。
+	if (t.mode == LNKModeDownload && response.statusCode >= 400) {
+		error = [NSError errorWithDomain:@"LNKHTTPErrorDomain"
+			code:(NSInteger)response.statusCode
+			userInfo:@{NSLocalizedDescriptionKey:
+				[NSString stringWithFormat:@"下载失败 HTTP %ld", (long)response.statusCode],
+				@"LNKHTTPStatus": @((NSInteger)response.statusCode)}];
+	}
 
 	[self lnk_teardownHandle:t];
 	[self lnk_finishTransfer:t];

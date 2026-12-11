@@ -3449,6 +3449,90 @@ static void test_p6_multisource(void)
 	arch.view.frame = CGRectMake(0, 0, 320, 480);
 	(void)[arch view];
 	check(@"P6 往期：页面可构建无崩溃", YES, @"ok");
+
+	// --- 13) Feed 详情完整文稿：必须渲染 transcript.clean_text，而非 summary ---
+	MHFeedEpisode *ready = nil;
+	for (MHFeedEpisode *e in store.feedEpisodes) {
+		if ([e.transcriptStatus isEqualToString:@"ready"]) { ready = e; break; }
+	}
+	if (ready == nil) {
+		check(@"P6 文稿：找到 ready 单集", NO, @"无 ready 单集");
+	} else {
+		__block BOOL dd = NO;
+		__block MHFeedEpisode *full = nil;
+		[[MHAPI shared] fetchFeedEpisodeWithId:ready.episodeId includeSegments:NO
+			completion:^(NSDictionary *json, NSError *error) {
+				full = [MHFeedEpisode episodeWithDictionary:json];
+				dd = YES;
+			}];
+		pump_until(&dd, 30);
+		BOOL longEnough = ([full.cleanText length] > 500);
+		BOOL notSummary = ![full.cleanText isEqualToString:full.summary];
+		check(@"P6 文稿：clean_text 长度>500 且不等于 summary",
+			(longEnough && notSummary),
+			[NSString stringWithFormat:@"clean=%lu summary=%lu",
+				(unsigned long)[full.cleanText length], (unsigned long)[full.summary length]]);
+
+		// 用完整对象构建详情页，断言滚动内容高度 > 视口高度
+		FeedDetailViewController *fd = [[FeedDetailViewController alloc] initWithEpisode:full];
+		fd.view.frame = CGRectMake(0, 0, 320, 480);
+		(void)[fd view];
+		UIScrollView *sv = nil;
+		for (UIView *s in fd.view.subviews)
+			if ([s isKindOfClass:[UIScrollView class]]) sv = (UIScrollView *)s;
+		BOOL taller = (sv != nil && sv.contentSize.height > fd.view.bounds.size.height + 1.0);
+		check(@"P6 文稿：详情页滚动内容高度 > 视口高度", taller,
+			[NSString stringWithFormat:@"contentH=%.1f viewH=%.1f",
+				sv ? sv.contentSize.height : -1.0, fd.view.bounds.size.height]);
+	}
+
+	// --- 14) 详情页播放器状态不出现重复「已离线 · 已离线」---
+	if (ready != nil) {
+		NSString *p = [[MHFeedCache shared] pathForEpisode:ready.episodeId];
+		[[NSData dataWithBytes:"x" length:1] writeToFile:p atomically:NO];
+		FeedDetailViewController *fd2 = [[FeedDetailViewController alloc] initWithEpisode:ready];
+		fd2.view.frame = CGRectMake(0, 0, 320, 480);
+		(void)[fd2 view];
+		NSMutableArray *labs = [NSMutableArray array];
+		collect_all_labels(fd2.view, labs);
+		BOOL dup = NO;
+		NSString *detail = @"未找到已离线 label";
+		for (UILabel *l in labs) {
+			if ([l.text rangeOfString:@"已离线"].location != NSNotFound) {
+				detail = l.text;
+				if ([l.text rangeOfString:@"已离线 · 已离线"].location != NSNotFound)
+					dup = YES;
+			}
+		}
+		check(@"P6 文稿：播放器状态无重复「已离线 · 已离线」", !dup, detail);
+		[[NSFileManager defaultManager] removeItemAtPath:p error:NULL];
+	}
+
+	// --- 15) 断点续传 416 恢复：预造越界分片 → 自动整份 200 重下 ---
+	{
+		MHBriefing *b = store.briefing;
+		if (b == nil || [b.date length] == 0) {
+			check(@"P6 下载：416 恢复", NO, @"无今日早报");
+		} else {
+			NSString *ap = [[MHAudioCache shared] pathForDate:b.date];
+			// 预造一个远大于服务端文件的残留分片（meta 传 nil 才会走续传 → 触发 416）
+			NSMutableData *big = [NSMutableData dataWithLength:6000000];
+			[big writeToFile:ap atomically:NO];
+			__block BOOL done416 = NO;
+			__block NSError *err416 = nil;
+			__block NSString *saved416 = nil;
+			[[MHAudioCache shared] ensureAudioForDate:b.date meta:nil
+				progress:nil completion:^(NSString *path, NSError *error) {
+					done416 = YES; err416 = error; saved416 = path;
+				}];
+			pump_until(&done416, 220);
+			long long sz = saved416 ? [MHAPI fileSizeAtPath:saved416] : -1;
+			BOOL ok = (err416 == nil && sz > 100000 && sz != 6000000);
+			check(@"P6 下载：416 后自动恢复完整 200 下载并通过校验", ok,
+				[NSString stringWithFormat:@"err=%@ size=%lld",
+					err416 ? [MHAPI messageForError:err416] : @"none", sz]);
+		}
+	}
 }
 
 // 诊断 2：真实 RootViewController + UIWindow 层级，强制布局/绘制并点源切换与行。

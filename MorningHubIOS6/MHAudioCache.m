@@ -10,6 +10,7 @@ NSString *const MHAudioCacheStatusChangedNotification = @"MHAudioCacheStatusChan
 @property (nonatomic, strong) NSMutableDictionary *tasks;      // date -> LNKTask
 @property (nonatomic, strong) NSMutableDictionary *progress;   // date -> NSNumber
 @property (nonatomic, strong) NSMutableDictionary *verified;   // date -> NSNumber(BOOL)
+@property (nonatomic, strong) NSMutableSet *recovering416;     // 正在做 416 恢复的 date
 @end
 
 @implementation MHAudioCache
@@ -32,6 +33,7 @@ static MHAudioCache *gShared = nil;
 		_tasks = [NSMutableDictionary dictionary];
 		_progress = [NSMutableDictionary dictionary];
 		_verified = [NSMutableDictionary dictionary];
+		_recovering416 = [NSMutableSet set];
 		[[NSFileManager defaultManager] createDirectoryAtPath:MHAudioCacheDirectory
 			withIntermediateDirectories:YES attributes:nil error:NULL];
 	}
@@ -211,6 +213,23 @@ static MHAudioCache *gShared = nil;
 			}
 
 			if (error != nil) {
+				// HTTP 416：本地残留分片比服务端文件还大，Range 越界。
+				// 删除残留、去掉 Range，整份重下一次（只恢复一次，避免死循环）。
+				NSNumber *st = error.userInfo[@"LNKHTTPStatus"];
+				if (st != nil && [st integerValue] == 416 &&
+					![_recovering416 containsObject:date]) {
+					[_recovering416 addObject:date];
+					[[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
+					[self markVerified:NO forDate:date];
+					MHLog(@"audio 416 恢复：删除残留并整份重下 %@", date);
+					__weak MHAudioCache *weakSelf = self;
+					[self ensureAudioForDate:date meta:meta progress:progress
+						completion:^(NSString *p2, NSError *e2) {
+							[weakSelf.recovering416 removeObject:date];
+							if (completion) completion(p2, e2);
+						}];
+					return;
+				}
 				MHLog(@"audio download FAILED: %@ err=%@", date, [MHAPI messageForError:error]);
 				if (completion)
 					completion(nil, error);

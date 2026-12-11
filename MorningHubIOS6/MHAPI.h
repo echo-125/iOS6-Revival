@@ -29,6 +29,7 @@ typedef NS_ENUM(NSInteger, MHAPIErrorCode) {
 // json 为 nil 表示该响应没有可解析的 JSON（例如 304）。
 typedef void (^MHJSONBlock)(NSDictionary *json, NSError *error);
 typedef void (^MHBriefingBlock)(NSDictionary *json, NSString *etag, BOOL notModified, NSError *error);
+typedef void (^LNKResponseDataBlock)(LNKResponse *resp, NSData *data, NSError *error);
 
 @interface MHAPI : NSObject
 

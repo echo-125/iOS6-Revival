@@ -152,7 +152,7 @@ static MHAPI *gShared = nil;
 		headers[@"X-API-Key"] = self.config.apiKey;
 	r.headers = headers;
 
-	return [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
+	return [self sendRetriableRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
 		NSError *fatal = [self errorForResponse:resp transport:e];
 		if (fatal != nil) {
 			if (completion) completion(nil, fatal);
@@ -180,7 +180,7 @@ static MHAPI *gShared = nil;
 		r.headers = headers;
 	}
 
-	return [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
+	return [self sendRetriableRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
 		NSError *fatal = [self errorForResponse:resp transport:e];
 		if (fatal != nil) {
 			if (completion) completion(nil, nil, NO, fatal);
@@ -221,7 +221,7 @@ static MHAPI *gShared = nil;
 		return nil;
 	}
 
-	return [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
+	return [self sendRetriableRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
 		NSError *fatal = [self errorForResponse:resp transport:e];
 		if (fatal != nil) {
 			if (completion) completion(nil, fatal);
@@ -329,7 +329,7 @@ static MHAPI *gShared = nil;
 	r.method = LNKMethodPOST;
 	r.body = [@"" dataUsingEncoding:NSUTF8StringEncoding];
 
-	return [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
+	return [self sendRetriableRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
 		NSError *fatal = [self errorForResponse:resp transport:e];
 		if (fatal != nil) {
 			if (completion) completion(nil, fatal);
@@ -350,7 +350,7 @@ static MHAPI *gShared = nil;
 		return nil;
 	}
 
-	return [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
+	return [self sendRetriableRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
 		NSError *fatal = [self errorForResponse:resp transport:e];
 		if (fatal != nil) {
 			if (completion) completion(nil, fatal);
@@ -374,7 +374,7 @@ static MHAPI *gShared = nil;
 	}
 	r.timeout = 20;
 
-	return [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
+	return [self sendRetriableRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
 		NSError *fatal = [self errorForResponse:resp transport:e];
 		if (fatal != nil) {
 			if (completion) completion(nil, fatal);
@@ -403,6 +403,55 @@ static MHAPI *gShared = nil;
 	return r;
 }
 
+#pragma mark - 瞬时网络错误自动退避重试（仅 idempotent GET/HEAD）
+
+- (BOOL)isTransientNetworkError:(NSError *)e
+{
+	if (e == nil)
+		return NO;
+	// TLS 证书校验失败是配置/安全问题，重试没意义，直接失败。
+	if (e.userInfo[LNKTLSErrorCodeKey] != nil)
+		return NO;
+	NSString *d = [[e localizedDescription] lowercaseString];
+	if ([d length] == 0)
+		return YES;
+	NSArray *keys = @[@"eof", @"reset", @"timed out", @"timeout", @"could not connect",
+		@"connection", @"network", @"ssl", @"broken pipe", @"recv", @"send", @"curl"];
+	for (NSString *k in keys)
+		if ([d rangeOfString:k].location != NSNotFound)
+			return YES;
+	return NO;
+}
+
+// GET/HEAD 遇瞬时错误（TLS EOF / 连接重置 / 超时）最多重试 2 次：0.8s、1.8s。
+// POST/PATCH 为写请求，绝不自动重试（避免重复投喂/重复重建）。
+- (LNKTask *)sendRetriableRequest:(LNKRequest *)r completion:(LNKResponseDataBlock)completion
+{
+	return [self sendRetriableRequest:r retriesLeft:2 completion:completion];
+}
+
+- (LNKTask *)sendRetriableRequest:(LNKRequest *)r retriesLeft:(NSInteger)left
+	completion:(LNKResponseDataBlock)completion
+{
+	BOOL isRead = ([r.method isEqualToString:LNKMethodGET] ||
+		[r.method isEqualToString:@"HEAD"]);
+	return [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
+		BOOL transient = (resp == nil && e != nil && [self isTransientNetworkError:e]);
+		if (transient && isRead && left > 0) {
+			NSTimeInterval delay = (left == 2) ? 0.8 : 1.8;
+			MHLog(@"MHAPI 瞬时网络错误(%@)，%.1fs 后重试（剩 %ld 次）",
+				[e localizedDescription], delay, (long)(left - 1));
+			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
+				dispatch_get_main_queue(), ^{
+					[self sendRetriableRequest:r retriesLeft:left - 1 completion:completion];
+				});
+			return;
+		}
+		if (completion)
+			completion(resp, data, e);
+	}];
+}
+
 - (LNKTask *)sendJSONRequest:(LNKRequest *)r completion:(MHJSONBlock)completion
 {
 	if ([r.url length] == 0) {
@@ -410,7 +459,7 @@ static MHAPI *gShared = nil;
 			[self errorWithCode:MHAPIErrorCodeInsecureURL message:@"服务器地址必须是 https://"]);
 		return nil;
 	}
-	return [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
+	return [self sendRetriableRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
 		NSError *fatal = [self errorForResponse:resp transport:e];
 		if (fatal != nil) {
 			if (completion) completion(nil, fatal);
@@ -452,7 +501,7 @@ static MHAPI *gShared = nil;
 		headers[@"If-None-Match"] = etag;
 		r.headers = headers;
 	}
-	return [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
+	return [self sendRetriableRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
 		NSError *fatal = [self errorForResponse:resp transport:e];
 		if (fatal != nil) {
 			if (completion) completion(nil, nil, NO, fatal);
