@@ -39,11 +39,32 @@
 #import "LMAlarmSettingsVC.h"
 #import "LMNowPlayingVC.h"
 #import "LMBaseTableVC.h"
+#import "LMUnblockAggregator.h"
+#import "LMResourceSource.h"
+#import "LMSourcePyNcmd.h"
+#import "LMSourceKuwo.h"
+#import "LMSourceKugou.h"
+#import "LMPlaybackResource.h"
 #import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
 
 static int gChecks = 0;
 static int gFailures = 0;
+
+// In-memory mock source used to validate the aggregator deterministically.
+@interface LMMockSource : NSObject <LMResourceSource>
+@property (nonatomic, copy) NSString *sourceID;
+@property (nonatomic, copy) NSString *displayName;
+@property (nonatomic, assign) BOOL isEnabled;
+@property (nonatomic, assign) NSInteger priority;
+@property (nonatomic, copy) void (^handler)(LMTrack *track, void (^cb)(LMPlaybackResource *r, NSError *e));
+@end
+
+@implementation LMMockSource
+- (void)resolveTrack:(LMTrack *)track completion:(void (^)(LMPlaybackResource *, NSError *))completion {
+	if (self.handler) self.handler(track, completion);
+}
+@end
 
 static void LMCheck(NSString *name, BOOL ok, NSString *detail) {
 	gChecks++;
@@ -1113,8 +1134,79 @@ static void LMPumpUntil(volatile BOOL *done, NSTimeInterval timeout) {
 	LMCheck(@"p4_rss_budget", ([[LMDiagnostics shared] residentMegabytes] < 55.0), @"<55MB");
 }
 
-#pragma mark - entry
+- (void)testP5Probe {
+	NSArray *names = @[@"pyncmd", @"kuwo", @"kugou"];
+	NSArray *urls = @[
+		[NSString stringWithFormat:@"https://music-api.gdstudio.xyz/api.php?types=search&source=netease&name=%@&count=1&pages=1", [LMCrypto percentEscape:@"晴天"]],
+		[NSString stringWithFormat:@"http://search.kuwo.cn/r.s?all=%@&ft=music&itemset=web_2013&client=kt&pn=0&rn=1&rformat=json&encoding=utf8", [LMCrypto percentEscape:@"晴天"]],
+		[NSString stringWithFormat:@"http://mobilecdn.kugou.com/api/v3/search/song?keyword=%@&page=1&pagesize=1", [LMCrypto percentEscape:@"晴天"]],
+	];
+	for (NSUInteger i = 0; i < [urls count]; i++) {
+		__block BOOL done = NO;
+		__block NSInteger status = -1;
+		__block BOOL ok = NO;
+		NSTimeInterval t0 = CFAbsoluteTimeGetCurrent();
+		[[LMNetworkClient controlClient] GETJSON:[urls objectAtIndex:i] headers:nil
+			completion:^(id json, NSInteger st, NSError *error) {
+				status = st;
+				ok = (error == nil && json != nil);
+				done = YES;
+			}];
+		LMPumpUntil(&done, 30);
+		double ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
+		[[LMDiagnostics shared] log:@"P5PROBE src=%@ status=%ld ok=%d ms=%.0f",
+			[names objectAtIndex:i], (long)status, ok ? 1 : 0, ms];
+	}
+	LMCheck(@"p5_probe_recorded", YES, @"3 endpoints probed");
 
+	LMTrack *exp = [[LMTrack alloc] init];
+	exp.provider = @"netease";
+	exp.name = @"晴天";
+	exp.artist = @"周杰伦";
+	exp.durationMs = 269000;
+	LMCheck(@"p5_match_exact", [LMUnblockAggregator isAcceptableCandidate:@"晴天" artist:@"周杰伦" duration:269000 expected:exp], @"exact");
+	LMCheck(@"p5_match_version_stripped", [LMUnblockAggregator isAcceptableCandidate:@"晴天 (Live)" artist:@"周杰伦" duration:269000 expected:exp], @"version");
+	LMCheck(@"p5_reject_title", ![LMUnblockAggregator isAcceptableCandidate:@"七里香" artist:@"周杰伦" duration:269000 expected:exp], @"title");
+	LMCheck(@"p5_reject_duration", ![LMUnblockAggregator isAcceptableCandidate:@"晴天" artist:@"周杰伦" duration:280000 expected:exp], @"duration");
+
+	NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+	[d setBool:NO forKey:@"lumone.source.pyncmd.enabled"];
+	[d setBool:NO forKey:@"lumone.source.kuwo.enabled"];
+	[d setBool:NO forKey:@"lumone.source.kugou.enabled"];
+	[d synchronize];
+
+	LMMockSource *mock = [[LMMockSource alloc] init];
+	mock.sourceID = @"mock";
+	mock.displayName = @"mock";
+	mock.isEnabled = YES;
+	mock.priority = 1;
+	mock.handler = ^(LMTrack *track, void (^cb)(LMPlaybackResource *, NSError *)) {
+		LMPlaybackResource *r = [[LMPlaybackResource alloc] init];
+		r.urlString = @"http://127.0.0.1:1/mock.mp3";
+		r.mime = @"audio/mpeg";
+		r.source = @"mock";
+		r.kind = LMResourceKindProxied;
+		r.requiredHeaders = @{@"User-Agent": @"okhttp/3.10.0"};
+		cb(r, nil);
+	};
+	[[LMUnblockAggregator shared] registerSource:mock];
+	__block BOOL md = NO;
+	__block LMPlaybackResource *mr = nil;
+	[[LMUnblockAggregator shared] resolveTrack:exp completion:^(LMPlaybackResource *resource, NSError *error) {
+		mr = resource;
+		md = YES;
+	}];
+	LMPumpUntil(&md, 12);
+	LMCheck(@"p5_aggregator_mock", (mr != nil && [mr.source isEqualToString:@"mock"]),
+		[NSString stringWithFormat:@"source=%@", mr.source ?: @"nil"]);
+
+	[d setBool:YES forKey:@"lumone.source.pyncmd.enabled"];
+	[d setBool:YES forKey:@"lumone.source.kuwo.enabled"];
+	[d setBool:YES forKey:@"lumone.source.kugou.enabled"];
+	[d synchronize];
+}
+
+#pragma mark - entry
 - (void)runWithMode:(NSString *)mode root:(LMRootTabController *)root {
 	gChecks = 0;
 	gFailures = 0;
@@ -1147,6 +1239,8 @@ static void LMPumpUntil(volatile BOOL *done, NSTimeInterval timeout) {
 		[self testP3PlaybackPath];
 	} else if ([mode isEqualToString:@"p4"]) {
 		[self testP4WithRoot:root];
+	} else if ([mode isEqualToString:@"p5probe"]) {
+		[self testP5Probe];
 	}
 
 	if (root != nil) {

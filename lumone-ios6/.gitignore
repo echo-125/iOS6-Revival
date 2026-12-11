@@ -2,7 +2,7 @@
 .theos/
 packages/
 *.log
-# 例外：P2/P3/P4 关键验收证据需要入库（已脱敏）
+# 例外：P2-P5 关键验收证据需要入库（已脱敏）
 evidence/*
 !evidence/p2/
 !evidence/p2/**
@@ -10,3 +10,5 @@ evidence/*
 !evidence/p3/**
 !evidence/p4/
 !evidence/p4/**
+!evidence/p5/
+!evidence/p5/**

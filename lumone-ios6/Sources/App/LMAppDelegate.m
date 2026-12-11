@@ -6,6 +6,10 @@
 #import "LMNetworkClient.h"
 #import "LMProviderRegistry.h"
 #import "LMNetEaseProvider.h"
+#import "LMUnblockAggregator.h"
+#import "LMSourcePyNcmd.h"
+#import "LMSourceKuwo.h"
+#import "LMSourceKugou.h"
 #import "LMAudioProxy.h"
 #import "LMPlaybackCoordinator.h"
 #import "LMNowPlayingCenter.h"
@@ -37,6 +41,10 @@
 	LMLog(@"storage: paths\n%@", [[LMStoragePaths shared] isolationReport]);
 
 	[[LMProviderRegistry shared] registerProvider:[LMNetEaseProvider shared]];
+	// Unlock sources (P5): enabled/priority read from NSUserDefaults.
+	[[LMUnblockAggregator shared] registerSource:[[LMSourcePyNcmd alloc] init]];
+	[[LMUnblockAggregator shared] registerSource:[[LMSourceKuwo alloc] init]];
+	[[LMUnblockAggregator shared] registerSource:[[LMSourceKugou alloc] init]];
 	// Two independent network clients (control + media) are started here; their
 	// coexistence is the R06 check at runtime and in the self-test.
 	[[LMNetworkClient controlClient] start];

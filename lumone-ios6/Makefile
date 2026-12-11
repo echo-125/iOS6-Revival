@@ -38,6 +38,10 @@ LM_SOURCES = \
 	Sources/Providers/LMProviderRegistry.m \
 	Sources/Providers/NetEase/LMNetEaseProvider.m \
 	Sources/Providers/NetEase/LMNetEaseAuth.m \
+	Sources/Providers/Unblock/LMUnblockAggregator.m \
+	Sources/Providers/Unblock/LMSourcePyNcmd.m \
+	Sources/Providers/Unblock/LMSourceKuwo.m \
+	Sources/Providers/Unblock/LMSourceKugou.m \
 	Sources/Library/LMLibraryService.m \
 	Sources/Lyrics/LMLyricParser.m \
 	Sources/Lyrics/LMLyricIndex.m \
@@ -74,7 +78,7 @@ LM_SOURCES = \
 
 LM_INCLUDES = -ISources/App -ISources/Foundation -ISources/Storage \
 	-ISources/Crypto -ISources/Models -ISources/Network \
-	-ISources/Providers -ISources/Providers/NetEase -ISources/Library \
+	-ISources/Providers -ISources/Providers/NetEase -ISources/Providers/Unblock -ISources/Library \
 	-ISources/Lyrics -ISources/Media \
 	-ISources/UI/Theme -ISources/UI/Components -ISources/UI/Screens -ISources/Debug
 

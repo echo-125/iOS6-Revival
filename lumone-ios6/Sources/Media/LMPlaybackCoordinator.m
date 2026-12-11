@@ -9,6 +9,7 @@
 #import "LMSessionStore.h"
 #import "LMNowPlayingCenter.h"
 #import "LMImageLoader.h"
+#import "LMUnblockAggregator.h"
 #import "LMDiagnostics.h"
 #import "LMDefines.h"
 
@@ -171,7 +172,16 @@ static const NSTimeInterval kLMRetryDelay = 0.6;
 			LMPlaybackCoordinator *self_ = weakSelf;
 			if (self_ == nil) return;
 			if (error != nil || resource == nil || [resource.urlString length] == 0) {
-				[self_ trackFailed:track completion:completion];
+				// Grey/no-copyright/trial: fall back to the pluggable unblock sources.
+				[[LMUnblockAggregator shared] resolveTrack:track
+					completion:^(LMPlaybackResource *unblockRes, NSError *unblockErr) {
+						if (unblockRes != nil && [unblockRes.urlString length] > 0) {
+							LMLog(@"unblock: %@ -> %@", [track globalKey], unblockRes.source);
+							[self_ playResource:unblockRes track:track completion:completion];
+						} else {
+							[self_ trackFailed:track completion:completion];
+						}
+					}];
 				return;
 			}
 			[self_ playResource:resource track:track completion:completion];
