@@ -1,8 +1,10 @@
 #import "LMNetEaseAuth.h"
 #import "LMNetEaseProvider.h"
 #import "LMQRCodeGenerator.h"
+#import "LMCrypto.h"
 #import "LMSessionStore.h"
 #import "LMDiagnostics.h"
+#import "LMDefines.h"
 
 @implementation LMNetEaseAuth
 
@@ -21,7 +23,7 @@
 
 - (void)createQRCodeWithCompletion:(LMAuthQRCompletion)completion {
 	[[LMNetEaseProvider shared] postEAPI:@"/login/qrcode/unikey"
-		payload:@{@"type": @1}
+		payload:@{@"type": @3}
 		absorbCookies:NO
 		timeout:25.0
 		completion:^(NSDictionary *json, NSError *error) {
@@ -34,6 +36,7 @@
 				if (completion) completion(nil, nil, error);
 				return;
 			}
+			LMLog(@"auth: unikey prefix=%.6s", [unikey UTF8String]);
 			NSString *loginURL = [NSString stringWithFormat:@"https://music.163.com/login?codekey=%@", unikey];
 			UIImage *image = [LMQRCodeGenerator qrImageForString:loginURL pixelSize:200];
 			if (completion) completion(unikey, image, nil);
@@ -47,7 +50,7 @@
 	}
 	NSSet *passthrough = [NSSet setWithObjects:@800, @801, @802, @803, nil];
 	[[LMNetEaseProvider shared] postEAPI:@"/login/qrcode/client/login"
-		payload:@{@"key": key, @"type": @1}
+		payload:@{@"key": key, @"type": @3}
 		absorbCookies:YES
 		passthroughCodes:passthrough
 		timeout:25.0
@@ -56,7 +59,17 @@
 				if (completion) completion(-1, @"", error);
 				return;
 			}
+			// Some 802/803 responses carry the cookie string in the JSON body
+			// rather than as Set-Cookie headers; ingest both.
+			id rawCookie = [json objectForKey:@"cookie"];
+			if ([rawCookie isKindOfClass:[NSString class]] && [(NSString *)rawCookie length] > 0) {
+				NSDictionary *parsed = [LMCrypto parseCookieString:rawCookie];
+				if ([parsed count] > 0) {
+					[[LMSessionStore shared] ingestCookies:parsed];
+				}
+			}
 			NSInteger code = [[json objectForKey:@"code"] integerValue];
+			LMLog(@"auth: poll code=%ld", (long)code);
 			NSString *nickname = [json objectForKey:@"nickname"];
 			if (![nickname isKindOfClass:[NSString class]]) {
 				nickname = @"";

@@ -26,7 +26,9 @@
 	self.view.backgroundColor = LMColorBase();
 	self.view.opaque = YES;
 
-	UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 12.0, 288.0, 24.0)];
+	// Content area on a 4s is ~367pt tall (480 - status 20 - nav 44 - tab 49).
+	// Keep every control above y=330 so nothing hides behind the tab bar.
+	UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 6.0, 288.0, 22.0)];
 	title.backgroundColor = LMColorBase();
 	title.opaque = YES;
 	title.textColor = LMColorTextPrimary();
@@ -34,7 +36,7 @@
 	title.text = @"账号（P2 临时页）";
 	[self.view addSubview:title];
 
-	self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 40.0, 288.0, 44.0)];
+	self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 30.0, 288.0, 34.0)];
 	self.statusLabel.backgroundColor = LMColorBase();
 	self.statusLabel.opaque = YES;
 	self.statusLabel.numberOfLines = 2;
@@ -43,14 +45,14 @@
 	self.statusLabel.text = @"检查登录状态…";
 	[self.view addSubview:self.statusLabel];
 
-	self.qrView = [[UIImageView alloc] initWithFrame:CGRectMake(60.0, 92.0, 200.0, 200.0)];
-	self.qrView.backgroundColor = LMColorRaised();
+	self.qrView = [[UIImageView alloc] initWithFrame:CGRectMake(90.0, 70.0, 140.0, 140.0)];
+	self.qrView.backgroundColor = [UIColor whiteColor];
 	self.qrView.opaque = YES;
-	self.qrView.contentMode = UIViewContentModeScaleAspectFit;
+	self.qrView.contentMode = UIViewContentModeScaleToFill;
 	[self.view addSubview:self.qrView];
 
 	UIButton *qrButton = [UIButton buttonWithType:UIButtonTypeCustom];
-	qrButton.frame = CGRectMake(16.0, 304.0, 288.0, 40.0);
+	qrButton.frame = CGRectMake(16.0, 218.0, 288.0, 34.0);
 	qrButton.backgroundColor = LMColorRaised();
 	qrButton.opaque = YES;
 	[qrButton setTitle:@"生成登录二维码" forState:UIControlStateNormal];
@@ -59,7 +61,7 @@
 	[self.view addSubview:qrButton];
 
 	UIButton *probeButton = [UIButton buttonWithType:UIButtonTypeCustom];
-	probeButton.frame = CGRectMake(16.0, 352.0, 288.0, 40.0);
+	probeButton.frame = CGRectMake(16.0, 256.0, 288.0, 34.0);
 	probeButton.backgroundColor = LMColorRaised();
 	probeButton.opaque = YES;
 	[probeButton setTitle:@"拉取样例（歌单/搜索/云盘）" forState:UIControlStateNormal];
@@ -67,12 +69,11 @@
 	[probeButton addTarget:self action:@selector(onProbe) forControlEvents:UIControlEventTouchUpInside];
 	[self.view addSubview:probeButton];
 
-	// Minimal P3 playback debug row (pure Frame, opaque).
+	// Minimal P3 playback debug row.
 	NSArray *titles = @[@"播放", @"暂停", @"下一", @"+30s"];
-	CGFloat bx = 8.0;
 	for (NSUInteger i = 0; i < [titles count]; i++) {
 		UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-		b.frame = CGRectMake(bx + i * 78.0, 398.0, 70.0, 30.0);
+		b.frame = CGRectMake(8.0 + i * 78.0, 298.0, 70.0, 30.0);
 		b.backgroundColor = LMColorRaised();
 		b.opaque = YES;
 		[b setTitle:[titles objectAtIndex:i] forState:UIControlStateNormal];
@@ -84,7 +85,6 @@
 
 	[self refreshStatus];
 	if (![[LMSessionStore shared] loggedIn]) {
-		// Resolve/migrate any legacy session, then fall back to showing a QR code.
 		__weak LMQRLoginVC *weakSelf = self;
 		[[LMNetEaseAuth shared] resolveInitialSessionWithCompletion:^(BOOL loggedIn, BOOL migrated, NSError *error) {
 			LMQRLoginVC *self_ = weakSelf;
@@ -118,13 +118,13 @@
 	[[LMNetEaseAuth shared] createQRCodeWithCompletion:^(NSString *key, UIImage *image, NSError *error) {
 		LMQRLoginVC *self_ = weakSelf;
 		if (self_ == nil) return;
-		if (error != nil || image == nil) {
-			self_.statusLabel.text = @"二维码获取失败";
+		if (error != nil || [key length] == 0 || image == nil) {
+			self_.statusLabel.text = @"二维码获取失败，请重试";
 			return;
 		}
 		self_.currentKey = key;
 		self_.qrView.image = image;
-		self_.statusLabel.text = @"请用网易云 App 扫码…";
+		self_.statusLabel.text = @"等待扫码…";
 		[self_ startPolling];
 	}];
 }
@@ -149,7 +149,7 @@
 		return;
 	}
 	self.pollTicks++;
-	if (self.pollTicks > 150) { // ~5 minutes
+	if (self.pollTicks > 150) {
 		[self stopPolling];
 		self.statusLabel.text = @"二维码已过期，请重新生成";
 		return;
@@ -163,18 +163,28 @@
 				self_.statusLabel.text = @"轮询出错（继续）";
 				return;
 			}
-			if (code == 800) {
-				self_.statusLabel.text = @"二维码已过期";
-				[self_ stopPolling];
-			} else if (code == 801) {
-				self_.statusLabel.text = @"等待扫码…";
-			} else if (code == 802) {
-				self_.statusLabel.text = @"已扫码，请在手机上确认…";
-			} else if (code == 803) {
-				[self_ stopPolling];
-				NSString *nick = ([nickname length] > 0) ? nickname : @"(已登录)";
-				self_.statusLabel.text = [NSString stringWithFormat:@"登录成功：%@", nick];
-				self_.qrView.image = nil;
+			switch (code) {
+				case 800:
+					self_.statusLabel.text = @"二维码已过期，重新获取…";
+					[self_ stopPolling];
+					[self_ onCreateQR];
+					break;
+				case 801:
+					self_.statusLabel.text = @"等待扫码…";
+					break;
+				case 802:
+					self_.statusLabel.text = @"已扫码，请在手机上确认…";
+					break;
+				case 803: {
+					[self_ stopPolling];
+					NSString *nick = ([nickname length] > 0) ? nickname : @"(已登录)";
+					self_.statusLabel.text = [NSString stringWithFormat:@"登录成功：%@", nick];
+					self_.qrView.image = nil;
+					break;
+				}
+				default:
+					self_.statusLabel.text = [NSString stringWithFormat:@"未知状态 %ld", (long)code];
+					break;
 			}
 		}];
 }
