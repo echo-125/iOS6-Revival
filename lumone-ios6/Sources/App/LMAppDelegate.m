@@ -4,6 +4,8 @@
 #import "LMStoragePaths.h"
 #import "LMDiagnostics.h"
 #import "LMNetworkClient.h"
+#import "LMProviderRegistry.h"
+#import "LMNetEaseProvider.h"
 #import "LMTheme.h"
 #import "LMDefines.h"
 #ifdef LM_ENABLE_AUTOTEST
@@ -31,6 +33,7 @@
 	LMLog(@"storage: isolation=%d", [[LMStoragePaths shared] verifyIsolation]);
 	LMLog(@"storage: paths\n%@", [[LMStoragePaths shared] isolationReport]);
 
+	[[LMProviderRegistry shared] registerProvider:[LMNetEaseProvider shared]];
 	// Two independent network clients (control + media) are started here; their
 	// coexistence is the R06 check at runtime and in the self-test.
 	[[LMNetworkClient controlClient] start];

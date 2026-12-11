@@ -26,6 +26,8 @@
 - (BOOL)hasValidIdentifier;
 
 + (instancetype)trackWithDictionary:(NSDictionary *)dictionary;
+// Parses a NetEase upstream song object (ar/al/dt/… or cloud simpleSong shape).
++ (instancetype)trackWithUpstreamDictionary:(NSDictionary *)dictionary;
 - (NSDictionary *)dictionaryRepresentation;
 
 @end
