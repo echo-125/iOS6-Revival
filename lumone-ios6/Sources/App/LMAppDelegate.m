@@ -6,6 +6,9 @@
 #import "LMNetworkClient.h"
 #import "LMProviderRegistry.h"
 #import "LMNetEaseProvider.h"
+#import "LMAudioProxy.h"
+#import "LMPlaybackCoordinator.h"
+#import "LMNowPlayingCenter.h"
 #import "LMTheme.h"
 #import "LMDefines.h"
 #ifdef LM_ENABLE_AUTOTEST
@@ -39,6 +42,15 @@
 	[[LMNetworkClient controlClient] start];
 	[[LMNetworkClient mediaClient] start];
 	LMLog(@"network: control+media clients started");
+
+	// P3: bring up the loopback media proxy and restore the last queue.
+	[[LMAudioProxy sharedProxy] ensureRunning];
+	[[LMPlaybackCoordinator shared] restoreQueueIfNeeded];
+	[[LMNowPlayingCenter shared] startRemoteControl];
+	LMNowPlayingCenter *np = [LMNowPlayingCenter shared];
+	np.onPlayPause = ^{ [[LMPlaybackCoordinator shared] togglePlayPause]; };
+	np.onNext = ^{ [[LMPlaybackCoordinator shared] next]; };
+	np.onPrev = ^{ [[LMPlaybackCoordinator shared] previous]; };
 
 	self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
 	self.window.backgroundColor = LMColorBase();
@@ -123,6 +135,12 @@
 
 - (void)applicationDidBecomeActive:(UIApplication *)application {
 	LMLog(@"=== becameActive ===");
+	[[LMAudioProxy sharedProxy] ensureRunning];
+}
+
+- (void)applicationWillEnterForeground:(UIApplication *)application {
+	(void)application;
+	[[LMAudioProxy sharedProxy] ensureRunning];
 }
 
 - (void)applicationDidReceiveMemoryWarning:(UIApplication *)application {

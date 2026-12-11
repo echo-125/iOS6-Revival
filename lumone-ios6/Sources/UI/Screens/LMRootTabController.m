@@ -1,6 +1,7 @@
 #import "LMRootTabController.h"
 #import "LMTheme.h"
 #import "LMQRLoginVC.h"
+#import "LMNowPlayingCenter.h"
 
 // Minimal opaque dark placeholder used by every tab in P1.
 @interface LMDarkPlaceholderVC : UIViewController
@@ -70,6 +71,19 @@
 	self.tabBar.opaque = YES;
 	self.tabBar.backgroundColor = LMColorRaised();
 	self.tabBar.tintColor = LMColorAccent();
+}
+
+- (BOOL)canBecomeFirstResponder {
+	return YES;
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+	[super viewDidAppear:animated];
+	[self becomeFirstResponder];
+}
+
+- (void)remoteControlReceivedWithEvent:(UIEvent *)event {
+	[[LMNowPlayingCenter shared] handleRemoteControlEvent:event];
 }
 
 @end
