@@ -24,6 +24,7 @@ LM_SOURCES = \
 	Sources/Foundation/LMDiagnostics.m \
 	Sources/Storage/LMStoragePaths.m \
 	Sources/Storage/LMSessionStore.m \
+	Sources/Storage/LMDiskCache.m \
 	Sources/Crypto/LMCrypto.m \
 	Sources/Crypto/LMQRCodeGenerator.m \
 	Sources/Models/LMTrack.m \
@@ -34,11 +35,22 @@ LM_SOURCES = \
 	Sources/Models/LMPlaybackResource.m \
 	Sources/Network/LMCredentialPolicy.m \
 	Sources/Network/LMNetworkClient.m \
+	Sources/Providers/LMProviderRegistry.m \
+	Sources/Providers/NetEase/LMNetEaseProvider.m \
+	Sources/Providers/NetEase/LMNetEaseAuth.m \
+	Sources/Library/LMLibraryService.m \
+	Sources/Lyrics/LMLyricParser.m \
+	Sources/Lyrics/LMLyricIndex.m \
+	Sources/Lyrics/LMLyricService.m \
+	Sources/Media/LMImageLoader.m \
 	Sources/UI/Theme/LMTheme.m \
-	Sources/UI/Screens/LMRootTabController.m
+	Sources/UI/Screens/LMRootTabController.m \
+	Sources/UI/Screens/LMQRLoginVC.m
 
 LM_INCLUDES = -ISources/App -ISources/Foundation -ISources/Storage \
 	-ISources/Crypto -ISources/Models -ISources/Network \
+	-ISources/Providers -ISources/Providers/NetEase -ISources/Library \
+	-ISources/Lyrics -ISources/Media \
 	-ISources/UI/Theme -ISources/UI/Screens -ISources/Debug
 
 LumoneIOS6_FILES = $(LM_SOURCES) $(LNK_FILES)

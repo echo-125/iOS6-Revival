@@ -1,6 +1,8 @@
 #import "LMNetworkClient.h"
 #import "LegacyNetworkKit.h"
 #import "LMCredentialPolicy.h"
+#import "LMStoragePaths.h"
+#import "LMDiagnostics.h"
 #import "LMDefines.h"
 
 @interface LMNetworkClient ()
@@ -10,7 +12,18 @@
 @implementation LMNetworkClient
 
 + (NSString *)defaultCABundlePath {
-	return [[NSBundle mainBundle] pathForResource:@"ca-bundle" ofType:@"crt"];
+	// R12: prefer a data-partition override, then fall back to the app bundle.
+	NSString *override = [[LMStoragePaths shared] caBundleOverridePath];
+	NSFileManager *fm = [NSFileManager defaultManager];
+	NSDictionary *attrs = [fm attributesOfItemAtPath:override error:NULL];
+	if (attrs != nil && [[attrs objectForKey:NSFileSize] unsignedLongLongValue] > 0) {
+		[[LMDiagnostics shared] log:@"ca: using data-partition override %@", override];
+		return override;
+	}
+	NSString *bundled = [[NSBundle mainBundle] pathForResource:@"ca-bundle" ofType:@"crt"];
+	[[LMDiagnostics shared] log:@"ca: using bundle %@ (override %@)",
+		bundled, (attrs != nil ? @"empty" : @"absent")];
+	return bundled;
 }
 
 + (instancetype)controlClient {
@@ -92,9 +105,21 @@
                  body:(NSData *)body
               headers:(NSDictionary *)headers
            completion:(LMNetworkCompletion)completion {
+	return [self POST:url body:body headers:headers completion:^(LNKResponse *resp, NSData *data, NSError *e) {
+		id json = nil;
+		if (e == nil && [data length] > 0)
+			json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+		if (completion) completion(json, resp ? resp.statusCode : -1, e);
+	}];
+}
+
+- (LNKTask *)POST:(NSString *)url
+             body:(NSData *)body
+          headers:(NSDictionary *)headers
+       completion:(LMNetworkRawCompletion)completion {
 	NSError *credErr = [self credentialErrorForURL:url headers:headers];
 	if (credErr != nil) {
-		if (completion) completion(nil, -1, credErr);
+		if (completion) completion(nil, nil, credErr);
 		return nil;
 	}
 	LNKRequest *req = [LNKRequest requestWithURL:url method:LNKMethodPOST];
@@ -104,10 +129,7 @@
 		[req setHeader:headers[name] forName:name];
 	}
 	return [self.client sendRequest:req completion:^(LNKResponse *resp, NSData *data, NSError *e) {
-		id json = nil;
-		if (e == nil && [data length] > 0)
-			json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-		if (completion) completion(json, resp ? resp.statusCode : -1, e);
+		if (completion) completion(resp, data, e);
 	}];
 }
 

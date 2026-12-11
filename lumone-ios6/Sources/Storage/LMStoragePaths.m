@@ -40,6 +40,10 @@
 		stringByAppendingPathComponent:@"lumone_session.json"];
 }
 
+- (NSString *)caBundleOverridePath {
+	return [[self applicationSupportDirectory] stringByAppendingPathComponent:@"ca-bundle.crt"];
+}
+
 - (NSString *)queueFilePath {
 	return [[self cachesDirectory] stringByAppendingPathComponent:@"last_queue.json"];
 }

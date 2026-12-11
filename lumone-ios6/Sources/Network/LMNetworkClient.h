@@ -35,4 +35,10 @@ typedef void (^LMNetworkRawCompletion)(LNKResponse *response, NSData *data, NSEr
               headers:(NSDictionary *)headers
            completion:(LMNetworkCompletion)completion;
 
+// Raw POST: returns the LNKResponse so callers can read metrics/setCookieHeaders.
+- (LNKTask *)POST:(NSString *)url
+             body:(NSData *)body
+          headers:(NSDictionary *)headers
+       completion:(LMNetworkRawCompletion)completion;
+
 @end

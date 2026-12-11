@@ -29,6 +29,16 @@ R "df -k / /private/var" > "$E/df.txt" || true
 if [ -f evidence/autotest.log ]; then
 	python3 scripts/redact_log.py evidence/autotest.log > "$E/autotest.log"
 	echo "redacted autotest.log -> $E/autotest.log"
+	# TLS probe evidence (already redacted above; keep only TLSPROBE lines).
+	grep 'TLSPROBE' "$E/autotest.log" > "$E/tls-netease.txt" 2>/dev/null || true
+	if [ -s "$E/tls-netease.txt" ]; then
+		# Append a certificate-chain snapshot from the device if openssl exists.
+		if R "command -v openssl >/dev/null 2>&1"; then
+			R "echo | openssl s_client -connect interface.music.163.com:443 -servername interface.music.163.com 2>/dev/null | openssl x509 -noout -subject -issuer -dates 2>/dev/null" >> "$E/tls-netease.txt" 2>/dev/null || true
+		else
+			echo "cert: device has no openssl; chain not captured" >> "$E/tls-netease.txt"
+		fi
+	fi
 fi
 
 echo "=== evidence/p2 ==="

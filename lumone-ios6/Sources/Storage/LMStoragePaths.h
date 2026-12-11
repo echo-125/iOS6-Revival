@@ -16,6 +16,9 @@
 // directory. Exposed only so LMSessionStore can probe/archive it; never used
 // as the live session path.
 - (NSString *)legacySessionFilePath;
+// Optional data-partition CA bundle override; when present and non-empty it is
+// preferred over the .app-embedded bundle (R12 hot-swap entry point).
+- (NSString *)caBundleOverridePath;
 - (NSString *)queueFilePath;
 - (NSString *)playlistsCacheFilePath;
 - (NSString *)cloudCacheFilePath;
