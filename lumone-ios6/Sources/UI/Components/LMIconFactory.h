@@ -1,0 +1,28 @@
+#import <UIKit/UIKit.h>
+
+typedef NS_ENUM(NSInteger, LMIcon) {
+	LMIconTabDiscover = 0,
+	LMIconTabSearch,
+	LMIconTabLocal,
+	LMIconTabMe,
+	LMIconPlay,
+	LMIconPause,
+	LMIconNext,
+	LMIconPrev,
+	LMIconHeart,
+	LMIconHeartFilled,
+	LMIconQueue,
+	LMIconMore,
+	LMIconBack,
+	LMIconSource,
+	LMIconAlarm,
+	LMIconShuffle,
+	LMIconRepeat,
+	LMIconTrash,
+};
+
+// One-time CoreGraphics icon rasterisation, cached by (icon, colour, size).
+// No layer.cornerRadius / shadow anywhere.
+@interface LMIconFactory : NSObject
++ (UIImage *)icon:(LMIcon)icon color:(UIColor *)color size:(CGFloat)size;
+@end

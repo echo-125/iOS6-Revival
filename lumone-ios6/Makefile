@@ -51,17 +51,35 @@ LM_SOURCES = \
 	Sources/Media/LMPlaybackCoordinator.m \
 	Sources/Library/LMLocalMusicService.m \
 	Sources/UI/Theme/LMTheme.m \
+	Sources/UI/Components/LMIconFactory.m \
+	Sources/UI/Components/LMToast.m \
+	Sources/UI/Components/LMSegmented.m \
+	Sources/UI/Components/LMProgressSlider.m \
+	Sources/UI/Components/LMTrackRow.m \
+	Sources/UI/Components/LMPlaylistRow.m \
+	Sources/UI/Components/LMMiniPlayerBar.m \
+	Sources/UI/Components/LMBaseTableVC.m \
+	Sources/UI/Components/LMLyricView.m \
 	Sources/UI/Screens/LMRootTabController.m \
+	Sources/UI/Screens/LMDiscoverVC.m \
+	Sources/UI/Screens/LMSearchVC.m \
+	Sources/UI/Screens/LMTrackListVC.m \
+	Sources/UI/Screens/LMQueueVC.m \
+	Sources/UI/Screens/LMLocalMusicVC.m \
+	Sources/UI/Screens/LMSourceManagerVC.m \
+	Sources/UI/Screens/LMMeVC.m \
+	Sources/UI/Screens/LMAlarmSettingsVC.m \
+	Sources/UI/Screens/LMNowPlayingVC.m \
 	Sources/UI/Screens/LMQRLoginVC.m
 
 LM_INCLUDES = -ISources/App -ISources/Foundation -ISources/Storage \
 	-ISources/Crypto -ISources/Models -ISources/Network \
 	-ISources/Providers -ISources/Providers/NetEase -ISources/Library \
 	-ISources/Lyrics -ISources/Media \
-	-ISources/UI/Theme -ISources/UI/Screens -ISources/Debug
+	-ISources/UI/Theme -ISources/UI/Components -ISources/UI/Screens -ISources/Debug
 
 LumoneIOS6_FILES = $(LM_SOURCES) $(LNK_FILES)
-LumoneIOS6_FRAMEWORKS = UIKit Foundation CoreGraphics Security AVFoundation MediaPlayer CoreMedia
+LumoneIOS6_FRAMEWORKS = UIKit Foundation CoreGraphics Security QuartzCore AVFoundation MediaPlayer CoreMedia
 LumoneIOS6_LDFLAGS = $(LNK_LDFLAGS)
 
 ifeq ($(ENABLE_AUTOTEST),1)
