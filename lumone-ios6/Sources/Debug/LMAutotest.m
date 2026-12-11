@@ -876,13 +876,13 @@ static void LMPumpUntil(volatile BOOL *done, NSTimeInterval timeout) {
 	}
 	LMCheck(@"p3_degrade_sequential", ([[LMPlaybackCoordinator shared] mode] == LMPlaybackModeSequential), @"degraded");
 
-	// ---- queue persistence + reload ----
+	// ---- queue persistence + reload (invalid tracks must be filtered) ----
 	[[LMPlaybackCoordinator shared] setQueue:@[track, badTrack] startIndex:1];
 	[[LMPlaybackCoordinator shared] saveQueueNow];
 	[[LMPlaybackCoordinator shared] setQueue:@[track] startIndex:0];
 	BOOL reloaded = [[LMPlaybackCoordinator shared] reloadQueueFromDisk];
-	LMCheck(@"p3_queue_persist_reload", (reloaded && [[[LMPlaybackCoordinator shared] queue] count] == 2),
-		[NSString stringWithFormat:@"count=%lu", (unsigned long)[[[LMPlaybackCoordinator shared] queue] count]]);
+	LMCheck(@"p3_queue_persist_reload", (reloaded && [[[LMPlaybackCoordinator shared] queue] count] == 1),
+		[NSString stringWithFormat:@"valid=%lu (invalid dropped)", (unsigned long)[[[LMPlaybackCoordinator shared] queue] count]]);
 
 	// ---- sleep timer ----
 	[[LMPlaybackCoordinator shared] startSleepTimer:1.2];
@@ -943,6 +943,10 @@ static void LMPumpUntil(volatile BOOL *done, NSTimeInterval timeout) {
 	NSDictionary *reg = [[LMAudioProxy shared] registerURL:resource.urlString
 		headers:resource.requiredHeaders trackId:[track globalKey] contentType:resource.mime];
 	NSURL *playURL = [NSURL URLWithString:[reg objectForKey:@"localURL"]];
+	if (resource.kind == LMResourceKindDirectURL &&
+		[resource.urlString rangeOfString:@"https://"].location != 0) {
+		playURL = [NSURL URLWithString:resource.urlString];
+	}
 	__block BOOL readyDone = NO;
 	__block BOOL readyOK = NO;
 	[[LMMediaEngine shared] loadURL:playURL autoPlay:YES
