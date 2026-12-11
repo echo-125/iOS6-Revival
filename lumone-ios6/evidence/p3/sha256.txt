@@ -1,1 +1,1 @@
-607babfc1ec6e5fd3a679e92515e835da197acd75a870650503a2ccd6aee23aa  packages/com.lumone.ios6_2.0.0_iphoneos-arm.deb
+480c18c2a76ef1f3395affb4fb026045db1c9e56866a143bfc9bb08d37d074f3  packages/com.lumone.ios6_2.0.0_iphoneos-arm.deb

@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/time.h>
 #include <stdlib.h>
+#include <fcntl.h>
 
 #import <Security/Security.h>
 
@@ -165,13 +166,13 @@ static NSDictionary *LMProxySanitizeHeaders(NSDictionary *headers) {
 
 - (BOOL)ensureRunning {
 	[_lock lock];
-	BOOL alive = _running && (_listenFD >= 0);
+	BOOL alive = _running && (_listenFD >= 0) && (fcntl(_listenFD, F_GETFL) != -1);
 	[_lock unlock];
 	if (alive) {
 		return YES;
 	}
 	if (_running) {
-		// Half-dead listener: tear down before rebuilding.
+		// Half-dead listener (socket closed by the OS after suspension): rebuild.
 		[self stop];
 	}
 	return [self start];
@@ -190,8 +191,19 @@ static NSDictionary *LMProxySanitizeHeaders(NSDictionary *headers) {
 				if (errno == EINTR) {
 					continue;
 				}
+				// Fatal listener errors: the fd was closed/invalidated while the
+				// app was suspended. Stop spinning and let ensureRunning rebuild.
+				if (errno == EBADF || errno == ENOTCONN || errno == EINVAL || errno == ENOTSOCK) {
+					LMLog(@"PROXY listener died errno=%d; will rebuild on next use", errno);
+					_running = NO;
+					if (_listenFD >= 0) {
+						close(_listenFD);
+						_listenFD = -1;
+					}
+					break;
+				}
 				LMLog(@"PROXY accept error errno=%d", errno);
-				[NSThread sleepForTimeInterval:0.05];
+				[NSThread sleepForTimeInterval:0.2];
 				continue;
 			}
 			int one = 1;
@@ -257,9 +269,8 @@ static NSDictionary *LMProxySanitizeHeaders(NSDictionary *headers) {
 	if ([url length] == 0) {
 		return nil;
 	}
-	if (!_running) {
-		[self ensureRunning];
-	}
+	// Always verify/rebuild the listener before handing out a local URL.
+	[self ensureRunning];
 	NSString *token = nil;
 	[_lock lock];
 	do {

@@ -929,6 +929,9 @@ static void LMPumpUntil(volatile BOOL *done, NSTimeInterval timeout) {
 	[self p3Pump:1.2];
 	LMCheck(@"p3_proxy_cleanup", ([[LMAudioProxy shared] activeConnectionCount] == 0),
 		[NSString stringWithFormat:@"active=%lu", (unsigned long)[[LMAudioProxy shared] activeConnectionCount]]);
+
+	// Hygiene: do not leave the synthetic test queue for the real app to restore.
+	[[NSFileManager defaultManager] removeItemAtPath:[[LMStoragePaths shared] queueFilePath] error:NULL];
 }
 
 - (void)testP3Long {
@@ -974,7 +977,63 @@ static void LMPumpUntil(volatile BOOL *done, NSTimeInterval timeout) {
 		[NSString stringWithFormat:@"active=%lu", (unsigned long)[[LMAudioProxy shared] activeConnectionCount]]);
 }
 
+- (void)testP3PlaybackPath {
+	// Exercises the full coordinator path a user's 播放 button uses.
+	[[LMPlaybackCoordinator shared] setQueue:@[] startIndex:0];
+	__block BOOL sd = NO;
+	__block NSArray *items = nil;
+	[[LMNetEaseProvider shared] searchWithKeywords:@"周杰伦" type:LMSearchTypeSong limit:5 offset:0
+		completion:^(NSArray *result, BOOL hasMore, NSError *error) {
+			items = result;
+			sd = YES;
+		}];
+	LMPumpUntil(&sd, 30);
+	if ([items count] == 0) {
+		LMCheck(@"p3path_queue", NO, @"no search results");
+		return;
+	}
+	// Determine whether the resolved resource needs the proxy (https) or may go
+	// direct (plain http / local), then play through the real coordinator path.
+	__block BOOL rd = NO;
+	__block LMPlaybackResource *probe = nil;
+	[[LMNetEaseProvider shared] resolvePlaybackResourceForTrack:[items objectAtIndex:0]
+		completion:^(LMPlaybackResource *resource, NSError *error) {
+			probe = resource;
+			rd = YES;
+		}];
+	LMPumpUntil(&rd, 25);
+	BOOL needsProxy = (probe != nil && [probe.urlString hasPrefix:@"https://"]);
+	[[LMPlaybackCoordinator shared] setQueue:items startIndex:0];
+	__block BOOL pd = NO;
+	__block BOOL pok = NO;
+	__block NSTimeInterval pms = 0;
+	[[LMPlaybackCoordinator shared] playTrackAtIndex:0
+		completion:^(BOOL ok, NSTimeInterval readyMs) {
+			pok = ok;
+			pms = readyMs;
+			pd = YES;
+		}];
+	LMPumpUntil(&pd, 120);
+	LMCheck(@"p3path_ready", pok, [NSString stringWithFormat:@"readyMs=%.0f", pms]);
+	[self p3Pump:1.5];
+	double t = [[LMMediaEngine shared] currentTime];
+	double d = [[LMMediaEngine shared] duration];
+	LMCheck(@"p3path_progress", (t > 0.3 && d > 1.0),
+		[NSString stringWithFormat:@"t=%.2f dur=%.1f", t, d]);
+	NSUInteger sessions = [[LMAudioProxy shared] resourceSessionCount];
+	BOOL routeOK = needsProxy ? (sessions > 0) : YES;
+	LMCheck(@"p3path_route", routeOK,
+		[NSString stringWithFormat:@"https=%d sessions=%lu", needsProxy, (unsigned long)sessions]);
+	[[LMPlaybackCoordinator shared] pause];
+	[[LMMediaEngine shared] stop];
+	[[LMAudioProxy shared] invalidateAll];
+	[self p3Pump:1.0];
+	LMCheck(@"p3path_cleanup", ([[LMAudioProxy shared] activeConnectionCount] == 0), @"");
+	[[NSFileManager defaultManager] removeItemAtPath:[[LMStoragePaths shared] queueFilePath] error:NULL];
+}
+
 #pragma mark - entry
+
 - (void)runWithMode:(NSString *)mode root:(LMRootTabController *)root {
 	gChecks = 0;
 	gFailures = 0;
@@ -1003,6 +1062,8 @@ static void LMPumpUntil(volatile BOOL *done, NSTimeInterval timeout) {
 		[self testP3];
 	} else if ([mode isEqualToString:@"p3long"]) {
 		[self testP3Long];
+	} else if ([mode isEqualToString:@"p3play"]) {
+		[self testP3PlaybackPath];
 	}
 
 	if (root != nil) {

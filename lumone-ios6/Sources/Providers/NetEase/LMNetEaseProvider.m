@@ -502,7 +502,11 @@ static const NSTimeInterval kLMResolveTimeout = 25.0;
 			resource.source = @"netease";
 			resource.isTrial = ([item objectForKey:@"freeTrialInfo"] != nil);
 			resource.expiresAt = [[NSDate date] timeIntervalSince1970] + 1200.0;
-			resource.kind = LMResourceKindDirectURL;
+			// HTTPS audio must go through the loopback proxy: iOS 6's AVPlayer
+			// cannot be trusted with the CDN's modern TLS. Plain http / local
+			// files go direct.
+			resource.kind = ([(NSString *)url rangeOfString:@"https://"].location == 0)
+				? LMResourceKindProxied : LMResourceKindDirectURL;
 			if (completion) completion(resource, nil);
 		}];
 }

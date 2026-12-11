@@ -364,7 +364,7 @@ static const NSTimeInterval kLMRetryDelay = 0.6;
 	NSMutableArray *tracks = [NSMutableArray array];
 	for (id item in raw) {
 		LMTrack *t = [LMTrack trackWithDictionary:item];
-		if (t != nil) [tracks addObject:t];
+		if (t != nil && [t hasValidIdentifier]) [tracks addObject:t];
 	}
 	if ([tracks count] == 0) return NO;
 	self.queue = tracks;
