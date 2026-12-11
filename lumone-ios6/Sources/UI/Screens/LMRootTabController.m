@@ -1,5 +1,6 @@
 #import "LMRootTabController.h"
 #import "LMTheme.h"
+#import "LMQRLoginVC.h"
 
 // Minimal opaque dark placeholder used by every tab in P1.
 @interface LMDarkPlaceholderVC : UIViewController
@@ -49,8 +50,14 @@
 	NSMutableArray *controllers = [NSMutableArray arrayWithCapacity:[titles count]];
 	NSInteger tag = 0;
 	for (NSString *title in titles) {
-		LMDarkPlaceholderVC *page = [[LMDarkPlaceholderVC alloc] init];
-		page.heading = title;
+		UIViewController *page = nil;
+		if ([title isEqualToString:@"我的"]) {
+			page = [[LMQRLoginVC alloc] init];
+		} else {
+			LMDarkPlaceholderVC *placeholder = [[LMDarkPlaceholderVC alloc] init];
+			placeholder.heading = title;
+			page = placeholder;
+		}
 		page.title = title;
 		UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
 		nav.navigationBar.barStyle = UIBarStyleBlackOpaque;

@@ -35,6 +35,8 @@ extern NSString *const kLMSessionDidExpireNotification;
 - (void)markSessionExpired;
 - (void)clearSessionExpired;
 - (void)clearAuthentication;
+// Alias used by the auth/provider layer to drop the session on logout.
+- (void)invalidate;
 
 // Reloads from disk (useful if an external test harness updates session.json).
 - (void)reloadFromDisk;
@@ -52,5 +54,15 @@ extern NSString *const kLMSessionDidExpireNotification;
 - (BOOL)migrateLegacySession:(NSError **)error;
 // Renames the legacy file to *.legacy.bak without importing anything.
 - (BOOL)archiveLegacySessionWithoutImporting:(NSError **)error;
+
+#pragma mark - Test-only (in-memory, never persisted)
+// Swaps the live cookie set in memory only (no disk write) and returns the
+// previous snapshot, for constructing an invalid-cookie 301 probe. Restore with
+// -restoreCookiesSnapshot: afterwards.
+- (NSDictionary *)temporarilyReplaceCookies:(NSDictionary *)replacement;
+- (void)restoreCookiesSnapshot:(NSDictionary *)snapshot;
+// Removes cookies written by P2-0 autotest (lumone_a/lumone_b) so they never
+// pollute a real user session.
+- (void)purgeTestCookies;
 
 @end

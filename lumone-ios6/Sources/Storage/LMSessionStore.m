@@ -209,6 +209,48 @@ static NSError *LMSessionError(NSString *message) {
 	return moved;
 }
 
+- (NSDictionary *)temporarilyReplaceCookies:(NSDictionary *)replacement {
+	__block NSDictionary *previous = nil;
+	dispatch_sync(self.lockQueue, ^{
+		previous = [self.cookies copy];
+		[self.cookies removeAllObjects];
+		if ([replacement isKindOfClass:[NSDictionary class]]) {
+			for (id key in replacement) {
+				id val = [replacement objectForKey:key];
+				if ([key isKindOfClass:[NSString class]] && [val isKindOfClass:[NSString class]] &&
+					[(NSString *)val length] > 0) {
+					[self.cookies setObject:val forKey:key];
+				}
+			}
+		}
+	});
+	return previous ?: @{};
+}
+
+- (void)restoreCookiesSnapshot:(NSDictionary *)snapshot {
+	dispatch_sync(self.lockQueue, ^{
+		[self.cookies removeAllObjects];
+		if ([snapshot isKindOfClass:[NSDictionary class]]) {
+			[self.cookies setDictionary:snapshot];
+		}
+	});
+}
+
+- (void)purgeTestCookies {
+	dispatch_sync(self.lockQueue, ^{
+		NSMutableArray *victims = [NSMutableArray array];
+		for (id key in [self.cookies allKeys]) {
+			if ([key isKindOfClass:[NSString class]] && [(NSString *)key hasPrefix:@"lumone_"]) {
+				[victims addObject:key];
+			}
+		}
+		if ([victims count] > 0) {
+			[self.cookies removeObjectsForKeys:victims];
+			[self saveLocked];
+		}
+	});
+}
+
 #pragma mark - Cookies / profile
 
 - (BOOL)loggedIn {
@@ -442,6 +484,10 @@ static NSError *LMSessionError(NSString *message) {
 		self.lastExpireNotifyAt = 0.0;
 		[self saveLocked];
 	});
+}
+
+- (void)invalidate {
+	[self clearAuthentication];
 }
 
 @end

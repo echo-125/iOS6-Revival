@@ -1,0 +1,192 @@
+#import "LMQRLoginVC.h"
+#import "LMTheme.h"
+#import "LMNetEaseAuth.h"
+#import "LMNetEaseProvider.h"
+#import "LMSessionStore.h"
+#import "LMLibraryService.h"
+#import "LMTrack.h"
+#import "LMDiagnostics.h"
+
+@interface LMQRLoginVC ()
+@property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, strong) UIImageView *qrView;
+@property (nonatomic, strong) NSTimer *pollTimer;
+@property (nonatomic, copy) NSString *currentKey;
+@property (nonatomic, assign) NSInteger pollTicks;
+- (BOOL)isLoggedInNow;
+@end
+
+@implementation LMQRLoginVC
+
+- (void)viewDidLoad {
+	[super viewDidLoad];
+	self.title = @"我的";
+	self.view.backgroundColor = LMColorBase();
+	self.view.opaque = YES;
+
+	UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 12.0, 288.0, 24.0)];
+	title.backgroundColor = LMColorBase();
+	title.opaque = YES;
+	title.textColor = LMColorTextPrimary();
+	title.font = LMFontTitle();
+	title.text = @"账号（P2 临时页）";
+	[self.view addSubview:title];
+
+	self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 40.0, 288.0, 44.0)];
+	self.statusLabel.backgroundColor = LMColorBase();
+	self.statusLabel.opaque = YES;
+	self.statusLabel.numberOfLines = 2;
+	self.statusLabel.textColor = LMColorTextSecondary();
+	self.statusLabel.font = LMFontSub();
+	self.statusLabel.text = @"检查登录状态…";
+	[self.view addSubview:self.statusLabel];
+
+	self.qrView = [[UIImageView alloc] initWithFrame:CGRectMake(60.0, 92.0, 200.0, 200.0)];
+	self.qrView.backgroundColor = LMColorRaised();
+	self.qrView.opaque = YES;
+	self.qrView.contentMode = UIViewContentModeScaleAspectFit;
+	[self.view addSubview:self.qrView];
+
+	UIButton *qrButton = [UIButton buttonWithType:UIButtonTypeCustom];
+	qrButton.frame = CGRectMake(16.0, 304.0, 288.0, 40.0);
+	qrButton.backgroundColor = LMColorRaised();
+	qrButton.opaque = YES;
+	[qrButton setTitle:@"生成登录二维码" forState:UIControlStateNormal];
+	[qrButton setTitleColor:LMColorAccent() forState:UIControlStateNormal];
+	[qrButton addTarget:self action:@selector(onCreateQR) forControlEvents:UIControlEventTouchUpInside];
+	[self.view addSubview:qrButton];
+
+	UIButton *probeButton = [UIButton buttonWithType:UIButtonTypeCustom];
+	probeButton.frame = CGRectMake(16.0, 352.0, 288.0, 40.0);
+	probeButton.backgroundColor = LMColorRaised();
+	probeButton.opaque = YES;
+	[probeButton setTitle:@"拉取样例（歌单/搜索/云盘）" forState:UIControlStateNormal];
+	[probeButton setTitleColor:LMColorAccent() forState:UIControlStateNormal];
+	[probeButton addTarget:self action:@selector(onProbe) forControlEvents:UIControlEventTouchUpInside];
+	[self.view addSubview:probeButton];
+
+	[self refreshStatus];
+	if (![[LMSessionStore shared] loggedIn]) {
+		// Resolve/migrate any legacy session, then fall back to showing a QR code.
+		__weak LMQRLoginVC *weakSelf = self;
+		[[LMNetEaseAuth shared] resolveInitialSessionWithCompletion:^(BOOL loggedIn, BOOL migrated, NSError *error) {
+			LMQRLoginVC *self_ = weakSelf;
+			if (self_ == nil) return;
+			[self_ refreshStatus];
+			if (![self_ isLoggedInNow]) {
+				[self_ onCreateQR];
+			}
+		}];
+	}
+}
+
+- (BOOL)isLoggedInNow {
+	return [[LMSessionStore shared] loggedIn];
+}
+
+- (void)refreshStatus {
+	LMSessionStore *store = [LMSessionStore shared];
+	if ([store loggedIn]) {
+		NSString *nick = [store nickname];
+		self.statusLabel.text = [NSString stringWithFormat:@"已登录 uid=%@ nick=%@",
+			[store uid], ([nick length] > 0 ? nick : @"(未拉取)")];
+	} else {
+		self.statusLabel.text = @"未登录";
+	}
+}
+
+- (void)onCreateQR {
+	self.statusLabel.text = @"请求二维码…";
+	__weak LMQRLoginVC *weakSelf = self;
+	[[LMNetEaseAuth shared] createQRCodeWithCompletion:^(NSString *key, UIImage *image, NSError *error) {
+		LMQRLoginVC *self_ = weakSelf;
+		if (self_ == nil) return;
+		if (error != nil || image == nil) {
+			self_.statusLabel.text = @"二维码获取失败";
+			return;
+		}
+		self_.currentKey = key;
+		self_.qrView.image = image;
+		self_.statusLabel.text = @"请用网易云 App 扫码…";
+		[self_ startPolling];
+	}];
+}
+
+- (void)startPolling {
+	[self stopPolling];
+	self.pollTicks = 0;
+	self.pollTimer = [NSTimer scheduledTimerWithTimeInterval:2.0
+		target:self selector:@selector(onPollTick) userInfo:nil repeats:YES];
+}
+
+- (void)stopPolling {
+	if (self.pollTimer != nil) {
+		[self.pollTimer invalidate];
+		self.pollTimer = nil;
+	}
+}
+
+- (void)onPollTick {
+	if ([self.currentKey length] == 0) {
+		[self stopPolling];
+		return;
+	}
+	self.pollTicks++;
+	if (self.pollTicks > 150) { // ~5 minutes
+		[self stopPolling];
+		self.statusLabel.text = @"二维码已过期，请重新生成";
+		return;
+	}
+	__weak LMQRLoginVC *weakSelf = self;
+	[[LMNetEaseAuth shared] checkQRWithKey:self.currentKey
+		completion:^(NSInteger code, NSString *nickname, NSError *error) {
+			LMQRLoginVC *self_ = weakSelf;
+			if (self_ == nil) return;
+			if (error != nil) {
+				self_.statusLabel.text = @"轮询出错（继续）";
+				return;
+			}
+			if (code == 800) {
+				self_.statusLabel.text = @"二维码已过期";
+				[self_ stopPolling];
+			} else if (code == 801) {
+				self_.statusLabel.text = @"等待扫码…";
+			} else if (code == 802) {
+				self_.statusLabel.text = @"已扫码，请在手机上确认…";
+			} else if (code == 803) {
+				[self_ stopPolling];
+				NSString *nick = ([nickname length] > 0) ? nickname : @"(已登录)";
+				self_.statusLabel.text = [NSString stringWithFormat:@"登录成功：%@", nick];
+				self_.qrView.image = nil;
+			}
+		}];
+}
+
+- (void)onProbe {
+	self.statusLabel.text = @"拉取中…";
+	__weak LMQRLoginVC *weakSelf = self;
+	[[LMLibraryService shared] fetchPlaylistsWithOffset:0 limit:5
+		completion:^(NSArray *playlists, BOOL hasMore, NSError *playlistError) {
+			LMQRLoginVC *self_ = weakSelf;
+			if (self_ == nil) return;
+			NSString *plDesc = playlistError ? @"失败" :
+				[NSString stringWithFormat:@"%lu", (unsigned long)[playlists count]];
+			[[LMLibraryService shared] searchWithKeywords:@"周杰伦" type:LMSearchTypeSong
+				limit:5 offset:0
+				completion:^(NSArray *items, BOOL more, NSError *searchError) {
+					LMQRLoginVC *self2 = weakSelf;
+					if (self2 == nil) return;
+					NSString *searchDesc = searchError ? @"失败" :
+						[NSString stringWithFormat:@"%lu", (unsigned long)[items count]];
+					self2.statusLabel.text = [NSString stringWithFormat:@"歌单=%@ 搜索=%@",
+						plDesc, searchDesc];
+				}];
+		}];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+	[super viewWillDisappear:animated];
+	[self stopPolling];
+}
+
+@end
