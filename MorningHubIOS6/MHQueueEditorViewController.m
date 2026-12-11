@@ -3,6 +3,7 @@
 #import "MHStyle.h"
 #import "MHToast.h"
 #import "MHPlaylistStore.h"
+#import "MHDataStore.h"
 
 @interface MHQueueEditorViewController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *tableView;
@@ -180,7 +181,11 @@ static NSString *MHQueueDisplayDuration(NSInteger sec)
 	title.textColor = it.enabled ? MHColorTextTitle : MHColorTextMuted;
 
 	UILabel *sub = (UILabel *)[cell.contentView viewWithTag:102];
-	NSString *dur = MHQueueDisplayDuration(it.durationSec);
+	// 统一解析：briefing 取早报音频，feed 取最新单集，避免订阅源显示 --:--。
+	NSInteger durSec = [[MHDataStore shared] durationForQueueItem:it];
+	if (durSec <= 0)
+		durSec = it.durationSec;
+	NSString *dur = MHQueueDisplayDuration(durSec);
 	sub.text = it.enabled ? [NSString stringWithFormat:@"已启用 · %@", dur] : @"已停用";
 
 	UIButton *up = (UIButton *)[cell.contentView viewWithTag:200];

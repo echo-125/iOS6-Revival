@@ -17,6 +17,8 @@
 #import "MHModels.h"
 #import "MHAudioPlayer.h"
 
+@class MHQueueItem;
+
 extern NSString *const MHBriefingDidUpdateNotification;
 extern NSString *const MHMonitorDidUpdateNotification;
 extern NSString *const MHArchiveDidUpdateNotification;
@@ -120,6 +122,9 @@ typedef void (^MHRefreshCompletion)(MHRefreshOutcome outcome,
 
 // 按队列顺序构建已启用源的音频轨道（已缓存的填 localPath）。
 - (NSArray *)buildAudioQueueAlarm:(BOOL)alarm;
+// 统一解析某个队列源的最新一期时长（秒）。briefing 取早报音频；feed 取最新单集。
+// 播报页与队列编辑页共用这一套解析，避免各算各的导致 --:-- 与总时长不一致。
+- (NSInteger)durationForQueueItem:(MHQueueItem *)item;
 // 计算受保护单集（两套队列已启用源的最新一期）并执行受保护 LRU（上限 35MB）。
 - (NSInteger)pruneFeedCacheProtectingEnabled;
 

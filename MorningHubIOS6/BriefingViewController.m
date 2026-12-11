@@ -32,6 +32,7 @@
 
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) NSArray *items;     // MHQueueItem（已启用）
+@property (nonatomic, strong) NSArray *resolvedTracks;  // MHAudioTrack（已解析时长/本地路径）
 @property (nonatomic, strong) NSTimer *ticker;
 @property (nonatomic, assign) BOOL refreshing;
 
@@ -193,7 +194,9 @@
 {
 	CGFloat w = self.view.bounds.size.width;
 	CGFloat top = 198;
-	CGFloat h = self.view.bounds.size.height - top - 49; // 49 = 底栏
+	// 注意：VC 的 view 已经不含 TabBar（UITabBarController 会把内容区截到 TabBar 之上），
+	// 这里**不能再减 49**，否则列表底边会离 TabBar 多出一条黑带。
+	CGFloat h = self.view.bounds.size.height - top;
 	self.tableView = [[UITableView alloc] initWithFrame:CGRectMake(0, top, w, h)
 		style:UITableViewStylePlain];
 	self.tableView.dataSource = self;
@@ -203,6 +206,14 @@
 	self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 	[MHStyle applyDarkThemeToTableView:self.tableView grouped:NO];
 	[self.view addSubview:self.tableView];
+}
+
+// 转屏/尺寸变化后用真实 bounds 重排：列表撑满 y=198 到 view 底边。
+- (void)viewDidLayoutSubviews
+{
+	[super viewDidLayoutSubviews];
+	CGRect b = self.view.bounds;
+	self.tableView.frame = CGRectMake(0, 198, b.size.width, b.size.height - 198);
 }
 
 - (void)viewWillAppear:(BOOL)animated
@@ -226,6 +237,8 @@
 	}
 
 	self.items = [[MHPlaylistStore shared] enabledItemsAlarm:NO];
+	// 统一解析：把「已启用源」解析成带真实时长的轨道列表，供区头总时长 / 轨次 / 起播复用。
+	self.resolvedTracks = [store buildAudioQueueAlarm:NO];
 	[self.tableView reloadData];
 	[self refreshPlayerLabels];
 }
@@ -240,9 +253,13 @@
 		self.trackIndex.text = [NSString stringWithFormat:@"%ld/%ld · %@",
 			(long)(idx + 1), (long)total, [p rateLabel]];
 	} else {
-		self.trackTitle.text = @"每日科技早报";
-		self.trackIndex.text = [NSString stringWithFormat:@"0/%ld · %@",
-			(long)[_items count], [p rateLabel]];
+		MHBriefing *b = [MHDataStore shared].briefing;
+		self.trackTitle.text = (b && [b.date length] > 0) ?
+			[NSString stringWithFormat:@"每日科技早报 · %@", b.date] : @"每日科技早报";
+		NSInteger total = (NSInteger)[_resolvedTracks count];
+		if (total <= 0) total = (NSInteger)[_items count];
+		if (total <= 0) total = 1;
+		self.trackIndex.text = [NSString stringWithFormat:@"1/%ld · %@", (long)total, [p rateLabel]];
 	}
 	if (p.duration > 0) {
 		NSInteger cur = (NSInteger)p.currentTime;
@@ -329,8 +346,9 @@
 {
 	MHAudioPlayer *p = [MHAudioPlayer shared];
 	if (!p.queueActive || [p queue].count == 0) {
-		// 从第一项起播整条队列。
-		NSArray *tracks = [[MHDataStore shared] buildAudioQueueAlarm:NO];
+		// 从第一项起播整条队列（优先用已解析的完整队列）。
+		NSArray *tracks = [_resolvedTracks count] > 0 ? _resolvedTracks
+			: [[MHDataStore shared] buildAudioQueueAlarm:NO];
 		if ([tracks count] == 0) {
 			[MHToast show:@"暂无可播报内容"];
 			return;
@@ -376,10 +394,12 @@
 	h.opaque = YES;
 	UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(14, 6, w - 28, 18)];
 	NSInteger totalDur = 0;
-	for (MHQueueItem *it in _items)
-		totalDur += it.durationSec;
-	l.text = [NSString stringWithFormat:@"连播清单 · 已启用 %lu 项 · 预计 %ld:%02ld",
-		(unsigned long)[_items count], (long)(totalDur / 60), (long)(totalDur % 60)];
+	for (MHAudioTrack *t in _resolvedTracks)
+		totalDur += t.durationSec;
+	NSInteger count = (NSInteger)[_resolvedTracks count];
+	if (count <= 0) count = (NSInteger)[_items count];
+	l.text = [NSString stringWithFormat:@"连播清单 · 已启用 %ld 项 · 预计 %ld:%02ld",
+		(long)count, (long)(totalDur / 60), (long)(totalDur % 60)];
 	l.font = MHFontBold(12.0);
 	l.textColor = MHColorTextMuted;
 	l.backgroundColor = MHColorPageDark;
@@ -472,7 +492,8 @@ static NSString *MHDurationLine(NSInteger sec)
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
 {
 	[tableView deselectRowAtIndexPath:indexPath animated:NO];
-	NSArray *tracks = [[MHDataStore shared] buildAudioQueueAlarm:NO];
+	NSArray *tracks = [_resolvedTracks count] > 0 ? _resolvedTracks
+		: [[MHDataStore shared] buildAudioQueueAlarm:NO];
 	if (indexPath.row >= (NSInteger)[tracks count]) {
 		[MHToast show:@"该源暂无最新一期"];
 		return;

@@ -281,8 +281,8 @@ static const CGFloat kCardX = 12.0;
 	_timeLabel.text = @"07:30";
 	[_heroCard addSubview:_timeLabel];
 
-	// 副标
-	_subtitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 76, w - 28 - 90, 16)];
+	// 副标在 UISwitch 下方，宽度给满 cardW - 28，避免「点击调时间」被省略号截断。
+	_subtitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 76, w - 28, 16)];
 	_subtitleLabel.font = MHFontRegular(12.0);
 	_subtitleLabel.textColor = MHColorTextSecondaryDark;
 	_subtitleLabel.backgroundColor = MHColorCardDark;

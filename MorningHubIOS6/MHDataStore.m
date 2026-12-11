@@ -721,6 +721,20 @@ static MHDataStore *gShared = nil;
 	};
 }
 
+- (NSInteger)durationForQueueItem:(MHQueueItem *)item
+{
+	if (![item isKindOfClass:[MHQueueItem class]])
+		return 0;
+	if ([item isBriefing]) {
+		MHBriefing *b = _briefing;
+		return (b && b.audio) ? (NSInteger)b.audio.durationSec : 0;
+	}
+	NSString *sid = [item.sourceId hasPrefix:@"feed:"]
+		? [item.sourceId substringFromIndex:5] : item.sourceId;
+	MHFeedEpisode *ep = [self latestEpisodeForSourceId:sid];
+	return ep ? (NSInteger)ep.durationSec : 0;
+}
+
 - (NSArray *)buildAudioQueueAlarm:(BOOL)alarm
 {
 	NSMutableArray *tracks = [NSMutableArray array];

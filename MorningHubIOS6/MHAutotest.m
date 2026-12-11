@@ -18,6 +18,7 @@
 #import "BriefingDetailViewController.h"
 #import "BriefingViewController.h"
 #import "FeedDetailViewController.h"
+#import "MHQueueEditorViewController.h"
 #import "BroadcastScriptViewController.h"
 #import "MonitorViewController.h"
 #import "NewsViewController.h"
@@ -2526,10 +2527,126 @@ static void test_entries_migrated(void)
 
 #pragma mark - P5 汇总入口
 
+#pragma mark - P5 细节修复回归（连播列表高度 / 总时长与轨次 / 队列时长 / 闹钟副标）
+
+static void test_home_detail_fixes(void)
+{
+	MHDataStore *store = [MHDataStore shared];
+	__block BOOL b1 = NO;
+	[store refreshBriefingForce:YES completion:^(MHRefreshOutcome o, NSError *e, MHBriefing *b) { b1 = YES; }];
+	pump_until(&b1, 30);
+	__block BOOL b2 = NO;
+	[store refreshFeedsForce:YES completion:^(NSError *e) { b2 = YES; }];
+	pump_until(&b2, 45);
+
+	BriefingViewController *vc = [[BriefingViewController alloc] init];
+	[vc view];
+	vc.view.frame = CGRectMake(0, 0, 320, 480);
+	[vc viewWillAppear:NO];
+	[vc viewDidLayoutSubviews];
+
+	// 1) 队列列表底边对齐 view 底边（消除 TabBar 上方黑带）
+	UITableView *tv = nil;
+	for (UIView *s in vc.view.subviews)
+		if ([s isKindOfClass:[UITableView class]]) tv = (UITableView *)s;
+	BOOL bottomOK = (tv != nil &&
+		fabs(CGRectGetMaxY(tv.frame) - vc.view.bounds.size.height) <= 4.0);
+	check(@"P5 播报：队列列表底边对齐 view 底边(≤4pt)", bottomOK,
+		[NSString stringWithFormat:@"tableMaxY=%.1f viewH=%.1f",
+			tv ? CGRectGetMaxY(tv.frame) : -1.0, vc.view.bounds.size.height]);
+
+	// 2) 预计总时长 = 全部已启用源之和，且大于单条早报
+	NSArray *tracks = [store buildAudioQueueAlarm:NO];
+	NSInteger totalDur = 0;
+	for (MHAudioTrack *t in tracks)
+		totalDur += t.durationSec;
+	NSInteger bDur = store.briefing.audio ? (NSInteger)store.briefing.audio.durationSec : 0;
+	check(@"P5 播报：总时长累加全部源且大于单条早报",
+		([tracks count] > 1 && totalDur > bDur),
+		[NSString stringWithFormat:@"tracks=%lu total=%ld briefing=%ld",
+			(unsigned long)[tracks count], (long)totalDur, (long)bDur]);
+
+	// 3) 播放器未播放时序号显示 1/N（N=队列总数），不是 1/1
+	NSArray *texts = collect_label_texts(vc.view);
+	BOOL hasIndex = NO;
+	NSString *idxDetail = nil;
+	for (NSString *t in texts) {
+		if ([t rangeOfString:@"/"].location != NSNotFound &&
+			[t rangeOfString:@"1x"].location != NSNotFound) {
+			hasIndex = YES;
+			idxDetail = t;
+			// 形如 "1/5 · 1x"
+			NSInteger shownTotal = 0;
+			NSArray *parts = [t componentsSeparatedByString:@"/"];
+			if ([parts count] >= 2) {
+				NSString *right = parts[1];
+				NSArray *p2 = [right componentsSeparatedByString:@" "];
+				shownTotal = [p2[0] integerValue];
+			}
+			BOOL ok = ([t hasPrefix:@"1/"] && shownTotal == (NSInteger)[tracks count]);
+			check(@"P5 播报：未播放时序号为 1/N（与队列总数一致）", ok, t);
+			break;
+		}
+	}
+	if (!hasIndex)
+		check(@"P5 播报：未播放时序号为 1/N（与队列总数一致）", NO, @"未找到序号 label");
+
+	// 4) 队列编辑页：非空订阅源时长不为 --:--
+	MHQueueEditorViewController *q = [[MHQueueEditorViewController alloc] initWithAlarmMode:NO];
+	q.view.frame = CGRectMake(0, 0, 320, 480);
+	[q view];
+	NSInteger bad = 0;
+	for (MHFeedSource *s in store.feedSources) {
+		if ([[store latestEpisodeForSourceId:s.sourceId] durationSec] <= 0)
+			continue;
+		MHQueueItem *it = [[MHQueueItem alloc] init];
+		it.sourceId = [s sourceKey];
+		it.title = s.name;
+		NSInteger dur = [store durationForQueueItem:it];
+		if (dur <= 0)
+			bad++;
+	}
+	check(@"P5 队列编辑：非空订阅源均解析出真实时长（无 --:--）", bad == 0,
+		[NSString stringWithFormat:@"未解析=%ld 源数=%lu", (long)bad,
+			(unsigned long)[store.feedSources count]]);
+
+	// 5) 闹钟副标不截断（用一条最长的「12月12日 10:45 响铃 · 点击调时间」场景验证宽度）
+	MHConfig *cfg = [MHConfig shared];
+	MHAlarmConfig *saved = [cfg.alarmConfig copy];
+	cfg.alarmConfig.enabled = YES;
+	cfg.alarmConfig.hour = 10;
+	cfg.alarmConfig.minute = 45;
+	cfg.alarmConfig.weekdays = @[@0, @1, @2, @3, @4, @5, @6];
+	AlarmViewController *avc = [[AlarmViewController alloc] init];
+	avc.view.frame = CGRectMake(0, 0, 320, 480);
+	[avc view];
+	[avc viewWillAppear:NO];
+	NSMutableArray *alabels = [NSMutableArray array];
+	collect_all_labels(avc.view, alabels);
+	UILabel *sub = nil;
+	for (UILabel *l in alabels)
+		if ([l.text rangeOfString:@"响铃"].location != NSNotFound ||
+			[l.text rangeOfString:@"点击调时间"].location != NSNotFound) { sub = l; break; }
+	if (sub == nil) {
+		check(@"P5 闹钟：时间卡副标不截断", NO, @"未找到副标 label");
+	} else {
+		CGSize need = [sub.text sizeWithFont:sub.font];
+		BOOL fits = (need.width <= sub.bounds.size.width + 0.5);
+		BOOL noEllipsis = ([sub.text rangeOfString:@"…"].location == NSNotFound);
+		check(@"P5 闹钟：时间卡副标不截断", (fits && noEllipsis),
+			[NSString stringWithFormat:@"text=%@ need=%.1f width=%.1f",
+				sub.text, need.width, sub.bounds.size.width]);
+	}
+	cfg.alarmConfig = saved;
+
+	[vc viewWillDisappear:NO];
+}
+
 static void test_p5_full(void)
 {
 	test_home_no_overlap();
 	test_entries_migrated();
+	test_home_detail_fixes();
 }
 
 #pragma mark - P6 锁屏后台播报（mh_sync + mh_alarmd + launchd）
@@ -2774,17 +2891,21 @@ static void test_p6_watchpaths(void)
 		NSArray *alarmIntervals = alarmD[@"StartCalendarInterval"];
 		NSArray *preIntervals = preD[@"StartCalendarInterval"];
 
-		BOOL countsOK = ([alarmIntervals isKindOfClass:[NSArray class]] &&
-			[alarmIntervals count] == 5 &&
-			[preIntervals isKindOfClass:[NSArray class]] && [preIntervals count] == 5);
-		check(@"P6 WatchPaths：alarm / prefetch 各 5 天定时", countsOK,
-			[NSString stringWithFormat:@"alarm=%lu prefetch=%lu",
-				(unsigned long)[alarmIntervals count], (unsigned long)[preIntervals count]]);
+		NSInteger alarmCount = [alarmIntervals isKindOfClass:[NSArray class]] ?
+			(NSInteger)[alarmIntervals count] : 0;
+		NSInteger preCount = [preIntervals isKindOfClass:[NSArray class]] ?
+			(NSInteger)[preIntervals count] : 0;
+		// 不假定具体天数：用户在 UI 里可能设「每天(7)」或「工作日(5)」。
+		// 只断言 alarm 与 prefetch 天数一致且非空（这是 mh_sync 的真实契约）。
+		BOOL countsOK = (alarmCount > 0 && alarmCount == preCount);
+		check(@"P6 WatchPaths：alarm / prefetch 天数一致且非空", countsOK,
+			[NSString stringWithFormat:@"alarm=%ld prefetch=%ld",
+				(long)alarmCount, (long)preCount]);
 
 		BOOL t15 = NO;
 		if (countsOK) {
 			t15 = YES;
-			for (NSInteger i = 0; i < 5; i++) {
+			for (NSInteger i = 0; i < alarmCount; i++) {
 				NSDictionary *a = alarmIntervals[i];
 				NSDictionary *p = preIntervals[i];
 				NSInteger ah = [a[@"Hour"] integerValue];
