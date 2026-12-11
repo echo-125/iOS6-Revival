@@ -1,0 +1,4 @@
+LumoneAlarmHook.dylib verify
+   MH_MAGIC      ARM         V7  0x00       DYLIB    19       1972   NOUNDEFS DYLDLINK TWOLEVEL NO_REEXPORTED_DYLIBS
+  version 6.0
+Hash choices=sha1

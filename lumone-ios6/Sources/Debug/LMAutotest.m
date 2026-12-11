@@ -45,6 +45,7 @@
 #import "LMSourceKuwo.h"
 #import "LMSourceKugou.h"
 #import "LMPlaybackResource.h"
+#import "LMAlarmManager.h"
 #import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
 
@@ -1206,6 +1207,82 @@ static void LMPumpUntil(volatile BOOL *done, NSTimeInterval timeout) {
 	[d synchronize];
 }
 
+- (void)testP5Alarm {
+	LMAlarmManager *m = [LMAlarmManager shared];
+	[m cancel];
+	[m resetTriggerDebounce];
+	[m scheduleWithMinutes:60 repeatDaily:YES];
+	BOOL scheduled = NO;
+	for (UILocalNotification *n in [[UIApplication sharedApplication] scheduledLocalNotifications]) {
+		id flag = [n.userInfo objectForKey:@"lumone_alarm"];
+		if ([flag respondsToSelector:@selector(boolValue)] && [flag boolValue]) scheduled = YES;
+	}
+	LMCheck(@"p5_alarm_scheduled", (scheduled && m.enabled && m.repeatDaily), @"daily scheduled");
+
+	[[LMPlaybackCoordinator shared] startSleepTimer:60];
+	[m resetTriggerDebounce];
+	[m handleAlarmTrigger];
+	[self p3Pump:1.0];
+	LMCheck(@"p5_alarm_cancels_sleep", (![[LMPlaybackCoordinator shared] sleepTimerActive]), @"sleep cancelled");
+	for (int i = 0; i < 40; i++) {
+		if ([m.lastSource isEqualToString:@"每日推荐"]) break;
+		[self p3Pump:0.5];
+	}
+	LMCheck(@"p5_alarm_level1_daily", [m.lastSource isEqualToString:@"每日推荐"], m.lastSource ?: @"nil");
+
+	[m cancel];
+	[m scheduleWithMinutes:61 repeatDaily:NO];
+	[m resetTriggerDebounce];
+	[m handleAlarmTrigger];
+	[self p3Pump:0.6];
+	LMCheck(@"p5_alarm_once_disabled", (!m.enabled), @"one-shot self-disabled");
+
+	[m cancel];
+	LMCheck(@"p5_alarm_cancelled", (!m.enabled), @"cancelled");
+	for (UILocalNotification *n in [[UIApplication sharedApplication] scheduledLocalNotifications]) {
+		id flag = [n.userInfo objectForKey:@"lumone_alarm"];
+		if ([flag respondsToSelector:@selector(boolValue)] && [flag boolValue]) {
+			LMCheck(@"p5_alarm_cancel_removes", NO, @"notification left");
+			return;
+		}
+	}
+	LMCheck(@"p5_alarm_cancel_removes", YES, @"no notifications");
+
+#ifdef LM_ENABLE_AUTOTEST
+	m.debugForceDailyFailure = YES;
+	m.debugForceLocalFailure = NO;
+#endif
+	[m resetTriggerDebounce];
+	[m handleAlarmTrigger];
+	for (int i = 0; i < 20; i++) {
+		if (m.lastSource != nil) break;
+		[self p3Pump:0.2];
+	}
+	NSString *level2 = m.lastSource;
+	LMCheck(@"p5_alarm_level2_local", ([level2 isEqualToString:@"本地缓存"] || [level2 isEqualToString:@"异步扫描"]),
+		level2 ?: @"nil");
+
+#ifdef LM_ENABLE_AUTOTEST
+	m.debugForceLocalFailure = YES;
+#endif
+	[m resetTriggerDebounce];
+	[m handleAlarmTrigger];
+	[self p3Pump:0.4];
+	LMCheck(@"p5_alarm_level4_ring", [m.lastSource isEqualToString:@"铃声降级"], m.lastSource ?: @"nil");
+	[m stopFallbackRing];
+
+#ifdef LM_ENABLE_AUTOTEST
+	m.debugForceDailyFailure = NO;
+	m.debugForceLocalFailure = NO;
+#endif
+	[m cancel];
+	[m stopFallbackRing];
+	[[LMPlaybackCoordinator shared] cancelSleepTimer];
+	[[LMMediaEngine shared] stop];
+	[[LMAudioProxy shared] invalidateAll];
+	[self p3Pump:0.5];
+}
+
 #pragma mark - entry
 - (void)runWithMode:(NSString *)mode root:(LMRootTabController *)root {
 	gChecks = 0;
@@ -1241,6 +1318,9 @@ static void LMPumpUntil(volatile BOOL *done, NSTimeInterval timeout) {
 		[self testP4WithRoot:root];
 	} else if ([mode isEqualToString:@"p5probe"]) {
 		[self testP5Probe];
+	} else if ([mode isEqualToString:@"p5"]) {
+		[self testP5Probe];
+		[self testP5Alarm];
 	}
 
 	if (root != nil) {
