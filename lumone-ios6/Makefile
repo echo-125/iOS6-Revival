@@ -1,0 +1,68 @@
+# LumoneIOS6 — independent iOS 6.1.3 client. Same hard gates as the workspace
+# requires; installs into the data partition and is symlinked into /Applications.
+export THEOS ?= /root/theos
+
+TARGET := iphone:clang:6.1:6.0
+ARCHS := armv7
+TARGET_CODESIGN_FLAGS := -Hsha1 -S
+THEOS_PLATFORM_DEB_COMPRESSION_TYPE := gzip
+_THEOS_PLATFORM_DPKG_DEB := ./scripts/deb_pack.sh
+
+# LegacyNetworkKit is consumed as a static library (OpenSSL/libcurl/zlib).
+LNK_ROOT = ../LegacyNetworkKit
+include $(LNK_ROOT)/LegacyNetworkKit.mk
+
+include $(THEOS)/makefiles/common.mk
+
+APPLICATION_NAME = LumoneIOS6
+LumoneIOS6_INSTALL_PATH = /var/mobile/LegacyApps
+
+LM_SOURCES = \
+	main.m \
+	Sources/App/LMAppDelegate.m \
+	Sources/App/LMRouter.m \
+	Sources/Foundation/LMDiagnostics.m \
+	Sources/Storage/LMStoragePaths.m \
+	Sources/Storage/LMSessionStore.m \
+	Sources/Crypto/LMCrypto.m \
+	Sources/Crypto/LMQRCodeGenerator.m \
+	Sources/Models/LMTrack.m \
+	Sources/Models/LMPlaylist.m \
+	Sources/Models/LMArtist.m \
+	Sources/Models/LMAlbum.m \
+	Sources/Models/LMLyricLine.m \
+	Sources/Models/LMPlaybackResource.m \
+	Sources/Network/LMCredentialPolicy.m \
+	Sources/Network/LMNetworkClient.m \
+	Sources/UI/Theme/LMTheme.m \
+	Sources/UI/Screens/LMRootTabController.m
+
+LM_INCLUDES = -ISources/App -ISources/Foundation -ISources/Storage \
+	-ISources/Crypto -ISources/Models -ISources/Network \
+	-ISources/UI/Theme -ISources/UI/Screens -ISources/Debug
+
+LumoneIOS6_FILES = $(LM_SOURCES) $(LNK_FILES)
+LumoneIOS6_FRAMEWORKS = UIKit Foundation CoreGraphics Security
+LumoneIOS6_LDFLAGS = $(LNK_LDFLAGS)
+
+ifeq ($(ENABLE_AUTOTEST),1)
+LumoneIOS6_CFLAGS = $(LNK_CFLAGS) $(LM_INCLUDES) -DLM_ENABLE_AUTOTEST=1
+LumoneIOS6_FILES += Sources/Debug/LMAutotest.m
+else
+LumoneIOS6_CFLAGS = $(LNK_CFLAGS) $(LM_INCLUDES)
+endif
+
+include $(THEOS_MAKE_PATH)/application.mk
+
+# The CA bundle is a runtime resource; it must be inside the .app.
+before-all::
+	@mkdir -p Resources
+	@cp -f $(LNK_CA_BUNDLE) Resources/ca-bundle.crt 2>/dev/null || true
+
+after-package::
+	@rm -rf "$(THEOS_OBJ_DIR)/ipa_tmp"
+	@mkdir -p "$(THEOS_OBJ_DIR)/ipa_tmp/Payload"
+	@cp -a "$(THEOS_STAGING_DIR)/var/mobile/LegacyApps/LumoneIOS6.app" "$(THEOS_OBJ_DIR)/ipa_tmp/Payload/"
+	@cd "$(THEOS_OBJ_DIR)/ipa_tmp" && zip -qr "$(abspath $(THEOS_PACKAGE_DIR))/LumoneIOS6.ipa" Payload
+	@rm -rf "$(THEOS_OBJ_DIR)/ipa_tmp"
+	@echo "==> Generated IPA: $(abspath $(THEOS_PACKAGE_DIR))/LumoneIOS6.ipa"

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Remove only what we own. Never touch the legacy app's files or data.
+APP=LumoneIOS6
+rm -f /Applications/$APP.app
+rm -f /var/mobile/lumone_m2.log
+rm -f /var/mobile/lumone_autotest.trigger
+su mobile -c /usr/bin/uicache >/dev/null 2>&1 || /usr/bin/uicache >/dev/null 2>&1 || true
+exit 0

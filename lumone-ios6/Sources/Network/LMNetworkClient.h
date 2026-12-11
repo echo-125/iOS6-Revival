@@ -1,0 +1,38 @@
+#import <Foundation/Foundation.h>
+
+@class LNKTask;
+@class LNKResponse;
+
+typedef void (^LMNetworkCompletion)(id json, NSInteger status, NSError *error);
+typedef void (^LMNetworkRawCompletion)(LNKResponse *response, NSData *data, NSError *error);
+
+// Thin wrapper over LegacyNetworkKit. Two independent instances exist by design:
+//   controlClient — JSON/API/login traffic
+//   mediaClient   — audio byte streams
+// Each owns its own LNKClient (its own network thread + curl multi handle), so a
+// stalled media transfer cannot head-of-line block the control plane.
+@interface LMNetworkClient : NSObject
+
++ (instancetype)controlClient;
++ (instancetype)mediaClient;
+
+- (instancetype)initWithCABundlePath:(NSString *)path;
+
+@property (nonatomic, copy) NSString *caBundlePath;
+
+- (void)start;
+
+- (LNKTask *)GET:(NSString *)url
+         headers:(NSDictionary *)headers
+      completion:(LMNetworkRawCompletion)completion;
+
+- (LNKTask *)GETJSON:(NSString *)url
+             headers:(NSDictionary *)headers
+          completion:(LMNetworkCompletion)completion;
+
+- (LNKTask *)POSTJSON:(NSString *)url
+                 body:(NSData *)body
+              headers:(NSDictionary *)headers
+           completion:(LMNetworkCompletion)completion;
+
+@end

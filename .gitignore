@@ -4,7 +4,7 @@ obj/
 tmp/
 packages/
 release-staging/
-evidence/
+evidence/*
 layout/Library/
 *.o
 *.Td
@@ -34,3 +34,7 @@ LegacyNetworkKit/build/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# 允许 lumone-ios6 的 P2 脱敏验收证据入库（父目录不能被整体忽略）
+!lumone-ios6/evidence/p2/
+!lumone-ios6/evidence/p2/**

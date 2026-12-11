@@ -1,0 +1,8 @@
+# 构建产物 / 本地证据，不进版本库
+.theos/
+packages/
+*.log
+# 例外：P2 起的关键验收证据需要入库（已脱敏），只放行 evidence/p2/
+evidence/*
+!evidence/p2/
+!evidence/p2/**

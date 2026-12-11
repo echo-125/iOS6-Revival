@@ -1,0 +1,31 @@
+=== deb: /mnt/d/workspace/agent/ios6/lumone-ios6/packages/com.lumone.ios6_2.0.0_iphoneos-arm.deb ===
+--- install path (expect /var/mobile/LegacyApps) ---
+  PASS data-partition install: /mnt/d/workspace/agent/ios6/lumone-ios6/.theos/verify.UhcZXt/var/mobile/LegacyApps/LumoneIOS6.app
+--- mach-o (expect ARM V7 EXECUTE PIE) ---
+     MH_MAGIC      ARM         V7  0x00     EXECUTE    23       2844   NOUNDEFS DYLDLINK TWOLEVEL PIE
+--- LC_VERSION_MIN (expect version 6.0) ---
+    version 6.0
+--- signature (expect sha1) ---
+  Hash choices=sha1
+--- forbidden iOS 7+ symbols (expect 0): otool + strings + nm ---
+  NSURLSession             otool=0 strings=0 nm=0
+  MPRemoteCommandCenter    otool=0 strings=0 nm=0
+  UIVisualEffectView       otool=0 strings=0 nm=0
+  NSLayoutConstraint       otool=0 strings=0 nm=0
+  CIQRCodeGenerator        otool=0 strings=0 nm=0
+  UIAlertController        otool=0 strings=0 nm=0
+--- no dynamic libcurl/libssl/libcrypto ---
+  none
+--- ca-bundle present in app ---
+--- Info.plist identity ---
+--- session path single source (expect under Application Support/lumone/) ---
+  single source OK
+--- no 'kumone' string in project sources/scripts ---
+  none
+--- release test symbols stripped (expect 0) ---
+  LMAutotest symbols: 0
+--- deb compression (expect control.tar.gz + data.tar.gz) ---
+  members: debian-binary control.tar.gz data.tar.gz 
+--- evidence/p2 archive (mode: p2-0) ---
+  evidence OK
+=== VERIFY PASSED ===

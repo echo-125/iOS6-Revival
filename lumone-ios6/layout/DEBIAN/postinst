@@ -1,0 +1,14 @@
+#!/bin/sh
+# Data-partition install: the deb places the app under /var/mobile/LegacyApps;
+# this symlink makes it visible to SpringBoard/launchd at /Applications.
+APP=LumoneIOS6
+REAL=/var/mobile/LegacyApps/$APP.app
+LINK=/Applications/$APP.app
+if [ -d "$REAL" ]; then
+	ln -sfn "$REAL" "$LINK"
+	# Narrow to our own app dir; never recurse the whole LegacyApps tree, which
+	# other apps may share.
+	chown -R mobile:mobile "$REAL" 2>/dev/null || true
+fi
+su mobile -c /usr/bin/uicache >/dev/null 2>&1 || /usr/bin/uicache >/dev/null 2>&1 || true
+exit 0

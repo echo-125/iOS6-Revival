@@ -1,0 +1,10 @@
+Package: com.lumone.ios6
+Name: LumoneIOS6
+Version: 2.0.0
+Architecture: iphoneos-arm
+Description: Lumone — independent iOS 6.1.3 music client
+Maintainer: lumone
+Author: lumone
+Section: Multimedia
+Priority: optional
+Depends: firmware (>= 6.0)
