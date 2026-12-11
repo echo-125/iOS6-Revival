@@ -192,6 +192,11 @@ static const CGFloat kDateWeatherWidth = 300.0;
 
 	[[UIApplication sharedApplication] setStatusBarHidden:YES withAnimation:NO];
 
+	// 主界面只允许竖屏；床头页需要横屏，这里显式把状态栏方向切到横屏（手动横屏）。
+	UIApplication *app = [UIApplication sharedApplication];
+	if ([app respondsToSelector:@selector(setStatusBarOrientation:animated:)])
+		[app setStatusBarOrientation:UIInterfaceOrientationLandscapeRight animated:NO];
+
 	// 纯净床头模式：进入时暂停监控轮询（监控仅在监控 Tab 可见时轮询）。
 	[[MHDataStore shared] stopMonitorPolling];
 	[[MHDataStore shared] refreshBriefingForce:NO];
@@ -205,6 +210,11 @@ static const CGFloat kDateWeatherWidth = 300.0;
 	if (_didSaveBrightness)
 		[[UIScreen mainScreen] setBrightness:_savedBrightness];
 	[[UIApplication sharedApplication] setStatusBarHidden:NO withAnimation:NO];
+
+	// 退出床头页恢复竖屏（主界面仅竖屏）。
+	UIApplication *app = [UIApplication sharedApplication];
+	if ([app respondsToSelector:@selector(setStatusBarOrientation:animated:)])
+		[app setStatusBarOrientation:UIInterfaceOrientationPortrait animated:NO];
 
 	[[MHDataStore shared] stopMonitorPolling];
 	[self stopClockTimer];

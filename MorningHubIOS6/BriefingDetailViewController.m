@@ -60,6 +60,9 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 
 	NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
 	style.lineSpacing = lineSpacing;
+	// 见 FeedDetailViewController：iOS 6 下必须显式 Left，否则 Natural/Justified
+	// 在 UIImage/layer 渲染路径会抛 NSInvalidArgumentException 闪退。
+	style.alignment = NSTextAlignmentLeft;
 	style.lineBreakMode = NSLineBreakByWordWrapping;
 	style.alignment = NSTextAlignmentLeft;
 

@@ -418,6 +418,8 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 	// 正文用 NSAttributedString + NSMutableParagraphStyle 设置行距（iOS 6.0 原生属性）。
 	NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
 	style.lineSpacing = kScriptLineSpacing;
+	// iOS 6 必须显式 Left；Natural/Justified 在渲染 NSString 时会抛异常导致闪退。
+	style.alignment = NSTextAlignmentLeft;
 	style.lineBreakMode = NSLineBreakByWordWrapping;
 	style.alignment = NSTextAlignmentLeft;
 

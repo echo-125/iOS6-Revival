@@ -578,7 +578,8 @@ static int MHDoPrefetch(void)
 		return 0;
 	}
 
-	if (!MHDownloadAudio(date, sha, 120.0)) {
+	// 预下载放宽到 300s：真机 Wi-Fi 偶发拥塞时 1.2MB 也可能超过 2 分钟。
+	if (!MHDownloadAudio(date, sha, 300.0)) {
 		MHDLog(@"=== --prefetch 结束 rc=1（下载失败）===");
 		return 1;
 	}

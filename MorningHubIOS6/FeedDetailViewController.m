@@ -99,6 +99,12 @@ static CGFloat MHTextHeight(NSString *text, CGFloat width, UIFont *font, CGFloat
 	l.numberOfLines = 0;
 	NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
 	ps.lineSpacing = spacing;
+	// iOS 6：NSParagraphStyle 默认 alignment 是 NSTextAlignmentNatural(4)，
+	// 用 attributedText 绘制字符串时会抛
+	// "NSTextAlignmentJustified and NSTextAlignmentNatural are invalid alignment
+	//  values when drawing an NSString" → 闪退。必须显式设为 Left。
+	ps.alignment = NSTextAlignmentLeft;
+	l.textAlignment = NSTextAlignmentLeft;
 	l.attributedText = [[NSAttributedString alloc] initWithString:(text ?: @"")
 		attributes:@{NSFontAttributeName: font, NSForegroundColorAttributeName: color,
 			NSParagraphStyleAttributeName: ps}];

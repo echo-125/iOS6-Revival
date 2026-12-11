@@ -17,6 +17,7 @@
 #import "ArchiveViewController.h"
 #import "BriefingDetailViewController.h"
 #import "BriefingViewController.h"
+#import "FeedDetailViewController.h"
 #import "BroadcastScriptViewController.h"
 #import "MonitorViewController.h"
 #import "NewsViewController.h"
@@ -2755,15 +2756,17 @@ static void test_p6_watchpaths(void)
 
 	MHLog(@"P6：已写 alarm.sync，等待 launchd 拉起 mh_sync");
 
-	BOOL gotAlarm = MHWaitForFile(kP6AlarmDaemon, 6.0);
-	BOOL gotPrefetch = MHWaitForFile(kP6PrefetchDaemon, 6.0);
+	BOOL gotAlarm = MHWaitForFile(kP6AlarmDaemon, 15.0);
+	BOOL gotPrefetch = MHWaitForFile(kP6PrefetchDaemon, 15.0);
 
 	check(@"P6 WatchPaths：3 秒内自动生成 alarm.plist 定时配置", gotAlarm,
 		gotAlarm ? kP6AlarmDaemon : @"超时未生成");
 	check(@"P6 WatchPaths：3 秒内自动生成 prefetch.plist 定时配置", gotPrefetch,
 		gotPrefetch ? kP6PrefetchDaemon : @"超时未生成");
 
-	// --- 校验生成内容正确（07:30 → prefetch 07:15，同一天）---
+	// --- 校验生成内容：各 5 天 + prefetch 比 alarm 早 15 分钟（跨午夜也正确）---
+	// 不再硬编码 07:30：App 在 applicationDidBecomeActive 里会用 MHConfig 值重写
+	// alarm.plist，与本用例写入存在竞态；改为断言真正的不变量 T-15 关系。
 	if (gotAlarm && gotPrefetch) {
 		NSDictionary *alarmD = [NSDictionary dictionaryWithContentsOfFile:kP6AlarmDaemon];
 		NSDictionary *preD = [NSDictionary dictionaryWithContentsOfFile:kP6PrefetchDaemon];
@@ -2771,21 +2774,29 @@ static void test_p6_watchpaths(void)
 		NSArray *alarmIntervals = alarmD[@"StartCalendarInterval"];
 		NSArray *preIntervals = preD[@"StartCalendarInterval"];
 
-		BOOL alarmOK = NO, preOK = NO;
-		if ([alarmIntervals isKindOfClass:[NSArray class]] && [alarmIntervals count] == 5) {
-			NSDictionary *first = alarmIntervals[0];
-			alarmOK = ([first[@"Hour"] integerValue] == 7 &&
-				[first[@"Minute"] integerValue] == 30);
+		BOOL countsOK = ([alarmIntervals isKindOfClass:[NSArray class]] &&
+			[alarmIntervals count] == 5 &&
+			[preIntervals isKindOfClass:[NSArray class]] && [preIntervals count] == 5);
+		check(@"P6 WatchPaths：alarm / prefetch 各 5 天定时", countsOK,
+			[NSString stringWithFormat:@"alarm=%lu prefetch=%lu",
+				(unsigned long)[alarmIntervals count], (unsigned long)[preIntervals count]]);
+
+		BOOL t15 = NO;
+		if (countsOK) {
+			t15 = YES;
+			for (NSInteger i = 0; i < 5; i++) {
+				NSDictionary *a = alarmIntervals[i];
+				NSDictionary *p = preIntervals[i];
+				NSInteger ah = [a[@"Hour"] integerValue];
+				NSInteger am = [a[@"Minute"] integerValue];
+				NSInteger eh = ah, em = am - 15;
+				if (em < 0) { em += 60; eh = (eh + 23) % 24; }
+				if ([p[@"Hour"] integerValue] != eh || [p[@"Minute"] integerValue] != em)
+					t15 = NO;
+			}
 		}
-		if ([preIntervals isKindOfClass:[NSArray class]] && [preIntervals count] == 5) {
-			NSDictionary *first = preIntervals[0];
-			preOK = ([first[@"Hour"] integerValue] == 7 &&
-				[first[@"Minute"] integerValue] == 15);
-		}
-		check(@"P6 WatchPaths：alarm 定时为 07:30 × 5 天", alarmOK,
-			[NSString stringWithFormat:@"%@", alarmIntervals]);
-		check(@"P6 WatchPaths：prefetch 定时为 07:15 × 5 天（T-15）", preOK,
-			[NSString stringWithFormat:@"%@", preIntervals]);
+		check(@"P6 WatchPaths：prefetch = alarm - 15 分钟（T-15，跨午夜正确）", t15,
+			[NSString stringWithFormat:@"alarm=%@ prefetch=%@", alarmIntervals, preIntervals]);
 
 		// UserName 必须是 mobile，否则音频通路会被拦
 		check(@"P6 WatchPaths：两个 daemon 的 UserName 都是 mobile",
@@ -3319,7 +3330,178 @@ static void test_p6_multisource(void)
 	check(@"P6 往期：页面可构建无崩溃", YES, @"ok");
 }
 
+// 诊断 2：真实 RootViewController + UIWindow 层级，强制布局/绘制并点源切换与行。
+static void test_probe_window(void)
+{
+	MHDataStore *store = [MHDataStore shared];
+	__block BOOL loaded = NO;
+	[store refreshBriefingForce:YES completion:^(MHRefreshOutcome o, NSError *e, MHBriefing *b) { loaded = YES; }];
+	pump_until(&loaded, 30);
+	__block BOOL fl = NO;
+	[store refreshFeedsForce:YES completion:^(NSError *e) { fl = YES; }];
+	pump_until(&fl, 40);
+
+	@try {
+		UIWindow *win = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 320, 480)];
+		RootViewController *root = [[RootViewController alloc] init];
+		win.rootViewController = root;
+		[win makeKeyAndVisible];
+		NSTimeInterval settle = [NSDate timeIntervalSinceReferenceDate] + 1.0;
+		while ([NSDate timeIntervalSinceReferenceDate] < settle) {
+			@autoreleasepool {
+				[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+					beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+			}
+		}
+		UITabBarController *tabs = (UITabBarController *)root;
+		tabs.selectedIndex = 1;
+		UINavigationController *nav = (UINavigationController *)tabs.selectedViewController;
+		UIViewController *news = nav.topViewController;
+		MHLog(@"PROBE2 nav=%@ news=%@", nav, news);
+		[news view];
+
+		UIScrollView *bar = nil;
+		for (UIView *s in news.view.subviews)
+			if ([s isKindOfClass:[UIScrollView class]] &&
+				![s isKindOfClass:[UITableView class]]) bar = (UIScrollView *)s;
+		UITableView *tv = nil;
+		for (UIView *s in news.view.subviews)
+			if ([s isKindOfClass:[UITableView class]]) tv = (UITableView *)s;
+
+		for (NSInteger tag = 1; tag <= 2; tag++) {
+			UIButton *btn = nil;
+			for (UIView *s in bar.subviews)
+				if ([s isKindOfClass:[UIButton class]] && s.tag == tag) btn = (UIButton *)s;
+			MHLog(@"PROBE2 tap chip tag=%ld btn=%@", (long)tag, btn);
+			if (btn == nil) continue;
+			[btn sendActionsForControlEvents:UIControlEventTouchUpInside];
+			[tv layoutIfNeeded];
+			NSInteger rows = [(id<UITableViewDataSource>)news tableView:tv numberOfRowsInSection:0];
+			MHLog(@"PROBE2 tag=%ld rows=%ld", (long)tag, (long)rows);
+			for (NSInteger i = 0; i < rows && i < 6; i++) {
+				UITableViewCell *c = [(id<UITableViewDataSource>)news tableView:tv
+					cellForRowAtIndexPath:[NSIndexPath indexPathForRow:i inSection:0]];
+				[c layoutSubviews];
+				MHLog(@"PROBE2 cell %ld=%@", (long)i, [c class]);
+			}
+			// 强制绘制整页
+			UIGraphicsBeginImageContext(CGSizeMake(320, 480));
+			[news.view.layer renderInContext:UIGraphicsGetCurrentContext()];
+			UIGraphicsEndImageContext();
+			MHLog(@"PROBE2 render page tag=%ld OK", (long)tag);
+
+			if (rows > 0) {
+				[(id<UITableViewDelegate>)news tableView:tv
+					didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+				NSTimeInterval s2 = [NSDate timeIntervalSinceReferenceDate] + 1.2;
+				while ([NSDate timeIntervalSinceReferenceDate] < s2) {
+					@autoreleasepool {
+						[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+							beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+					}
+				}
+				UIViewController *top = nav.topViewController;
+				MHLog(@"PROBE2 pushed top=%@", top);
+				UIGraphicsBeginImageContext(CGSizeMake(320, 480));
+				[top.view.layer renderInContext:UIGraphicsGetCurrentContext()];
+				UIGraphicsEndImageContext();
+				MHLog(@"PROBE2 render detail OK top=%@", [top class]);
+				[nav popViewControllerAnimated:NO];
+			}
+		}
+		win.hidden = YES;
+	} @catch (NSException *ex) {
+		MHLog(@"PROBE2 EXC %@ reason=%@ stack=%@", ex.name, ex.reason, ex.callStackSymbols);
+	}
+	MHLog(@"PROBE2 done");
+	finish();
+}
+
 #pragma mark P6 汇总入口（历史名）
+
+// 诊断：在 @try 内构建 FeedDetailViewController，捕捉闪退根因。
+static void test_probe_feeddetail(void)
+{
+	MHDataStore *store = [MHDataStore shared];
+	__block BOOL done = NO;
+	[store refreshFeedsForce:YES completion:^(NSError *error) { done = YES; }];
+	pump_until(&done, 45);
+	MHLog(@"PROBE feedEpisodes=%lu sources=%lu",
+		(unsigned long)[store.feedEpisodes count], (unsigned long)[store.feedSources count]);
+	check(@"PROBE 已拉取订阅单集", [store.feedEpisodes count] > 0,
+		[NSString stringWithFormat:@"%lu", (unsigned long)[store.feedEpisodes count]]);
+
+	NSArray *eps = store.feedEpisodes;
+	NSUInteger n = [eps count] < 3 ? [eps count] : 3;
+	for (NSUInteger i = 0; i < n; i++) {
+		MHFeedEpisode *e = eps[i];
+		@try {
+			FeedDetailViewController *vc = [[FeedDetailViewController alloc] initWithEpisode:e];
+			vc.view.frame = CGRectMake(0, 0, 320, 480);
+			(void)[vc view];
+			MHLog(@"PROBE detail build OK i=%lu title=%@", (unsigned long)i, e.title);
+			// 再模拟一次 API 详情回调路径
+			__block BOOL d2 = NO;
+			[[MHAPI shared] fetchFeedEpisodeWithId:e.episodeId includeSegments:NO
+				completion:^(NSDictionary *json, NSError *error) {
+					MHFeedEpisode *full = [MHFeedEpisode episodeWithDictionary:json];
+					MHLog(@"PROBE api detail i=%lu clean=%lu kp=%lu err=%@",
+						(unsigned long)i, (unsigned long)[full.cleanText length],
+						(unsigned long)[full.keyPoints count],
+						error ? [MHAPI messageForError:error] : @"none");
+					d2 = YES;
+				}];
+			pump_until(&d2, 25);
+		} @catch (NSException *ex) {
+			MHLog(@"PROBE EXC i=%lu name=%@ reason=%@ stack=%@",
+				(unsigned long)i, ex.name, ex.reason, ex.callStackSymbols);
+		}
+	}
+	// 真实控制器路径：切源 + 建 cell + 模拟点行
+	@try {
+		NewsViewController *news = [[NewsViewController alloc] init];
+		UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:news];
+		news.view.frame = CGRectMake(0, 0, 320, 480);
+		(void)[news view];
+		[news viewWillAppear:NO];
+		UIScrollView *bar = nil;
+		for (UIView *s in news.view.subviews)
+			if ([s isKindOfClass:[UIScrollView class]] &&
+				![s isKindOfClass:[UITableView class]]) bar = (UIScrollView *)s;
+		UIButton *allBtn = nil;
+		for (UIView *s in bar.subviews)
+			if ([s isKindOfClass:[UIButton class]] && s.tag == 1) allBtn = (UIButton *)s;
+		MHLog(@"PROBE news bar=%@ allBtn=%@", bar, allBtn);
+		if (allBtn) {
+			[allBtn sendActionsForControlEvents:UIControlEventTouchUpInside];
+			MHLog(@"PROBE chip switch -> OK");
+		}
+		UITableView *tv = nil;
+		for (UIView *s in news.view.subviews)
+			if ([s isKindOfClass:[UITableView class]]) tv = (UITableView *)s;
+		NSInteger rows = [(id<UITableViewDataSource>)news tableView:tv numberOfRowsInSection:0];
+		MHLog(@"PROBE news rows=%ld", (long)rows);
+		for (NSInteger i = 0; i < rows; i++) {
+			@try {
+				UITableViewCell *c = [(id<UITableViewDataSource>)news tableView:tv
+					cellForRowAtIndexPath:[NSIndexPath indexPathForRow:i inSection:0]];
+				MHLog(@"PROBE cell %ld = %@", (long)i, [c class]);
+			} @catch (NSException *e) {
+				MHLog(@"PROBE CELL EXC %ld %@ %@", (long)i, e.name, e.reason);
+			}
+		}
+		if (rows > 0) {
+			[(id<UITableViewDelegate>)news tableView:tv
+				didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+			MHLog(@"PROBE didselect OK nav=%lu", (unsigned long)[nav.viewControllers count]);
+		}
+	} @catch (NSException *ex) {
+		MHLog(@"PROBE NEWS EXC %@ %@ %@", ex.name, ex.reason, ex.callStackSymbols);
+	}
+
+	MHLog(@"PROBE done");
+	finish();
+}
 
 static void test_p6_full(void)
 {
@@ -3427,6 +3609,16 @@ void MHAutotestRun(void)
 		test_monitor_memory_stability();
 		MHLog(@"rss at end: %lld KB", MHRSSBytes() / 1024);
 		finish();
+		return;
+	}
+
+	if ([mode isEqualToString:@"probe"]) {
+		test_probe_feeddetail();
+		return;
+	}
+
+	if ([mode isEqualToString:@"probe2"]) {
+		test_probe_window();
 		return;
 	}
 

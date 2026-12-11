@@ -162,6 +162,23 @@ typedef NS_ENUM(NSUInteger, MHTabIndex) {
 		[[MHDataStore shared] stopMonitorPolling];
 }
 
+#pragma mark - 转屏（关闭自动横屏：主界面仅竖屏；床头页自行横屏）
+
+- (NSUInteger)supportedInterfaceOrientations
+{
+	return UIInterfaceOrientationMaskPortrait;
+}
+
+- (BOOL)shouldAutorotate
+{
+	return YES;
+}
+
+- (BOOL)shouldAutorotateToInterfaceOrientation:(UIInterfaceOrientation)orientation
+{
+	return (orientation == UIInterfaceOrientationPortrait);
+}
+
 - (void)dealloc
 {
 	[[NSNotificationCenter defaultCenter] removeObserver:self];
