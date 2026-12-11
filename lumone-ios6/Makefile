@@ -43,6 +43,13 @@ LM_SOURCES = \
 	Sources/Lyrics/LMLyricIndex.m \
 	Sources/Lyrics/LMLyricService.m \
 	Sources/Media/LMImageLoader.m \
+	Sources/Media/LMAudioProxy.m \
+	Sources/Media/LMAudioProxySession.m \
+	Sources/Media/LMAudioProxyConnection.m \
+	Sources/Media/LMMediaEngine.m \
+	Sources/Media/LMNowPlayingCenter.m \
+	Sources/Media/LMPlaybackCoordinator.m \
+	Sources/Library/LMLocalMusicService.m \
 	Sources/UI/Theme/LMTheme.m \
 	Sources/UI/Screens/LMRootTabController.m \
 	Sources/UI/Screens/LMQRLoginVC.m
@@ -54,7 +61,7 @@ LM_INCLUDES = -ISources/App -ISources/Foundation -ISources/Storage \
 	-ISources/UI/Theme -ISources/UI/Screens -ISources/Debug
 
 LumoneIOS6_FILES = $(LM_SOURCES) $(LNK_FILES)
-LumoneIOS6_FRAMEWORKS = UIKit Foundation CoreGraphics Security
+LumoneIOS6_FRAMEWORKS = UIKit Foundation CoreGraphics Security AVFoundation MediaPlayer CoreMedia
 LumoneIOS6_LDFLAGS = $(LNK_LDFLAGS)
 
 ifeq ($(ENABLE_AUTOTEST),1)

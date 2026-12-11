@@ -102,6 +102,14 @@ if grep -q 'buildSessionPath' "$SS"; then die "LMSessionStore still builds its o
 if grep -q 'Application Support' "$SS"; then die "LMSessionStore hardcodes Application Support"; fi
 echo "  single source OK"
 
+echo "--- proxy binds loopback only (S2: no INADDR_ANY) ---"
+if grep -rIn 'INADDR_ANY' "$R/Sources/Media" 2>/dev/null | grep -q .; then
+	grep -rIn 'INADDR_ANY' "$R/Sources/Media" >&2
+	die "INADDR_ANY found in media sources (must bind 127.0.0.1 only)"
+else
+	echo "  none"
+fi
+
 echo "--- no 'kumone' string in project sources/scripts ---"
 # verify.sh / evidence tooling legitimately reference both package names; the
 # gate targets app source and packaging only.
@@ -139,6 +147,17 @@ fi
 if [ "$MODE" = "p2" ]; then
 	[ -s "$E/tls-netease.txt" ] || die "evidence/p2/tls-netease.txt missing"
 	echo "  tls evidence OK"
+fi
+if [ "$MODE" = "p3" ]; then
+	E3="$R/evidence/p3"
+	for f in autotest.log longtest.log dpkg-l.txt sha256.txt df.txt; do
+		[ -s "$E3/$f" ] || die "evidence/p3/$f missing or empty"
+	done
+	grep -q 'failures=0' "$E3/autotest.log" || die "p3 autotest failures != 0"
+	grep -q 'failures=0' "$E3/longtest.log" || die "p3 longtest failures != 0"
+	$STRINGS -a "$BIN" 2>/dev/null | grep -q 'LMAudioProxy' || die "LMAudioProxy not present in binary"
+	$STRINGS -a "$BIN" 2>/dev/null | grep -q 'LMMediaEngine' || die "LMMediaEngine not present in binary"
+	echo "  p3 evidence/symbols OK"
 fi
 
 rm -rf "$T"

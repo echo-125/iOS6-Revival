@@ -2,6 +2,9 @@
 
 @class LNKTask;
 @class LNKResponse;
+@class LNKMediaStream;
+@class LNKMediaResponse;
+@class LNKRequest;
 
 typedef void (^LMNetworkCompletion)(id json, NSInteger status, NSError *error);
 typedef void (^LMNetworkRawCompletion)(LNKResponse *response, NSData *data, NSError *error);
@@ -40,5 +43,12 @@ typedef void (^LMNetworkRawCompletion)(LNKResponse *response, NSData *data, NSEr
              body:(NSData *)body
           headers:(NSDictionary *)headers
        completion:(LMNetworkRawCompletion)completion;
+
+// Media streaming on this specific client (the audio proxy MUST use mediaClient,
+// i.e. the second independent LNKClient instance).
+- (LNKMediaStream *)mediaStreamRequest:(LNKRequest *)request
+                            onResponse:(void (^)(LNKMediaResponse *response))onResponse
+                                onData:(void (^)(NSData *chunk))onData
+                            onComplete:(void (^)(NSError *error))onComplete;
 
 @end

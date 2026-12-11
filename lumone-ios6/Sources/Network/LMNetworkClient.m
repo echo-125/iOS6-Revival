@@ -133,4 +133,14 @@
 	}];
 }
 
+- (LNKMediaStream *)mediaStreamRequest:(LNKRequest *)request
+                            onResponse:(void (^)(LNKMediaResponse *))onResponse
+                                onData:(void (^)(NSData *))onData
+                            onComplete:(void (^)(NSError *))onComplete {
+	return [self.client mediaStreamRequest:request
+							   onResponse:onResponse
+								   onData:onData
+							   onComplete:onComplete];
+}
+
 @end
