@@ -7,10 +7,11 @@
 NSString *const MHAudioCacheStatusChangedNotification = @"MHAudioCacheStatusChanged";
 
 @interface MHAudioCache ()
-@property (nonatomic, strong) NSMutableDictionary *tasks;      // date -> LNKTask
-@property (nonatomic, strong) NSMutableDictionary *progress;   // date -> NSNumber
-@property (nonatomic, strong) NSMutableDictionary *verified;   // date -> NSNumber(BOOL)
-@property (nonatomic, strong) NSMutableSet *recovering416;     // 正在做 416 恢复的 date
+@property (nonatomic, strong) NSMutableDictionary *tasks;               // date -> LNKTask
+@property (nonatomic, strong) NSMutableDictionary *progress;            // date -> NSNumber
+@property (nonatomic, strong) NSMutableDictionary *verified;            // date -> NSNumber(BOOL)
+@property (nonatomic, strong) NSMutableDictionary *pendingCompletions;  // date -> NSMutableArray
+@property (nonatomic, strong) NSMutableSet *recovering416;              // 正在做 416 恢复的 date
 @end
 
 @implementation MHAudioCache
@@ -33,6 +34,7 @@ static MHAudioCache *gShared = nil;
 		_tasks = [NSMutableDictionary dictionary];
 		_progress = [NSMutableDictionary dictionary];
 		_verified = [NSMutableDictionary dictionary];
+		_pendingCompletions = [NSMutableDictionary dictionary];
 		_recovering416 = [NSMutableSet set];
 		[[NSFileManager defaultManager] createDirectoryAtPath:MHAudioCacheDirectory
 			withIntermediateDirectories:YES attributes:nil error:NULL];
@@ -42,10 +44,32 @@ static MHAudioCache *gShared = nil;
 
 - (NSString *)pathForDate:(NSString *)date
 {
-	if ([date length] == 0)
+	if ([date length] == 0 ||
+		[date rangeOfString:@"/"].location != NSNotFound ||
+		[date rangeOfString:@".."].location != NSNotFound)
 		return nil;
 	return [MHAudioCacheDirectory stringByAppendingPathComponent:
 		[NSString stringWithFormat:@"%@.mp3", date]];
+}
+
+- (NSString *)tmpPathForDate:(NSString *)date
+{
+	NSString *p = [self pathForDate:date];
+	return p ? [p stringByAppendingString:@".tmp"] : nil;
+}
+
+- (void)finishDate:(NSString *)date path:(NSString *)path error:(NSError *)error
+{
+	NSArray *callbacks = nil;
+	@synchronized (self) {
+		callbacks = [_pendingCompletions[date] copy];
+		[_pendingCompletions removeObjectForKey:date];
+	}
+	[[NSNotificationCenter defaultCenter] postNotificationName:MHAudioCacheStatusChangedNotification
+		object:self];
+	for (MHAudioCacheCompletionBlock cb in callbacks) {
+		cb(path, error);
+	}
 }
 
 - (long long)cachedSizeForDate:(NSString *)date
@@ -149,17 +173,18 @@ static MHAudioCache *gShared = nil;
                   progress:(MHAudioCacheProgressBlock)progress
                 completion:(MHAudioCacheCompletionBlock)completion
 {
-	if ([date length] == 0) {
+	NSString *path = [self pathForDate:date];
+	if ([date length] == 0 || path == nil) {
 		if (completion)
 			completion(nil, [NSError errorWithDomain:MHAPIErrorDomain code:MHAPIErrorCodeNotConfigured
-				userInfo:@{NSLocalizedDescriptionKey: @"缺少日期"}]);
+				userInfo:@{NSLocalizedDescriptionKey: @"缺少或非法的日期"}]);
 		return;
 	}
 
-	NSString *path = [self pathForDate:date];
+	NSString *tmpPath = [self tmpPathForDate:date];
 	long long existing = [MHAPI fileSizeAtPath:path];
 
-	// 已有文件：先严格校验。通过就直接复用，不重复下载。
+	// 已有正式文件：先严格校验。通过就直接复用，不重复下载。
 	if (existing > 0 && meta != nil) {
 		NSString *reason = nil;
 		if ([self verifyFileAtPath:path meta:meta reason:&reason]) {
@@ -167,6 +192,7 @@ static MHAudioCache *gShared = nil;
 				MHLog(@"audio cache hit + verified: %@ (%lld B)", date, existing);
 				[self markVerified:YES forDate:date];
 			}
+			[[NSFileManager defaultManager] removeItemAtPath:tmpPath error:NULL];
 			if (completion)
 				completion(path, nil);
 			return;
@@ -175,24 +201,63 @@ static MHAudioCache *gShared = nil;
 		// 校验失败：删掉重下。文件可能是被旧缓存污染过的。
 		MHLog(@"audio 校验失败，删除重下: %@ 原因=%@", date, reason ?: @"unknown");
 		[[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
+		[[NSFileManager defaultManager] removeItemAtPath:tmpPath error:NULL];
 		[self markVerified:NO forDate:date];
 		existing = 0;
 	}
 
-	if ([self isDownloadingForDate:date])
+	BOOL alreadyDownloading = NO;
+	@synchronized (self) {
+		if (completion != nil) {
+			NSMutableArray *list = _pendingCompletions[date];
+			if (list == nil) {
+				list = [NSMutableArray array];
+				_pendingCompletions[date] = list;
+			}
+			[list addObject:[completion copy]];
+		}
+		if (_tasks[date] != nil)
+			alreadyDownloading = YES;
+	}
+	if (alreadyDownloading) {
+		MHLog(@"audio 下载已在进行中，合并回调: %@", date);
 		return;
+	}
 
-	// 续传起点：只在「文件损坏但仍有有效前缀」时才有意义。
-	// 校验既然已失败就整份重下，避免拼接出更坏的文件。
+	// 续传起点：
+	//   - 若 meta == nil 且正式路径存在残留分片（如 416 自测/历史残留），迁到 .tmp 走续传；
+	//   - 若 .tmp 已有部分分片，从中继续（仅当 meta == nil 或大小小于目标时）。
+	NSFileManager *fm = [NSFileManager defaultManager];
+	if (existing > 0 && meta == nil) {
+		[fm removeItemAtPath:tmpPath error:NULL];
+		if (![fm moveItemAtPath:path toPath:tmpPath error:NULL])
+			[fm removeItemAtPath:path error:NULL];
+	}
+	long long tmpSize = [MHAPI fileSizeAtPath:tmpPath];
 	long long resumeFrom = 0;
-	if (existing > 0 && meta == nil)
-		resumeFrom = existing;
+	if (tmpSize > 0) {
+		if (meta == nil || (meta.sizeBytes > 0 && tmpSize < meta.sizeBytes))
+			resumeFrom = tmpSize;
+		else
+			[fm removeItemAtPath:tmpPath error:NULL];
+	}
 
+	[self startDownloadForDate:date meta:meta toTmpPath:tmpPath finalPath:path
+		resumeFrom:resumeFrom progress:progress];
+}
+
+- (void)startDownloadForDate:(NSString *)date
+                        meta:(MHAudioMeta *)meta
+                   toTmpPath:(NSString *)tmpPath
+                   finalPath:(NSString *)path
+                  resumeFrom:(long long)resumeFrom
+                    progress:(MHAudioCacheProgressBlock)progress
+{
 	MHLog(@"audio download start: %@ resumeFrom=%lld version=%.8s",
 		date, resumeFrom, [meta.sha256 length] >= 8 ? [meta.sha256 UTF8String] : "-");
 
 	__block LNKTask *task = nil;
-	task = [[MHAPI shared] downloadAudioForDate:date toPath:path resumeFrom:resumeFrom
+	task = [[MHAPI shared] downloadAudioForDate:date toPath:tmpPath resumeFrom:resumeFrom
 		version:meta.sha256
 		progress:^(long long received, long long expected) {
 			double fraction = 0;
@@ -212,38 +277,51 @@ static MHAudioCache *gShared = nil;
 				[_progress removeObjectForKey:date];
 			}
 
+			NSFileManager *fm = [NSFileManager defaultManager];
 			if (error != nil) {
 				// HTTP 416：本地残留分片比服务端文件还大，Range 越界。
 				// 删除残留、去掉 Range，整份重下一次（只恢复一次，避免死循环）。
 				NSNumber *st = error.userInfo[@"LNKHTTPStatus"];
-				if (st != nil && [st integerValue] == 416 &&
-					![_recovering416 containsObject:date]) {
-					[_recovering416 addObject:date];
-					[[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
+				BOOL shouldRecover416 = NO;
+				@synchronized (self) {
+					if (st != nil && [st integerValue] == 416 &&
+						![_recovering416 containsObject:date]) {
+						[_recovering416 addObject:date];
+						shouldRecover416 = YES;
+					}
+				}
+				if (shouldRecover416) {
+					[fm removeItemAtPath:tmpPath error:NULL];
+					[fm removeItemAtPath:path error:NULL];
 					[self markVerified:NO forDate:date];
 					MHLog(@"audio 416 恢复：删除残留并整份重下 %@", date);
-					__weak MHAudioCache *weakSelf = self;
-					[self ensureAudioForDate:date meta:meta progress:progress
-						completion:^(NSString *p2, NSError *e2) {
-							[weakSelf.recovering416 removeObject:date];
-							if (completion) completion(p2, e2);
-						}];
+					[self startDownloadForDate:date meta:meta toTmpPath:tmpPath
+						finalPath:path resumeFrom:0 progress:progress];
 					return;
 				}
+				@synchronized (self) {
+					[_recovering416 removeObject:date];
+				}
+				// 取消或失败时清掉已损坏的 .tmp，绝不留在正式路径误导缓存判据。
+				if ([error.domain isEqualToString:LNKErrorDomain] && error.code == LNKErrorCodeCancelled)
+					[fm removeItemAtPath:tmpPath error:NULL];
 				MHLog(@"audio download FAILED: %@ err=%@", date, [MHAPI messageForError:error]);
-				if (completion)
-					completion(nil, error);
+				[self finishDate:date path:nil error:error];
 				return;
+			}
+
+			@synchronized (self) {
+				[_recovering416 removeObject:date];
 			}
 
 			long long finalSize = [MHAPI fileSizeAtPath:savedPath];
 			MHLog(@"audio download done: %@ size=%lld", date, finalSize);
 
-			// 严格校验：不匹配就删文件并报错，绝不把坏文件喂给播放器。
+			// 严格校验：不匹配就删 tmp 文件并报错，绝不把坏文件放到正式路径。
 			if (meta != nil) {
 				NSString *reason = nil;
 				if (![self verifyFileAtPath:savedPath meta:meta reason:&reason]) {
-					[[NSFileManager defaultManager] removeItemAtPath:savedPath error:NULL];
+					[fm removeItemAtPath:savedPath error:NULL];
 					[self markVerified:NO forDate:date];
 					MHLog(@"audio 下载后校验失败，已删除: %@ 原因=%@", date, reason ?: @"unknown");
 
@@ -252,16 +330,31 @@ static MHAudioCache *gShared = nil;
 						userInfo:@{NSLocalizedDescriptionKey:
 							[NSString stringWithFormat:@"音频校验失败：%@",
 								reason ?: @"内容不匹配"]}];
-					if (completion)
-						completion(nil, verifyError);
+					[self finishDate:date path:nil error:verifyError];
 					return;
 				}
 				[self markVerified:YES forDate:date];
 				MHLog(@"audio 校验通过: %@ sha256 与 size 均与服务端一致", date);
+			} else if (finalSize <= 0) {
+				[fm removeItemAtPath:savedPath error:NULL];
+				[self finishDate:date path:nil error:[NSError errorWithDomain:MHAPIErrorDomain
+					code:MHAPIErrorCodeBadJSON
+					userInfo:@{NSLocalizedDescriptionKey: @"音频文件为空"}]];
+				return;
 			}
 
-			if (completion)
-				completion(savedPath, nil);
+			// 原子替换到正式路径：.tmp 校验完才暴露给外部。
+			[fm removeItemAtPath:path error:NULL];
+			NSError *moveErr = nil;
+			if (![fm moveItemAtPath:savedPath toPath:path error:&moveErr]) {
+				[fm removeItemAtPath:savedPath error:NULL];
+				[self finishDate:date path:nil error:moveErr ?: [NSError errorWithDomain:MHAPIErrorDomain
+					code:MHAPIErrorCodeNotConfigured
+					userInfo:@{NSLocalizedDescriptionKey: @"写入缓存文件失败"}]];
+				return;
+			}
+
+			[self finishDate:date path:path error:nil];
 
 			// 新音频落盘后立刻剪枝：只留最近 2 份。
 			// 放在 completion 之后，保证调用方拿到路径时文件一定还在。
@@ -272,11 +365,19 @@ static MHAudioCache *gShared = nil;
 		@synchronized (self) {
 			_tasks[date] = task;
 		}
+		[[NSNotificationCenter defaultCenter] postNotificationName:MHAudioCacheStatusChangedNotification
+			object:self];
+	} else {
+		[self finishDate:date path:nil error:[NSError errorWithDomain:MHAPIErrorDomain
+			code:MHAPIErrorCodeNotConfigured
+			userInfo:@{NSLocalizedDescriptionKey: @"无法创建下载任务"}]];
 	}
 }
 
 - (void)cancelDownloadForDate:(NSString *)date
 {
+	if ([date length] == 0)
+		return;
 	LNKTask *task = nil;
 	@synchronized (self) {
 		task = _tasks[date];
@@ -284,6 +385,11 @@ static MHAudioCache *gShared = nil;
 		[_progress removeObjectForKey:date];
 	}
 	[task cancel];
+	if (task == nil) {
+		[self finishDate:date path:nil error:[NSError errorWithDomain:LNKErrorDomain
+			code:LNKErrorCodeCancelled
+			userInfo:@{NSLocalizedDescriptionKey: @"cancelled"}]];
+	}
 }
 
 #pragma mark - 清理
@@ -305,6 +411,12 @@ static MHAudioCache *gShared = nil;
 
 	NSMutableArray *dates = [NSMutableArray array];
 	for (NSString *name in names) {
+		if ([name hasSuffix:@".mp3.tmp"]) {
+			NSString *d = [[name stringByDeletingPathExtension] stringByDeletingPathExtension];
+			if (![self isDownloadingForDate:d])
+				[fm removeItemAtPath:[MHAudioCacheDirectory stringByAppendingPathComponent:name] error:NULL];
+			continue;
+		}
 		if (![name hasSuffix:@".mp3"])
 			continue;
 		NSString *datePart = [name stringByDeletingPathExtension];

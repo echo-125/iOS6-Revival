@@ -91,6 +91,9 @@ static NSMutableDictionary *gImageCache = nil;
 	UIImage *image = builder();
 	if (image != nil) {
 		@synchronized ([MHStyle class]) {
+			// 512MB 设备防无限膨胀：进度条与动态高度卡片上限 128 张，超限清缓存重建热图元。
+			if ([cache count] >= 128)
+				[cache removeAllObjects];
 			cache[key] = image;
 		}
 	}

@@ -255,6 +255,19 @@ static size_t lnk_header_cb(char *ptr, size_t size, size_t nmemb, void *userdata
 	}
 	if (st->in_headers && (n <= 2) && (ptr[0] == '\r' || ptr[0] == '\n')) {
 		st->in_headers = NO;
+		// When resuming, if the server ignores Range and responds with 200 OK,
+		// rewind and truncate the output file before body bytes arrive so we do
+		// not append the full payload onto an existing partial file.
+		if (st->transfer && st->transfer.mode == LNKModeDownload &&
+			st->transfer.resumeFrom > 0 && st->status == 200 && st->file) {
+			fflush(st->file);
+			fseek(st->file, 0, SEEK_SET);
+			if (ftruncate(fileno(st->file), 0) != 0) {
+				// Best effort fallback if ftruncate fails
+				rewind(st->file);
+			}
+			st->transfer.resumeFrom = 0;
+		}
 		return n;
 	}
 	if (st->in_headers) {

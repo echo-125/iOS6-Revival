@@ -49,6 +49,36 @@ static const CGFloat kPad = 14.0;
 	if ([_episode.cleanText length] == 0 || [_episode.keyPoints count] == 0) {
 		[self fetchDetailIfNeeded];
 	}
+
+	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(onPlayerStateChanged)
+		name:MHAudioPlayerStateChangedNotification object:nil];
+}
+
+- (void)dealloc
+{
+	[[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (BOOL)isCurrentEpisodeLoadedInPlayer
+{
+	MHAudioPlayer *p = [MHAudioPlayer shared];
+	if (![p isLoaded])
+		return NO;
+	id ctx = [p currentTrack].context;
+	if ([ctx isKindOfClass:[MHFeedEpisode class]] &&
+		[((MHFeedEpisode *)ctx).episodeId isEqualToString:_episode.episodeId])
+		return YES;
+	return (!p.queueActive && [p.nowPlayingTitle isEqualToString:_episode.title]);
+}
+
+- (void)onPlayerStateChanged
+{
+	BOOL playing = ([self isCurrentEpisodeLoadedInPlayer] &&
+		[MHAudioPlayer shared].state == MHAudioPlayerStatePlaying);
+	[self.playButton setImage:(playing
+		? [MHStyle pauseIconWithSize:CGSizeMake(16, 16) color:[UIColor whiteColor]]
+		: [MHStyle playIconWithSize:CGSizeMake(16, 16) color:[UIColor whiteColor]])
+		forState:UIControlStateNormal];
 }
 
 - (void)fetchDetailIfNeeded
@@ -270,10 +300,13 @@ static CGFloat MHTextHeight(NSString *text, CGFloat width, UIFont *font, CGFloat
 - (void)togglePlay
 {
 	MHAudioPlayer *p = [MHAudioPlayer shared];
-	if ([[[p currentTrack] context] isEqual:_episode] && p.state == MHAudioPlayerStatePlaying) {
-		[p pause];
-		[self.playButton setImage:[MHStyle playIconWithSize:CGSizeMake(16, 16)
-			color:[UIColor whiteColor]] forState:UIControlStateNormal];
+	if ([self isCurrentEpisodeLoadedInPlayer]) {
+		if (p.state == MHAudioPlayerStatePlaying) {
+			[p pause];
+		} else {
+			[p play];
+		}
+		[self onPlayerStateChanged];
 		return;
 	}
 	[self.playButton setImage:[MHStyle pauseIconWithSize:CGSizeMake(16, 16)
@@ -284,6 +317,7 @@ static CGFloat MHTextHeight(NSString *text, CGFloat width, UIFont *font, CGFloat
 		[p stop];
 		[p loadFileAtPath:cached title:_episode.title error:NULL];
 		[p play];
+		[self onPlayerStateChanged];
 		return;
 	}
 
@@ -301,6 +335,7 @@ static CGFloat MHTextHeight(NSString *text, CGFloat width, UIFont *font, CGFloat
 			[p stop];
 			[p loadFileAtPath:path title:ss->_episode.title error:NULL];
 			[p play];
+			[ss onPlayerStateChanged];
 		}];
 }
 

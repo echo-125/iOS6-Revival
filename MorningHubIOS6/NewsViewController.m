@@ -349,8 +349,11 @@ static const CGFloat kCategoryBarWidth = 3.0;
 		_showingBriefing = NO;
 		_selectedSourceId = nil;
 	} else {
+		NSInteger idx = tag - 2;
+		if (idx < 0 || idx >= (NSInteger)[_feedSources count])
+			return;
 		_showingBriefing = NO;
-		MHFeedSource *s = _feedSources[tag - 2];
+		MHFeedSource *s = _feedSources[idx];
 		_selectedSourceId = s.sourceId;
 	}
 	[self refreshSourceChips];
@@ -416,6 +419,8 @@ static const CGFloat kCategoryBarWidth = 3.0;
 - (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)buttonIndex
 {
 	if (buttonIndex == alertView.cancelButtonIndex)
+		return;
+	if (alertView.alertViewStyle != UIAlertViewStylePlainTextInput)
 		return;
 	NSString *text = [[alertView textFieldAtIndex:0].text
 		stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];

@@ -30,6 +30,7 @@ NSString *const MHAudioPlayerStateChangedNotification = @"MHAudioPlayerStateChan
 @property (nonatomic, assign) NSInteger queueIndex;
 @property (nonatomic, assign) BOOL queueActive;
 @property (nonatomic, assign) BOOL preparing;
+@property (nonatomic, assign) NSUInteger queueGeneration;
 @end
 
 @implementation MHAudioPlayer
@@ -51,9 +52,16 @@ static MHAudioPlayer *gShared = nil;
 	if (self) {
 		_state = MHAudioPlayerStateIdle;
 		_rate = 1.0;
+		_queueIndex = -1;
 		[self configureSession];
 	}
 	return self;
+}
+
+- (void)dealloc
+{
+	[[NSNotificationCenter defaultCenter] removeObserver:self];
+	[self stopFadeIn];
 }
 
 - (void)configureSession
@@ -65,7 +73,38 @@ static MHAudioPlayer *gShared = nil;
 	if (!ok)
 		MHLog(@"audio session setCategory 失败: %@", [error localizedDescription]);
 
+	[[NSNotificationCenter defaultCenter] addObserver:self
+		selector:@selector(handleAudioInterruption:)
+		name:AVAudioSessionInterruptionNotification object:session];
+	[[NSNotificationCenter defaultCenter] addObserver:self
+		selector:@selector(handleRouteChange:)
+		name:AVAudioSessionRouteChangeNotification object:session];
+
 	[[UIApplication sharedApplication] beginReceivingRemoteControlEvents];
+}
+
+- (void)handleAudioInterruption:(NSNotification *)note
+{
+	NSNumber *typeNum = note.userInfo[AVAudioSessionInterruptionTypeKey];
+	if (![typeNum isKindOfClass:[NSNumber class]])
+		return;
+	if ([typeNum unsignedIntegerValue] == AVAudioSessionInterruptionTypeBegan) {
+		MHLog(@"AVAudioSession 中断开始，暂停播放");
+		if (_state == MHAudioPlayerStatePlaying)
+			[self pause];
+	}
+}
+
+- (void)handleRouteChange:(NSNotification *)note
+{
+	NSNumber *reasonNum = note.userInfo[AVAudioSessionRouteChangeReasonKey];
+	if (![reasonNum isKindOfClass:[NSNumber class]])
+		return;
+	if ([reasonNum unsignedIntegerValue] == AVAudioSessionRouteChangeReasonOldDeviceUnavailable) {
+		MHLog(@"音频输出设备拔出（耳机断开），暂停播放");
+		if (_state == MHAudioPlayerStatePlaying)
+			[self pause];
+	}
 }
 
 #pragma mark - load
@@ -143,6 +182,8 @@ static MHAudioPlayer *gShared = nil;
 
 - (void)stop
 {
+	_queueGeneration++;
+	_preparing = NO;
 	[self unloadPlayer];
 	[self.mutableQueue removeAllObjects];
 	_queueActive = NO;
@@ -169,11 +210,12 @@ static MHAudioPlayer *gShared = nil;
 		return;
 	if (time < 0)
 		time = 0;
-	if (time > _player.duration)
-		time = _player.duration - 0.05;
+	if (_player.duration > 0 && time > _player.duration)
+		time = MAX(0.0, _player.duration - 0.05);
 
 	BOOL wasPlaying = (_state == MHAudioPlayerStatePlaying);
 	_player.currentTime = time;
+	[self updateNowPlayingInfo];
 	if (wasPlaying)
 		[self play];
 }
@@ -396,12 +438,15 @@ static MHAudioPlayer *gShared = nil;
 }
 
 // 播第 index 轨：本地有就直接放；没有就交给 preparer 下载，失败自动跳过下一轨。
+// 使用 queueGeneration 代际号：快速连点上一首/下一首/停止时，旧下载回调自动丢弃。
 - (void)playTrackAtIndex:(NSInteger)index fadeIn:(BOOL)fadeIn
 {
 	if (index < 0 || index >= (NSInteger)[_mutableQueue count]) {
 		[self stop];
 		return;
 	}
+	_queueGeneration++;
+	NSUInteger gen = _queueGeneration;
 	_queueIndex = index;
 	MHAudioTrack *track = _mutableQueue[index];
 	MHLog(@"queue 准备播放 %ld/%lu: %@", (long)(index + 1),
@@ -409,6 +454,7 @@ static MHAudioPlayer *gShared = nil;
 
 	if ([track.localPath length] > 0 &&
 		[[NSFileManager defaultManager] fileExistsAtPath:track.localPath]) {
+		_preparing = NO;
 		[self startTrack:track fadeIn:fadeIn];
 		return;
 	}
@@ -420,15 +466,17 @@ static MHAudioPlayer *gShared = nil;
 		return;
 	}
 
-	if (_preparing) {
-		return;
-	}
 	_preparing = YES;
 	__weak MHAudioPlayer *weakSelf = self;
 	preparer(track, ^(NSString *localPath, NSError *error) {
 		MHAudioPlayer *strongSelf = weakSelf;
 		if (strongSelf == nil)
 			return;
+		if (strongSelf->_queueGeneration != gen || !strongSelf->_queueActive) {
+			MHLog(@"queue 过期回调丢弃: %@ (gen %lu != %lu)",
+				track.title, (unsigned long)gen, (unsigned long)strongSelf->_queueGeneration);
+			return;
+		}
 		strongSelf->_preparing = NO;
 		if ([localPath length] > 0 &&
 			[[NSFileManager defaultManager] fileExistsAtPath:localPath]) {

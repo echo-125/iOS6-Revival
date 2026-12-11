@@ -2927,6 +2927,63 @@ static void test_p6_watchpaths(void)
 				alarmD[@"UserName"], preD[@"UserName"]]);
 	}
 
+	// --- 跨午夜 T-15 星期退一天 + 星期去重校验（周一 00:05 → 周日 23:50）---
+	{
+		// 先等之前 07:30 触发的 mh_sync 完全写完落盘，避免新旧 WatchPaths 重叠竞态
+		usleep(800 * 1000);
+		NSString *syncBefore = [NSString stringWithContentsOfFile:kP6SyncLog
+														 encoding:NSUTF8StringEncoding error:NULL] ?: @"";
+		NSUInteger syncLenBefore = [syncBefore length];
+
+		cfg.alarmConfig.enabled = YES;
+		cfg.alarmConfig.hour = 0;
+		cfg.alarmConfig.minute = 5;
+		cfg.alarmConfig.weekdays = @[@1];
+		[cfg save];
+
+		NSMutableDictionary *midnight = [NSMutableDictionary dictionary];
+		midnight[@"enabled"] = @YES;
+		midnight[@"hour"] = @0;
+		midnight[@"minute"] = @5;
+		midnight[@"weekdays"] = @[@1, @1]; // 故意放重复星期，测去重
+		midnight[@"fadeIn"] = @YES;
+		[midnight writeToFile:kP6AlarmPlist atomically:YES];
+		[fm removeItemAtPath:kP6AlarmDaemon error:NULL];
+		[fm removeItemAtPath:kP6PrefetchDaemon error:NULL];
+		usleep(200 * 1000);
+		NSString *mStamp = [NSString stringWithFormat:@"%.0f\n",
+			[[NSDate date] timeIntervalSince1970] + 2];
+		[mStamp writeToFile:kP6SyncTrigger atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+		chmod([kP6SyncTrigger fileSystemRepresentation], 0666);
+
+		BOOL syncDone = NO;
+		NSDate *mDeadline = [NSDate dateWithTimeIntervalSinceNow:15.0];
+		while ([[NSDate date] compare:mDeadline] == NSOrderedAscending) {
+			NSString *curLog = [NSString stringWithContentsOfFile:kP6SyncLog
+														 encoding:NSUTF8StringEncoding error:NULL] ?: @"";
+			if ([curLog length] > syncLenBefore) {
+				NSString *newPart = [curLog substringFromIndex:syncLenBefore];
+				if ([newPart rangeOfString:@"00:05"].location != NSNotFound &&
+					[newPart rangeOfString:@"=== 结束 rc=0 ==="].location != NSNotFound) {
+					syncDone = YES;
+					break;
+				}
+			}
+			[[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.25]];
+		}
+		BOOL mGot = syncDone && MHWaitForFile(kP6PrefetchDaemon, 5.0);
+		NSDictionary *mPre = mGot ? [NSDictionary dictionaryWithContentsOfFile:kP6PrefetchDaemon] : nil;
+		NSArray *mInts = [mPre[@"StartCalendarInterval"] isKindOfClass:[NSArray class]]
+			? mPre[@"StartCalendarInterval"] : @[];
+		BOOL rolledBack = (mGot && [mInts count] == 1 &&
+			[mInts[0][@"Hour"] integerValue] == 23 &&
+			[mInts[0][@"Minute"] integerValue] == 50 &&
+			[mInts[0][@"Weekday"] integerValue] == 0);
+		check(@"P6 WatchPaths：跨午夜 00:05(周一) → prefetch 周日 23:50 且去重",
+			rolledBack, [NSString stringWithFormat:@"syncDone=%d got=%d intervals=%@",
+				(int)syncDone, (int)mGot, mInts]);
+	}
+
 	// --- launchctl list 能看到 ---
 	int rc = MHRunCLI(@"/bin/launchctl", @[@"list"], 5.0);
 	(void)rc;
@@ -3061,6 +3118,13 @@ static void test_p6_prefetch(void)
 			mp3Count++;
 	check(@"P6 prefetch：缓存清理后 mp3 不超过 2 份", (mp3Count <= 2),
 		[NSString stringWithFormat:@"%ld 份", (long)mp3Count]);
+
+	NSString *resolvedPath = @"/var/mobile/Library/Application Support/MorningHub/alarm_resolved_queue.plist";
+	NSDictionary *resolvedDict = [NSDictionary dictionaryWithContentsOfFile:resolvedPath];
+	NSArray *resolvedTracks = [resolvedDict[@"tracks"] isKindOfClass:[NSArray class]]
+		? resolvedDict[@"tracks"] : @[];
+	check(@"P6 prefetch：写入 alarm_resolved_queue.plist", ([resolvedTracks count] >= 1),
+		[NSString stringWithFormat:@"tracks=%lu", (unsigned long)[resolvedTracks count]]);
 }
 
 #pragma mark P6-3 fire / stop 实测
@@ -3144,6 +3208,12 @@ static void test_p6_fire_stop(void)
 		![[NSFileManager defaultManager] fileExistsAtPath:kP6PidPath],
 		[[NSFileManager defaultManager] fileExistsAtPath:kP6PidPath] ?
 			@"仍存在" : @"已清除");
+
+	usleep(200 * 1000);
+	NSString *stopPart = MHP6AlarmdLogSince(logBefore);
+	BOOL graceful = ([stopPart rangeOfString:@"--fire 结束 rc=0"].location != NSNotFound);
+	check(@"P6 stop：SIGTERM 优雅退出并写收尾日志", graceful,
+		graceful ? @"--fire 结束 rc=0" : @"未记录优雅收尾");
 }
 
 #pragma mark P6-4 防双响
@@ -3204,7 +3274,7 @@ static void test_p6_offline_fallback(void)
 	bad[@"baseURL"] = @"https://127.0.0.1:1";
 	[bad writeToFile:configPath atomically:YES];
 
-	// 2) 清掉今日 mp3，强制走兜底
+	// 2) 清掉今日 mp3 与预解析队列，强制走兜底
 	NSString *today = nil;
 	{
 		NSDateFormatter *df = [[NSDateFormatter alloc] init];
@@ -3213,6 +3283,9 @@ static void test_p6_offline_fallback(void)
 	}
 	NSString *todayMp3 = [kP6AudioDir stringByAppendingPathComponent:
 		[NSString stringWithFormat:@"%@.mp3", today]];
+	NSString *resolvedPath = @"/var/mobile/Library/Application Support/MorningHub/alarm_resolved_queue.plist";
+	NSData *origResolved = [NSData dataWithContentsOfFile:resolvedPath];
+	[fm removeItemAtPath:resolvedPath error:NULL];
 	[fm removeItemAtPath:todayMp3 error:NULL];
 	[fm removeItemAtPath:kP6FiredPlist error:NULL];
 	[fm removeItemAtPath:kP6PidPath error:NULL];
@@ -3261,6 +3334,8 @@ static void test_p6_offline_fallback(void)
 	// 4) 恢复原配置
 	if (origConfig != nil)
 		[origConfig writeToFile:configPath atomically:YES];
+	if (origResolved != nil)
+		[origResolved writeToFile:resolvedPath atomically:YES];
 	[fm removeItemAtPath:kP6PidPath error:NULL];
 	[fm removeItemAtPath:kP6FiredPlist error:NULL];
 
@@ -3532,6 +3607,116 @@ static void test_p6_multisource(void)
 				[NSString stringWithFormat:@"err=%@ size=%lld",
 					err416 ? [MHAPI messageForError:err416] : @"none", sz]);
 		}
+	}
+
+	// --- 16) 封版加固回归：通知注销 / snoozeTimer 释放 / NSNull 容错 / 播放器代际护栏 / 并发缓存回调 ---
+	{
+		// 16a) MHCloudFeedsViewController 销毁后发 MHFeedsDidUpdateNotification 不崩
+		__weak id weakCloudVC = nil;
+		@autoreleasepool {
+			Class cls = NSClassFromString(@"MHCloudFeedsViewController");
+			UIViewController *cvc = [[cls alloc] init];
+			weakCloudVC = cvc;
+			cvc.view.frame = CGRectMake(0, 0, 320, 480);
+			(void)[cvc view];
+			cvc = nil;
+		}
+		[[NSNotificationCenter defaultCenter] postNotificationName:MHFeedsDidUpdateNotification object:nil];
+		check(@"P6 加固：MHCloudFeedsViewController 注销通知后无野指针崩溃",
+			(weakCloudVC == nil), weakCloudVC ? @"未释放" : @"已释放且通知安全");
+
+		// 16b) BedsideViewController alarmSnooze 后退出能干净释放（timer 不泄漏）
+		__weak id weakBedside = nil;
+		@autoreleasepool {
+			BedsideViewController *bvc = [[BedsideViewController alloc] init];
+			weakBedside = bvc;
+			bvc.view.frame = CGRectMake(0, 0, 480, 320);
+			[bvc view];
+			[bvc viewWillAppear:NO];
+			if ([bvc respondsToSelector:@selector(alarmSnooze:)]) {
+				typedef void (*MHVoidSend)(id, SEL, id);
+				((MHVoidSend)objc_msgSend)(bvc, @selector(alarmSnooze:), nil);
+			}
+			[bvc viewWillDisappear:NO];
+			bvc = nil;
+		}
+		check(@"P6 加固：BedsideViewController 退出后 snoozeTimer 不泄漏对象",
+			(weakBedside == nil), weakBedside ? @"仍被定时器持有" : @"已释放");
+
+		// 16c) MHModels NSNull / 类型漂移容错
+		MHContentService *cs1 = [MHContentService serviceWithKey:@"daily_job"
+			dictionary:@{@"duration_sec": [NSNull null], @"last_success_at": @"2026-12-11T10:00:00"}];
+		MHContentService *cs2 = [MHContentService serviceWithKey:@"bilibili"
+			dictionary:@{@"sources_total": [NSNull null], @"sources_failed": [NSNull null]}];
+		MHFeedEpisode *epNull = [MHFeedEpisode episodeWithDictionary:@{
+			@"id": @"ep_null_test",
+			@"transcript": @{@"status": @"ready", @"key_points": @[[NSNull null], @"要点1"], @"clean_text": @"正文内容"}
+		}];
+		BOOL modelsOK = (cs1 != nil && cs2 != nil && epNull != nil &&
+			[epNull.keyPoints count] == 1 && [epNull.keyPoints[0] isEqualToString:@"要点1"]);
+		check(@"P6 加固：MHModels 对 NSNull / 类型漂移安全解析不崩", modelsOK,
+			[NSString stringWithFormat:@"kp=%lu", (unsigned long)[epNull.keyPoints count]]);
+
+		// 16d) MHAudioPlayer 队列代际护栏：preparer 延迟返回时若已 stop，绝不偷跑播放
+		MHAudioPlayer *player = [MHAudioPlayer shared];
+		[player stop];
+		MHAudioTrackPreparer origPreparer = [player.trackPreparer copy];
+		__block void (^capturedDone)(NSString *, NSError *) = nil;
+		player.trackPreparer = ^(MHAudioTrack *track, void (^done)(NSString *, NSError *)) {
+			capturedDone = [done copy];
+		};
+		MHAudioTrack *dummy = [MHAudioTrack trackWithTitle:@"gen_test" localPath:@""];
+		[player playQueue:@[dummy] startIndex:0 fadeIn:NO];
+		[player stop];
+		if (capturedDone) {
+			MHBriefing *b = store.briefing;
+			NSString *realPath = (b && [b.date length] > 0) ? [[MHAudioCache shared] pathForDate:b.date] : @"";
+			capturedDone(realPath, nil);
+		}
+		BOOL stayedIdle = (player.state == MHAudioPlayerStateIdle && !player.queueActive);
+		player.trackPreparer = origPreparer;
+		check(@"P6 加固：MHAudioPlayer stop 后过期 preparer 回调不偷播", stayedIdle,
+			[NSString stringWithFormat:@"state=%ld active=%d", (long)player.state, (int)player.queueActive]);
+
+		// 16e) 并发重复请求 ensureAudioForDate 合并回调不丢完成通知 + 原子 .tmp 不污染正式路径
+		MHBriefing *b = store.briefing;
+		if (b != nil && b.audio != nil && [b.date length] > 0) {
+			NSString *ap = [[MHAudioCache shared] pathForDate:b.date];
+			[[NSFileManager defaultManager] removeItemAtPath:ap error:NULL];
+			__block int cbCount = 0;
+			__block BOOL bothDone = NO;
+			[[MHAudioCache shared] ensureAudioForDate:b.date meta:b.audio progress:nil
+				completion:^(NSString *p, NSError *e) {
+					cbCount++;
+					if (cbCount >= 2) bothDone = YES;
+				}];
+			[[MHAudioCache shared] ensureAudioForDate:b.date meta:b.audio progress:nil
+				completion:^(NSString *p, NSError *e) {
+					cbCount++;
+					if (cbCount >= 2) bothDone = YES;
+				}];
+			pump_until(&bothDone, 120);
+			check(@"P6 加固：MHAudioCache 并发调用同一日期合并回调全部触发",
+				(cbCount == 2 && [[MHAudioCache shared] isCachedForDate:b.date]),
+				[NSString stringWithFormat:@"callbacks=%d cached=%d",
+					cbCount, (int)[[MHAudioCache shared] isCachedForDate:b.date]]);
+		}
+
+		// 16f) MHAPI 取消任务不触发重试，立即返回 LNKErrorCodeCancelled
+		__block BOOL cancelDone = NO;
+		__block NSError *cancelErr = nil;
+		LNKTask *ctask = [[MHAPI shared] fetchSettings:^(NSDictionary *json, NSError *error) {
+			cancelErr = error;
+			cancelDone = YES;
+		}];
+		[ctask cancel];
+		pump_until(&cancelDone, 10);
+		BOOL cancelledClean = (cancelDone && cancelErr != nil &&
+			[cancelErr.domain isEqualToString:LNKErrorDomain] &&
+			cancelErr.code == LNKErrorCodeCancelled);
+		check(@"P6 加固：已取消 GET 请求不触发重试并干净返回 Cancelled", cancelledClean,
+			cancelErr ? [NSString stringWithFormat:@"domain=%@ code=%ld",
+				cancelErr.domain, (long)cancelErr.code] : @"nil");
 	}
 }
 

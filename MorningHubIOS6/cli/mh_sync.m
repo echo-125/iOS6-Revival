@@ -155,8 +155,10 @@ static BOOL MHWritePlist(NSDictionary *dict, NSString *path)
 
 	NSFileManager *fm = [NSFileManager defaultManager];
 	[fm removeItemAtPath:path error:NULL];
-	if (![fm moveItemAtPath:tmp toPath:path error:NULL])
+	if (![fm moveItemAtPath:tmp toPath:path error:NULL]) {
+		[fm removeItemAtPath:tmp error:NULL];
 		return NO;
+	}
 
 	// root:wheel 0644 —— launchd 对权限很挑，属主不对会拒绝加载。
 	[fm setAttributes:@{NSFilePosixPermissions: @0644,
@@ -227,6 +229,8 @@ static int MHSyncOnce(void)
 		[alarm[@"hour"] integerValue] : 7;
 	NSInteger minute = [alarm[@"minute"] isKindOfClass:[NSNumber class]] ?
 		[alarm[@"minute"] integerValue] : 0;
+	if (hour < 0 || hour > 23) hour = 7;
+	if (minute < 0 || minute > 59) minute = 0;
 	BOOL fadeIn = [alarm[@"fadeIn"] isKindOfClass:[NSNumber class]] ?
 		[alarm[@"fadeIn"] boolValue] : YES;
 
@@ -254,14 +258,18 @@ static int MHSyncOnce(void)
 		[weekdays componentsJoinedByString:@","], (int)fadeIn,
 		(long)preHour, (long)preMinute, (long)preDayShift);
 
-	// 3) 组装 StartCalendarInterval 数组
+	// 3) 组装 StartCalendarInterval 数组（去重 + 类型校验）
 	NSMutableArray *fireIntervals = [NSMutableArray array];
 	NSMutableArray *prefetchIntervals = [NSMutableArray array];
+	NSMutableSet *seenWeekdays = [NSMutableSet set];
 
-	for (NSNumber *wdNum in weekdays) {
-		NSInteger wd = [wdNum integerValue];
-		if (wd < 0 || wd > 6)
+	for (id wdObj in weekdays) {
+		if (![wdObj isKindOfClass:[NSNumber class]] && ![wdObj isKindOfClass:[NSString class]])
 			continue;
+		NSInteger wd = [wdObj integerValue];
+		if (wd < 0 || wd > 6 || [seenWeekdays containsObject:@(wd)])
+			continue;
+		[seenWeekdays addObject:@(wd)];
 
 		[fireIntervals addObject:MHCalendarInterval(hour, minute, wd)];
 

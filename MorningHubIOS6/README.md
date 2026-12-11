@@ -347,6 +347,7 @@ $env:WSLENV="DEVICE_IP/u:DEVICE_PW/u:MH_BASE_URL/u:MH_API_KEY/u:MH_AUTOTEST/u"
 | :-- | :-- |
 | 写配置到设备 | `bash scripts/push_config.sh` |
 | 构建（自测包） | `MH_AUTOTEST=1 bash scripts/build.sh` |
+| 构建（正式发布包） | `FINALPACKAGE=1 bash scripts/build.sh` |
 | 静态门禁 | `bash scripts/verify.sh` |
 | 装机 + 记录磁盘变化 | `bash scripts/install.sh` |
 | P0 真机自测 | `bash scripts/autotest.sh p0` |
@@ -356,6 +357,9 @@ $env:WSLENV="DEVICE_IP/u:DEVICE_PW/u:MH_BASE_URL/u:MH_API_KEY/u:MH_AUTOTEST/u"
 | P3 视觉回归（布局/刷新/4-Tab/详情/缓存） | `bash scripts/autotest.sh p3` |
 | P4 全暗黑验收（暗黑一致性/无溢出/TabBar/详情数据） | `bash scripts/autotest.sh p4` |
 | **P5 首页减法验收（零重叠/不截断/入口迁移）** | `bash scripts/autotest.sh p5` |
+| **P6 多源连播 / 鉴权 / 云端设置 / LRU / 加固** | `bash scripts/autotest.sh p6` |
+| **P7 `mh_sync` / `mh_alarmd` / 跨午夜 / 离线兜底** | `bash scripts/autotest.sh p7` |
+| Probe2（4-Tab 与二级页布局/无崩溃探针） | `bash scripts/autotest.sh probe2` |
 | 收齐 P0 证据 | `bash scripts/p0_evidence.sh` |
 | 秒级热替换 | `bash scripts/dev.sh`（直接替换数据分区那份二进制） |
 | 拉回真机截图 | `bash scripts/pull_screens.sh 0187 0192` |
@@ -616,9 +620,9 @@ autotest: DONE
 
 | 文件 | 体积 | 链接 | 作用 |
 | :-- | --: | :-- | :-- |
-| `MorningHubIOS6` | 3590 KB | UIKit + AVFoundation + LNK | App 本体 |
-| `mh_sync` | **51 KB** | 仅 Foundation | 把 alarm.plist 翻译成 launchd 定时配置 |
-| `mh_alarmd` | 3297 KB | Foundation + AVFoundation + CoreMedia + LNK | 预下载 / 锁屏播报 / 停止 |
+| `MorningHubIOS6` | 3723.8 KB | UIKit + AVFoundation + LNK | App 本体（4-Tab 暗黑版，`FINALPACKAGE=1`） |
+| `mh_sync` | **51.7 KB** | 仅 Foundation | 把 alarm.plist 翻译成 launchd 定时配置（含跨午夜 T-15 星期回退与去重） |
+| `mh_alarmd` | 3314.6 KB | Foundation + AVFoundation + CoreMedia + LNK | 多源连播预下载 / 锁屏顺序播报 / 音频中断恢复 / 离线兜底 / 信号安全退出 |
 
 `mh_sync` 只有 51 KB 是因为**不链 UIKit、不链 LegacyNetworkKit**——它只读写 plist 和调 `launchctl`。
 

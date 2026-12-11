@@ -2,8 +2,8 @@
 // mh_alarmd.m —— 锁屏/后台闹钟播报守护进程（一次性，播完即退）。
 //
 // 由 launchd 的 StartCalendarInterval 拉起，三个子命令：
-//   --prefetch  闹钟前 15 分钟：预下载当日 MP3 + sha256 校验 + 清理旧缓存
-//   --fire      闹钟整点：锁屏扬声器播报（含防双响、渐强、离线兜底）
+//   --prefetch  闹钟前 15 分钟：按 alarmPlaylist 预下载全部启用源音频 + 写 alarm_resolved_queue.plist + 清理缓存
+//   --fire      闹钟整点：锁屏扬声器按 alarmPlaylist 连播（防双响、首条渐强、单条失败跳过、离线兜底）
 //   --stop      停止正在播报的实例
 //
 // 为什么是「一次性进程」而不是常驻守护：
@@ -26,6 +26,7 @@
 #import <sys/stat.h>
 #import <unistd.h>
 #import <fcntl.h>
+#import <errno.h>
 
 #import "LegacyNetworkKit.h"
 
@@ -38,22 +39,22 @@ static NSString *const kConfigPath =
 	@"/var/mobile/Library/Application Support/MorningHub/config.plist";
 static NSString *const kAlarmPlistPath =
 	@"/var/mobile/Library/Application Support/MorningHub/alarm.plist";
+static NSString *const kPlaylistsPath =
+	@"/var/mobile/Library/Application Support/MorningHub/playlists.plist";
+static NSString *const kResolvedQueuePath =
+	@"/var/mobile/Library/Application Support/MorningHub/alarm_resolved_queue.plist";
 static NSString *const kFiredPath =
 	@"/var/mobile/Library/Application Support/MorningHub/alarm_fired.plist";
 static NSString *const kPidPath =
 	@"/var/mobile/Library/Application Support/MorningHub/alarmd.pid";
-static NSString *const kSyncTriggerPath =
-	@"/var/mobile/Library/Application Support/MorningHub/alarm.sync";
 static NSString *const kAudioCacheDir =
 	@"/var/mobile/Library/Caches/MorningHub/audio";
+static NSString *const kFeedAudioCacheDir =
+	@"/var/mobile/Library/Caches/MorningHub/feeds_audio";
 static NSString *const kAlarmdLogPath = @"/var/mobile/MorningHubAlarmd.log";
-// 备用日志路径：主路径被 root 占住且 chmod 无效时退到这里。
-// 放在 App Support 目录下（postinst 已 chown mobile），mobile 一定有写权限。
 static NSString *const kAlarmdFallbackLogPath =
 	@"/var/mobile/Library/Application Support/MorningHub/alarmd.log";
 
-// **关键**：CLI 下 NSBundle mainBundle 指向的是可执行文件所在目录，
-// 但更糟的情况是它指向 / 或某个不可预测的位置。CA bundle 路径必须写死。
 static NSString *const kCABundlePath =
 	@"/var/mobile/LegacyApps/MorningHubIOS6.app/ca-bundle.crt";
 
@@ -63,12 +64,15 @@ static NSString *const kFallbackChimePath =
 static const NSTimeInterval kFireDelaySec = 2.5;
 static const NSTimeInterval kQuickFetchTimeoutSec = 8.0;
 static const NSTimeInterval kFadeInDurationSec = 20.0;
+static const long long kFeedCacheMaxBytes = 35LL * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
-// 全局状态（信号处理里要用）
+// 全局状态（信号处理只写 async-signal-safe 的 volatile sig_atomic_t）
 // ---------------------------------------------------------------------------
 static AVAudioPlayer *gPlayer = nil;
 static volatile sig_atomic_t gShouldStop = 0;
+static volatile BOOL gPlayerFinished = NO;
+static volatile BOOL gAudioInterrupted = NO;
 
 #pragma mark - 日志
 
@@ -84,15 +88,6 @@ static void MHDLog(NSString *fmt, ...)
 	NSString *line = [NSString stringWithFormat:@"%@ [mh_alarmd] %@\n",
 		[df stringFromDate:[NSDate date]], msg];
 
-	// **权限陷阱**（真机踩过）：
-	// launchd 的 StandardOutPath 会先把 /var/mobile/MorningHubAlarmd.log 创建出来，
-	// 属主 root:wheel 0644。而本程序以 UserName=mobile 运行，打开会 EACCES ——
-	// 日志全空，自测读不到「开始播放」，看起来像播放没起来，其实只是写不进日志。
-	//
-	// 三道保险：
-	//   1. 先试主路径；能写就写
-	//   2. 写不进就 chmod 0666 再试一次（postinst 里已预建为 0666，正常不会走到这）
-	//   3. 还不行就退到 mobile 一定可写的备用路径
 	static NSString *gLogPath = nil;
 	if (gLogPath == nil)
 		gLogPath = kAlarmdLogPath;
@@ -105,7 +100,6 @@ static void MHDLog(NSString *fmt, ...)
 		chmod(cpath, 0666);
 
 		if (access(cpath, W_OK) != 0) {
-			// 主路径彻底不可写（root 拥有且 chmod 无效）→ 换备用路径
 			gLogPath = kAlarmdFallbackLogPath;
 			const char *c2 = [gLogPath fileSystemRepresentation];
 			int fd2 = open(c2, O_WRONLY | O_CREAT | O_APPEND, 0666);
@@ -126,29 +120,29 @@ static void MHDLog(NSString *fmt, ...)
 		}
 	}
 
-	// 同时打到 stdout，launchd 会把它收进 StandardOutPath。
 	fputs([line UTF8String], stdout);
 	fflush(stdout);
 }
 
 #pragma mark - 信号与 pid 文件
 
+// 严格 async-signal-safe：不调用任何 Objective-C 方法、不分配内存、不直接 _exit，
+// 由主线程轮询（<=0.1s）退出后统一停播、释放 AVAudioSession、删除 alarmd.pid。
 static void MHSignalHandler(int sig)
 {
 	(void)sig;
 	gShouldStop = 1;
-
-	// 信号处理函数里只能调 async-signal-safe 的东西。
-	// AVAudioPlayer 的方法不是，所以这里只置标志 + 直接 unlink pid 文件，
-	// 真正的停止交给主线程的轮询（见 MHWaitWhilePlaying）。
-	unlink([kPidPath fileSystemRepresentation]);
-	_exit(0);
 }
 
 static void MHInstallSignalHandlers(void)
 {
-	signal(SIGTERM, MHSignalHandler);
-	signal(SIGINT, MHSignalHandler);
+	struct sigaction sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = MHSignalHandler;
+	sigemptyset(&sa.sa_mask);
+	sa.sa_flags = 0; // 不设 SA_RESTART，确保阻塞系统调用能及时感知中断
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGINT, &sa, NULL);
 }
 
 static void MHWritePidFile(void)
@@ -168,6 +162,14 @@ static void MHRemovePidFile(void)
 // 读 pid 文件并返回存活进程的 pid；没有或已死返回 0。
 static pid_t MHReadLivePid(void)
 {
+	NSFileManager *fm = [NSFileManager defaultManager];
+	NSDictionary *attrs = [fm attributesOfItemAtPath:kPidPath error:NULL];
+	NSDate *mtime = attrs[NSFileModificationDate];
+	if (mtime != nil && fabs([mtime timeIntervalSinceNow]) > 7200.0) {
+		[fm removeItemAtPath:kPidPath error:NULL];
+		return 0;
+	}
+
 	NSString *s = [NSString stringWithContentsOfFile:kPidPath
 		encoding:NSUTF8StringEncoding error:NULL];
 	if ([s length] == 0)
@@ -178,16 +180,15 @@ static pid_t MHReadLivePid(void)
 	if (pid <= 0)
 		return 0;
 
-	// kill(pid, 0) == 0 表示进程存在且我们有权限发信号。
 	if (kill(pid, 0) == 0)
 		return pid;
+	if (errno == ESRCH)
+		[fm removeItemAtPath:kPidPath error:NULL];
 	return 0;
 }
 
 #pragma mark - 防双响
 
-// alarm_fired.plist 记录最近一次「已经被谁播过」，格式 "YYYY-MM-DD HH:mm"。
-// 前台/床头模式触发时会写它；本程序 --fire 时先读，同一分钟内就不再响。
 static NSString *MHCurrentMinuteStamp(void)
 {
 	NSDateFormatter *df = [[NSDateFormatter alloc] init];
@@ -224,22 +225,66 @@ static NSDictionary *MHLoadPlist(NSString *path)
 
 static NSString *MHStringValue(NSDictionary *d, NSString *key, NSString *fallback)
 {
+	if (![d isKindOfClass:[NSDictionary class]])
+		return fallback;
 	id v = d[key];
-	return [v isKindOfClass:[NSString class]] ? v : fallback;
+	if ([v isKindOfClass:[NSString class]])
+		return v;
+	if ([v isKindOfClass:[NSNumber class]])
+		return [(NSNumber *)v stringValue];
+	return fallback;
+}
+
+static long long MHLongLongValue(NSDictionary *d, NSString *key, long long fallback)
+{
+	if (![d isKindOfClass:[NSDictionary class]])
+		return fallback;
+	id v = d[key];
+	if ([v isKindOfClass:[NSNumber class]] || [v isKindOfClass:[NSString class]])
+		return [v longLongValue];
+	return fallback;
+}
+
+static NSString *MHCleanVersion(NSString *raw)
+{
+	if ([raw length] == 0)
+		return @"";
+	NSMutableString *out = [NSMutableString stringWithCapacity:[raw length]];
+	NSCharacterSet *allowed = [NSCharacterSet alphanumericCharacterSet];
+	for (NSUInteger i = 0; i < [raw length]; i++) {
+		unichar c = [raw characterAtIndex:i];
+		if ([allowed characterIsMember:c])
+			[out appendFormat:@"%C", c];
+	}
+	return out;
 }
 
 #pragma mark - 音频缓存
 
 static NSString *MHAudioPathForDate(NSString *date)
 {
-	if ([date length] == 0)
+	if ([date length] == 0 ||
+		[date rangeOfString:@"/"].location != NSNotFound ||
+		[date rangeOfString:@".."].location != NSNotFound)
 		return nil;
 	return [kAudioCacheDir stringByAppendingPathComponent:
 		[NSString stringWithFormat:@"%@.mp3", date]];
 }
 
+static NSString *MHFeedAudioPathForEpisode(NSString *episodeId)
+{
+	if ([episodeId length] == 0 ||
+		[episodeId rangeOfString:@"/"].location != NSNotFound ||
+		[episodeId rangeOfString:@".."].location != NSNotFound)
+		return nil;
+	return [kFeedAudioCacheDir stringByAppendingPathComponent:
+		[NSString stringWithFormat:@"%@.mp3", episodeId]];
+}
+
 static long long MHFileSize(NSString *path)
 {
+	if ([path length] == 0)
+		return -1;
 	NSDictionary *attrs = [[NSFileManager defaultManager]
 		attributesOfItemAtPath:path error:NULL];
 	NSNumber *size = attrs[NSFileSize];
@@ -256,6 +301,10 @@ static void MHPruneAudioCache(void)
 
 	NSMutableArray *dates = [NSMutableArray array];
 	for (NSString *n in names) {
+		if ([n hasSuffix:@".mp3.tmp"]) {
+			[fm removeItemAtPath:[kAudioCacheDir stringByAppendingPathComponent:n] error:NULL];
+			continue;
+		}
 		if (![n hasSuffix:@".mp3"])
 			continue;
 		NSString *d = [n stringByDeletingPathExtension];
@@ -276,18 +325,71 @@ static void MHPruneAudioCache(void)
 		MHDLog(@"缓存清理：删除 %ld 份旧音频", (long)removed);
 }
 
+// 受保护 LRU：保护 playlists.plist（home+alarm 已启用）及本次预取命中的单集，上限 35 MB。
+static void MHPruneFeedCacheProtecting(NSSet *protectedIds)
+{
+	NSFileManager *fm = [NSFileManager defaultManager];
+	NSArray *names = [fm contentsOfDirectoryAtPath:kFeedAudioCacheDir error:NULL];
+	if (names == nil)
+		return;
+
+	NSMutableArray *entries = [NSMutableArray array];
+	long long total = 0;
+	for (NSString *n in names) {
+		NSString *full = [kFeedAudioCacheDir stringByAppendingPathComponent:n];
+		if ([n hasSuffix:@".mp3.tmp"]) {
+			[fm removeItemAtPath:full error:NULL];
+			continue;
+		}
+		if (![n hasSuffix:@".mp3"])
+			continue;
+		NSDictionary *attr = [fm attributesOfItemAtPath:full error:NULL];
+		NSDate *mtime = attr[NSFileModificationDate] ?: [NSDate distantPast];
+		long long sz = MHFileSize(full);
+		total += sz;
+		NSString *eid = [n stringByDeletingPathExtension];
+		[entries addObject:@{@"name": n, @"path": full, @"mtime": mtime,
+			@"size": @(sz), @"id": eid}];
+	}
+
+	if (total <= kFeedCacheMaxBytes)
+		return;
+
+	[entries sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+		return [a[@"mtime"] compare:b[@"mtime"]];
+	}];
+
+	NSInteger removed = 0;
+	for (NSDictionary *e in entries) {
+		if (total <= kFeedCacheMaxBytes)
+			break;
+		if ([protectedIds containsObject:e[@"id"]])
+			continue;
+		if ([fm removeItemAtPath:e[@"path"] error:NULL]) {
+			total -= [e[@"size"] longLongValue];
+			removed++;
+		}
+	}
+	if (removed > 0)
+		MHDLog(@"订阅缓存 LRU：删除 %ld 份历史音频，当前 %.1f MB",
+			(long)removed, total / 1048576.0);
+}
+
 #pragma mark - 网络（LegacyNetworkKit）
 
-// CLI 下没有 AppDelegate 帮忙启动事件循环，必须自己 start。
+static BOOL gNetworkStarted = NO;
+
 static void MHStartNetwork(void)
 {
+	if (gNetworkStarted)
+		return;
+	gNetworkStarted = YES;
 	[[LNKClient sharedClient] start];
 	[LNKClient sharedClient].caBundlePath = kCABundlePath;
 	MHDLog(@"CA bundle: %@ (exists=%d)", kCABundlePath,
 		(int)[[NSFileManager defaultManager] fileExistsAtPath:kCABundlePath]);
 }
 
-// 同步等待 run loop，直到 done 或超时。
 static void MHPumpUntil(volatile BOOL *done, NSTimeInterval timeout)
 {
 	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + timeout;
@@ -300,8 +402,7 @@ static void MHPumpUntil(volatile BOOL *done, NSTimeInterval timeout)
 	}
 }
 
-// 拉 /api/v1/briefing/latest，返回解析后的 JSON。
-static NSDictionary *MHFetchLatestBriefing(NSTimeInterval timeout)
+static NSDictionary *MHFetchJSON(NSString *pathWithQuery, NSTimeInterval timeout)
 {
 	NSDictionary *config = MHLoadPlist(kConfigPath);
 	NSString *baseURL = MHStringValue(config, @"baseURL", @"https://example.invalid");
@@ -309,8 +410,12 @@ static NSDictionary *MHFetchLatestBriefing(NSTimeInterval timeout)
 
 	if ([baseURL hasSuffix:@"/"])
 		baseURL = [baseURL substringToIndex:[baseURL length] - 1];
+	if (![baseURL hasPrefix:@"https://"]) {
+		MHDLog(@"配置错误：baseURL 必须为 https://");
+		return nil;
+	}
 
-	NSString *urlString = [NSString stringWithFormat:@"%@/api/v1/briefing/latest", baseURL];
+	NSString *urlString = [NSString stringWithFormat:@"%@%@", baseURL, pathWithQuery];
 	LNKRequest *req = [LNKRequest requestWithURL:urlString];
 	req.timeout = timeout;
 	req.connectTimeout = 10;
@@ -333,9 +438,9 @@ static NSDictionary *MHFetchLatestBriefing(NSTimeInterval timeout)
 				if ([obj isKindOfClass:[NSDictionary class]])
 					result = (NSDictionary *)obj;
 			} else if (err != nil) {
-				MHDLog(@"拉取早报失败: %@", [err localizedDescription]);
+				MHDLog(@"请求 %@ 失败: %@", pathWithQuery, [err localizedDescription]);
 			} else {
-				MHDLog(@"拉取早报失败: HTTP %ld", (long)resp.statusCode);
+				MHDLog(@"请求 %@ 失败: HTTP %ld", pathWithQuery, (long)resp.statusCode);
 			}
 			done = YES;
 		}];
@@ -344,26 +449,37 @@ static NSDictionary *MHFetchLatestBriefing(NSTimeInterval timeout)
 	return result;
 }
 
-// 下载 MP3 到缓存目录。
-static BOOL MHDownloadAudio(NSString *date, NSString *sha256, NSTimeInterval timeout)
+static NSDictionary *MHFetchLatestBriefing(NSTimeInterval timeout)
 {
+	return MHFetchJSON(@"/api/v1/briefing/latest", timeout);
+}
+
+static NSDictionary *MHFetchFeedEpisodes(NSTimeInterval timeout)
+{
+	return MHFetchJSON(@"/api/v1/feeds/episodes?limit=50&offset=0", timeout);
+}
+
+// 原子下载到 .tmp，全部完成后再由调用方校验并改名到目标路径。
+static BOOL MHDownloadURLPathToFile(NSString *urlPathWithQuery, NSString *finalPath, NSTimeInterval timeout)
+{
+	if ([finalPath length] == 0)
+		return NO;
 	NSDictionary *config = MHLoadPlist(kConfigPath);
 	NSString *baseURL = MHStringValue(config, @"baseURL", @"https://example.invalid");
 	NSString *apiKey = MHStringValue(config, @"apiKey", @"");
 	if ([baseURL hasSuffix:@"/"])
 		baseURL = [baseURL substringToIndex:[baseURL length] - 1];
+	if (![baseURL hasPrefix:@"https://"])
+		return NO;
 
-	NSString *path = MHAudioPathForDate(date);
-	[[NSFileManager defaultManager] createDirectoryAtPath:kAudioCacheDir
+	NSFileManager *fm = [NSFileManager defaultManager];
+	[fm createDirectoryAtPath:[finalPath stringByDeletingLastPathComponent]
 		withIntermediateDirectories:YES attributes:nil error:NULL];
 
-	// ?v=<sha256 前 8 位> 破边缘缓存（与 App 侧一致，实测不加会拿到旧文件）
-	NSString *urlString = [NSString stringWithFormat:
-		@"%@/api/v1/briefing/audio/%@.mp3", baseURL, date];
-	if ([sha256 length] >= 8)
-		urlString = [urlString stringByAppendingFormat:@"?v=%@",
-			[sha256 substringToIndex:8]];
+	NSString *tmpPath = [finalPath stringByAppendingString:@".tmp"];
+	[fm removeItemAtPath:tmpPath error:NULL];
 
+	NSString *urlString = [NSString stringWithFormat:@"%@%@", baseURL, urlPathWithQuery];
 	LNKRequest *req = [LNKRequest requestWithURL:urlString];
 	req.timeout = timeout;
 	req.connectTimeout = 10;
@@ -377,7 +493,7 @@ static BOOL MHDownloadAudio(NSString *date, NSString *sha256, NSTimeInterval tim
 	__block BOOL done = NO;
 	__block BOOL ok = NO;
 
-	[[LNKClient sharedClient] downloadRequest:req toPath:path resumeFrom:0
+	[[LNKClient sharedClient] downloadRequest:req toPath:tmpPath resumeFrom:0
 		progress:nil
 		completion:^(NSString *savedPath, NSError *err) {
 			if (err != nil) {
@@ -390,26 +506,41 @@ static BOOL MHDownloadAudio(NSString *date, NSString *sha256, NSTimeInterval tim
 
 	MHPumpUntil(&done, timeout + 2.0);
 
-	if (!ok)
-		return NO;
-
-	long long size = MHFileSize(path);
-	MHDLog(@"下载完成: %@ size=%lld", [path lastPathComponent], size);
-	return (size > 0);
-}
-
-// 严格校验：大小 + sha256。
-static BOOL MHVerifyAudio(NSString *date, NSString *expectedSHA, long long expectedSize)
-{
-	NSString *path = MHAudioPathForDate(date);
-	long long actual = MHFileSize(path);
-	if (actual <= 0) {
-		MHDLog(@"校验失败：文件不存在");
+	if (!ok || gShouldStop || MHFileSize(tmpPath) <= 0) {
+		[fm removeItemAtPath:tmpPath error:NULL];
 		return NO;
 	}
 
-	// 服务端元信息的 size 与真实文件可能不符（实测过），所以 size 只做参考，
-	// 有 sha256 就以 sha256 为准。
+	[fm removeItemAtPath:finalPath error:NULL];
+	if (![fm moveItemAtPath:tmpPath toPath:finalPath error:NULL]) {
+		[fm removeItemAtPath:tmpPath error:NULL];
+		return NO;
+	}
+	chmod([finalPath fileSystemRepresentation], 0644);
+	chown([finalPath fileSystemRepresentation], 501, 501);
+
+	long long size = MHFileSize(finalPath);
+	MHDLog(@"下载完成: %@ size=%lld", [finalPath lastPathComponent], size);
+	return (size > 0);
+}
+
+static BOOL MHDownloadAudio(NSString *date, NSString *sha256, NSTimeInterval timeout)
+{
+	NSString *path = MHAudioPathForDate(date);
+	NSString *urlPath = [NSString stringWithFormat:@"/api/v1/briefing/audio/%@.mp3", date];
+	if ([sha256 length] >= 8)
+		urlPath = [urlPath stringByAppendingFormat:@"?v=%@", [sha256 substringToIndex:8]];
+	return MHDownloadURLPathToFile(urlPath, path, timeout);
+}
+
+static BOOL MHVerifyAudio(NSString *date, NSString *expectedSHA, long long expectedSize)
+{
+	(void)expectedSize;
+	NSString *path = MHAudioPathForDate(date);
+	long long actual = MHFileSize(path);
+	if (actual <= 0)
+		return NO;
+
 	if ([expectedSHA length] == 64) {
 		NSData *data = [NSData dataWithContentsOfFile:path
 			options:NSDataReadingMappedIfSafe error:NULL];
@@ -433,21 +564,79 @@ static BOOL MHVerifyAudio(NSString *date, NSString *expectedSHA, long long expec
 	return YES;
 }
 
-#pragma mark - 播放
+#pragma mark - 播放与音频会话监听
+
+@interface MHAlarmAudioDelegate : NSObject <AVAudioPlayerDelegate>
+@end
+
+@implementation MHAlarmAudioDelegate
+
+- (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag
+{
+	(void)player;
+	(void)flag;
+	gPlayerFinished = YES;
+}
+
+- (void)audioPlayerDecodeErrorDidOccur:(AVAudioPlayer *)player error:(NSError *)error
+{
+	(void)player;
+	MHDLog(@"播放解码错误: %@", [error localizedDescription]);
+	gPlayerFinished = YES;
+}
+
+- (void)onAudioInterruption:(NSNotification *)note
+{
+	NSNumber *typeNum = note.userInfo[AVAudioSessionInterruptionTypeKey];
+	if (![typeNum isKindOfClass:[NSNumber class]])
+		return;
+	if ([typeNum unsignedIntegerValue] == AVAudioSessionInterruptionTypeBegan) {
+		MHDLog(@"收到系统音频中断，停止闹钟播报");
+		gAudioInterrupted = YES;
+		gShouldStop = 1;
+	}
+}
+
+- (void)onRouteChange:(NSNotification *)note
+{
+	NSNumber *reasonNum = note.userInfo[AVAudioSessionRouteChangeReasonKey];
+	if (![reasonNum isKindOfClass:[NSNumber class]])
+		return;
+	if ([reasonNum unsignedIntegerValue] == AVAudioSessionRouteChangeReasonOldDeviceUnavailable) {
+		MHDLog(@"音频输出路由断开");
+	}
+}
+
+@end
+
+static MHAlarmAudioDelegate *gAudioDelegate = nil;
 
 static void MHConfigureAudioSession(void)
 {
 	NSError *err = nil;
 	AVAudioSession *session = [AVAudioSession sharedInstance];
-	// Playback：无视静音拨片，锁屏黑屏下也能出声。iOS 6 上这是唯一可用的类别。
 	if (![session setCategory:AVAudioSessionCategoryPlayback error:&err])
 		MHDLog(@"setCategory 失败: %@", [err localizedDescription]);
 	if (![session setActive:YES error:&err])
 		MHDLog(@"setActive 失败: %@", [err localizedDescription]);
+
+	if (gAudioDelegate == nil) {
+		gAudioDelegate = [[MHAlarmAudioDelegate alloc] init];
+		[[NSNotificationCenter defaultCenter] addObserver:gAudioDelegate
+			selector:@selector(onAudioInterruption:)
+			name:AVAudioSessionInterruptionNotification object:session];
+		[[NSNotificationCenter defaultCenter] addObserver:gAudioDelegate
+			selector:@selector(onRouteChange:)
+			name:AVAudioSessionRouteChangeNotification object:session];
+	}
 }
 
 static void MHDeactivateAudioSession(void)
 {
+	if (gAudioDelegate != nil) {
+		[[NSNotificationCenter defaultCenter] removeObserver:gAudioDelegate];
+		gAudioDelegate = nil;
+	}
 	[[AVAudioSession sharedInstance] setActive:NO
 		withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:NULL];
 }
@@ -467,21 +656,19 @@ static BOOL MHPlayFile(NSString *path, BOOL fadeIn)
 		return NO;
 	}
 
+	p.delegate = gAudioDelegate;
 	p.enableRate = YES;
 	p.rate = 1.0;
 	[p prepareToPlay];
+	p.volume = fadeIn ? 0.15f : 1.0f;
 
-	// 渐强：从 0.15 线性升到 1.0，20 秒。
-	if (fadeIn) {
-		p.volume = 0.15f;
-	} else {
-		p.volume = 1.0f;
-	}
-
+	gPlayerFinished = NO;
 	gPlayer = p;
 
 	if (![p play]) {
 		MHDLog(@"play 返回 NO");
+		gPlayer.delegate = nil;
+		gPlayer = nil;
 		return NO;
 	}
 
@@ -494,8 +681,7 @@ static BOOL MHPlayFile(NSString *path, BOOL fadeIn)
 	return YES;
 }
 
-// 播放期间的主循环：负责渐强、响应信号、播完退出。
-static void MHWaitWhilePlaying(void)
+static void MHWaitWhilePlaying(BOOL fadeIn)
 {
 	if (gPlayer == nil)
 		return;
@@ -503,26 +689,29 @@ static void MHWaitWhilePlaying(void)
 	NSTimeInterval start = [NSDate timeIntervalSinceReferenceDate];
 	NSTimeInterval lastLog = 0;
 
-	while (gPlayer != nil && !gShouldStop) {
+	while (gPlayer != nil && !gShouldStop && !gPlayerFinished) {
 		NSTimeInterval elapsed = [NSDate timeIntervalSinceReferenceDate] - start;
 
-		// 渐强推进
-		if (elapsed < kFadeInDurationSec && gPlayer.volume < 1.0f) {
+		if (fadeIn && elapsed < kFadeInDurationSec && gPlayer.volume < 1.0f) {
 			float v = 0.15f + (1.0f - 0.15f) * (float)(elapsed / kFadeInDurationSec);
 			if (v > 1.0f) v = 1.0f;
 			gPlayer.volume = v;
 		}
 
-		// 每 10 秒打一次进度，便于真机验收时从日志确认真的在响
 		if (elapsed - lastLog >= 10.0) {
 			lastLog = elapsed;
 			MHDLog(@"播放中 %.0fs / %.0fs vol=%.2f",
 				elapsed, gPlayer.duration, gPlayer.volume);
 		}
 
-		if (!gPlayer.playing) {
-			MHDLog(@"播放结束");
-			break;
+		if (!gPlayer.playing && !gPlayerFinished) {
+			// 等待 delegate 或确认结束
+			@autoreleasepool {
+				[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+					beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+			}
+			if (!gPlayer.playing)
+				break;
 		}
 
 		@autoreleasepool {
@@ -530,15 +719,59 @@ static void MHWaitWhilePlaying(void)
 				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
 		}
 	}
+	if (gPlayer != nil) {
+		[gPlayer stop];
+		gPlayer.delegate = nil;
+		gPlayer = nil;
+	}
+	MHDLog(@"播放结束%@", gShouldStop ? @"（被停止）" : @"");
 }
 
 static void MHStopPlayback(void)
 {
 	if (gPlayer != nil) {
 		[gPlayer stop];
+		gPlayer.delegate = nil;
 		gPlayer = nil;
 	}
 	MHDeactivateAudioSession();
+}
+
+#pragma mark - 队列工具
+
+static NSArray *MHAlarmPlaylistItems(void)
+{
+	NSDictionary *alarm = MHLoadPlist(kAlarmPlistPath);
+	NSArray *pl = [alarm[@"alarmPlaylist"] isKindOfClass:[NSArray class]]
+		? alarm[@"alarmPlaylist"] : nil;
+	if ([pl count] == 0)
+		return @[@{@"sourceId": @"briefing", @"enabled": @YES, @"title": @"每日科技早报"}];
+	return pl;
+}
+
+static NSDictionary *MHLatestEpisodeBySourceFromJSON(NSDictionary *feedsJSON)
+{
+	NSMutableDictionary *bySource = [NSMutableDictionary dictionary];
+	id rawEntries = [feedsJSON isKindOfClass:[NSDictionary class]] ? feedsJSON[@"entries"] : nil;
+	if (![rawEntries isKindOfClass:[NSArray class]])
+		return bySource;
+
+	for (id one in (NSArray *)rawEntries) {
+		if (![one isKindOfClass:[NSDictionary class]])
+			continue;
+		NSDictionary *ep = (NSDictionary *)one;
+		NSString *sid = MHStringValue(ep, @"source_id", nil);
+		NSString *eid = MHStringValue(ep, @"id", nil);
+		if ([sid length] == 0 || [eid length] == 0)
+			continue;
+		NSDictionary *cur = bySource[sid];
+		NSString *pubNew = MHStringValue(ep, @"published_at", @"");
+		NSString *pubCur = cur ? MHStringValue(cur, @"published_at", @"") : @"";
+		if (cur == nil || [pubNew compare:pubCur] == NSOrderedDescending) {
+			bySource[sid] = ep;
+		}
+	}
+	return bySource;
 }
 
 #pragma mark - 子命令：--prefetch
@@ -549,50 +782,149 @@ static int MHDoPrefetch(void)
 	MHInstallSignalHandlers();
 	MHStartNetwork();
 
+	NSArray *playlist = MHAlarmPlaylistItems();
+	BOOL needFeeds = NO;
+	for (id one in playlist) {
+		if (![one isKindOfClass:[NSDictionary class]]) continue;
+		BOOL en = [one[@"enabled"] isKindOfClass:[NSNumber class]] ? [one[@"enabled"] boolValue] : YES;
+		NSString *sid = MHStringValue(one, @"sourceId", @"");
+		if (en && [sid hasPrefix:@"feed:"]) {
+			needFeeds = YES;
+			break;
+		}
+	}
+
 	NSDictionary *json = MHFetchLatestBriefing(30.0);
-	if (json == nil) {
+	if (json == nil && !needFeeds) {
 		MHDLog(@"拉不到早报，预取放弃");
 		return 1;
 	}
 
-	NSString *date = MHStringValue(json, @"date", nil);
-	NSDictionary *audio = json[@"audio"];
-	if (![audio isKindOfClass:[NSDictionary class]] || [date length] == 0) {
-		MHDLog(@"今日无音频元信息（date=%@）", date ?: @"nil");
-		return 1;
+	NSDictionary *latestBySource = needFeeds ? MHLatestEpisodeBySourceFromJSON(MHFetchFeedEpisodes(30.0)) : @{};
+	NSMutableArray *resolvedQueue = [NSMutableArray array];
+	NSMutableSet *protectedIds = [NSMutableSet set];
+	BOOL briefingOK = NO;
+
+	for (id one in playlist) {
+		if (gShouldStop)
+			break;
+		if (![one isKindOfClass:[NSDictionary class]])
+			continue;
+		BOOL en = [one[@"enabled"] isKindOfClass:[NSNumber class]] ? [one[@"enabled"] boolValue] : YES;
+		if (!en)
+			continue;
+		NSString *sourceId = MHStringValue(one, @"sourceId", @"");
+		if ([sourceId isEqualToString:@"briefing"]) {
+			NSString *date = MHStringValue(json, @"date", nil);
+			NSDictionary *audio = [json isKindOfClass:[NSDictionary class]] ? json[@"audio"] : nil;
+			if ([audio isKindOfClass:[NSDictionary class]] && [date length] > 0) {
+				NSString *sha = MHStringValue(audio, @"sha256", nil);
+				long long size = MHLongLongValue(audio, @"size_bytes", -1);
+				MHDLog(@"今日 %@ audio sha=%.8s size=%lld", date,
+					[sha length] >= 8 ? [sha UTF8String] : "-", size);
+				if (MHVerifyAudio(date, sha, size)) {
+					MHDLog(@"本地已缓存且校验通过，无需下载");
+					briefingOK = YES;
+				} else if (MHDownloadAudio(date, sha, 300.0)) {
+					if (MHVerifyAudio(date, sha, size)) {
+						briefingOK = YES;
+					} else {
+						[[NSFileManager defaultManager] removeItemAtPath:
+							MHAudioPathForDate(date) error:NULL];
+						MHDLog(@"早报校验失败已删除: %@", date);
+					}
+				}
+				if (briefingOK) {
+					NSString *p = MHAudioPathForDate(date);
+					[resolvedQueue addObject:@{
+						@"sourceId": @"briefing",
+						@"date": date,
+						@"title": @"每日科技早报",
+						@"path": p ?: @""
+					}];
+				}
+			}
+		} else if ([sourceId hasPrefix:@"feed:"]) {
+			NSString *sid = [sourceId substringFromIndex:5];
+			NSDictionary *ep = latestBySource[sid];
+			if (ep == nil)
+				continue;
+			NSString *eid = MHStringValue(ep, @"id", nil);
+			NSDictionary *audio = [ep[@"audio"] isKindOfClass:[NSDictionary class]] ? ep[@"audio"] : nil;
+			BOOL avail = [audio[@"available"] isKindOfClass:[NSNumber class]]
+				? [audio[@"available"] boolValue] : NO;
+			if (!avail || [eid length] == 0)
+				continue;
+			[protectedIds addObject:eid];
+
+			NSString *fPath = MHFeedAudioPathForEpisode(eid);
+			long long expectedSize = MHLongLongValue(audio, @"size_bytes", -1);
+			long long existing = MHFileSize(fPath);
+			BOOL feedOK = (existing > 0 && (expectedSize <= 0 || existing == expectedSize));
+			if (!feedOK) {
+				if (existing > 0)
+					[[NSFileManager defaultManager] removeItemAtPath:fPath error:NULL];
+				NSString *etag = MHCleanVersion(MHStringValue(audio, @"etag", @""));
+				NSString *uPath = [NSString stringWithFormat:@"/api/v1/feeds/audio/%@.mp3", eid];
+				if ([etag length] > 0)
+					uPath = [uPath stringByAppendingFormat:@"?v=%@", etag];
+				if (MHDownloadURLPathToFile(uPath, fPath, 300.0)) {
+					long long got = MHFileSize(fPath);
+					if (expectedSize <= 0 || got == expectedSize) {
+						feedOK = YES;
+					} else {
+						MHDLog(@"订阅音频大小校验失败: %@ got=%lld expected=%lld", eid, got, expectedSize);
+						[[NSFileManager defaultManager] removeItemAtPath:fPath error:NULL];
+					}
+				}
+			}
+			if (feedOK) {
+				[resolvedQueue addObject:@{
+					@"sourceId": sourceId,
+					@"episodeId": eid,
+					@"title": MHStringValue(ep, @"title", sourceId),
+					@"path": fPath ?: @""
+				}];
+			}
+		}
 	}
 
-	NSString *sha = MHStringValue(audio, @"sha256", nil);
-	NSNumber *sizeNum = audio[@"size_bytes"];
-	long long size = [sizeNum isKindOfClass:[NSNumber class]] ?
-		[sizeNum longLongValue] : -1;
-
-	MHDLog(@"今日 %@ audio sha=%.8s size=%lld", date,
-		[sha length] >= 8 ? [sha UTF8String] : "-", size);
-
-	// 已有且校验通过 → 直接完成
-	if (MHVerifyAudio(date, sha, size)) {
-		MHDLog(@"本地已缓存且校验通过，无需下载");
-		MHPruneAudioCache();
-		MHDLog(@"=== --prefetch 结束 rc=0 ===");
-		return 0;
+	if ([resolvedQueue count] > 0) {
+		NSDictionary *resolvedPlist = @{
+			@"updatedAt": @([[NSDate date] timeIntervalSince1970]),
+			@"tracks": resolvedQueue
+		};
+		[resolvedPlist writeToFile:kResolvedQueuePath atomically:YES];
+		chmod([kResolvedQueuePath fileSystemRepresentation], 0644);
+		chown([kResolvedQueuePath fileSystemRepresentation], 501, 501);
+		MHDLog(@"已写入 alarm_resolved_queue.plist (%lu 轨)",
+			(unsigned long)[resolvedQueue count]);
 	}
 
-	// 预下载放宽到 300s：真机 Wi-Fi 偶发拥塞时 1.2MB 也可能超过 2 分钟。
-	if (!MHDownloadAudio(date, sha, 300.0)) {
-		MHDLog(@"=== --prefetch 结束 rc=1（下载失败）===");
-		return 1;
-	}
-
-	if (!MHVerifyAudio(date, sha, size)) {
-		// 校验失败就删掉，避免下次拿坏文件去播。
-		[[NSFileManager defaultManager] removeItemAtPath:
-			MHAudioPathForDate(date) error:NULL];
-		MHDLog(@"=== --prefetch 结束 rc=1（校验失败已删除）===");
-		return 1;
+	// 保护 playlists.plist 中启用的最新单集
+	NSDictionary *pls = MHLoadPlist(kPlaylistsPath);
+	for (NSString *key in @[@"homePlaylist", @"alarmPlaylist"]) {
+		NSArray *arr = [pls[key] isKindOfClass:[NSArray class]] ? pls[key] : nil;
+		for (id item in arr) {
+			if (![item isKindOfClass:[NSDictionary class]]) continue;
+			BOOL en = [item[@"enabled"] isKindOfClass:[NSNumber class]] ? [item[@"enabled"] boolValue] : NO;
+			NSString *sid = MHStringValue(item, @"sourceId", @"");
+			if (en && [sid hasPrefix:@"feed:"]) {
+				NSDictionary *ep = latestBySource[[sid substringFromIndex:5]];
+				NSString *eid = MHStringValue(ep, @"id", nil);
+				if ([eid length] > 0)
+					[protectedIds addObject:eid];
+			}
+		}
 	}
 
 	MHPruneAudioCache();
+	MHPruneFeedCacheProtecting(protectedIds);
+
+	if ([resolvedQueue count] == 0 && !briefingOK) {
+		MHDLog(@"=== --prefetch 结束 rc=1（无可用音频）===");
+		return 1;
+	}
 	MHDLog(@"=== --prefetch 结束 rc=0 ===");
 	return 0;
 }
@@ -602,6 +934,8 @@ static int MHDoPrefetch(void)
 static int MHDoFire(BOOL noDelay)
 {
 	MHDLog(@"=== --fire 开始 ===");
+	gShouldStop = 0;
+	gAudioInterrupted = NO;
 	MHInstallSignalHandlers();
 
 	// 1) 防双响
@@ -613,12 +947,16 @@ static int MHDoFire(BOOL noDelay)
 		return 0;
 	}
 
-	// 2) 结束可能残留的旧实例
+	// 2) 结束可能残留的旧实例（等其优雅退出）
 	pid_t old = MHReadLivePid();
 	if (old > 0 && old != getpid()) {
 		MHDLog(@"发现旧实例 pid=%d，发 SIGTERM", (int)old);
 		kill(old, SIGTERM);
-		usleep(300 * 1000);
+		for (int i = 0; i < 15; i++) {
+			usleep(100 * 1000);
+			if (kill(old, 0) != 0)
+				break;
+		}
 	}
 
 	// 3) 写自己的 pid
@@ -642,10 +980,11 @@ static int MHDoFire(BOOL noDelay)
 
 	if (gShouldStop) {
 		MHRemovePidFile();
+		MHDLog(@"=== --fire 结束 rc=0（等待期被停止）===");
 		return 0;
 	}
 
-	// 5) 找今日音频
+	// 5) 解析待播队列（按 alarmPlaylist 顺序 + alarm_resolved_queue.plist）
 	NSDictionary *alarm = MHLoadPlist(kAlarmPlistPath);
 	BOOL fadeIn = [alarm[@"fadeIn"] isKindOfClass:[NSNumber class]] ?
 		[alarm[@"fadeIn"] boolValue] : YES;
@@ -654,21 +993,50 @@ static int MHDoFire(BOOL noDelay)
 	[df setDateFormat:@"yyyy-MM-dd"];
 	NSString *today = [df stringFromDate:[NSDate date]];
 
-	NSString *audioPath = MHAudioPathForDate(today);
-	BOOL hasAudio = (MHFileSize(audioPath) > 0);
-	MHDLog(@"今日 %@ 音频缓存: %@ (%lld B)", today,
-		hasAudio ? @"有" : @"无", MHFileSize(audioPath));
+	NSDictionary *resolvedPlist = MHLoadPlist(kResolvedQueuePath);
+	NSArray *resolvedTracks = [resolvedPlist[@"tracks"] isKindOfClass:[NSArray class]]
+		? resolvedPlist[@"tracks"] : @[];
+	NSMutableDictionary *resolvedBySource = [NSMutableDictionary dictionary];
+	for (id rt in resolvedTracks) {
+		if (![rt isKindOfClass:[NSDictionary class]]) continue;
+		NSString *sid = MHStringValue(rt, @"sourceId", @"");
+		if ([sid length] > 0)
+			resolvedBySource[sid] = rt;
+	}
+
+	NSArray *playlist = MHAlarmPlaylistItems();
+	NSMutableArray *playPaths = [NSMutableArray array];
+	BOOL briefingEnabled = NO;
+	BOOL briefingInQueue = NO;
+
+	for (id item in playlist) {
+		if (![item isKindOfClass:[NSDictionary class]]) continue;
+		BOOL en = [item[@"enabled"] isKindOfClass:[NSNumber class]] ? [item[@"enabled"] boolValue] : YES;
+		if (!en) continue;
+		NSString *sourceId = MHStringValue(item, @"sourceId", @"");
+		if ([sourceId isEqualToString:@"briefing"]) {
+			briefingEnabled = YES;
+			NSString *todayPath = MHAudioPathForDate(today);
+			if (MHFileSize(todayPath) > 0) {
+				[playPaths addObject:todayPath];
+				briefingInQueue = YES;
+			}
+		} else if ([sourceId hasPrefix:@"feed:"]) {
+			NSDictionary *rt = resolvedBySource[sourceId];
+			NSString *p = MHStringValue(rt, @"path", nil);
+			if (MHFileSize(p) > 0)
+				[playPaths addObject:p];
+		}
+	}
+
+	MHDLog(@"今日 %@ 音频缓存: %@ (%lld B)，预解析队列 %lu 轨",
+		today, briefingInQueue ? @"有" : @"无", MHFileSize(MHAudioPathForDate(today)),
+		(unsigned long)[playPaths count]);
 
 	MHConfigureAudioSession();
 
-	BOOL playing = NO;
-
-	if (hasAudio) {
-		playing = MHPlayFile(audioPath, fadeIn);
-	}
-
-	// 6) 没缓存 → 尝试最多 8 秒快速拉取
-	if (!playing) {
+	// 6) 若今日早报启用但尚未离线，尝试 8 秒内快速拉取
+	if (briefingEnabled && !briefingInQueue && !gShouldStop) {
 		MHDLog(@"本地无今日音频，尝试 %.0f 秒内快速拉取", kQuickFetchTimeoutSec);
 		MHStartNetwork();
 
@@ -679,21 +1047,40 @@ static int MHDoFire(BOOL noDelay)
 		if ([date length] > 0 && [audio isKindOfClass:[NSDictionary class]]) {
 			NSString *sha = MHStringValue(audio, @"sha256", nil);
 			NSString *path = MHAudioPathForDate(date);
-
-			if (MHDownloadAudio(date, sha, kQuickFetchTimeoutSec)) {
-				MHDLog(@"快速拉取成功，开始播放");
-				playing = MHPlayFile(path, fadeIn);
+			if (MHDownloadAudio(date, sha, kQuickFetchTimeoutSec) &&
+				MHVerifyAudio(date, sha, MHLongLongValue(audio, @"size_bytes", -1))) {
+				MHDLog(@"快速拉取成功，加入队列首位");
+				[playPaths insertObject:path atIndex:0];
 			}
 		}
 	}
 
-	// 7) 兜底铃声：绝不漏响
-	if (!playing) {
+	// 7) 顺序连播队列（单条失败自动跳下一条；首条按配置渐强）
+	BOOL anyPlayed = NO;
+	if (!gShouldStop && [playPaths count] > 0) {
+		for (NSUInteger idx = 0; idx < [playPaths count] && !gShouldStop; idx++) {
+			NSString *p = playPaths[idx];
+			BOOL trackFade = (idx == 0) ? fadeIn : NO;
+			if (!MHPlayFile(p, trackFade)) {
+				MHDLog(@"跳过失败轨 %lu/%lu: %@", (unsigned long)(idx + 1),
+					(unsigned long)[playPaths count], [p lastPathComponent]);
+				continue;
+			}
+			if (!anyPlayed) {
+				anyPlayed = YES;
+				MHWriteFiredStamp(now);
+			}
+			MHWaitWhilePlaying(trackFade);
+		}
+	}
+
+	// 8) 兜底铃声：全部不可用时绝不漏响
+	if (!anyPlayed && !gShouldStop) {
 		MHDLog(@"音频不可用 → 回落到内置兜底铃声 %@", kFallbackChimePath);
 		if (MHFileSize(kFallbackChimePath) > 0) {
-			playing = MHPlayFile(kFallbackChimePath, NO);
-			// 兜底铃声只有 2 秒，循环 15 次 ≈ 30 秒，确保能叫醒人
-			if (playing) {
+			if (MHPlayFile(kFallbackChimePath, NO)) {
+				anyPlayed = YES;
+				MHWriteFiredStamp(now);
 				NSInteger loops = 0;
 				while (gPlayer != nil && !gShouldStop && loops < 15) {
 					if (!gPlayer.playing) {
@@ -712,12 +1099,7 @@ static int MHDoFire(BOOL noDelay)
 		}
 	}
 
-	if (playing && gPlayer != nil) {
-		MHWriteFiredStamp(now);
-		MHWaitWhilePlaying();
-	}
-
-	// 8) 收尾
+	// 9) 收尾
 	MHStopPlayback();
 	MHRemovePidFile();
 	MHDLog(@"=== --fire 结束 rc=0 ===");
@@ -741,7 +1123,6 @@ static int MHDoStop(void)
 	MHDLog(@"向 pid=%d 发送 SIGTERM", (int)pid);
 	kill(pid, SIGTERM);
 
-	// 最多等 2 秒确认退出
 	BOOL exited = NO;
 	for (int i = 0; i < 20; i++) {
 		usleep(100 * 1000);
@@ -779,10 +1160,11 @@ int main(int argc, const char *argv[])
 			}
 		}
 
-		// 预建目录，避免第一次写日志/pid 失败
 		[[NSFileManager defaultManager] createDirectoryAtPath:kAppSupportDir
 			withIntermediateDirectories:YES attributes:nil error:NULL];
 		[[NSFileManager defaultManager] createDirectoryAtPath:kAudioCacheDir
+			withIntermediateDirectories:YES attributes:nil error:NULL];
+		[[NSFileManager defaultManager] createDirectoryAtPath:kFeedAudioCacheDir
 			withIntermediateDirectories:YES attributes:nil error:NULL];
 
 		if (prefetch)

@@ -268,12 +268,34 @@
 			(long)(cur / 60), (long)(cur % 60), (long)(dur / 60), (long)(dur % 60)];
 		self.progress.value = (float)(p.currentTime / p.duration);
 	} else {
+		self.progress.value = 0;
 		// 未播放时用早报元信息里的总时长填上，避免显示 0:00 / 0:00。
 		MHBriefing *b = [MHDataStore shared].briefing;
 		NSInteger dur = (NSInteger)(b.audio ? b.audio.durationSec : 0);
 		if (dur > 0)
 			self.timeLabel.text = [NSString stringWithFormat:@"0:00 / %ld:%02ld",
 				(long)(dur / 60), (long)(dur % 60)];
+		else
+			self.timeLabel.text = @"0:00 / 0:00";
+	}
+	// 更新真实离线状态，避免永远停在静态「● 就绪」。
+	NSInteger readyCount = 0;
+	for (MHAudioTrack *t in _resolvedTracks) {
+		if ([t.localPath length] > 0)
+			readyCount++;
+	}
+	NSInteger trackTotal = (NSInteger)[_resolvedTracks count];
+	if (trackTotal == 0) {
+		self.offlineLabel.text = @"● 暂无可播报内容";
+		self.offlineLabel.textColor = MHColorTextMuted;
+	} else if (readyCount == trackTotal) {
+		self.offlineLabel.text = [NSString stringWithFormat:@"● %ld/%ld 项音频已离线",
+			(long)readyCount, (long)trackTotal];
+		self.offlineLabel.textColor = MHColorGreenLight;
+	} else {
+		self.offlineLabel.text = [NSString stringWithFormat:@"● %ld/%ld 项已离线（点播放自动缓存）",
+			(long)readyCount, (long)trackTotal];
+		self.offlineLabel.textColor = MHColorTextMuted;
 	}
 	BOOL playing = (p.state == MHAudioPlayerStatePlaying);
 	[self.playButton setImage:(playing
@@ -322,13 +344,16 @@
 	MHDataStore *store = [MHDataStore shared];
 	__block int pending = 3;
 	__block NSString *errMsg = nil;
+	__weak BriefingViewController *weakSelf = self;
 	void (^done)(void) = ^{
 		pending--;
 		if (pending > 0) return;
-		self->_refreshing = NO;
-		self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"刷新"
-			style:UIBarButtonItemStyleBordered target:self action:@selector(refreshAll)];
-		[self onStoreUpdate];
+		BriefingViewController *ss = weakSelf;
+		if (ss == nil) return;
+		ss->_refreshing = NO;
+		ss.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"刷新"
+			style:UIBarButtonItemStyleBordered target:ss action:@selector(refreshAll)];
+		[ss onStoreUpdate];
 		[MHToast show:(errMsg ? [NSString stringWithFormat:@"刷新失败：%@", errMsg] : @"已更新")];
 	};
 	[store refreshBriefingForce:YES completion:^(MHRefreshOutcome outcome, NSError *e, MHBriefing *bb) {
@@ -458,6 +483,8 @@ static NSString *MHDurationLine(NSInteger sec)
 		[cell.contentView addSubview:dur];
 	}
 
+	if (indexPath.row < 0 || indexPath.row >= (NSInteger)[_items count])
+		return cell;
 	MHQueueItem *it = _items[indexPath.row];
 	UILabel *num = (UILabel *)[cell.contentView viewWithTag:10];
 	UILabel *name = (UILabel *)[cell.contentView viewWithTag:11];

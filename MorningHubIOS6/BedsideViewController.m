@@ -47,6 +47,7 @@ static const CGFloat kDateWeatherWidth = 300.0;
 @property (nonatomic, strong) UIView *alarmOverlay;
 
 @property (nonatomic, strong) NSTimer *clockTimer;
+@property (nonatomic, strong) NSTimer *snoozeTimer;
 @property (nonatomic, assign) CGFloat savedBrightness;
 @property (nonatomic, assign) BOOL didSaveBrightness;
 @property (nonatomic, assign) BOOL amberMode;
@@ -218,11 +219,16 @@ static const CGFloat kDateWeatherWidth = 300.0;
 
 	[[MHDataStore shared] stopMonitorPolling];
 	[self stopClockTimer];
+	[self stopSnoozeTimer];
+	[NSObject cancelPreviousPerformRequestsWithTarget:self];
 }
 
 - (void)dealloc
 {
 	[[NSNotificationCenter defaultCenter] removeObserver:self];
+	[self stopClockTimer];
+	[self stopSnoozeTimer];
+	[NSObject cancelPreviousPerformRequestsWithTarget:self];
 }
 
 // 横屏 480x320。
@@ -322,6 +328,14 @@ static const CGFloat kDateWeatherWidth = 300.0;
 	if (_clockTimer != nil) {
 		[_clockTimer invalidate];
 		_clockTimer = nil;
+	}
+}
+
+- (void)stopSnoozeTimer
+{
+	if (_snoozeTimer != nil) {
+		[_snoozeTimer invalidate];
+		_snoozeTimer = nil;
 	}
 }
 
@@ -491,8 +505,12 @@ static const CGFloat kDateWeatherWidth = 300.0;
 	}
 
 	if (b.audio != nil) {
+		__weak BedsideViewController *weakSelf = self;
 		[cache ensureAudioForDate:b.date meta:b.audio progress:nil
 			completion:^(NSString *path, NSError *error) {
+				BedsideViewController *ss = weakSelf;
+				if (ss == nil || !ss.alarmActive)
+					return;
 				if (error != nil) {
 					MHLog(@"闹钟现场下载失败: %@", [MHAPI messageForError:error]);
 					return;
@@ -568,6 +586,7 @@ static const CGFloat kDateWeatherWidth = 300.0;
 
 - (void)alarmStop:(id)sender
 {
+	[self stopSnoozeTimer];
 	MHAudioPlayer *player = [MHAudioPlayer shared];
 	[player stopFadeIn];
 	[player stop];
@@ -578,19 +597,23 @@ static const CGFloat kDateWeatherWidth = 300.0;
 
 - (void)alarmSnooze:(id)sender
 {
+	[self stopSnoozeTimer];
 	MHAudioPlayer *player = [MHAudioPlayer shared];
 	[player stopFadeIn];
 	[player stop];
 	_alarmActive = NO;
 	[self hideAlarmOverlay];
 
-	[NSTimer scheduledTimerWithTimeInterval:300.0 target:self
+	_snoozeTimer = [NSTimer scheduledTimerWithTimeInterval:300.0 target:self
 		selector:@selector(snoozeFired:) userInfo:nil repeats:NO];
 	MHLog(@"床头闹钟：稍后 5 分钟");
 }
 
 - (void)snoozeFired:(NSTimer *)timer
 {
+	_snoozeTimer = nil;
+	if (![self isViewLoaded] || self.view.window == nil)
+		return;
 	_alarmActive = YES;
 	[self playAlarmAudio];
 	[self showAlarmOverlay];
@@ -598,6 +621,7 @@ static const CGFloat kDateWeatherWidth = 300.0;
 
 - (void)alarmShowText:(id)sender
 {
+	[self stopSnoozeTimer];
 	MHAudioPlayer *player = [MHAudioPlayer shared];
 	[player stopFadeIn];
 	[player pause];

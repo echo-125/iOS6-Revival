@@ -409,12 +409,20 @@ static MHAPI *gShared = nil;
 {
 	if (e == nil)
 		return NO;
-	// TLS 证书校验失败是配置/安全问题，重试没意义，直接失败。
+	// 用户主动取消或 TLS 证书校验失败：绝不重试。
+	if ([e.domain isEqualToString:LNKErrorDomain] &&
+		(e.code == LNKErrorCodeCancelled || e.code == LNKErrorCodeTLS ||
+		 e.code == LNKErrorCodeInvalidURL || e.code == LNKErrorCodeTooManyRedirects ||
+		 e.code == LNKErrorCodeRedirectNotAllowed))
+		return NO;
 	if (e.userInfo[LNKTLSErrorCodeKey] != nil)
 		return NO;
+	if ([e.domain isEqualToString:LNKErrorDomain] &&
+		(e.code == LNKErrorCodeTimeout || e.code == LNKErrorCodeTransport))
+		return YES;
 	NSString *d = [[e localizedDescription] lowercaseString];
 	if ([d length] == 0)
-		return YES;
+		return NO;
 	NSArray *keys = @[@"eof", @"reset", @"timed out", @"timeout", @"could not connect",
 		@"connection", @"network", @"ssl", @"broken pipe", @"recv", @"send", @"curl"];
 	for (NSString *k in keys)
@@ -427,29 +435,52 @@ static MHAPI *gShared = nil;
 // POST/PATCH 为写请求，绝不自动重试（避免重复投喂/重复重建）。
 - (LNKTask *)sendRetriableRequest:(LNKRequest *)r completion:(LNKResponseDataBlock)completion
 {
-	return [self sendRetriableRequest:r retriesLeft:2 completion:completion];
+	return [self sendRetriableRequest:r retriesLeft:2 rootTask:nil completion:completion];
 }
 
-- (LNKTask *)sendRetriableRequest:(LNKRequest *)r retriesLeft:(NSInteger)left
-	completion:(LNKResponseDataBlock)completion
+- (LNKTask *)sendRetriableRequest:(LNKRequest *)r
+                       retriesLeft:(NSInteger)left
+                          rootTask:(LNKTask *)rootTask
+                        completion:(LNKResponseDataBlock)completion
 {
 	BOOL isRead = ([r.method isEqualToString:LNKMethodGET] ||
 		[r.method isEqualToString:@"HEAD"]);
-	return [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
-		BOOL transient = (resp == nil && e != nil && [self isTransientNetworkError:e]);
+	__block LNKTask *task = nil;
+	task = [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
+		LNKTask *cancelCheck = rootTask ?: task;
+		if ([cancelCheck isCancelled]) {
+			if (completion)
+				completion(resp, data, e ?: [NSError errorWithDomain:LNKErrorDomain
+					code:LNKErrorCodeCancelled
+					userInfo:@{NSLocalizedDescriptionKey: @"cancelled"}]);
+			return;
+		}
+		// LNKClient 在 curl 传输失败时仍会构造 LNKResponse（statusCode=0），
+		// 因此必须用 (resp == nil || resp.statusCode == 0) 判定未收到 HTTP 响应。
+		BOOL noHTTP = (resp == nil || resp.statusCode == 0);
+		BOOL transient = (noHTTP && e != nil && [self isTransientNetworkError:e]);
 		if (transient && isRead && left > 0) {
 			NSTimeInterval delay = (left == 2) ? 0.8 : 1.8;
 			MHLog(@"MHAPI 瞬时网络错误(%@)，%.1fs 后重试（剩 %ld 次）",
 				[e localizedDescription], delay, (long)(left - 1));
 			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
 				dispatch_get_main_queue(), ^{
-					[self sendRetriableRequest:r retriesLeft:left - 1 completion:completion];
+					if ([cancelCheck isCancelled]) {
+						if (completion)
+							completion(nil, nil, [NSError errorWithDomain:LNKErrorDomain
+								code:LNKErrorCodeCancelled
+								userInfo:@{NSLocalizedDescriptionKey: @"cancelled"}]);
+						return;
+					}
+					[self sendRetriableRequest:r retriesLeft:left - 1
+						rootTask:cancelCheck completion:completion];
 				});
 			return;
 		}
 		if (completion)
 			completion(resp, data, e);
 	}];
+	return task;
 }
 
 - (LNKTask *)sendJSONRequest:(LNKRequest *)r completion:(MHJSONBlock)completion

@@ -571,7 +571,7 @@ static const CGFloat kCardX = 12.0;
 	MHWeekdayChip *chip = (MHWeekdayChip *)sender;
 	MHAlarmConfig *a = [MHConfig shared].alarmConfig;
 
-	NSMutableArray *weekdays = [a.weekdays mutableCopy];
+	NSMutableArray *weekdays = [a.weekdays mutableCopy] ?: [NSMutableArray array];
 	NSNumber *key = @(chip.weekdayIndex);
 	if ([weekdays containsObject:key])
 		[weekdays removeObject:key];

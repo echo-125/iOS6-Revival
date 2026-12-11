@@ -94,6 +94,12 @@ didFinishLaunchingWithOptions:(NSDictionary *)launchOptions
 	MHLog(@"applicationWillEnterForeground");
 }
 
+- (void)applicationDidReceiveMemoryWarning:(UIApplication *)application
+{
+	MHLog(@"收到内存警告，清理烘焙图元缓存");
+	[MHStyle purgeImageCache];
+}
+
 - (void)applicationDidBecomeActive:(UIApplication *)application
 {
 	// 每次回到前台都重算一次下一次闹钟（跨天/改配置后要滚动）。

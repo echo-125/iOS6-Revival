@@ -310,8 +310,12 @@
 {
 	[MHDataStore shared].serverSettings.ttsRate = rate;
 	NSDictionary *patch = @{@"briefing": @{@"tts_rate": rate}};
+	__weak SettingsViewController *weakSelf = self;
 	[[MHDataStore shared] patchSettings:patch completion:^(NSError *error) {
-		[self.tableView reloadData];
+		SettingsViewController *ss = weakSelf;
+		if (ss == nil)
+			return;
+		[ss.tableView reloadData];
 		if (error != nil)
 			MHLog(@"PATCH tts_rate 失败: %@", [MHAPI messageForError:error]);
 	}];
@@ -505,12 +509,18 @@
 			[alert show];
 			return;
 		}
+		id upRaw = json[@"uptime_seconds"];
+		if (![upRaw isKindOfClass:[NSNumber class]] && ![upRaw isKindOfClass:[NSString class]])
+			upRaw = json[@"uptime_sec"];
+		double uptimeSec = ([upRaw isKindOfClass:[NSNumber class]] || [upRaw isKindOfClass:[NSString class]])
+			? [upRaw doubleValue] : 0.0;
+		NSString *ver = [json[@"version"] isKindOfClass:[NSString class]] ? json[@"version"] : @"?";
+		NSString *latest = [json[@"briefing_latest_date"] isKindOfClass:[NSString class]]
+			? json[@"briefing_latest_date"] : @"—";
 		UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"连接正常"
 			message:[NSString stringWithFormat:
 				@"服务版本 %@\n运行 %.0f 分钟\n最新早报 %@",
-				json[@"version"] ?: @"?",
-				[json[@"uptime_seconds"] ?: json[@"uptime_sec"] doubleValue] / 60.0,
-				json[@"briefing_latest_date"] ?: @"—"]
+				ver, uptimeSec / 60.0, latest]
 			delegate:nil cancelButtonTitle:@"好" otherButtonTitles:nil];
 		[alert show];
 	}];
@@ -619,9 +629,15 @@
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
 {
 	[tableView deselectRowAtIndexPath:indexPath animated:YES];
+	if (indexPath.row < 0 || indexPath.row >= (NSInteger)[_cities count])
+		return;
 	MHCity *c = _cities[indexPath.row];
 	NSDictionary *patch = @{@"weather": @{@"city": c.name ?: @""}};
+	__weak MHCitySearchViewController *weakSelf = self;
 	[[MHDataStore shared] patchSettings:patch completion:^(NSError *error) {
+		MHCitySearchViewController *ss = weakSelf;
+		if (ss == nil)
+			return;
 		if (error != nil) {
 			UIAlertView *a = [[UIAlertView alloc] initWithTitle:@"设置失败"
 				message:[MHAPI messageForError:error] delegate:nil
@@ -630,7 +646,7 @@
 			return;
 		}
 		[MHToast show:@"天气城市已更新"];
-		[self.navigationController popViewControllerAnimated:YES];
+		[ss.navigationController popViewControllerAnimated:YES];
 	}];
 }
 
@@ -671,6 +687,11 @@
 		name:MHFeedsDidUpdateNotification object:nil];
 }
 
+- (void)dealloc
+{
+	[[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
 - (void)refreshList
 {
 	self.sources = [MHDataStore shared].feedSources ?: @[];
@@ -689,21 +710,27 @@
 	if (cell == nil) {
 		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:cid];
 		[MHStyle applyDarkThemeToCell:cell];
+		UISwitch *sw = [[UISwitch alloc] init];
+		[sw sizeToFit];
+		[sw addTarget:self action:@selector(toggleSource:) forControlEvents:UIControlEventValueChanged];
+		cell.accessoryView = sw;
 	}
 	MHFeedSource *s = _sources[indexPath.row];
 	NSArray *disabled = [MHDataStore shared].serverSettings.disabledSources ?: @[];
 	cell.textLabel.text = s.name;
-	UISwitch *sw = [[UISwitch alloc] init];
-	[sw sizeToFit];
-	[sw setOn:![disabled containsObject:s.sourceId] animated:NO];
-	sw.tag = indexPath.row;
-	[sw addTarget:self action:@selector(toggleSource:) forControlEvents:UIControlEventValueChanged];
-	cell.accessoryView = sw;
+	UISwitch *sw = [cell.accessoryView isKindOfClass:[UISwitch class]]
+		? (UISwitch *)cell.accessoryView : nil;
+	if (sw != nil) {
+		[sw setOn:![disabled containsObject:s.sourceId] animated:NO];
+		sw.tag = indexPath.row;
+	}
 	return cell;
 }
 
 - (void)toggleSource:(UISwitch *)sw
 {
+	if (sw.tag < 0 || sw.tag >= (NSInteger)[_sources count])
+		return;
 	MHFeedSource *s = _sources[sw.tag];
 	NSMutableArray *m = [[MHDataStore shared].serverSettings.disabledSources mutableCopy];
 	if (m == nil)

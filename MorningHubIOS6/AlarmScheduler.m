@@ -9,8 +9,10 @@
 #import "MHPlaylistStore.h"
 
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <signal.h>
 #include <unistd.h>
+#include <errno.h>
 
 NSString *const MHAlarmDidFireNotification = @"MHAlarmDidFire";
 
@@ -28,8 +30,8 @@ static NSString *const kAlarmdPidPath =
 @interface AlarmScheduler ()
 @property (nonatomic, strong) NSTimer *watcherTimer;
 @property (nonatomic, strong) NSTimer *preloadTimer;
-@property (nonatomic, strong) NSDate *lastFiredDate;
-@property (nonatomic, assign) BOOL preloadedForToday;
+@property (nonatomic, copy) NSString *lastFiredStamp;
+@property (nonatomic, copy) NSString *preloadedDateKey;
 @end
 
 @implementation AlarmScheduler
@@ -64,7 +66,8 @@ static AlarmScheduler *gShared = nil;
 
 	NSDate *nextFire = [config nextFireDateFrom:[NSDate date]];
 	if (nextFire == nil) {
-		MHLog(@"alarm 没有任何匹配的重复日，跳过通知注册");
+		MHLog(@"alarm 没有任何匹配的重复日，跳过通知注册并同步配置");
+		[self writeAlarmPlanForConfig:config];
 		return;
 	}
 
@@ -171,9 +174,17 @@ static AlarmScheduler *gShared = nil;
 #pragma mark - P3：检测后台播报进程
 
 // 读 alarmd.pid 并判断进程是否存活。
-// kill(pid, 0) 返回 0 表示进程存在（我们只是探测，不真的发信号）。
+// 同时校验文件年龄（超过 2 小时视为异常残留），降低 PID 复用误判风险。
 - (pid_t)runningAlarmdPid
 {
+	NSFileManager *fm = [NSFileManager defaultManager];
+	NSDictionary *attrs = [fm attributesOfItemAtPath:kAlarmdPidPath error:NULL];
+	NSDate *mtime = attrs[NSFileModificationDate];
+	if (mtime != nil && fabs([mtime timeIntervalSinceNow]) > 7200.0) {
+		[fm removeItemAtPath:kAlarmdPidPath error:NULL];
+		return 0;
+	}
+
 	NSString *s = [NSString stringWithContentsOfFile:kAlarmdPidPath
 		encoding:NSUTF8StringEncoding error:NULL];
 	if ([s length] == 0)
@@ -183,8 +194,12 @@ static AlarmScheduler *gShared = nil;
 		[NSCharacterSet whitespaceAndNewlineCharacterSet]] intValue];
 	if (pid <= 0)
 		return 0;
+	// 若曾作为子进程拉起，先非阻塞回收避免僵尸进程让 kill(pid,0) 误判存活。
+	waitpid(pid, NULL, WNOHANG);
 	if (kill(pid, 0) == 0)
 		return pid;
+	if (errno == ESRCH)
+		[fm removeItemAtPath:kAlarmdPidPath error:NULL];
 	return 0;
 }
 
@@ -202,6 +217,7 @@ static AlarmScheduler *gShared = nil;
 	// 最多等 2 秒确认退出，再清 pid 文件。
 	for (int i = 0; i < 20; i++) {
 		usleep(100 * 1000);
+		waitpid(pid, NULL, WNOHANG);
 		if (kill(pid, 0) != 0)
 			break;
 	}
@@ -252,12 +268,14 @@ static AlarmScheduler *gShared = nil;
 	if (c.hour != config.hour || c.minute != config.minute)
 		return;
 
-	// 同一分钟内只触发一次：靠时间差判断，不依赖 SDK 里那几个 isDate: 便利方法的签名。
-	if (_lastFiredDate != nil &&
-		fabs([_lastFiredDate timeIntervalSinceDate:now]) < 120.0)
+	// 同一分钟内只触发一次：用分钟戳比对，既防双响又不阻塞下一分钟的新闹钟。
+	NSDateFormatter *df = [[NSDateFormatter alloc] init];
+	[df setDateFormat:@"yyyy-MM-dd HH:mm"];
+	NSString *stamp = [df stringFromDate:now];
+	if (_lastFiredStamp != nil && [_lastFiredStamp isEqualToString:stamp])
 		return;
 
-	_lastFiredDate = now;
+	_lastFiredStamp = stamp;
 	MHLog(@"alarm 到点触发（前台）");
 
 	// P3：先写防双响标记，再发通知。
@@ -286,14 +304,21 @@ static AlarmScheduler *gShared = nil;
 - (void)preloadTick:(NSTimer *)timer
 {
 	MHAlarmConfig *config = [MHConfig shared].alarmConfig;
-	if (!config.enabled || _preloadedForToday)
+	if (!config.enabled)
 		return;
 
-	NSDate *next = [config nextFireDateFrom:[NSDate date]];
+	NSDate *now = [NSDate date];
+	NSDateFormatter *df = [[NSDateFormatter alloc] init];
+	[df setDateFormat:@"yyyy-MM-dd"];
+	NSString *todayKey = [df stringFromDate:now];
+	if ([_preloadedDateKey isEqualToString:todayKey])
+		return;
+
+	NSDate *next = [config nextFireDateFrom:now];
 	if (next == nil)
 		return;
 
-	NSTimeInterval untilFire = [next timeIntervalSinceDate:[NSDate date]];
+	NSTimeInterval untilFire = [next timeIntervalSinceDate:now];
 	if (untilFire > 15 * 60.0 || untilFire < 0)
 		return;
 
@@ -302,12 +327,12 @@ static AlarmScheduler *gShared = nil;
 		return;
 
 	if ([[MHAudioCache shared] isCachedForDate:briefing.date]) {
-		_preloadedForToday = YES;
+		_preloadedDateKey = todayKey;
 		return;
 	}
 
 	MHLog(@"闹钟前 15 分钟，静默预下载 %@ 音频", briefing.date);
-	_preloadedForToday = YES;
+	_preloadedDateKey = todayKey;
 
 	[[MHAudioCache shared] ensureAudioForDate:briefing.date meta:briefing.audio
 		progress:nil

@@ -565,7 +565,17 @@ NSString *MHFormatDuration(double seconds)
 		e.transcriptStatus = MHString(tr[@"status"]) ?: @"none";
 		e.summary = MHString(tr[@"summary"]) ?: @"";
 		id kp = tr[@"key_points"];
-		e.keyPoints = [kp isKindOfClass:[NSArray class]] ? kp : @[];
+		if ([kp isKindOfClass:[NSArray class]]) {
+			NSMutableArray *cleanKP = [NSMutableArray array];
+			for (id one in (NSArray *)kp) {
+				NSString *ks = MHString(one);
+				if ([ks length] > 0)
+					[cleanKP addObject:ks];
+			}
+			e.keyPoints = cleanKP;
+		} else {
+			e.keyPoints = @[];
+		}
 		if ([tr[@"segments"] isKindOfClass:[NSArray class]])
 			e.hasSegments = [(NSArray *)tr[@"segments"] count] > 0;
 		// 关键：详情接口的完整正文在 transcript.clean_text 里（不是顶层）。
@@ -578,9 +588,11 @@ NSString *MHFormatDuration(double seconds)
 
 	// 兼容：少数接口把完整正文放在顶层 clean_text / transcript_text。
 	// **绝不能回退到 summary** —— summary 只有几十字，当成「完整文稿」会误导。
-	NSString *topClean = MHString(dict[@"clean_text"]);
-	if ([topClean length] > 0)
-		e.cleanText = topClean;
+	if ([e.cleanText length] == 0) {
+		NSString *topClean = MHString(dict[@"clean_text"]);
+		if ([topClean length] > 0)
+			e.cleanText = topClean;
+	}
 	if ([e.cleanText length] == 0) {
 		NSString *legacy = MHString(dict[@"transcript_text"]);
 		if ([legacy length] > 0)
@@ -653,11 +665,13 @@ NSString *MHFormatDuration(double seconds)
 	if ([key isEqualToString:@"daily_job"]) {
 		s.displayName = @"每日任务";
 		NSString *last = MHString(dict[@"last_success_at"]);
-		NSNumber *dur = dict[@"duration_sec"];
+		id rawDur = dict[@"duration_sec"];
+		BOOL hasDur = ([rawDur isKindOfClass:[NSNumber class]] || [rawDur isKindOfClass:[NSString class]]);
+		double dur = MHNumber(rawDur, 0);
 		NSString *mode = MHString(dict[@"mode"]) ?: @"";
 		if ([last length] >= 16)
 			s.detail = [NSString stringWithFormat:@"%@ · %@s", [last substringToIndex:16],
-				dur ? [NSString stringWithFormat:@"%.0f", [dur doubleValue]] : @"?"];
+				hasDur ? [NSString stringWithFormat:@"%.0f", dur] : @"?"];
 		else
 			s.detail = mode;
 	} else if ([key isEqualToString:@"llm"]) {
@@ -668,14 +682,14 @@ NSString *MHFormatDuration(double seconds)
 	} else if ([key isEqualToString:@"bilibili"]) {
 		s.displayName = @"B 站抓取";
 		NSString *uname = MHString(dict[@"cookie_uname"]) ?: @"";
-		NSNumber *total = dict[@"sources_total"];
-		NSNumber *failed = dict[@"sources_failed"];
+		NSInteger total = (NSInteger)MHNumber(dict[@"sources_total"], 0);
+		NSInteger failed = (NSInteger)MHNumber(dict[@"sources_failed"], 0);
 		if ([uname length] > 0)
-			s.detail = [NSString stringWithFormat:@"%@ · %@/%@ 源", uname,
-				total ?: @0, total ?: @0];
+			s.detail = [NSString stringWithFormat:@"%@ · %ld/%ld 源", uname,
+				(long)MAX(0, total - failed), (long)total];
 		else
-			s.detail = [NSString stringWithFormat:@"%@/%@ 源", total ?: @0, failed ?: @0];
-		if ([failed isKindOfClass:[NSNumber class]] && [failed integerValue] > 0 && s.status == nil)
+			s.detail = [NSString stringWithFormat:@"%ld/%ld 源", (long)total, (long)failed];
+		if (failed > 0 && ([s.status isEqualToString:@"unknown"] || [s.status length] == 0))
 			s.status = @"warn";
 	} else if ([key isEqualToString:@"briefing"]) {
 		s.displayName = @"早报生成";
@@ -744,8 +758,15 @@ NSString *MHFormatDuration(double seconds)
 	NSDictionary *feeds = dict[@"feeds"];
 	if ([feeds isKindOfClass:[NSDictionary class]]) {
 		id ds = feeds[@"disabled_sources"];
-		if ([ds isKindOfClass:[NSArray class]])
-			s.disabledSources = ds;
+		if ([ds isKindOfClass:[NSArray class]]) {
+			NSMutableArray *cleanDS = [NSMutableArray array];
+			for (id one in (NSArray *)ds) {
+				NSString *s1 = MHString(one);
+				if ([s1 length] > 0)
+					[cleanDS addObject:s1];
+			}
+			s.disabledSources = cleanDS;
+		}
 	}
 	return s;
 }
