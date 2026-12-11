@@ -13,6 +13,7 @@
 #import "LNKResponse.h"
 #import "LNKTaskInternal.h"
 #import "LNKTask.h"
+#import "LNKMediaStreamInternal.h"
 
 #include <pthread.h>
 #include <string.h>
@@ -63,7 +64,8 @@ static inline void lnk_debug(const char *fmt, ...) { (void)fmt; }
 typedef NS_ENUM(NSInteger, LNKMode) {
 	LNKModeBuffer = 0,
 	LNKModeDownload,
-	LNKModeStream
+	LNKModeStream,
+	LNKModeMediaStream
 };
 
 @class LNKClient;
@@ -81,6 +83,21 @@ typedef NS_ENUM(NSInteger, LNKMode) {
 @property (nonatomic, assign) long long resumeFrom;
 @property (nonatomic, assign) NSTimeInterval startedAt;
 @property (nonatomic, assign) NSInteger redirects;
+// Set-Cookie values accumulated across same-origin redirect hops. Cleared when a
+// hop crosses origins, kept otherwise, and published as LNKResponse.setCookieHeaders.
+@property (nonatomic, strong) NSMutableArray *cookieAccumulator;
+
+// media stream (LNKModeMediaStream)
+@property (nonatomic, unsafe_unretained) LNKClient *client;
+@property (nonatomic, strong) LNKMediaStream *mediaStream;
+@property (nonatomic, assign) BOOL headersDelivered;
+@property (nonatomic, assign) BOOL rangeRequested;
+@property (nonatomic, assign) long long rangeStart;
+@property (nonatomic, assign) long long rangeEnd;
+@property (nonatomic, assign) BOOL rangeSatisfied;
+@property (nonatomic, assign) BOOL encodingUnsupported;
+@property (nonatomic, assign) BOOL pausedByBuffer;
+@property (nonatomic, assign) BOOL pausedByApp;
 
 // mutable, used while the transfer runs
 @property (nonatomic, assign) void *state;
@@ -114,7 +131,20 @@ typedef struct {
 	NSTimeInterval connectDone;
 	NSTimeInterval tlsDone;
 	NSTimeInterval firstByteDone;
+	BOOL headersComplete;
+	BOOL encodingUnsupported;
 } lnk_state;
+
+static const char *lnk_header_value(lnk_state *st, const char *name)
+{
+	if (!st) return NULL;
+	for (size_t i = 0; i < st->header_count; i++) {
+		if (st->header_names[i] && strcasecmp(st->header_names[i], name) == 0) {
+			return st->header_values[i];
+		}
+	}
+	return NULL;
+}
 
 static void lnk_headers_free(lnk_state *st)
 {
@@ -163,6 +193,12 @@ static void lnk_add_header(lnk_state *st, const char *line, size_t len)
 	st->header_values[st->header_count] = v;
 	st->header_count++;
 }
+
+// Forward declaration so the C write callback can call back into the client
+// without a "method not found" warning (this file is built with -Werror).
+@interface LNKClient (LNKMediaForward)
+- (void)lnk_deliverMediaHeadersIfNeeded:(LNKTransfer *)t state:(lnk_state *)st;
+@end
 
 static size_t lnk_write_cb(char *ptr, size_t size, size_t nmemb, void *userdata)
 {
@@ -222,6 +258,28 @@ static size_t lnk_write_cb(char *ptr, size_t size, size_t nmemb, void *userdata)
 		}
 		return n;
 	}
+	case LNKModeMediaStream: {
+		if (st->encodingUnsupported) {
+			return 0; // abort: upstream content-encoding is not identity
+		}
+		// Redirect bodies are never delivered: the client re-opens the next hop
+		// and only the final response should reach the caller.
+		if (st->status >= 300 && st->status < 400) {
+			return n;
+		}
+		if (t.client != nil) {
+			[t.client lnk_deliverMediaHeadersIfNeeded:t state:st];
+		}
+		NSData *chunk = [NSData dataWithBytes:ptr length:n];
+		if (![t.mediaStream lnk_enqueueData:chunk]) {
+			// Bounded buffer full: do NOT enqueue; libcurl re-delivers this chunk
+			// after resume, so there is no duplication.
+			t.pausedByBuffer = YES;
+			[t.mediaStream lnk_noteUpstreamPaused];
+			return CURL_WRITEFUNC_PAUSE;
+		}
+		return n;
+	}
 	}
 	return n;
 }
@@ -234,6 +292,8 @@ static size_t lnk_header_cb(char *ptr, size_t size, size_t nmemb, void *userdata
 	if (n >= 5 && strncmp(ptr, "HTTP/", 5) == 0) {
 		lnk_headers_free(st);
 		st->status = 0;
+		st->headersComplete = NO;
+		st->encodingUnsupported = NO;
 		size_t i = 0;
 		char ver[16];
 		while (i < n && ptr[i] != ' ' && i < sizeof(ver) - 1) {
@@ -255,6 +315,11 @@ static size_t lnk_header_cb(char *ptr, size_t size, size_t nmemb, void *userdata
 	}
 	if (st->in_headers && (n <= 2) && (ptr[0] == '\r' || ptr[0] == '\n')) {
 		st->in_headers = NO;
+		st->headersComplete = YES;
+		const char *ce = lnk_header_value(st, "Content-Encoding");
+		if (ce && strcasecmp(ce, "identity") != 0) {
+			st->encodingUnsupported = YES;
+		}
 		// When resuming, if the server ignores Range and responds with 200 OK,
 		// rewind and truncate the output file before body bytes arrive so we do
 		// not append the full payload onto an existing partial file.
@@ -287,6 +352,23 @@ static size_t lnk_header_cb(char *ptr, size_t size, size_t nmemb, void *userdata
 			}
 		}
 		lnk_add_header(st, ptr, len);
+		// Preserve every Set-Cookie value (the header dict collapses duplicates).
+		if (st->transfer && len > 11 && strncasecmp(ptr, "Set-Cookie:", 11) == 0) {
+			size_t cs = 11;
+			while (cs < len && (ptr[cs] == ' ' || ptr[cs] == '\t')) cs++;
+			if (cs < len) {
+				NSString *cv = [[NSString alloc] initWithBytes:ptr + cs
+					length:(len - cs) encoding:NSISOLatin1StringEncoding];
+				if (cv) {
+					NSMutableArray *acc = [st->transfer cookieAccumulator];
+					if (!acc) {
+						acc = [NSMutableArray array];
+						[st->transfer setCookieAccumulator:acc];
+					}
+					[acc addObject:cv];
+				}
+			}
+		}
 	}
 	return n;
 }
@@ -312,6 +394,11 @@ static void *lnk_thread_main(void *arg);
 
 @interface LNKClient ()
 - (void)networkLoop;
+- (void)lnk_pumpOnce;
+- (void)lnk_deliverMediaHeadersIfNeeded:(LNKTransfer *)t state:(lnk_state *)st;
+- (LNKMediaResponse *)lnk_mediaResponseForTransfer:(LNKTransfer *)t state:(lnk_state *)st;
+- (NSError *)lnk_makeError:(NSInteger)code message:(NSString *)message;
+- (void)lnk_finishMediaIfNeeded:(LNKTransfer *)t error:(NSError *)error;
 @end
 
 @implementation LNKClient {
@@ -486,6 +573,35 @@ static void *lnk_thread_main(void *arg);
 	return t.task;
 }
 
+- (LNKMediaStream *)mediaStreamRequest:(LNKRequest *)request
+							onResponse:(LNKMediaHeadersBlock)onResponse
+								onData:(LNKMediaDataBlock)onData
+							onComplete:(LNKMediaCompleteBlock)onComplete
+{
+	LNKTransfer *t = [[LNKTransfer alloc] init];
+	t.request = request ? request : [LNKRequest requestWithURL:@""];
+	t.mode = LNKModeMediaStream;
+	t.client = self;
+
+	__block void *multiPtr = (void *)_multi;
+	NSUInteger cap = request.mediaBufferBytes > 0 ? request.mediaBufferBytes : (256 * 1024);
+	NSUInteger low = cap / 4;
+	LNKMediaStream *stream = [[LNKMediaStream alloc] initWithOnResponse:onResponse
+															   onData:onData
+														   onComplete:onComplete
+															 maxBytes:cap
+															 lowWater:low
+														  wakeupBlock:^{
+		if (multiPtr != NULL) {
+			curl_multi_wakeup((CURLM *)multiPtr);
+		}
+	}];
+	t.mediaStream = stream;
+	t.task = stream.task;
+	[self lnk_enqueue:t];
+	return stream;
+}
+
 - (void)lnk_enqueue:(LNKTransfer *)t
 {
 	pthread_mutex_lock(&_lock);
@@ -509,9 +625,9 @@ static void *lnk_thread_main(void *arg)
 {
 	while (YES) {
 		pthread_mutex_lock(&_lock);
-		while ([_queue count] == 0 && !_stop)
+		while ([_queue count] == 0 && [_active count] == 0 && !_stop)
 			pthread_cond_wait(&_cond, &_lock);
-		if (_stop) {
+		if (_stop && [_queue count] == 0 && [_active count] == 0) {
 			pthread_mutex_unlock(&_lock);
 			break;
 		}
@@ -520,15 +636,15 @@ static void *lnk_thread_main(void *arg)
 		pthread_mutex_unlock(&_lock);
 
 		@autoreleasepool {
-			lnk_debug("loop got %lu transfers", (unsigned long)[pending count]);
-			for (LNKTransfer *t in pending)
+			// Start every newly queued transfer, then do exactly one pump step.
+			// Looping here means a long-running media stream no longer starves
+			// transfers that arrive while it is active.
+			for (LNKTransfer *t in pending) {
 				[self lnk_startTransfer:t];
-
-			// Keep pumping while anything is in flight. lnk_pump returns only
-			// when every active transfer has completed or been torn down, so
-			// long transfers keep making progress without new arrivals.
-			while ([_active count] > 0 && !_stop)
-				[self lnk_pump];
+			}
+			if ([_active count] > 0) {
+				[self lnk_pumpOnce];
+			}
 		}
 	}
 }
@@ -619,6 +735,10 @@ static void *lnk_thread_main(void *arg)
 				userInfo:@{NSLocalizedDescriptionKey: @"cancelled before start"}]];
 		}
 		if (t.onStreamComplete) t.onStreamComplete(nil);
+		if (t.mode == LNKModeMediaStream && t.mediaStream != nil) {
+			[t.mediaStream lnk_finishWithError:[self lnk_makeError:LNKErrorCodeCancelled
+														   message:@"cancelled before start"]];
+		}
 		[t.task lnk_finish];
 		return;
 	}
@@ -631,21 +751,23 @@ static void *lnk_thread_main(void *arg)
 - (void)lnk_openRequest:(LNKTransfer *)t url:(NSString *)url
 {
 	if (!url || [url length] == 0) {
+		NSError *uerr = [NSError errorWithDomain:LNKErrorDomain
+			code:LNKErrorCodeInvalidURL userInfo:@{NSLocalizedDescriptionKey: @"empty url"}];
+		[self lnk_finishMediaIfNeeded:t error:uerr];
 		[self lnk_finishTransfer:t];
 		if (t.completion)
-			[self lnk_deliver:t.completion response:nil data:nil error:[NSError errorWithDomain:LNKErrorDomain
-				code:LNKErrorCodeInvalidURL
-				userInfo:@{NSLocalizedDescriptionKey: @"empty url"}]];
+			[self lnk_deliver:t.completion response:nil data:nil error:uerr];
 		return;
 	}
 
 	CURL *easy = curl_easy_init();
 	if (!easy) {
+		NSError *cerr = [NSError errorWithDomain:LNKErrorDomain
+			code:LNKErrorCodeTransport userInfo:@{NSLocalizedDescriptionKey: @"curl_easy_init failed"}];
+		[self lnk_finishMediaIfNeeded:t error:cerr];
 		[self lnk_finishTransfer:t];
 		if (t.completion)
-			[self lnk_deliver:t.completion response:nil data:nil error:[NSError errorWithDomain:LNKErrorDomain
-				code:LNKErrorCodeTransport
-				userInfo:@{NSLocalizedDescriptionKey: @"curl_easy_init failed"}]];
+			[self lnk_deliver:t.completion response:nil data:nil error:cerr];
 		return;
 	}
 
@@ -676,10 +798,41 @@ static void *lnk_thread_main(void *arg)
 
 	LNKRequest *req = t.request;
 
+	// Record what range (if any) was requested so the final response can be validated.
+	t.rangeRequested = NO;
+	t.rangeStart = -1;
+	t.rangeEnd = -1;
+	if (req.byteRange.location != NSNotFound) {
+		t.rangeRequested = YES;
+		t.rangeStart = (long long)req.byteRange.location;
+		t.rangeEnd = (req.byteRange.length > 0)
+			? (long long)(req.byteRange.location + req.byteRange.length - 1) : -1;
+	}
+	BOOL hasExplicitRange = NO;
+	for (NSString *hn in req.headers) {
+		if ([hn caseInsensitiveCompare:@"Range"] == NSOrderedSame) {
+			hasExplicitRange = YES;
+			break;
+		}
+	}
+	if (hasExplicitRange) {
+		t.rangeRequested = YES;
+		if (req.byteRange.location == NSNotFound) {
+			t.rangeStart = -2; // header-only range (e.g. bytes=-100); 206 accepted, bytes compared by caller
+			t.rangeEnd = -1;
+		}
+	}
+
 	curl_easy_setopt(easy, CURLOPT_URL, [url UTF8String]);
 	curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);
 	curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 0L);
-	curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
+	if (t.mode == LNKModeMediaStream) {
+		// Media Range must keep raw byte offsets: no automatic decompression,
+		// and we send "Accept-Encoding: identity" ourselves below.
+		curl_easy_setopt(easy, CURLOPT_HTTP_CONTENT_DECODING, 0L);
+	} else {
+		curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
+	}
 	curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, 1L);
 	curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, 2L);
 	if (_caBundlePath)
@@ -730,7 +883,24 @@ static void *lnk_thread_main(void *arg)
 		hdrs = curl_slist_append(hdrs, [[NSString stringWithFormat:@"Range: bytes=%lld-",
 			t.resumeFrom] UTF8String]);
 	}
+	if (t.mode == LNKModeMediaStream) {
+		hdrs = curl_slist_append(hdrs, "Accept-Encoding: identity");
+	}
+	// Suppress libcurl's automatic "Expect: 100-continue" for requests with a
+	// body: servers that ignore the interim response otherwise stall every
+	// POST larger than 1 KB by a full round trip.
+	if (isPost || req.body != nil) {
+		BOOL callerSetExpect = NO;
+		for (NSString *n in req.headers) {
+			if ([n caseInsensitiveCompare:@"Expect"] == NSOrderedSame) { callerSetExpect = YES; break; }
+		}
+		if (!callerSetExpect)
+			hdrs = curl_slist_append(hdrs, "Expect:");
+	}
 	for (NSString *name in req.headers) {
+		if (t.mode == LNKModeMediaStream && [name caseInsensitiveCompare:@"Accept-Encoding"] == NSOrderedSame) {
+			continue; // media forces identity; never let a caller enable compression
+		}
 		NSString *value = req.headers[name];
 		hdrs = curl_slist_append(hdrs, [[NSString stringWithFormat:@"%@: %@", name, value] UTF8String]);
 	}
@@ -744,18 +914,191 @@ static void *lnk_thread_main(void *arg)
 	lnk_debug("opened %s method=%s", [url UTF8String], [req.method UTF8String]);
 }
 
+static BOOL LNKParseContentRange(NSString *cr, long long *start, long long *end, long long *total)
+{
+	if (![cr isKindOfClass:[NSString class]]) {
+		return NO;
+	}
+	NSString *lower = [cr lowercaseString];
+	if (![lower hasPrefix:@"bytes "]) {
+		return NO;
+	}
+	NSString *rest = [cr substringFromIndex:6];
+	NSArray *parts = [rest componentsSeparatedByString:@"/"];
+	if ([parts count] != 2) {
+		return NO;
+	}
+	NSArray *se = [[parts objectAtIndex:0] componentsSeparatedByString:@"-"];
+	if ([se count] != 2) {
+		return NO;
+	}
+	*start = [[se objectAtIndex:0] longLongValue];
+	*end = [[se objectAtIndex:1] longLongValue];
+	NSString *tot = [parts objectAtIndex:1];
+	*total = [tot isEqualToString:@"*"] ? -1 : [tot longLongValue];
+	return YES;
+}
+
+- (NSError *)lnk_makeError:(NSInteger)code message:(NSString *)message
+{
+	return [NSError errorWithDomain:LNKErrorDomain code:code
+		userInfo:@{NSLocalizedDescriptionKey: message ?: @"media stream error"}];
+}
+
+// Make sure a media stream never hangs when the transfer ends before a normal
+// completion path (redirect failure, URL failure, curl init failure, ...).
+- (void)lnk_finishMediaIfNeeded:(LNKTransfer *)t error:(NSError *)error
+{
+	if (t.mode == LNKModeMediaStream && t.mediaStream != nil) {
+		[t.mediaStream lnk_finishWithError:error];
+	}
+}
+
+- (LNKMediaResponse *)lnk_mediaResponseForTransfer:(LNKTransfer *)t state:(lnk_state *)st
+{
+	LNKMediaResponse *r = [[LNKMediaResponse alloc] init];
+	r.statusCode = st->status;
+	char *eff = NULL;
+	if (t.easy) {
+		curl_easy_getinfo((CURL *)t.easy, CURLINFO_EFFECTIVE_URL, &eff);
+	}
+	r.finalURL = eff ? [NSString stringWithUTF8String:eff] : t.request.url;
+
+	NSMutableDictionary *h = [NSMutableDictionary dictionary];
+	for (size_t i = 0; i < st->header_count; i++) {
+		NSString *name = [[NSString stringWithUTF8String:st->header_names[i]] lowercaseString];
+		NSString *value = [NSString stringWithUTF8String:st->header_values[i]];
+		if (name && value) {
+			h[name] = value;
+		}
+	}
+	r.headers = h;
+	r.contentType = h[@"content-type"];
+	NSString *cl = h[@"content-length"];
+	r.contentLength = cl ? [cl longLongValue] : -1;
+	r.contentRange = h[@"content-range"];
+	r.contentEncoding = h[@"content-encoding"];
+	NSString *ar = h[@"accept-ranges"];
+	r.acceptsRanges = (ar != nil && [ar caseInsensitiveCompare:@"bytes"] == NSOrderedSame);
+	// Stage timings, captured at header arrival (total is up to this point).
+	LNKMetrics *mm = [[LNKMetrics alloc] init];
+	double mdns = -1, mconn = -1, mtls = -1, mfirst = -1;
+	curl_off_t mrx = 0, mtx = 0;
+	if (t.easy) {
+		curl_easy_getinfo((CURL *)t.easy, CURLINFO_NAMELOOKUP_TIME, &mdns);
+		curl_easy_getinfo((CURL *)t.easy, CURLINFO_CONNECT_TIME, &mconn);
+		curl_easy_getinfo((CURL *)t.easy, CURLINFO_APPCONNECT_TIME, &mtls);
+		curl_easy_getinfo((CURL *)t.easy, CURLINFO_STARTTRANSFER_TIME, &mfirst);
+		curl_easy_getinfo((CURL *)t.easy, CURLINFO_SIZE_DOWNLOAD_T, &mrx);
+		curl_easy_getinfo((CURL *)t.easy, CURLINFO_SIZE_UPLOAD_T, &mtx);
+	}
+	mm.dns = mdns; mm.connect = mconn; mm.tls = mtls; mm.firstByte = mfirst;
+	if (t.startedAt > 0)
+		mm.total = [NSDate timeIntervalSinceReferenceDate] - t.startedAt;
+	mm.bytesReceived = (long long)mrx; mm.bytesSent = (long long)mtx;
+	r.metrics = mm;
+
+	r.rangeRequested = t.rangeRequested;
+
+	if (!t.rangeRequested) {
+		r.rangeSatisfied = YES;
+	} else if (st->status == 206) {
+		if (t.rangeStart == -2) {
+			r.rangeSatisfied = YES;
+		} else {
+			long long s = 0, e = 0, total = -1;
+			if (LNKParseContentRange(r.contentRange, &s, &e, &total) && s == t.rangeStart && e >= s) {
+				if (t.rangeEnd < 0) {
+					r.rangeSatisfied = YES;
+				} else {
+					r.rangeSatisfied = (e <= t.rangeEnd);
+				}
+			} else {
+				r.rangeSatisfied = NO;
+			}
+		}
+	} else {
+		r.rangeSatisfied = NO;
+	}
+	return r;
+}
+
+- (void)lnk_deliverMediaHeadersIfNeeded:(LNKTransfer *)t state:(lnk_state *)st
+{
+	if (t.headersDelivered) {
+		return;
+	}
+	if (st == NULL || !st->headersComplete) {
+		return;
+	}
+	if (st->status >= 300 && st->status < 400) {
+		return; // wait for the redirect target; never expose an intermediate hop
+	}
+	t.headersDelivered = YES;
+	LNKMediaResponse *r = [self lnk_mediaResponseForTransfer:t state:st];
+	t.rangeSatisfied = r.rangeSatisfied;
+	if (r.contentEncoding.length > 0 &&
+		[r.contentEncoding caseInsensitiveCompare:@"identity"] != NSOrderedSame) {
+		t.encodingUnsupported = YES;
+	}
+	if (t.mediaStream != nil) {
+		[t.mediaStream lnk_setResponse:r];
+	}
+}
+
 #pragma mark - the pump
 
-- (void)lnk_pump
+- (void)lnk_pumpOnce
 {
 	if ([_active count] == 0)
 		return;
+
+	// 1) Network-thread-only housekeeping: cancel, timeout, pause, resume.
+	NSArray *snap = [_active copy];
+	for (LNKTransfer *t in snap) {
+		if (t.done) {
+			continue;
+		}
+		if (_stop || [t.task lnk_shouldStop]) {
+			[self lnk_completeTransfer:t curlResult:CURLE_ABORTED_BY_CALLBACK];
+			continue;
+		}
+		NSTimeInterval ttl = (t.request.timeout > 0) ? t.request.timeout : _defaultTimeout;
+		if (t.startedAt > 0 && ([NSDate timeIntervalSinceReferenceDate] - t.startedAt) > ttl + 5.0) {
+			[self lnk_completeTransfer:t curlResult:CURLE_OPERATION_TIMEDOUT];
+			continue;
+		}
+		if (t.mode == LNKModeMediaStream && t.mediaStream != nil && t.easy != NULL) {
+			BOOL appPaused = [t.mediaStream lnk_appPaused];
+			if (appPaused && !t.pausedByApp) {
+				curl_easy_pause((CURL *)t.easy, CURLPAUSE_RECV);
+				t.pausedByApp = YES;
+				[t.mediaStream lnk_noteUpstreamPaused];
+			} else if (!appPaused && t.pausedByApp) {
+				t.pausedByApp = NO;
+				if (!t.pausedByBuffer) {
+					curl_easy_pause((CURL *)t.easy, CURLPAUSE_RECV_CONT);
+					[t.mediaStream lnk_noteUpstreamResumed];
+				}
+			}
+			if ([t.mediaStream lnk_takeResumeRequest] && t.pausedByBuffer) {
+				t.pausedByBuffer = NO;
+				if (!t.pausedByApp) {
+					curl_easy_pause((CURL *)t.easy, CURLPAUSE_RECV_CONT);
+					[t.mediaStream lnk_noteUpstreamResumed];
+				}
+			}
+		}
+	}
+	if ([_active count] == 0) {
+		return;
+	}
 
 	lnk_debug("pump start active=%lu", (unsigned long)[_active count]);
 
 	NSTimeInterval pumpStart = [NSDate timeIntervalSinceReferenceDate];
 
-	while ([_active count] > 0) {
+	for (int _once = 0; _once < 1 && [_active count] > 0; _once++) {
 		int running = 0;
 		CURLMcode mc = curl_multi_perform(_multi, &running);
 		lnk_debug("perform mc=%d running=%d active=%lu", (int)mc, running,
@@ -801,14 +1144,14 @@ static void *lnk_thread_main(void *arg)
 			break;
 		}
 
-		curl_multi_wait(_multi, NULL, 0, 100, NULL);
+		curl_multi_wait(_multi, NULL, 0, 50, NULL);
 	}
 }
 
 - (void)lnk_completeTransfer:(LNKTransfer *)t curlResult:(CURLcode)result
 {
 	lnk_state *st = (lnk_state *)t.state;
-	if (!st)
+	if (!st || t.done)
 		return;
 
 	lnk_debug("complete result=%d status=%ld bytes=%zu", (int)result, st->status, st->body_len);
@@ -822,28 +1165,34 @@ static void *lnk_thread_main(void *arg)
 			status == 307 || status == 308);
 		if (isRedirect && st->location) {
 			if (t.redirects >= kLNKMaxRedirects) {
+				NSError *rerr = [NSError errorWithDomain:LNKErrorDomain
+					code:LNKErrorCodeTooManyRedirects
+					userInfo:@{NSLocalizedDescriptionKey: @"too many redirects"}];
+				[self lnk_finishMediaIfNeeded:t error:rerr];
 				[self lnk_teardownHandle:t];
 				[self lnk_finishTransfer:t];
 				if (t.completion)
-					[self lnk_deliver:t.completion response:nil data:nil error:[NSError errorWithDomain:LNKErrorDomain
-						code:LNKErrorCodeTooManyRedirects
-						userInfo:@{NSLocalizedDescriptionKey: @"too many redirects"}]];
+					[self lnk_deliver:t.completion response:nil data:nil error:rerr];
 				return;
 			}
 
 			NSString *loc = [NSString stringWithUTF8String:st->location];
 			NSString *next = [self lnk_resolveRedirect:loc against:t.request.url];
 			if (!next) {
+				NSError *rerr = [NSError errorWithDomain:LNKErrorDomain
+					code:LNKErrorCodeRedirectNotAllowed
+					userInfo:@{NSLocalizedDescriptionKey: @"redirect target not allowed"}];
+				[self lnk_finishMediaIfNeeded:t error:rerr];
 				[self lnk_teardownHandle:t];
 				[self lnk_finishTransfer:t];
 				if (t.completion)
-					[self lnk_deliver:t.completion response:nil data:nil error:[NSError errorWithDomain:LNKErrorDomain
-						code:LNKErrorCodeRedirectNotAllowed
-						userInfo:@{NSLocalizedDescriptionKey: @"redirect target not allowed"}]];
+					[self lnk_deliver:t.completion response:nil data:nil error:rerr];
 				return;
 			}
 
 			BOOL cross = ![self lnk_sameOrigin:t.request.url other:next];
+			if (cross)
+				[t.cookieAccumulator removeAllObjects];
 			LNKRequest *r = [[LNKRequest alloc] init];
 			r.url = next;
 			r.timeout = t.request.timeout;
@@ -902,6 +1251,7 @@ static void *lnk_thread_main(void *arg)
 			headers[name] = value;
 	}
 	response.headers = headers;
+	response.setCookieHeaders = [t.cookieAccumulator copy];
 
 	// timings
 	LNKMetrics *m = [[LNKMetrics alloc] init];
@@ -943,6 +1293,29 @@ static void *lnk_thread_main(void *arg)
 				@"LNKHTTPStatus": @((NSInteger)response.statusCode)}];
 	}
 
+	// Media stream: final headers + explicit completion classification.
+	if (t.mode == LNKModeMediaStream) {
+		[self lnk_deliverMediaHeadersIfNeeded:t state:st];
+		NSError *merr = nil;
+		if (cancelled) {
+			merr = [self lnk_makeError:LNKErrorCodeCancelled message:@"cancelled"];
+		} else if (st->encodingUnsupported) {
+			merr = [self lnk_makeError:LNKErrorCodeContentEncoding
+							   message:@"upstream Content-Encoding is not identity"];
+		} else if (error != nil) {
+			merr = error;
+		} else if (st->status >= 400) {
+			merr = [self lnk_makeError:LNKErrorCodeHTTPStatus
+							   message:[NSString stringWithFormat:@"HTTP %ld", (long)st->status]];
+		} else if (t.rangeRequested && !t.rangeSatisfied) {
+			merr = [self lnk_makeError:LNKErrorCodeRangeMismatch
+							   message:@"range not satisfied by upstream"];
+		}
+		if (t.mediaStream != nil) {
+			[t.mediaStream lnk_finishWithError:merr];
+		}
+	}
+
 	[self lnk_teardownHandle:t];
 	[self lnk_finishTransfer:t];
 
@@ -959,7 +1332,9 @@ static void *lnk_thread_main(void *arg)
 			response.finalURL ? [response.finalURL UTF8String] : "?");
 	}
 
-	if (t.mode == LNKModeStream) {
+	if (t.mode == LNKModeMediaStream) {
+		// Delivered already through LNKMediaStream on its consumer thread.
+	} else if (t.mode == LNKModeStream) {
 		// Streaming callbacks stay on the network thread on purpose: an SSE
 		// consumer wants the chunks as they arrive, not queued behind UI work.
 		if (t.onStreamComplete) {

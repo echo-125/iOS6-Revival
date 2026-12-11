@@ -1,7 +1,9 @@
 #import <Foundation/Foundation.h>
 #import "LNKTask.h"
+#import "LNKMediaStream.h"
 
 @class LNKRequest;
+@class LNKMediaStream;
 
 @interface LNKClient : NSObject
 
@@ -47,5 +49,14 @@
                    onData:(void (^)(NSData *chunk))onData
                    onLine:(void (^)(NSString *line))onLine
                onComplete:(void (^)(NSError *error))onComplete;
+
+// Experimental media stream: exposes the final response headers, delivers
+// bounded/backpressured chunks on a dedicated consumer thread, and supports
+// pause/resume/cancel. Identity encoding is enforced for media so Range byte
+// offsets stay valid. Does not change the four APIs above.
+- (LNKMediaStream *)mediaStreamRequest:(LNKRequest *)request
+                            onResponse:(LNKMediaHeadersBlock)onResponse
+                                onData:(LNKMediaDataBlock)onData
+                            onComplete:(LNKMediaCompleteBlock)onComplete;
 
 @end

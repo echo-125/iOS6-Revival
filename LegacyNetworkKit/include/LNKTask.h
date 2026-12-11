@@ -18,7 +18,12 @@ typedef NS_ENUM(NSInteger, LNKErrorCode) {
 	LNKErrorCodeRedirectNotAllowed,
 	LNKErrorCodeTransport,
 	LNKErrorCodeInvalidURL,
-	LNKErrorCodeFileIO
+	LNKErrorCodeFileIO,
+	// Appended for the experimental media stream (backward compatible).
+	LNKErrorCodeHTTPStatus,
+	LNKErrorCodeRangeMismatch,
+	LNKErrorCodeContentEncoding,
+	LNKErrorCodeInternal
 };
 
 @interface LNKTask : NSObject

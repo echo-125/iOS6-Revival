@@ -30,6 +30,7 @@ NSString *const LNKMethodPOST = @"POST";
 		_timeout = 0;
 		_connectTimeout = 0;
 		_byteRange = NSMakeRange(NSNotFound, 0);
+		_mediaBufferBytes = 0;
 	}
 	return self;
 }

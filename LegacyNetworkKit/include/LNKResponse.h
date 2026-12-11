@@ -33,6 +33,10 @@ typedef NS_ENUM(NSInteger, LNKTLSError) {
 @property (nonatomic, assign) NSInteger statusCode;
 @property (nonatomic, copy)   NSString *finalURL;       // after redirects
 @property (nonatomic, copy)   NSDictionary *headers;    // lowercased names
+// Every Set-Cookie value seen on the final response and on same-origin hops,
+// in arrival order. Duplicate names are preserved (unlike `headers`, which
+// keeps only the last value for a name). Cross-origin hops drop earlier ones.
+@property (nonatomic, copy)   NSArray *setCookieHeaders;
 @property (nonatomic, copy)   NSString *httpVersion;    // "HTTP/1.1", "HTTP/2"
 @property (nonatomic, strong) LNKMetrics *metrics;
 @property (nonatomic, strong) NSData *body;             // nil for stream/download tasks

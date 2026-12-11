@@ -15,6 +15,9 @@ extern NSString *const LNKMethodPOST;
 // NSMakeRange(offset, length) sends a single "Range: bytes=offset-(offset+length-1)".
 // length 0 means "from offset to the end". Use LNKRangeNone for no Range header.
 @property (nonatomic, assign) NSRange byteRange;
+// Experimental media stream only: per-stream bounded-buffer cap in bytes.
+// 0 means the library default (256 KB). Ignored by GET/GETJSON/download/stream.
+@property (nonatomic, assign) NSUInteger mediaBufferBytes;
 
 + (instancetype)requestWithURL:(NSString *)url;
 + (instancetype)requestWithURL:(NSString *)url method:(NSString *)method;

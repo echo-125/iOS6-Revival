@@ -24,11 +24,12 @@ LNK_FILES = \
 	$(LNK_SRC)/LNKRequest.m \
 	$(LNK_SRC)/LNKResponse.m \
 	$(LNK_SRC)/LNKTask.m \
+	$(LNK_SRC)/LNKMediaStream.m \
 	$(LNK_SRC)/lnk_tls.c
 
 # prebuilt/include is the parent of openssl/ and zlib/, so <openssl/ssl.h> and
 # <zlib.h> both resolve from it. curl's headers sit one level deeper.
-LNK_CFLAGS = -fobjc-arc -std=c99 \
+LNK_CFLAGS = -fobjc-arc \
 	-I$(LNK_INC) \
 	-I$(LNK_SRC) \
 	-I$(LNK_PRE)/include \
