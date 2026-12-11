@@ -1,0 +1,197 @@
+[1797028605.260] === launch: LumoneIOS6 iPhone on iOS 6.1.3 ===
+[1797028605.262] storage: dirsOK=1 err=(null)
+[1797028605.264] storage: isolation=1
+[1797028605.265] storage: paths
+  /var/mobile/Library/Caches/lumone
+  /var/mobile/Library/Application Support/lumone
+  /var/mobile/Library/Application Support/lumone/lumone_session.json
+  /var/mobile/Library/Caches/lumone/last_queue.json
+  /var/mobile/Library/Caches/lumone/playlists_cache.json
+  /var/mobile/Library/Caches/lumone/cloud_cache.json
+  /var/mobile/Library/Caches/lumone/local_music_cache.json
+  /var/mobile/Library/Caches/lumone/lyrics
+  /var/mobile/Library/Caches/lumone/local_lyrics
+  /var/mobile/lumone_m2.log
+
+[1797028605.269] ca: using bundle /Applications/LumoneIOS6.app/ca-bundle.crt (override absent)
+[1797028605.300] ca: using bundle /Applications/LumoneIOS6.app/ca-bundle.crt (override absent)
+[1797028605.301] network: control+media clients started
+[1797028605.301] PROXY listening 127.0.0.1:63430
+[1797028605.309] queue: restored 2 tracks idx=1
+[1797028605.316] nowplaying: remote control enabled
+[1797028605.388] autotest: requested mode=p3
+[1797028605.388] openURL: route=p3 url=lmone://p3
+[1797028605.388] route: unhandled host=p3
+[1797028605.388] === becameActive ===
+[1797028605.690] === autotest mode: p3 ===
+[1797028605.694] PASS storage_paths_isolated   /var/mobile/Library/Caches/lumone
+  /var/mobile/Library/Application Support/lumone
+  /var/mobile/Library/Application Support/lumone/lumone_session.json
+  /var/mobile/Library/Caches/lumone/last_queue.json
+  /var/mobile/Library/Caches/lumone/playlists_cache.json
+  /var/mobile/Library/Caches/lumone/cloud_cache.json
+  /var/mobile/Library/Caches/lumone/local_music_cache.json
+  /var/mobile/Library/Caches/lumone/lyrics
+  /var/mobile/Library/Caches/lumone/local_lyrics
+  /var/mobile/lumone_m2.log
+
+[1797028605.694] PASS storage_dirs_created ok
+[1797028605.694] PASS cache_dir_exists /var/mobile/Library/Caches/lumone
+[1797028605.694] PASS log_path_prefixed /var/mobile/lumone_m2.log
+[1797028605.695] PASS session_path_under_lumone_dir /var/mobile/Library/Application Support/lumone/lumone_session.json
+[1797028605.695] PASS legacy_session_path_separate /var/mobile/Library/Application Support/lumone_session.json
+[1797028605.695] PASS crypto_aes128_vector ***REDACTED***
+[1797028605.696] PASS crypto_eapi_vector len=160 match=1
+[1797028605.696] PASS crypto_device_id_52 ***REDACTED***
+[1797028605.698] PASS qr_image_rendered yes
+[1797028605.698] PASS track_global_key netease:12345
+[1797028605.698] PASS resource_expired expired
+[1797028605.698] PASS resource_no_expiry_usable usable
+[1797028605.699] PASS policy_https_ok https
+[1797028605.699] PASS policy_http_blocked http
+[1797028605.699] PASS policy_credential_detect cookie
+[1797028605.699] PASS router_alarm alarm
+[1797028605.699] PASS router_ping ping
+[1797028605.699] PASS router_rejects_foreign foreign scheme rejected
+[1797028607.101] PASS p3_playable_track 想你就写信 (Live)
+[1797028607.101] PASS p3_proxy_running listener
+[1797028607.101] PROXY register track=netease:509781655 token=***REDACTED*** ttl=600s
+[1797028607.101] PASS p3_proxy_registered http://127.0.0.1:63430/audio/6301f08850df6a8246cd8de00d29f9ec
+[1797028607.101] PASS p3_proxy_loopback http://127.0.0.1:63430/audio/6301f08850df6a8246cd8de00d29f9ec
+[1797028607.609] PROXY conn=1 token=***REDACTED*** method=GET range=bytes=0-1023 upRange=bytes=0-1023 host=m701.music.126.net status=206 cr=bytes 0-1023/3820077 bytes=1024/1024 bufMax=0 pause=0 resume=0 cancel=- dur=0.5s err=-
+[1797028607.610] PROXY conn=1 finished bytes=1024 cancelled=0 active=0
+[1797028607.610] PASS p3_range_first status=206 len=1024
+[1797028607.613] PROXY conn=2 token=***REDACTED*** method=GET range=- upRange=- host=m701.music.126.net status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797028607.613] PROXY conn=2 finished bytes=0 cancelled=0 active=0
+[1797028607.615] PASS p3_range_malformed_400 status=400
+[1797028607.620] PROXY conn=3 token=***REDACTED*** method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797028607.620] PROXY conn=3 finished bytes=0 cancelled=0 active=0
+[1797028607.620] PASS p3_token_unknown_404 status=404
+[1797028607.620] PROXY invalidate token=***REDACTED*** conns=0
+[1797028607.630] PROXY conn=4 token=***REDACTED*** method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797028607.630] PROXY conn=4 finished bytes=0 cancelled=0 active=0
+[1797028607.631] PASS p3_token_invalidated_410 status=410
+[1797028607.631] PROXY register track=netease:509781655 token=***REDACTED*** ttl=600s
+[1797028607.684] nowplaying: audio session active (playback)
+[1797028607.826] media: load url=127.0.0.1 gen=1 switchMs=141.30 autoPlay=1
+[1797028613.667] PROXY conn=5 token=***REDACTED*** method=GET range=bytes=0-1 upRange=bytes=0-1 host=m701.music.126.net status=206 cr=bytes 0-1/3820077 bytes=2/2 bufMax=0 pause=0 resume=0 cancel=- dur=0.1s err=-
+[1797028613.667] PROXY conn=5 finished bytes=2 cancelled=0 active=0
+[1797028613.934] media: ready ok=1 readyMs=6249.7 gen=1
+[1797028615.197] PROXY conn=6 token=***REDACTED*** method=GET range=bytes=0-3820076 upRange=bytes=0-3820076 host=m701.music.126.net status=206 cr=bytes 0-3820076/3820077 bytes=3820077/3820077 bufMax=57756 pause=0 resume=0 cancel=- dur=1.5s err=-
+[1797028615.197] PROXY conn=6 finished bytes=3820077 cancelled=0 active=0
+[1797028615.500] PASS p3_playback_ready readyMs=6250 dur=238.7
+[1797028615.500] PASS p3_playback_progress t=1.31 dur=238.7
+[1797028619.163] PASS p3_seek_quarters dur=238.7
+[1797028620.811] PASS p3_seek_rapid 5 rapid seeks survived
+[1797028620.818] PASS p3_no_audio_disk_cache audioFiles=0
+[1797028620.824] media: preload url=127.0.0.1
+[1797028620.824] PASS p3_preload_valid 
+[1797028620.824] media: promoted preloaded player (no re-stream)
+[1797028620.824] PASS p3_preload_promote 
+[1797028621.851] media: load url=127.0.0.1 gen=3 switchMs=4.39 autoPlay=0
+[1797028622.367] media: load url=127.0.0.1 gen=4 switchMs=5.96 autoPlay=0
+[1797028622.884] media: load url=127.0.0.1 gen=5 switchMs=6.11 autoPlay=0
+[1797028623.406] media: load url=127.0.0.1 gen=6 switchMs=6.03 autoPlay=0
+[1797028623.927] media: load url=127.0.0.1 gen=7 switchMs=8.03 autoPlay=0
+[1797028624.445] media: load url=127.0.0.1 gen=8 switchMs=6.27 autoPlay=0
+[1797028624.963] media: load url=127.0.0.1 gen=9 switchMs=6.20 autoPlay=0
+[1797028625.482] media: load url=127.0.0.1 gen=10 switchMs=6.81 autoPlay=0
+[1797028625.839] PROXY conn=7 token=***REDACTED*** method=GET range=bytes=0-1 upRange=bytes=0-1 host=m701.music.126.net status=206 cr=bytes 0-1/3820077 bytes=2/2 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797028625.840] PROXY conn=7 finished bytes=2 cancelled=0 active=0
+[1797028625.982] PROXY conn=8 token=***REDACTED*** method=GET range=bytes=0-3820076 upRange=bytes=0-3820076 host=m701.music.126.net status=206 cr=bytes 0-3820076/3820077 bytes=241288/3820077 bufMax=36188 pause=0 resume=0 cancel=downstream body write failed dur=0.1s err=cancelled
+[1797028625.982] PROXY conn=8 finished bytes=241288 cancelled=1 active=0
+[1797028625.989] media: load url=127.0.0.1 gen=11 switchMs=5.28 autoPlay=0
+[1797028626.507] media: load url=127.0.0.1 gen=12 switchMs=5.72 autoPlay=0
+[1797028627.020] PASS p3_switch_under_12ms maxSwitchMs=8.03
+[1797028627.020] PROXY register track=netease:509781655 token=***REDACTED*** ttl=600s
+[1797028627.020] PASS p3_r03_reresolve_ok expired -> refreshed
+[1797028627.020] PASS p3_r03_reresolve_circuit no-loop guard
+[1797028627.020] PROXY invalidate token=***REDACTED*** conns=0
+[1797028627.021] retry: netease:0 attempt 1
+[1797028627.621] retry: netease:0 attempt 2
+[1797028627.826] queue: saved 1 tracks idx=0 mode=sequential
+[1797028628.223] track failed permanently: netease:0
+[1797028628.223] PASS p3_retry_exhausted 2 retries then fail
+[1797028628.223] retry: netease:0 attempt 1
+[1797028628.824] retry: netease:0 attempt 2
+[1797028629.426] track failed permanently: netease:0
+[1797028629.426] retry: netease:0 attempt 1
+[1797028630.027] retry: netease:0 attempt 2
+[1797028630.628] track failed permanently: netease:0
+[1797028630.629] retry: netease:0 attempt 1
+[1797028631.230] retry: netease:0 attempt 2
+[1797028631.831] track failed permanently: netease:0
+[1797028631.831] PASS p3_degrade_sequential degraded
+[1797028631.836] queue: saved 2 tracks idx=1 mode=sequential
+[1797028631.837] queue: restored 2 tracks idx=1
+[1797028631.837] PASS p3_queue_persist_reload count=2
+[1797028631.837] sleep: timer 1s
+[1797028632.641] queue: saved 2 tracks idx=1 mode=sequential
+[1797028634.453] PASS p3_sleep_countdown fired
+[1797028636.346] local: scanned 214 playable tracks
+[1797028636.346] local: playable tracks=214
+[1797028636.346] PASS p3_local_scan localTracks=214
+[1797028636.419] PASS p3_local_lyrics lines=2
+[1797028636.421] PASS p3_nowplaying_update set
+[1797028636.432] media: load url=127.0.0.1 gen=25 switchMs=10.99 autoPlay=1
+[1797028640.658] PROXY conn=9 token=***REDACTED*** method=GET range=bytes=0-1 upRange=bytes=0-1 host=m701.music.126.net status=206 cr=bytes 0-1/3820077 bytes=2/2 bufMax=0 pause=0 resume=0 cancel=- dur=0.1s err=-
+[1797028640.658] PROXY conn=9 finished bytes=2 cancelled=0 active=0
+[1797028640.785] PROXY conn=10 token=***REDACTED*** method=GET range=bytes=0-3820076 upRange=bytes=0-3820076 host=m701.music.126.net status=206 cr=bytes 0-3820076/3820077 bytes=119968/3820077 bufMax=40232 pause=0 resume=0 cancel=downstream body write failed dur=0.1s err=cancelled
+[1797028640.791] PROXY conn=10 finished bytes=119968 cancelled=1 active=0
+[1797028640.880] PROXY conn=11 token=***REDACTED*** method=GET range=bytes=0-1 upRange=bytes=0-1 host=m701.music.126.net status=206 cr=bytes 0-1/3820077 bytes=2/2 bufMax=0 pause=0 resume=0 cancel=- dur=0.1s err=-
+[1797028640.880] PROXY conn=11 finished bytes=2 cancelled=0 active=0
+[1797028641.021] PROXY conn=12 token=***REDACTED*** method=GET range=bytes=0-3820076 upRange=bytes=0-3820076 host=m701.music.126.net status=206 cr=bytes 0-3820076/3820077 bytes=198152/3820077 bufMax=39092 pause=0 resume=0 cancel=downstream body write failed dur=0.1s err=cancelled
+[1797028641.021] PROXY conn=12 finished bytes=198152 cancelled=1 active=0
+[1797028641.101] PROXY conn=13 token=***REDACTED*** method=GET range=bytes=0-1 upRange=bytes=0-1 host=m701.music.126.net status=206 cr=bytes 0-1/3820077 bytes=2/2 bufMax=0 pause=0 resume=0 cancel=- dur=0.1s err=-
+[1797028641.101] PROXY conn=13 finished bytes=2 cancelled=0 active=0
+[1797028641.247] PROXY conn=14 token=***REDACTED*** method=GET range=bytes=0-3820076 upRange=bytes=0-3820076 host=m701.music.126.net status=206 cr=bytes 0-3820076/3820077 bytes=172540/3820077 bufMax=80672 pause=0 resume=0 cancel=downstream body write failed dur=0.1s err=cancelled
+[1797028641.247] PROXY conn=14 finished bytes=172540 cancelled=1 active=0
+[1797028653.962] PROXY conn=15 token=***REDACTED*** method=GET range=bytes=0-1 upRange=bytes=0-1 host=m701.music.126.net status=206 cr=bytes 0-1/3820077 bytes=2/2 bufMax=0 pause=0 resume=0 cancel=- dur=0.2s err=-
+[1797028653.962] PROXY conn=15 finished bytes=2 cancelled=0 active=0
+[1797028654.074] PROXY conn=16 token=***REDACTED*** method=GET range=bytes=0-3820076 upRange=bytes=0-3820076 host=m701.music.126.net status=206 cr=bytes 0-3820076/3820077 bytes=67396/3820077 bufMax=14828 pause=0 resume=0 cancel=downstream body write failed dur=0.1s err=cancelled
+[1797028654.074] PROXY conn=16 finished bytes=67396 cancelled=1 active=0
+[1797028660.183] PROXY conn=17 token=***REDACTED*** method=GET range=bytes=0-1 upRange=bytes=0-1 host=m701.music.126.net status=206 cr=bytes 0-1/3820077 bytes=2/2 bufMax=0 pause=0 resume=0 cancel=- dur=0.1s err=-
+[1797028660.183] PROXY conn=17 finished bytes=2 cancelled=0 active=0
+[1797028660.314] PROXY conn=18 token=***REDACTED*** method=GET range=bytes=0-3820076 upRange=bytes=0-3820076 host=m701.music.126.net status=206 cr=bytes 0-3820076/3820077 bytes=36420/3820077 bufMax=13480 pause=0 resume=0 cancel=downstream body write failed dur=0.1s err=cancelled
+[1797028660.314] PROXY conn=18 finished bytes=36420 cancelled=1 active=1
+[1797028660.351] PROXY conn=19 token=***REDACTED*** method=GET range=bytes=0-1 upRange=bytes=0-1 host=m701.music.126.net status=206 cr=bytes 0-1/3820077 bytes=2/2 bufMax=0 pause=0 resume=0 cancel=- dur=0.1s err=-
+[1797028660.351] PROXY conn=19 finished bytes=2 cancelled=0 active=0
+[1797028660.446] PROXY conn=20 token=***REDACTED*** method=GET range=bytes=0-3820076 upRange=bytes=0-3820076 host=m701.music.126.net status=206 cr=bytes 0-3820076/3820077 bytes=76832/3820077 bufMax=24264 pause=0 resume=0 cancel=downstream body write failed dur=0.1s err=cancelled
+[1797028660.446] PROXY conn=20 finished bytes=76832 cancelled=1 active=0
+[1797028660.548] PROXY conn=21 token=***REDACTED*** method=GET range=bytes=0-1 upRange=bytes=0-1 host=m701.music.126.net status=206 cr=bytes 0-1/3820077 bytes=2/2 bufMax=0 pause=0 resume=0 cancel=- dur=0.1s err=-
+[1797028660.548] PROXY conn=21 finished bytes=2 cancelled=0 active=0
+[1797028660.685] PROXY conn=22 token=***REDACTED*** method=GET range=bytes=0-3820076 upRange=bytes=0-3820076 host=m701.music.126.net status=206 cr=bytes 0-3820076/3820077 bytes=125360/3820077 bufMax=40232 pause=0 resume=0 cancel=downstream body write failed dur=0.1s err=cancelled
+[1797028660.685] PROXY conn=22 finished bytes=125360 cancelled=1 active=0
+[1797028660.929] PROXY conn=23 token=***REDACTED*** method=GET range=bytes=0-1 upRange=bytes=0-1 host=m701.music.126.net status=206 cr=bytes 0-1/3820077 bytes=2/2 bufMax=0 pause=0 resume=0 cancel=- dur=0.1s err=-
+[1797028660.929] PROXY conn=23 finished bytes=2 cancelled=0 active=0
+[1797028661.063] PROXY conn=24 token=***REDACTED*** method=GET range=bytes=0-3820076 upRange=bytes=0-3820076 host=m701.music.126.net status=206 cr=bytes 0-3820076/3820077 bytes=117272/3820077 bufMax=30796 pause=0 resume=0 cancel=downstream body write failed dur=0.1s err=cancelled
+[1797028661.063] PROXY conn=24 finished bytes=117272 cancelled=1 active=1
+[1797028661.095] PROXY conn=25 token=***REDACTED*** method=GET range=bytes=0-1 upRange=bytes=0-1 host=m701.music.126.net status=206 cr=bytes 0-1/3820077 bytes=2/2 bufMax=0 pause=0 resume=0 cancel=- dur=0.1s err=-
+[1797028661.095] PROXY conn=25 finished bytes=2 cancelled=0 active=0
+[1797028661.191] PROXY conn=26 token=***REDACTED*** method=GET range=bytes=0-3820076 upRange=bytes=0-3820076 host=m701.music.126.net status=206 cr=bytes 0-3820076/3820077 bytes=88964/3820077 bufMax=21360 pause=0 resume=0 cancel=downstream body write failed dur=0.1s err=cancelled
+[1797028661.191] PROXY conn=26 finished bytes=88964 cancelled=1 active=0
+[1797028661.343] PROXY conn=27 token=***REDACTED*** method=GET range=bytes=0-1 upRange=bytes=0-1 host=m701.music.126.net status=206 cr=bytes 0-1/3820077 bytes=2/2 bufMax=0 pause=0 resume=0 cancel=- dur=0.1s err=-
+[1797028661.344] PROXY conn=27 finished bytes=2 cancelled=0 active=0
+[1797028661.543] PROXY conn=28 token=***REDACTED*** method=GET range=bytes=0-3820076 upRange=bytes=0-3820076 host=m701.music.126.net status=206 cr=bytes 0-3820076/3820077 bytes=300600/3820077 bufMax=24056 pause=0 resume=0 cancel=downstream body write failed dur=0.2s err=cancelled
+[1797028661.543] PROXY conn=28 finished bytes=300600 cancelled=1 active=0
+[1797028665.514] PROXY conn=29 token=***REDACTED*** method=GET range=bytes=0-1 upRange=bytes=0-1 host=m701.music.126.net status=206 cr=bytes 0-1/3820077 bytes=2/2 bufMax=0 pause=0 resume=0 cancel=- dur=0.1s err=-
+[1797028665.514] PROXY conn=29 finished bytes=2 cancelled=0 active=0
+[1797028665.598] PROXY conn=30 token=***REDACTED*** method=GET range=bytes=0-3820076 upRange=bytes=0-3820076 host=m701.music.126.net status=206 cr=bytes 0-3820076/3820077 bytes=76832/3820077 bufMax=13480 pause=0 resume=0 cancel=downstream body write failed dur=0.1s err=cancelled
+[1797028665.598] PROXY conn=30 finished bytes=76832 cancelled=1 active=0
+[1797028665.650] media: ready ok=1 readyMs=29229.0 gen=25
+[1797028666.466] audio: interruption began -> paused
+[1797028667.086] PASS p3_interruption_pause paused on interruption
+[1797028667.086] audio: interruption ended (manual resume allowed)
+[1797028667.088] PROXY invalidateAll sessions=3 conns=1
+[1797028667.088] PROXY conn=31 token=***REDACTED*** method=GET range=bytes=41388-3820076 upRange=bytes=41388-3820076 host=m701.music.126.net status=206 cr=bytes 41388-3820076/3820077 bytes=3289380/3778689 bufMax=32768 pause=0 resume=0 cancel=proxy stop dur=1.5s err=cancelled
+[1797028667.089] PROXY conn=31 finished bytes=3289380 cancelled=1 active=0
+[1797028667.158] PROXY conn=32 token=***REDACTED*** method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797028667.158] PROXY conn=32 finished bytes=0 cancelled=0 active=0
+[1797028668.310] PASS p3_proxy_cleanup active=0
+[1797028668.310] PASS ui_root_is_tabbar tabbar
+[1797028668.311] PASS ui_tab_count_4 count=4
+[1797028668.311] PASS ui_dark_opaque_root opaque dark
+[1797028668.311] PASS ui_first_tab_loaded loaded
+[1797028668.311] rss_after_suite=23.18 MB
+[1797028668.311] === SUMMARY === summary: checks=50 failures=0
+[1797028668.311] autotest: DONE

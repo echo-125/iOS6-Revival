@@ -4,6 +4,8 @@
 #import "LMNetEaseProvider.h"
 #import "LMSessionStore.h"
 #import "LMLibraryService.h"
+#import "LMPlaybackCoordinator.h"
+#import "LMMediaEngine.h"
 #import "LMTrack.h"
 #import "LMDiagnostics.h"
 
@@ -64,6 +66,21 @@
 	[probeButton setTitleColor:LMColorAccent() forState:UIControlStateNormal];
 	[probeButton addTarget:self action:@selector(onProbe) forControlEvents:UIControlEventTouchUpInside];
 	[self.view addSubview:probeButton];
+
+	// Minimal P3 playback debug row (pure Frame, opaque).
+	NSArray *titles = @[@"播放", @"暂停", @"下一", @"+30s"];
+	CGFloat bx = 8.0;
+	for (NSUInteger i = 0; i < [titles count]; i++) {
+		UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+		b.frame = CGRectMake(bx + i * 78.0, 398.0, 70.0, 30.0);
+		b.backgroundColor = LMColorRaised();
+		b.opaque = YES;
+		[b setTitle:[titles objectAtIndex:i] forState:UIControlStateNormal];
+		[b setTitleColor:LMColorAccent() forState:UIControlStateNormal];
+		b.tag = (NSInteger)i;
+		[b addTarget:self action:@selector(onPlaybackAction:) forControlEvents:UIControlEventTouchUpInside];
+		[self.view addSubview:b];
+	}
 
 	[self refreshStatus];
 	if (![[LMSessionStore shared] loggedIn]) {
@@ -182,6 +199,43 @@
 						plDesc, searchDesc];
 				}];
 		}];
+}
+
+- (void)onPlaybackAction:(UIButton *)sender {
+	LMPlaybackCoordinator *c = [LMPlaybackCoordinator shared];
+	if (sender.tag == 0) {
+		if ([[c queue] count] == 0) {
+			self.statusLabel.text = @"解析可播曲目…";
+			__weak LMQRLoginVC *weakSelf = self;
+			[[LMNetEaseProvider shared] searchWithKeywords:@"周杰伦" type:LMSearchTypeSong
+				limit:5 offset:0
+				completion:^(NSArray *items, BOOL hasMore, NSError *error) {
+					LMQRLoginVC *self_ = weakSelf;
+					if (self_ == nil) return;
+					if ([items count] == 0) {
+						self_.statusLabel.text = @"未找到可播曲目";
+						return;
+					}
+					[c setQueue:items startIndex:0];
+					[c play];
+					self_.statusLabel.text = [NSString stringWithFormat:@"播放：%@",
+						[(LMTrack *)[items objectAtIndex:0] name]];
+				}];
+		} else {
+			[c play];
+			self.statusLabel.text = @"▶ 播放";
+		}
+	} else if (sender.tag == 1) {
+		[c pause];
+		self.statusLabel.text = @"⏸ 暂停";
+	} else if (sender.tag == 2) {
+		[c next];
+		self.statusLabel.text = @"⏭ 下一首";
+	} else {
+		double t = [[LMMediaEngine shared] currentTime] + 30.0;
+		[c seekTo:t];
+		self.statusLabel.text = [NSString stringWithFormat:@"Seek %.0fs", t];
+	}
 }
 
 - (void)viewWillDisappear:(BOOL)animated {

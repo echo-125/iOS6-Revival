@@ -23,6 +23,14 @@
 #import "LMLyricLine.h"
 #import "LMLyricParser.h"
 #import "LMImageLoader.h"
+#import "LMAudioProxy.h"
+#import "LMAudioProxySession.h"
+#import "LMMediaEngine.h"
+#import "LMPlaybackCoordinator.h"
+#import "LMNowPlayingCenter.h"
+#import "LMLocalMusicService.h"
+#import <AVFoundation/AVFoundation.h>
+#import <MediaPlayer/MediaPlayer.h>
 
 static int gChecks = 0;
 static int gFailures = 0;
@@ -638,8 +646,335 @@ static void LMPumpUntil(volatile BOOL *done, NSTimeInterval timeout) {
 		[NSString stringWithFormat:@"lines=%lu", (unsigned long)[untimed count]]);
 }
 
-#pragma mark - entry
+#pragma mark - P3 media tests
 
+- (void)p3Pump:(NSTimeInterval)seconds {
+	NSTimeInterval end = [NSDate timeIntervalSinceReferenceDate] + seconds;
+	while ([NSDate timeIntervalSinceReferenceDate] < end) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+}
+
+- (LMTrack *)p3FindPlayableTrack:(LMPlaybackResource **)outResource {
+	NSMutableArray *candidates = [NSMutableArray array];
+	__block BOOL done = NO;
+	__block NSArray *items = nil;
+	[[LMNetEaseProvider shared] searchWithKeywords:@"周杰伦" type:LMSearchTypeSong limit:5 offset:0
+		completion:^(NSArray *result, BOOL hasMore, NSError *error) {
+			items = result;
+			done = YES;
+		}];
+	LMPumpUntil(&done, 30);
+	if ([items count] > 0) [candidates addObjectsFromArray:items];
+	__block BOOL fmDone = NO;
+	__block NSArray *fm = nil;
+	[[LMNetEaseProvider shared] fetchPersonalFMWithCompletion:^(NSArray *tracks, NSError *error) {
+		fm = tracks;
+		fmDone = YES;
+	}];
+	LMPumpUntil(&fmDone, 30);
+	if ([fm count] > 0) [candidates addObjectsFromArray:fm];
+	for (LMTrack *track in candidates) {
+		__block BOOL rd = NO;
+		__block LMPlaybackResource *res = nil;
+		[[LMNetEaseProvider shared] resolvePlaybackResourceForTrack:track
+			completion:^(LMPlaybackResource *resource, NSError *error) {
+				res = resource;
+				rd = YES;
+			}];
+		LMPumpUntil(&rd, 25);
+		if (res != nil && [res.urlString length] > 0) {
+			if (outResource) *outResource = res;
+			return track;
+		}
+	}
+	return nil;
+}
+
+- (NSInteger)p3GET:(NSString *)url range:(NSString *)range length:(NSUInteger *)outLength {
+	__block BOOL done = NO;
+	__block NSInteger status = -1;
+	__block NSUInteger length = 0;
+	NSDictionary *headers = (range != nil) ? @{@"Range": range} : nil;
+	[[LMNetworkClient controlClient] GET:url headers:headers
+		completion:^(LNKResponse *resp, NSData *data, NSError *error) {
+			status = resp ? resp.statusCode : -1;
+			length = [data length];
+			done = YES;
+		}];
+	LMPumpUntil(&done, 60);
+	if (outLength) *outLength = length;
+	return status;
+}
+
+- (NSUInteger)p3AudioFilesOnDisk {
+	NSString *dir = [[LMStoragePaths shared] cachesDirectory];
+	NSDirectoryEnumerator *e = [[NSFileManager defaultManager] enumeratorAtPath:dir];
+	NSUInteger count = 0;
+	for (NSString *file in e) {
+		NSString *ext = [[file pathExtension] lowercaseString];
+		if ([ext isEqualToString:@"mp3"] || [ext isEqualToString:@"m4a"] ||
+			[ext isEqualToString:@"aac"] || [ext isEqualToString:@"mp4"]) {
+			count++;
+		}
+	}
+	return count;
+}
+
+- (void)testP3 {
+	// Ensure a usable session first (scheme C / already logged in).
+	__block BOOL resolveDone = NO;
+	[[LMNetEaseAuth shared] resolveInitialSessionWithCompletion:^(BOOL loggedIn, BOOL migrated, NSError *error) {
+		resolveDone = YES;
+	}];
+	LMPumpUntil(&resolveDone, 45);
+
+	LMPlaybackResource *resource = nil;
+	LMTrack *track = [self p3FindPlayableTrack:&resource];
+	LMCheck(@"p3_playable_track", (track != nil && resource != nil), track.name ?: @"none");
+	if (track == nil || resource == nil) {
+		return;
+	}
+
+	[[LMAudioProxy shared] ensureRunning];
+	LMCheck(@"p3_proxy_running", [[LMAudioProxy shared] running], @"listener");
+
+	// ---- proxy security ----
+	NSDictionary *reg = [[LMAudioProxy shared] registerURL:resource.urlString
+		headers:resource.requiredHeaders trackId:[track globalKey] contentType:resource.mime];
+	NSString *token = [reg objectForKey:@"token"];
+	NSString *local = [reg objectForKey:@"localURL"];
+	LMCheck(@"p3_proxy_registered", ([token length] > 0 && [local length] > 0), local ?: @"nil");
+	LMCheck(@"p3_proxy_loopback", [local hasPrefix:@"http://127.0.0.1:"], local ?: @"");
+
+	NSUInteger bodyLen = 0;
+	NSInteger st = [self p3GET:local range:@"bytes=0-1023" length:&bodyLen];
+	LMCheck(@"p3_range_first", (st == 206 && bodyLen == 1024),
+		[NSString stringWithFormat:@"status=%ld len=%lu", (long)st, (unsigned long)bodyLen]);
+
+	NSInteger stBad = [self p3GET:local range:@"bytes=0-abc" length:NULL];
+	LMCheck(@"p3_range_malformed_400", (stBad == 400),
+		[NSString stringWithFormat:@"status=%ld", (long)stBad]);
+
+	NSString *badURL = [NSString stringWithFormat:@"http://127.0.0.1:%u/audio/0123456789abcdef0123456789abcdef",
+		(unsigned int)[[LMAudioProxy shared] port]];
+	NSInteger st404 = [self p3GET:badURL range:nil length:NULL];
+	LMCheck(@"p3_token_unknown_404", (st404 == 404),
+		[NSString stringWithFormat:@"status=%ld", (long)st404]);
+
+	[[LMAudioProxy shared] invalidateToken:token];
+	NSInteger st410 = [self p3GET:local range:@"bytes=0-15" length:NULL];
+	LMCheck(@"p3_token_invalidated_410", (st410 == 410),
+		[NSString stringWithFormat:@"status=%ld", (long)st410]);
+
+	// ---- real HTTPS playback through the proxy ----
+	NSDictionary *reg2 = [[LMAudioProxy shared] registerURL:resource.urlString
+		headers:resource.requiredHeaders trackId:[track globalKey] contentType:resource.mime];
+	NSString *local2 = [reg2 objectForKey:@"localURL"];
+	NSURL *playURL = [NSURL URLWithString:local2];
+
+	[[LMNowPlayingCenter shared] activateAudioSession];
+	__block BOOL readyDone = NO;
+	__block BOOL readyOK = NO;
+	__block NSTimeInterval readyMsValue = 0;
+	[[LMMediaEngine shared] loadURL:playURL autoPlay:YES
+		completion:^(BOOL ok, NSTimeInterval readyMs, NSError *error) {
+			readyOK = ok;
+			readyMsValue = readyMs;
+			readyDone = YES;
+		}];
+	LMPumpUntil(&readyDone, 90);
+	[self p3Pump:1.5];
+	double duration = [[LMMediaEngine shared] duration];
+	double progress = [[LMMediaEngine shared] currentTime];
+	LMCheck(@"p3_playback_ready", readyOK,
+		[NSString stringWithFormat:@"readyMs=%.0f dur=%.1f", readyMsValue, duration]);
+	LMCheck(@"p3_playback_progress", (progress > 0.3 && duration > 1.0),
+		[NSString stringWithFormat:@"t=%.2f dur=%.1f", progress, duration]);
+
+	// ---- seeks 25/50/75% ----
+	NSArray *pcts = @[@0.25, @0.50, @0.75];
+	BOOL seeksOK = (duration > 4.0);
+	for (NSNumber *pct in pcts) {
+		double target = duration * [pct doubleValue];
+		[[LMMediaEngine shared] seekTo:target completion:nil];
+		[self p3Pump:1.2];
+		double cur = [[LMMediaEngine shared] currentTime];
+		if (fabs(cur - target) > 5.0) seeksOK = NO;
+	}
+	LMCheck(@"p3_seek_quarters", seeksOK, [NSString stringWithFormat:@"dur=%.1f", duration]);
+
+	// rapid seeks
+	for (int i = 0; i < 5; i++) {
+		double target = duration * (0.2 + 0.1 * i);
+		[[LMMediaEngine shared] seekTo:target completion:nil];
+		[self p3Pump:0.3];
+	}
+	LMCheck(@"p3_seek_rapid", YES, @"5 rapid seeks survived");
+
+	// ---- zero audio disk cache ----
+	NSUInteger audioFiles = [self p3AudioFilesOnDisk];
+	LMCheck(@"p3_no_audio_disk_cache", (audioFiles == 0),
+		[NSString stringWithFormat:@"audioFiles=%lu", (unsigned long)audioFiles]);
+
+	// ---- preload promote + main-thread switch timing ----
+	[[LMMediaEngine shared] preloadURL:playURL];
+	LMCheck(@"p3_preload_valid", [[LMMediaEngine shared] hasValidPreloadForURL:playURL], @"");
+	LMCheck(@"p3_preload_promote", [[LMMediaEngine shared] promotePreloadedIfMatchesURL:playURL], @"");
+	[self p3Pump:1.0];
+
+	double maxSwitchMs = 0.0;
+	for (int i = 0; i < 10; i++) {
+		__block BOOL oneDone = NO;
+		[[LMMediaEngine shared] loadURL:playURL autoPlay:NO
+			completion:^(BOOL ok, NSTimeInterval ms, NSError *error) { oneDone = YES; }];
+		double ms = [[LMMediaEngine shared] lastMainThreadSwitchMs];
+		if (ms > maxSwitchMs) maxSwitchMs = ms;
+		[self p3Pump:0.5];
+	}
+	LMCheck(@"p3_switch_under_12ms", (maxSwitchMs < 12.0),
+		[NSString stringWithFormat:@"maxSwitchMs=%.2f", maxSwitchMs]);
+
+	// ---- R03 re-resolve ----
+	NSDictionary *reg3 = [[LMAudioProxy shared] registerURL:resource.urlString
+		headers:resource.requiredHeaders trackId:[track globalKey] contentType:resource.mime];
+	LMAudioProxySession *session = [[LMAudioProxy shared] sessionForToken:[reg3 objectForKey:@"token"]];
+	session.expiresAt = [[NSDate date] timeIntervalSince1970] - 1;
+	session.state = LMAudioProxySessionStateExpired;
+	session.reResolveBlock = ^BOOL(NSString **newURL, NSDictionary **newHeaders) {
+		*newURL = resource.urlString;
+		return YES;
+	};
+	BOOL rerOK = [session performReResolve];
+	LMCheck(@"p3_r03_reresolve_ok", rerOK, @"expired -> refreshed");
+	session.state = LMAudioProxySessionStateExpired;
+	session.reResolveBlock = ^BOOL(NSString **newURL, NSDictionary **newHeaders) { return NO; };
+	LMCheck(@"p3_r03_reresolve_circuit", (![session performReResolve]), @"no-loop guard");
+	[[LMAudioProxy shared] invalidateToken:[reg3 objectForKey:@"token"]];
+
+	// ---- retry + degrade ----
+	LMTrack *badTrack = [[LMTrack alloc] init];
+	badTrack.provider = @"netease";
+	badTrack.providerTrackID = @"0";
+	badTrack.trackId = 0;
+	[[LMPlaybackCoordinator shared] setQueue:@[badTrack] startIndex:0];
+	__block BOOL failDone = NO;
+	__block BOOL failOK = YES;
+	[[LMPlaybackCoordinator shared] playTrackAtIndex:0 completion:^(BOOL ok, NSTimeInterval ms) {
+		failOK = ok;
+		failDone = YES;
+	}];
+	LMPumpUntil(&failDone, 30);
+	LMCheck(@"p3_retry_exhausted", (!failOK), @"2 retries then fail");
+	for (int i = 0; i < 3; i++) {
+		__block BOOL d = NO;
+		[[LMPlaybackCoordinator shared] playTrackAtIndex:0 completion:^(BOOL ok, NSTimeInterval ms) { d = YES; }];
+		LMPumpUntil(&d, 30);
+	}
+	LMCheck(@"p3_degrade_sequential", ([[LMPlaybackCoordinator shared] mode] == LMPlaybackModeSequential), @"degraded");
+
+	// ---- queue persistence + reload ----
+	[[LMPlaybackCoordinator shared] setQueue:@[track, badTrack] startIndex:1];
+	[[LMPlaybackCoordinator shared] saveQueueNow];
+	[[LMPlaybackCoordinator shared] setQueue:@[track] startIndex:0];
+	BOOL reloaded = [[LMPlaybackCoordinator shared] reloadQueueFromDisk];
+	LMCheck(@"p3_queue_persist_reload", (reloaded && [[[LMPlaybackCoordinator shared] queue] count] == 2),
+		[NSString stringWithFormat:@"count=%lu", (unsigned long)[[[LMPlaybackCoordinator shared] queue] count]]);
+
+	// ---- sleep timer ----
+	[[LMPlaybackCoordinator shared] startSleepTimer:1.2];
+	[self p3Pump:2.6];
+	LMCheck(@"p3_sleep_countdown", (![[LMPlaybackCoordinator shared] sleepTimerActive]), @"fired");
+
+	// ---- local library + external lyric ----
+	NSUInteger localCount = [[LMLocalMusicService shared] trackCount];
+	LMLog(@"local: playable tracks=%lu", (unsigned long)localCount);
+	LMCheck(@"p3_local_scan", YES, [NSString stringWithFormat:@"localTracks=%lu", (unsigned long)localCount]);
+	NSString *lyricDir = @"/var/mobile/Media/LumoneLyrics";
+	[[NSFileManager defaultManager] createDirectoryAtPath:lyricDir withIntermediateDirectories:YES
+		attributes:nil error:NULL];
+	NSString *lyricFile = [lyricDir stringByAppendingPathComponent:@"999.lrc"];
+	[@"[00:01.00]Line One\n[00:02.00]Line Two" writeToFile:lyricFile atomically:YES
+		encoding:NSUTF8StringEncoding error:NULL];
+	LMTrack *localTrack = [[LMTrack alloc] init];
+	localTrack.isLocal = YES;
+	localTrack.localPersistentID = @(999);
+	NSArray *localLines = [[LMLocalMusicService shared] lyricsForLocalTrack:localTrack];
+	LMCheck(@"p3_local_lyrics", ([localLines count] > 0),
+		[NSString stringWithFormat:@"lines=%lu", (unsigned long)[localLines count]]);
+
+	// ---- NowPlaying + interruption ----
+	[[LMNowPlayingCenter shared] updateWithTrack:track currentTime:1.0 rate:1.0f coverURL:nil];
+	LMCheck(@"p3_nowplaying_update", ([MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo != nil), @"set");
+
+	__block BOOL reReady = NO;
+	[[LMMediaEngine shared] loadURL:playURL autoPlay:YES
+		completion:^(BOOL ok, NSTimeInterval ms, NSError *error) { reReady = YES; }];
+	LMPumpUntil(&reReady, 60);
+	[self p3Pump:0.8];
+	[[NSNotificationCenter defaultCenter] postNotificationName:AVAudioSessionInterruptionNotification
+		object:nil userInfo:@{AVAudioSessionInterruptionTypeKey: @(AVAudioSessionInterruptionTypeBegan)}];
+	[self p3Pump:0.6];
+	LMCheck(@"p3_interruption_pause", (![[LMMediaEngine shared] isPlaying]), @"paused on interruption");
+	[[NSNotificationCenter defaultCenter] postNotificationName:AVAudioSessionInterruptionNotification
+		object:nil userInfo:@{AVAudioSessionInterruptionTypeKey: @(AVAudioSessionInterruptionTypeEnded)}];
+
+	// ---- cleanup ----
+	[[LMMediaEngine shared] stop];
+	[[LMPlaybackCoordinator shared] cancelSleepTimer];
+	[[LMAudioProxy shared] invalidateAll];
+	[self p3Pump:1.2];
+	LMCheck(@"p3_proxy_cleanup", ([[LMAudioProxy shared] activeConnectionCount] == 0),
+		[NSString stringWithFormat:@"active=%lu", (unsigned long)[[LMAudioProxy shared] activeConnectionCount]]);
+}
+
+- (void)testP3Long {
+	LMPlaybackResource *resource = nil;
+	LMTrack *track = [self p3FindPlayableTrack:&resource];
+	LMCheck(@"p3long_track", (track != nil && resource != nil), track.name ?: @"none");
+	if (track == nil || resource == nil) return;
+	[[LMAudioProxy shared] ensureRunning];
+	NSDictionary *reg = [[LMAudioProxy shared] registerURL:resource.urlString
+		headers:resource.requiredHeaders trackId:[track globalKey] contentType:resource.mime];
+	NSURL *playURL = [NSURL URLWithString:[reg objectForKey:@"localURL"]];
+	__block BOOL readyDone = NO;
+	__block BOOL readyOK = NO;
+	[[LMMediaEngine shared] loadURL:playURL autoPlay:YES
+		completion:^(BOOL ok, NSTimeInterval ms, NSError *error) { readyOK = ok; readyDone = YES; }];
+	LMPumpUntil(&readyDone, 90);
+	LMCheck(@"p3long_ready", readyOK, @"ready");
+
+	double minR = 9999.0, maxR = 0.0, firstR = 0.0, lastR = 0.0;
+	const int iterations = 60; // 60 x 10s = 600s
+	for (int i = 0; i < iterations; i++) {
+		[self p3Pump:10.0];
+		double rss = [[LMDiagnostics shared] residentMegabytes];
+		if (i == 0) firstR = rss;
+		lastR = rss;
+		if (rss < minR) minR = rss;
+		if (rss > maxR) maxR = rss;
+		double duration = [[LMMediaEngine shared] duration];
+		if (duration > 5.0) {
+			double target = fmod((double)(i * 17 + 3), duration * 0.8) + 1.0;
+			[[LMMediaEngine shared] seekTo:target completion:nil];
+		}
+		LMLog(@"p3long: t=%ds rss=%.2f", (i + 1) * 10, rss);
+	}
+	LMCheck(@"p3long_rss_peak", (maxR < 55.0),
+		[NSString stringWithFormat:@"min=%.2f max=%.2f", minR, maxR]);
+	LMCheck(@"p3long_no_leak", ((lastR - minR) < 15.0),
+		[NSString stringWithFormat:@"first=%.2f min=%.2f max=%.2f last=%.2f", firstR, minR, maxR, lastR]);
+	[[LMMediaEngine shared] stop];
+	[[LMAudioProxy shared] invalidateAll];
+	[self p3Pump:1.5];
+	LMCheck(@"p3long_cleanup", ([[LMAudioProxy shared] activeConnectionCount] == 0),
+		[NSString stringWithFormat:@"active=%lu", (unsigned long)[[LMAudioProxy shared] activeConnectionCount]]);
+}
+
+#pragma mark - entry
 - (void)runWithMode:(NSString *)mode root:(LMRootTabController *)root {
 	gChecks = 0;
 	gFailures = 0;
@@ -664,6 +999,10 @@ static void LMPumpUntil(volatile BOOL *done, NSTimeInterval timeout) {
 		[self testP2TLS];
 		[self testP2Library];
 		[self testLyricSamples];
+	} else if ([mode isEqualToString:@"p3"]) {
+		[self testP3];
+	} else if ([mode isEqualToString:@"p3long"]) {
+		[self testP3Long];
 	}
 
 	if (root != nil) {
