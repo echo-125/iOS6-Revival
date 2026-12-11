@@ -1,6 +1,6 @@
 === deb: /mnt/d/workspace/agent/ios6/lumone-ios6/packages/com.lumone.ios6_2.0.0_iphoneos-arm.deb ===
 --- install path (expect /var/mobile/LegacyApps) ---
-  PASS data-partition install: /mnt/d/workspace/agent/ios6/lumone-ios6/.theos/verify.UhcZXt/var/mobile/LegacyApps/LumoneIOS6.app
+  PASS data-partition install: /mnt/d/workspace/agent/ios6/lumone-ios6/.theos/verify.I1o9xS/var/mobile/LegacyApps/LumoneIOS6.app
 --- mach-o (expect ARM V7 EXECUTE PIE) ---
      MH_MAGIC      ARM         V7  0x00     EXECUTE    23       2844   NOUNDEFS DYLDLINK TWOLEVEL PIE
 --- LC_VERSION_MIN (expect version 6.0) ---
@@ -26,6 +26,7 @@
   LMAutotest symbols: 0
 --- deb compression (expect control.tar.gz + data.tar.gz) ---
   members: debian-binary control.tar.gz data.tar.gz 
---- evidence/p2 archive (mode: p2-0) ---
+--- evidence/p2 archive (mode: p2) ---
   evidence OK
+  tls evidence OK
 === VERIFY PASSED ===
