@@ -13,6 +13,7 @@
 #import "LMAudioProxy.h"
 #import "LMPlaybackCoordinator.h"
 #import "LMNowPlayingCenter.h"
+#import "LMAlarmManager.h"
 #import "LMTheme.h"
 #import "LMDefines.h"
 #ifdef LM_ENABLE_AUTOTEST
@@ -59,6 +60,12 @@
 	np.onPlayPause = ^{ [[LMPlaybackCoordinator shared] togglePlayPause]; };
 	np.onNext = ^{ [[LMPlaybackCoordinator shared] next]; };
 	np.onPrev = ^{ [[LMPlaybackCoordinator shared] previous]; };
+
+	UILocalNotification *launchNote =
+		[launchOptions objectForKey:UIApplicationLaunchOptionsLocalNotificationKey];
+	if (launchNote != nil) {
+		[[LMAlarmManager shared] handleAlarmTrigger];
+	}
 
 	self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
 	self.window.backgroundColor = LMColorBase();
@@ -130,7 +137,8 @@
 	}
 #endif
 	if ([route isEqualToString:@"alarm"]) {
-		LMLog(@"route: alarm (wired in P5)");
+		LMLog(@"route: alarm -> LMAlarmManager");
+		[[LMAlarmManager shared] handleAlarmTrigger];
 		return YES;
 	}
 	if ([route isEqualToString:@"ping"]) {
@@ -139,6 +147,16 @@
 	}
 	LMLog(@"route: unhandled host=%@", route);
 	return YES;
+}
+
+- (void)application:(UIApplication *)application
+	didReceiveLocalNotification:(UILocalNotification *)notification {
+	(void)application;
+	id flag = [notification.userInfo objectForKey:@"lumone_alarm"];
+	if ([flag respondsToSelector:@selector(boolValue)] && [flag boolValue]) {
+		LMLog(@"local notification: lumone_alarm");
+		[[LMAlarmManager shared] handleAlarmTrigger];
+	}
 }
 
 - (void)applicationDidBecomeActive:(UIApplication *)application {

@@ -2,6 +2,7 @@
 #import "LMTheme.h"
 #import "LMSegmented.h"
 #import "LMToast.h"
+#import "LMAlarmManager.h"
 
 @interface LMAlarmSettingsVC ()
 @property (nonatomic, strong) UISwitch *enableSwitch;
@@ -93,11 +94,21 @@
 
 - (void)saveAndToast {
 	[self save];
+	NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+	NSInteger minutes = [d integerForKey:@"lumone.alarm.minutes"];
+	if (self.enableSwitch.on) {
+		[[LMAlarmManager shared] scheduleWithMinutes:minutes
+			repeatDaily:(self.repeatSeg.selectedIndex == 0)];
+	} else {
+		[[LMAlarmManager shared] cancel];
+	}
 	[LMToast showMessage:self.enableSwitch.on ? @"闹钟已保存" : @"闹钟已关闭"];
+	[self updateStatus];
 }
 
 - (void)preview {
-	[LMToast showMessage:@"试听：P5 接通 RTC 闹钟"];
+	[[LMAlarmManager shared] previewFallbackRing];
+	[LMToast showMessage:@"铃声试听（P5 已接通）"];
 }
 
 - (void)updateStatus {
@@ -106,7 +117,8 @@
 	NSInteger minutes = [d integerForKey:@"lumone.alarm.minutes"];
 	NSString *repeat = [d integerForKey:@"lumone.alarm.repeat"] ? @"仅一次" : @"每日";
 	self.statusLabel.text = on
-		? [NSString stringWithFormat:@"已启用 · %02ld:%02ld · %@", (long)(minutes/60), (long)(minutes%60), repeat]
+		? [NSString stringWithFormat:@"已启用 · %02ld:%02ld · %@（上次来源：%@）", (long)(minutes/60), (long)(minutes%60), repeat,
+			[[LMAlarmManager shared] lastSource] ?: @"-"]
 		: @"未启用";
 }
 

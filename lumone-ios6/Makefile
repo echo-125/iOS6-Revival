@@ -54,6 +54,7 @@ LM_SOURCES = \
 	Sources/Media/LMNowPlayingCenter.m \
 	Sources/Media/LMPlaybackCoordinator.m \
 	Sources/Library/LMLocalMusicService.m \
+	Sources/Alarm/LMAlarmManager.m \
 	Sources/UI/Theme/LMTheme.m \
 	Sources/UI/Components/LMIconFactory.m \
 	Sources/UI/Components/LMToast.m \
@@ -78,7 +79,7 @@ LM_SOURCES = \
 
 LM_INCLUDES = -ISources/App -ISources/Foundation -ISources/Storage \
 	-ISources/Crypto -ISources/Models -ISources/Network \
-	-ISources/Providers -ISources/Providers/NetEase -ISources/Providers/Unblock -ISources/Library \
+	-ISources/Providers -ISources/Providers/NetEase -ISources/Providers/Unblock -ISources/Library -ISources/Alarm \
 	-ISources/Lyrics -ISources/Media \
 	-ISources/UI/Theme -ISources/UI/Components -ISources/UI/Screens -ISources/Debug
 
