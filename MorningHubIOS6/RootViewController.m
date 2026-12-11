@@ -135,10 +135,36 @@ typedef NS_ENUM(NSUInteger, MHTabIndex) {
 
 - (void)initialLoad
 {
+	// v1.0.1：冷启动分两批，降低同时发起的 TLS 握手数。
+	// 第一批（首屏必需）：briefing/latest + feeds(sources+episodes)。
+	// 第二批（可稍后）：archive + settings。
 	MHDataStore *store = [MHDataStore shared];
-	[store refreshBriefingForce:NO];
+	__block NSInteger pending = 2;
+	__weak RootViewController *weakSelf = self;
+	void (^firstBatchDone)(void) = ^{
+		pending -= 1;
+		if (pending > 0)
+			return;
+		RootViewController *ss = weakSelf;
+		if (ss == nil)
+			return;
+		// 短延迟让首屏先出，再补次要数据。
+		[ss performSelector:@selector(loadSecondaryData) withObject:nil afterDelay:0.3];
+	};
+
+	[store refreshBriefingForce:NO completion:^(MHRefreshOutcome outcome, NSError *error, MHBriefing *b) {
+		firstBatchDone();
+	}];
+	[store refreshFeedsForce:NO completion:^(NSError *error) {
+		firstBatchDone();
+	}];
+}
+
+// 第二批：往期 + 云端设置。由 initialLoad 在首批完成后延迟触发。
+- (void)loadSecondaryData
+{
+	MHDataStore *store = [MHDataStore shared];
 	[store refreshArchive];
-	[store refreshFeedsForce:NO completion:nil];
 	[store refreshSettingsWithCompletion:nil];
 }
 

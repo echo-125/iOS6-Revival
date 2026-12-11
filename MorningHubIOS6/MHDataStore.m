@@ -42,6 +42,8 @@ static NSString *const kETagDefaultsKey = @"MHBriefingETag";
 // 避免「点两下刷新只响一次」的静默。
 @property (nonatomic, strong) NSMutableArray *pendingBriefingCompletions;
 @property (nonatomic, assign) BOOL archiveLoading;
+// v1.0.1：城市搜索请求序号
+@property (nonatomic, assign) NSInteger citySearchSeq;
 @end
 
 @implementation MHDataStore
@@ -688,6 +690,21 @@ static MHDataStore *gShared = nil;
 		}
 		if (completion) completion(cities, nil);
 	}];
+}
+
+- (NSInteger)beginCitySearch
+{
+	@synchronized (self) {
+		_citySearchSeq += 1;
+		return _citySearchSeq;
+	}
+}
+
+- (BOOL)isCitySearchResultCurrent:(NSInteger)seq
+{
+	@synchronized (self) {
+		return (seq == _citySearchSeq);
+	}
 }
 
 #pragma mark - 连播队列

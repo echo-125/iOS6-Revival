@@ -245,20 +245,6 @@ static long long MHLongLongValue(NSDictionary *d, NSString *key, long long fallb
 	return fallback;
 }
 
-static NSString *MHCleanVersion(NSString *raw)
-{
-	if ([raw length] == 0)
-		return @"";
-	NSMutableString *out = [NSMutableString stringWithCapacity:[raw length]];
-	NSCharacterSet *allowed = [NSCharacterSet alphanumericCharacterSet];
-	for (NSUInteger i = 0; i < [raw length]; i++) {
-		unichar c = [raw characterAtIndex:i];
-		if ([allowed characterIsMember:c])
-			[out appendFormat:@"%C", c];
-	}
-	return out;
-}
-
 #pragma mark - 音频缓存
 
 static NSString *MHAudioPathForDate(NSString *date)
@@ -421,7 +407,7 @@ static NSDictionary *MHFetchJSON(NSString *pathWithQuery, NSTimeInterval timeout
 	req.connectTimeout = 10;
 
 	NSMutableDictionary *headers = [NSMutableDictionary dictionary];
-	headers[@"User-Agent"] = @"MorningHub-iOS6/1.0";
+	headers[@"User-Agent"] = @"MorningHub-iOS6/1.0.1";
 	headers[@"Accept"] = @"application/json";
 	if ([apiKey length] > 0)
 		headers[@"X-API-Key"] = apiKey;
@@ -485,7 +471,7 @@ static BOOL MHDownloadURLPathToFile(NSString *urlPathWithQuery, NSString *finalP
 	req.connectTimeout = 10;
 
 	NSMutableDictionary *headers = [NSMutableDictionary dictionary];
-	headers[@"User-Agent"] = @"MorningHub-iOS6/1.0";
+	headers[@"User-Agent"] = @"MorningHub-iOS6/1.0.1";
 	if ([apiKey length] > 0)
 		headers[@"X-API-Key"] = apiKey;
 	req.headers = headers;
@@ -524,12 +510,12 @@ static BOOL MHDownloadURLPathToFile(NSString *urlPathWithQuery, NSString *finalP
 	return (size > 0);
 }
 
-static BOOL MHDownloadAudio(NSString *date, NSString *sha256, NSTimeInterval timeout)
+// v1.0.1：优先用服务端返回的 audio.url，为空才回退固定路径；不再拼 ?v=。
+static BOOL MHDownloadAudio(NSString *date, NSString *servedURL, NSTimeInterval timeout)
 {
 	NSString *path = MHAudioPathForDate(date);
-	NSString *urlPath = [NSString stringWithFormat:@"/api/v1/briefing/audio/%@.mp3", date];
-	if ([sha256 length] >= 8)
-		urlPath = [urlPath stringByAppendingFormat:@"?v=%@", [sha256 substringToIndex:8]];
+	NSString *urlPath = [servedURL length] > 0 ? servedURL
+		: [NSString stringWithFormat:@"/api/v1/briefing/audio/%@.mp3", date];
 	return MHDownloadURLPathToFile(urlPath, path, timeout);
 }
 
@@ -825,7 +811,7 @@ static int MHDoPrefetch(void)
 				if (MHVerifyAudio(date, sha, size)) {
 					MHDLog(@"本地已缓存且校验通过，无需下载");
 					briefingOK = YES;
-				} else if (MHDownloadAudio(date, sha, 300.0)) {
+				} else if (MHDownloadAudio(date, MHStringValue(audio, @"url", nil), 300.0)) {
 					if (MHVerifyAudio(date, sha, size)) {
 						briefingOK = YES;
 					} else {
@@ -864,10 +850,9 @@ static int MHDoPrefetch(void)
 			if (!feedOK) {
 				if (existing > 0)
 					[[NSFileManager defaultManager] removeItemAtPath:fPath error:NULL];
-				NSString *etag = MHCleanVersion(MHStringValue(audio, @"etag", @""));
-				NSString *uPath = [NSString stringWithFormat:@"/api/v1/feeds/audio/%@.mp3", eid];
-				if ([etag length] > 0)
-					uPath = [uPath stringByAppendingFormat:@"?v=%@", etag];
+				NSString *uPath = MHStringValue(audio, @"url", nil);
+				if ([uPath length] == 0)
+					uPath = [NSString stringWithFormat:@"/api/v1/feeds/audio/%@.mp3", eid];
 				if (MHDownloadURLPathToFile(uPath, fPath, 300.0)) {
 					long long got = MHFileSize(fPath);
 					if (expectedSize <= 0 || got == expectedSize) {
@@ -1047,7 +1032,7 @@ static int MHDoFire(BOOL noDelay)
 		if ([date length] > 0 && [audio isKindOfClass:[NSDictionary class]]) {
 			NSString *sha = MHStringValue(audio, @"sha256", nil);
 			NSString *path = MHAudioPathForDate(date);
-			if (MHDownloadAudio(date, sha, kQuickFetchTimeoutSec) &&
+			if (MHDownloadAudio(date, MHStringValue(audio, @"url", nil), kQuickFetchTimeoutSec) &&
 				MHVerifyAudio(date, sha, MHLongLongValue(audio, @"size_bytes", -1))) {
 				MHDLog(@"快速拉取成功，加入队列首位");
 				[playPaths insertObject:path atIndex:0];

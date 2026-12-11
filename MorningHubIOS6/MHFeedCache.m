@@ -180,7 +180,7 @@ static MHFeedCache *gShared = nil;
 	long long expected = episode ? episode.audioSizeBytes : -1;
 	__block LNKTask *task = nil;
 	task = [[MHAPI shared] downloadFeedAudio:episodeId toPath:tmpPath resumeFrom:resumeFrom
-		version:(episode ? episode.audioEtag : @"")
+		servedURL:(episode ? episode.audioURL : @"") etag:(episode ? episode.audioEtag : @"")
 		progress:^(long long received, long long exp) {
 			double fraction = 0;
 			if (exp > 0) {

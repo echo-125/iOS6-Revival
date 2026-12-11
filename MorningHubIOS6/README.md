@@ -66,7 +66,7 @@ section header/footer 的文字也要在 `willDisplayHeaderView:` / `willDisplay
 
 ---
 
-## Tab 1｜早报首页（终版：两张舒展大卡片）
+## Tab 1｜播报首页（终版：两张舒展大卡片）
 
 首页只负责「看天气」和「听早报」。**底部两个按钮已全部迁走**：
 
@@ -154,7 +154,7 @@ Row 3  y=140  h=20  → 140..160   ● 已离线 1.1 MB（整行，宽 253pt）
 
 | # | Tab | 职责 |
 | - | :-- | :-- |
-| 0 | **早报** | 纯粹的每日收听与总览中心（3 块组件） |
+| 0 | **播报** | 纯粹的每日收听与总览中心（3 块组件） |
 | 1 | **资讯** | 独立的全屏文字阅读页 |
 | 2 | **闹钟** | 早报闹钟设定 + 床头模式入口 |
 | 3 | **监控** | 云主机 / Docker 实时监控 |
@@ -204,31 +204,32 @@ Tab 图标全部是 **CoreGraphics 手绘 30×30pt 线框**（早报=报纸 / �
 
 ---
 
-## 新版详情页 / 播报稿页
+## 播报详情页 / 播报稿页（全暗黑）
 
-**资讯详情**（`BriefingDetailViewController`）：`UIScrollView` + 暖白纸面 `#F7F5F0`，左右 16pt 留白。
+> 说明：早期版本这里是暖白纸面，现已并入全 App 统一暗黑色板，本节按下述实装为准。
 
-- 顶栏：分类胶囊 + 信源域名 + 发布时间
-- 标题：18pt 粗体 `#0F172A` + `NSAttributedString` 5pt 行距
-- **核心解读卡片**（纯白圆角）：渲染 `item.detail`；旧数据没有 `detail` 时回退 `summary`，
+**资讯详情**（`BriefingDetailViewController`）：`UIScrollView`，页面底色 `#11151B`，左右 16pt 留白。
+
+- 顶栏：分类胶囊 + 信源域名 + 发布时间（13pt `#94A3B8`）
+- 标题：19pt 粗体 `#F1F5F9` + 6pt 行距
+- **核心解读卡片**（`#1B212C` + `#293241` 描边圆角）：渲染 `item.detail`；旧数据没有 `detail` 时回退 `summary`，
   永不出现空页面（`-[MHBriefingItem bodyText]` 保证非 nil）
-- **原信源摘录卡片**（浅暖灰 `#ECEAE3` + 左侧 3pt 竖线）：`item.sourceContent` 非空才显示，
-  13.5pt + 5pt 行距，并做 HTML 标签 / 实体 / 连续空白清洗
-- 底部：左「复制原文链接」（写 `UIPasteboard` + `MHToast` 提示已复制）、右「收听今日早报」
+- **原信源摘录卡片**（`#151B24` + 左侧 3pt `#38BDF8` 竖线）：`item.sourceContent` 非空才显示，
+  14pt `#94A3B8` + 6pt 行距，并做 HTML 标签 / 实体 / 连续空白清洗
+- 底部：左「打开原文」（`#1B212C` + `#334155` 描边）、右「收听今日早报」（蓝渐变）
 
-> **后端契约现状**：`/api/v1/briefing/latest` 目前只下发
-> `items[].{title, summary, category, url}`，**没有 `detail` 与 `source_content`**。
-> 客户端两种字段名都容忍（`detail`/`body`、`source_content`/`sourceContent`/`excerpt`），
-> 缺失时按上面的降级路径走，不会出现空卡片。
+> **后端契约**：自 2026-12-10 19:20 起 `/api/v1/briefing/latest` 的 `items[]` 已带
+> `detail`、`source_content`、`source`、`published_at`。客户端两种字段名都容忍
+> （`detail`/`body`、`source_content`/`sourceContent`/`excerpt`），缺失时按上面的降级路径走。
 
 **播报稿**（`BroadcastScriptViewController`）：`UIScrollView` + 逐段 `UILabel`，
 **不用裸 `UITextView`**（iOS 6 没有 `textContainerInset`，靠 `contentInset` 凑的留白会跟着内容滚）。
-暖白 `#F6F4EE`，左右 18pt。
+背景 `#11151B`，信息卡与正文卡均为 `#1B212C` + `#293241` 描边，左右 18pt。
 
-- 顶部标题头卡：`2026-12-10 早报逐字稿` + `约 775 字 · 时长 2:23`
+- 顶部标题头卡：`YYYY-MM-DD 早报逐字稿` + `约 XXX 字 · 时长 X:XX`
 - 按 `\n\n` 拆段，每段一张独立卡片，自动识别章节眉标
   （`今日天气` / `重点速览` / `逐条详述` / `结语`，识别不出来就不配眉标，绝不硬贴）
-- 正文 15.5pt + 7pt 行距（`NSAttributedString` + `NSMutableParagraphStyle`，只用 iOS 6.0 原生属性）
+- 正文 16.5pt `#DCE3EC` + 8pt 行距（`NSAttributedString` + `NSMutableParagraphStyle`，只用 iOS 6.0 原生属性）
 - 底部 48pt 深色迷你播放条 `#151A22`：顶部 2pt 进度条 + 左播放圆钮 + 中 `0:21 / 2:32` + 右 `1.0x`
 
 ---

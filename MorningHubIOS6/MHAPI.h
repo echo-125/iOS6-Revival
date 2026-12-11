@@ -35,6 +35,9 @@ typedef void (^LNKResponseDataBlock)(LNKResponse *resp, NSData *data, NSError *e
 
 + (instancetype)shared;
 
+// v1.0.1：动态 User-Agent（MorningHub-iOS6/<Info.plist 版本>）。
++ (NSString *)userAgentString;
+
 // 默认取 [MHConfig shared]。
 @property (nonatomic, strong) MHConfig *config;
 
@@ -58,12 +61,14 @@ typedef void (^LNKResponseDataBlock)(LNKResponse *resp, NSData *data, NSError *e
                          progress:(LNKProgressBlock)progress
                        completion:(void (^)(NSString *savedPath, NSError *error))completion;
 
-// 同上，但 URL 追加 ?v=<sha256 前 8 位> 破边缘缓存。
-// 实测同一 URL 会被缓存住旧内容，导致下载文件与元信息的 sha256/size 不符。
+// v1.0.1：优先使用服务端返回的 audio.url（相对路径），为空时回退
+// /api/v1/briefing/audio/{date}.mp3。续传且 etag 为强 ETag 时自动带 If-Range，
+// 服务端文件更新时平滑回落 200 全量重下。不再拼接 ?v= 破缓存参数。
 - (LNKTask *)downloadAudioForDate:(NSString *)date
                            toPath:(NSString *)path
                        resumeFrom:(long long)offset
-                          version:(NSString *)version
+                        servedURL:(NSString *)servedURL
+                            etag:(NSString *)etag
                          progress:(LNKProgressBlock)progress
                        completion:(void (^)(NSString *savedPath, NSError *error))completion;
 
@@ -96,7 +101,8 @@ typedef void (^LNKResponseDataBlock)(LNKResponse *resp, NSData *data, NSError *e
 - (LNKTask *)downloadFeedAudio:(NSString *)episodeId
                         toPath:(NSString *)path
                     resumeFrom:(long long)offset
-                       version:(NSString *)version
+                     servedURL:(NSString *)servedURL
+                         etag:(NSString *)etag
                       progress:(LNKProgressBlock)progress
                     completion:(void (^)(NSString *savedPath, NSError *error))completion;
 

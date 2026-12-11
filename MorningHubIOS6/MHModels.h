@@ -37,6 +37,11 @@
 @property (nonatomic, copy) NSString *date;
 @property (nonatomic, copy) NSString *filename;
 @property (nonatomic, copy) NSString *sha256;
+// v1.0.1：服务端契约承诺 audio.url 恒存在（相对路径 /api/v1/briefing/audio/{date}.mp3）。
+// 客户端优先用它拼基础地址下载，服务端改路径时无需再改客户端。
+@property (nonatomic, copy) NSString *url;
+// 音频强 ETag（音频不走 gzip，不会被弱化为 W/"..."）。存在时用于续传 If-Range。
+@property (nonatomic, copy) NSString *etag;
 @property (nonatomic, assign) long long sizeBytes;
 @property (nonatomic, assign) double durationSec;
 + (instancetype)metaWithDictionary:(NSDictionary *)dict;
@@ -117,8 +122,12 @@
 @property (nonatomic, assign) long long audioSizeBytes;
 @property (nonatomic, copy)   NSString *audioFilename;
 @property (nonatomic, copy)   NSString *audioEtag;
+// 服务端契约 audio.url（相对路径 /api/v1/feeds/audio/{id}.mp3）。优先用它下载。
+@property (nonatomic, copy)   NSString *audioURL;
 
-@property (nonatomic, copy)   NSString *transcriptStatus;  // ready / none / pending
+// 服务端契约：status = ready | unavailable；source = bilibili_official | none。
+// unavailable 表示无官方软字幕、仅交付音频，属正常降级，不是故障。
+@property (nonatomic, copy)   NSString *transcriptStatus;
 @property (nonatomic, copy)   NSString *summary;
 @property (nonatomic, strong) NSArray *keyPoints;          // NSString 数组
 @property (nonatomic, copy)   NSString *cleanText;         // 详情接口才有的完整文稿

@@ -1,6 +1,6 @@
 Package: com.he2000.morninghub
 Name: MorningHubIOS6
-Version: 0.0.1
+Version: 1.0.1
 Architecture: iphoneos-arm
 Description: 科技AI生活早报闹钟 + 云主机监控
 Maintainer: root

@@ -1,5 +1,7 @@
 #import "MHConfig.h"
 
+#import <CoreFoundation/CoreFoundation.h>
+
 NSString *const MHConfigDirectory = @"/var/mobile/Library/Application Support/MorningHub";
 NSString *const MHConfigPath = @"/var/mobile/Library/Application Support/MorningHub/config.plist";
 NSString *const MHAudioCacheDirectory = @"/var/mobile/Library/Caches/MorningHub/audio";
@@ -7,6 +9,21 @@ NSString *const MHBriefingCacheDirectory = @"/var/mobile/Library/Caches/MorningH
 NSString *const MHBriefingCachePath = @"/var/mobile/Library/Caches/MorningHub/briefing-latest.json";
 
 NSString *const MHDefaultBaseURL = @"https://example.invalid";
+
+// v1.0.1：严格 percent-encoding。旧的 stringByAddingPercentEscapesUsingEncoding
+// 不转义 & + = ? # % 等保留字符，城市名/搜索词含这些字符时会拼坏 query。
+static NSString *MHEscapeQueryValue(NSString *value)
+{
+	NSString *s = [value isKindOfClass:[NSString class]] ? value : [value description];
+	if (s == nil)
+		return @"";
+	CFStringRef original = (__bridge CFStringRef)s;
+	CFStringRef escaped = CFURLCreateStringByAddingPercentEscapes(
+		NULL, original, NULL,
+		CFSTR("!*'();:@&=+$,/?%#[] "),
+		kCFStringEncodingUTF8);
+	return escaped ? (__bridge_transfer NSString *)escaped : s;
+}
 
 #pragma mark - MHAlarmConfig
 
@@ -227,9 +244,8 @@ static MHConfig *gShared = nil;
 	NSMutableArray *pairs = [NSMutableArray array];
 	for (NSString *key in [[query allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
 		id value = query[key];
-		// 值只允许 URL 里的安全字符；日期与天数足够用。
-		NSString *escaped = [[value description]
-			stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+		// v1.0.1：严格转义保留字符（& + = ? # % / 等），不再依赖已废弃 API。
+		NSString *escaped = MHEscapeQueryValue(value);
 		[pairs addObject:[NSString stringWithFormat:@"%@=%@", key, escaped]];
 	}
 	return [pairs componentsJoinedByString:@"&"];

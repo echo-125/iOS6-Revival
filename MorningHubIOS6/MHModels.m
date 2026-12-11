@@ -164,6 +164,8 @@ NSString *MHFormatDuration(double seconds)
 	m.date = MHString(dict[@"date"]);
 	m.filename = MHString(dict[@"filename"]);
 	m.sha256 = MHString(dict[@"sha256"]);
+	m.url = MHString(dict[@"url"]);
+	m.etag = MHString(dict[@"etag"]);
 	m.sizeBytes = MHLongLong(dict[@"size_bytes"], -1);
 	m.durationSec = MHNumber(dict[@"duration_sec"], 0);
 	if ([m.date length] == 0 && [m.filename length] == 0)
@@ -558,11 +560,12 @@ NSString *MHFormatDuration(double seconds)
 		e.audioSizeBytes = MHLongLong(audio[@"size_bytes"], -1);
 		e.audioFilename = MHString(audio[@"filename"]) ?: @"";
 		e.audioEtag = MHString(audio[@"etag"]) ?: @"";
+		e.audioURL = MHString(audio[@"url"]) ?: @"";
 	}
 
 	NSDictionary *tr = dict[@"transcript"];
 	if ([tr isKindOfClass:[NSDictionary class]]) {
-		e.transcriptStatus = MHString(tr[@"status"]) ?: @"none";
+		e.transcriptStatus = MHString(tr[@"status"]) ?: @"unavailable";
 		e.summary = MHString(tr[@"summary"]) ?: @"";
 		id kp = tr[@"key_points"];
 		if ([kp isKindOfClass:[NSArray class]]) {

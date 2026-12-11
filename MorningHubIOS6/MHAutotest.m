@@ -49,6 +49,19 @@ static NSString *const kTriggerPath = @"/var/mobile/morninghub_autotest.trigger"
 
 #if MH_AUTOTEST_ACTIVE
 
+// v1.0.1 回归：直接调用私有实现做纯逻辑断言（不改动公开头文件）。
+@interface MHAPI (V101Tests)
+- (BOOL)isTransientNetworkError:(NSError *)e;
+- (BOOL)isCertificateTLSFailure:(NSError *)e;
+- (BOOL)shouldRetryStatus:(NSInteger)status method:(NSString *)method retriesLeft:(NSInteger)left;
+- (LNKRequest *)requestForPath:(NSString *)path query:(NSDictionary *)query;
+- (LNKRequest *)audioRequestForServedURL:(NSString *)servedURL fallbackPath:(NSString *)fallbackPath;
+- (void)applyResumeHeadersToRequest:(LNKRequest *)r etag:(NSString *)etag resumeFrom:(long long)offset;
+@end
+@interface MHConfig (V101Tests)
++ (NSString *)queryString:(NSDictionary *)query;
+@end
+
 static int gChecks = 0;
 static int gFailures = 0;
 
@@ -519,10 +532,11 @@ static void test_audio_pipeline(void)
 	// 之前用「探测下载 + 缓存下载」并发写同一路径，两个任务互相追加，
 	// 最终文件是 86016+2261830 的畸形大小，看起来像续传算错——其实是测试脚本自己造成的。
 	//
-	// 注意：这里**必须传 meta**（不能传 nil）。传 nil 时不会加 ?v=<sha256前8位> 破缓存，
-	// 会拿到边缘节点上残留的旧音频（实测 1216931），而后面带 meta 的续传下载拿到的是
-	// 当前真实文件（1144624），两次大小不一致 → 断言误判成「续传失败」。
-	// 这是测试手法的问题，不是产品 bug：生产路径（ensureAudioForDate:meta:）一直带版本号。
+	// 注意：这里**必须传 meta**（不能传 nil）。v1.0.1 起下载改用服务端 audio.url 并移除
+	// ?v= 破缓存参数，但仍依赖 meta 提供 sha256/size 做完整性校验；meta 为 nil 会退化为
+	// 无校验，且拿不到 audio.url/etag，断言会失去意义。
+	// （历史上曾因边缘节点缓存旧音频导致「完整下载 vs 续传后」大小不一致，服务端现已
+	//  统一下发 Cache-Control: private, no-cache 并 Bypass 边缘缓存。）
 	__block BOOL firstDone = NO;
 	__block NSError *firstError = nil;
 	[[MHAudioCache shared] ensureAudioForDate:date meta:briefing.audio progress:nil
@@ -3348,6 +3362,96 @@ static void test_p6_offline_fallback(void)
 // P6：多源 + Phase 1/2 验收（双 Key 鉴权、连播队列、多源资讯、监控内容服务、
 //     云端设置往返、往期页色差与浅灰箭头）。
 // ===========================================================================
+// v1.0.1 网络可靠性与契约对齐回归（纯逻辑，不依赖真网络）。
+static void test_v101_net_contract(void)
+{
+	MHAPI *api = [MHAPI shared];
+	MHConfig *cfg = [MHConfig reload];
+	api.config = cfg;
+
+	// 1) TLS 证书校验失败：绝不重试
+	NSError *certErr = [NSError errorWithDomain:LNKErrorDomain code:LNKErrorCodeTLS
+		userInfo:@{LNKTLSErrorCodeKey: @(LNKTLSErrorCertExpired),
+			NSLocalizedDescriptionKey: @"TLS verification failed"}];
+	BOOL certFatal = (![api isTransientNetworkError:certErr] && [api isCertificateTLSFailure:certErr]);
+	check(@"v1.0.1 重试：证书校验失败不重试", certFatal,
+		[NSString stringWithFormat:@"transient=%d cert=%d",
+			(int)[api isTransientNetworkError:certErr], (int)[api isCertificateTLSFailure:certErr]]);
+
+	// 2) TLS 握手断连 / Transport 映射：可重试
+	NSError *handshakeErr = [NSError errorWithDomain:LNKErrorDomain code:LNKErrorCodeTLS
+		userInfo:@{NSLocalizedDescriptionKey: @"SSL connect error"}];
+	NSError *recvErr = [NSError errorWithDomain:LNKErrorDomain code:LNKErrorCodeTransport
+		userInfo:@{NSLocalizedDescriptionKey: @"Failure when receiving data from the peer"}];
+	BOOL handshakeRetry = ([api isTransientNetworkError:handshakeErr] &&
+		[api isTransientNetworkError:recvErr]);
+	check(@"v1.0.1 重试：TLS 握手 EOF/连接重置可重试", handshakeRetry,
+		[NSString stringWithFormat:@"tls=%d transport=%d",
+			(int)[api isTransientNetworkError:handshakeErr], (int)[api isTransientNetworkError:recvErr]]);
+
+	// 3) 5xx：GET 可重试；POST 5xx 与 4xx、无剩余次数均不重试
+	BOOL get503 = [api shouldRetryStatus:503 method:LNKMethodGET retriesLeft:3];
+	BOOL post503 = [api shouldRetryStatus:503 method:LNKMethodPOST retriesLeft:3];
+	BOOL get404 = [api shouldRetryStatus:404 method:LNKMethodGET retriesLeft:3];
+	BOOL noLeft = [api shouldRetryStatus:503 method:LNKMethodGET retriesLeft:0];
+	check(@"v1.0.1 重试：GET 5xx 重试，POST 5xx / 4xx / 无次数不重试",
+		(get503 && !post503 && !get404 && !noLeft),
+		[NSString stringWithFormat:@"get503=%d post503=%d get404=%d noLeft=%d",
+			(int)get503, (int)post503, (int)get404, (int)noLeft]);
+
+	// 4) 查询串严格转义 & + = ? # % /
+	NSString *qs = [MHConfig queryString:@{@"q": @"a&b+c=d?e#f%g/h"}];
+	BOOL escaped = ([qs rangeOfString:@"q=a%26b%2Bc%3Dd%3Fe%23f%25g%2Fh"].location != NSNotFound);
+	check(@"v1.0.1 编码：query 严格转义 & + = ? # % /", escaped, qs ?: @"nil");
+
+	// 5) 优先 audio.url、无 ?v=、audio.url 为空回退固定路径
+	LNKRequest *served = [api audioRequestForServedURL:@"/api/v1/briefing/audio/2026-12-11.mp3"
+		fallbackPath:@"/api/v1/briefing/audio/fallback.mp3"];
+	BOOL servedOK = ([served.url rangeOfString:@"/api/v1/briefing/audio/2026-12-11.mp3"].location != NSNotFound
+		&& [served.url rangeOfString:@"?v="].location == NSNotFound);
+	LNKRequest *fallback = [api audioRequestForServedURL:nil
+		fallbackPath:@"/api/v1/feeds/audio/epX.mp3"];
+	BOOL fallbackOK = ([fallback.url rangeOfString:@"/api/v1/feeds/audio/epX.mp3"].location != NSNotFound);
+	check(@"v1.0.1 契约：优先 audio.url 且无 ?v=、空则回退", (servedOK && fallbackOK),
+		[NSString stringWithFormat:@"served=%@ fallback=%@", served.url, fallback.url]);
+
+	// 6) If-Range：仅续传 + 强 ETag 才注入
+	LNKRequest *r1 = [LNKRequest requestWithURL:@"https://x/y"];
+	[api applyResumeHeadersToRequest:r1 etag:@"\"abc123\"" resumeFrom:100];
+	BOOL ifRangeOK = [r1.headers[@"If-Range"] isEqualToString:@"\"abc123\""];
+	LNKRequest *r2 = [LNKRequest requestWithURL:@"https://x/y"];
+	[api applyResumeHeadersToRequest:r2 etag:@"\"abc123\"" resumeFrom:0];
+	LNKRequest *r3 = [LNKRequest requestWithURL:@"https://x/y"];
+	[api applyResumeHeadersToRequest:r3 etag:@"W/\"weak\"" resumeFrom:100];
+	BOOL ifRangeGuard = (r2.headers[@"If-Range"] == nil && r3.headers[@"If-Range"] == nil);
+	check(@"v1.0.1 续传：强 ETag 且 resume>0 才带 If-Range", (ifRangeOK && ifRangeGuard),
+		[NSString stringWithFormat:@"strong=%@ r2=%@ r3=%@",
+			r1.headers[@"If-Range"], r2.headers[@"If-Range"], r3.headers[@"If-Range"]]);
+
+	// 7) MHAudioMeta / MHFeedEpisode 解析 audio.url
+	MHAudioMeta *am = [MHAudioMeta metaWithDictionary:@{@"date": @"2026-12-11",
+		@"url": @"/api/v1/briefing/audio/2026-12-11.mp3"}];
+	MHFeedEpisode *ep = [MHFeedEpisode episodeWithDictionary:@{@"id": @"ep1",
+		@"audio": @{@"available": @YES, @"url": @"/api/v1/feeds/audio/ep1.mp3", @"etag": @"\"e\""}}];
+	BOOL parseOK = ([[am url] hasSuffix:@"/api/v1/briefing/audio/2026-12-11.mp3"]
+		&& [[ep audioURL] hasSuffix:@"/api/v1/feeds/audio/ep1.mp3"]);
+	check(@"v1.0.1 契约：MHAudioMeta/MHFeedEpisode 解析 audio.url", parseOK,
+		[NSString stringWithFormat:@"meta=%@ feed=%@", am.url, ep.audioURL]);
+
+	// 8) 城市搜索序号：旧 token 作废
+	MHDataStore *store = [MHDataStore shared];
+	NSInteger t1 = [store beginCitySearch];
+	NSInteger t2 = [store beginCitySearch];
+	BOOL seqOK = (![store isCitySearchResultCurrent:t1] && [store isCitySearchResultCurrent:t2]);
+	check(@"v1.0.1 城市搜索：过期 searchSeq 结果被丢弃", seqOK,
+		[NSString stringWithFormat:@"t1=%ld t2=%ld", (long)t1, (long)t2]);
+
+	// 9) User-Agent 含 1.0.1
+	NSString *ua = [MHAPI userAgentString];
+	check(@"v1.0.1 版本：User-Agent 含 1.0.1", ([ua rangeOfString:@"1.0.1"].location != NSNotFound),
+		ua ?: @"nil");
+}
+
 static void test_p6_multisource(void)
 {
 	MHDataStore *store = [MHDataStore shared];
@@ -4013,8 +4117,9 @@ void MHAutotestRun(void)
 	}
 
 	if ([mode isEqualToString:@"p6"]) {
-		// P6：多源 + Phase 1/2 验收。
+		// P6：多源 + Phase 1/2 验收 + v1.0.1 网络可靠性/契约回归。
 		test_p6_multisource();
+		test_v101_net_contract();
 		MHLog(@"rss at end: %lld KB", MHRSSBytes() / 1024);
 		finish();
 		return;

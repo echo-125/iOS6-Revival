@@ -258,7 +258,7 @@ static MHAudioCache *gShared = nil;
 
 	__block LNKTask *task = nil;
 	task = [[MHAPI shared] downloadAudioForDate:date toPath:tmpPath resumeFrom:resumeFrom
-		version:meta.sha256
+		servedURL:meta.url etag:meta.etag
 		progress:^(long long received, long long expected) {
 			double fraction = 0;
 			if (expected > 0) {

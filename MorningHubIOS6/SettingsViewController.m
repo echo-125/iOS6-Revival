@@ -536,6 +536,8 @@
 @property (nonatomic, strong) UITableView *table;
 @property (nonatomic, strong) UILabel *hint;
 @property (nonatomic, strong) NSArray *cities;
+// v1.0.1：400ms 防抖 + 请求序号防乱序
+@property (nonatomic, copy) NSString *pendingQuery;
 @end
 
 @implementation MHCitySearchViewController
@@ -587,8 +589,15 @@
 {
 	NSString *q = [f.text stringByTrimmingCharactersInSet:
 		[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+
+	// 输入变化即取消尚未触发的延时请求（400ms 防抖）。
+	[NSObject cancelPreviousPerformRequestsWithTarget:self
+		selector:@selector(runPendingSearch) object:nil];
+
 	if ([q length] < 2) {
 		// 单字/空：直接给提示，不发请求（避免 0 条被误判为接口故障）。
+		// 同时推进序号，让仍在飞的旧请求结果一律作废。
+		[[MHDataStore shared] beginCitySearch];
 		self.cities = @[];
 		[self.table reloadData];
 		self.hint.text = @"输入至少 2 个字，如 深圳 / 上海";
@@ -596,15 +605,33 @@
 		return;
 	}
 	self.hint.hidden = YES;
+	self.pendingQuery = q;
+	[self performSelector:@selector(runPendingSearch) withObject:nil afterDelay:0.4];
+}
+
+- (void)runPendingSearch
+{
+	NSString *q = self.pendingQuery;
+	if ([q length] < 2)
+		return;
+	// 每次真正发请求取一个递增序号；过期返回结果按序号丢弃。
+	NSInteger token = [[MHDataStore shared] beginCitySearch];
 	__weak MHCitySearchViewController *weakSelf = self;
 	[[MHDataStore shared] searchCities:q completion:^(NSArray *cities, NSError *error) {
 		MHCitySearchViewController *ss = weakSelf;
 		if (ss == nil) return;
+		if (![[MHDataStore shared] isCitySearchResultCurrent:token])
+			return;   // 慢回的旧结果，丢弃
 		ss.cities = cities ?: @[];
 		[ss.table reloadData];
 		ss.hint.text = [ss.cities count] > 0 ? @"" : @"未找到匹配城市，换个关键词试试";
 		ss.hint.hidden = ([ss.cities count] > 0);
 	}];
+}
+
+- (void)dealloc
+{
+	[NSObject cancelPreviousPerformRequestsWithTarget:self];
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section

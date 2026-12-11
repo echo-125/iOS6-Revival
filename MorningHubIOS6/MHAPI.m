@@ -3,8 +3,40 @@
 
 #import <CommonCrypto/CommonDigest.h>
 
-NSString *const MHUserAgent = @"MorningHub-iOS6/1.0";
+NSString *const MHUserAgent = @"MorningHub-iOS6/1.0.1";
 NSString *const MHAPIErrorDomain = @"MHAPIErrorDomain";
+
+// v1.0.1：User-Agent 动态取 Info.plist 的 CFBundleShortVersionString，
+// 避免 Info.plist / control / 二进制里的 UA 三处版本漂移。
+static NSString *MHUserAgentString(void)
+{
+	NSString *v = [[[NSBundle mainBundle] infoDictionary]
+		objectForKey:@"CFBundleShortVersionString"];
+	if ([v length] == 0)
+		v = @"1.0.1";
+	return [NSString stringWithFormat:@"MorningHub-iOS6/%@", v];
+}
+
+@interface MHAPI ()
+- (void)applyCommonHeadersToRequest:(LNKRequest *)r;
+- (LNKRequest *)requestForPath:(NSString *)path query:(NSDictionary *)query;
+- (LNKRequest *)audioRequestForServedURL:(NSString *)servedURL fallbackPath:(NSString *)fallbackPath;
+- (void)applyResumeHeadersToRequest:(LNKRequest *)r etag:(NSString *)etag resumeFrom:(long long)offset;
+- (LNKTask *)downloadRequest:(LNKRequest *)r toPath:(NSString *)path resumeFrom:(long long)offset
+                    progress:(LNKProgressBlock)progress
+                  completion:(void (^)(NSString *, NSError *))completion;
+- (BOOL)isCertificateTLSFailure:(NSError *)e;
+- (BOOL)isTransientNetworkError:(NSError *)e;
+- (BOOL)shouldRetryStatus:(NSInteger)status method:(NSString *)method retriesLeft:(NSInteger)left;
+- (NSString *)logPathForRequest:(LNKRequest *)r;
+- (void)logRequestFinished:(LNKRequest *)r response:(LNKResponse *)resp error:(NSError *)e
+                     start:(NSTimeInterval)start retries:(NSInteger)retries;
+- (LNKTask *)sendRetriableRequest:(LNKRequest *)r completion:(LNKResponseDataBlock)completion;
+- (LNKTask *)sendRetriableRequest:(LNKRequest *)r retriesLeft:(NSInteger)left
+                         rootTask:(LNKTask *)rootTask startTime:(NSTimeInterval)start
+                          retries:(NSInteger)retries completion:(LNKResponseDataBlock)completion;
+- (LNKTask *)sendJSONRequest:(LNKRequest *)r completion:(MHJSONBlock)completion;
+@end
 
 @implementation MHAPI
 
@@ -21,6 +53,11 @@ static MHAPI *gShared = nil;
 	}
 }
 
++ (NSString *)userAgentString
+{
+	return MHUserAgentString();
+}
+
 - (MHConfig *)config
 {
 	if (_config == nil)
@@ -30,13 +67,25 @@ static MHAPI *gShared = nil;
 
 #pragma mark - request plumbing
 
+// 所有请求共用的鉴权/身份头。只在这里写一次，避免各请求漂移。
+- (void)applyCommonHeadersToRequest:(LNKRequest *)r
+{
+	NSMutableDictionary *headers = [NSMutableDictionary dictionary];
+	headers[@"User-Agent"] = MHUserAgentString();
+	headers[@"Accept"] = @"application/json";
+	NSString *key = self.config.apiKey;
+	if ([key length] > 0)
+		headers[@"X-API-Key"] = key;
+	r.headers = headers;
+}
+
 // 所有请求的唯一出口：这里保证 https、UA、X-API-Key 三件事，别处不许绕过。
 - (LNKRequest *)requestForPath:(NSString *)path query:(NSDictionary *)query
 {
 	NSString *urlString = [self.config absoluteURLStringForPath:path query:query];
 
 	LNKRequest *r = [LNKRequest requestWithURL:urlString];
-	r.timeout = 30;
+	r.timeout = 20;          // v1.0.1：普通 JSON 由 30s 收紧到 20s（音频下载单独 300s）
 	r.connectTimeout = 15;
 
 	if (![urlString hasPrefix:@"https://"]) {
@@ -45,15 +94,56 @@ static MHAPI *gShared = nil;
 		return r;
 	}
 
-	NSMutableDictionary *headers = [NSMutableDictionary dictionary];
-	headers[@"User-Agent"] = MHUserAgent;
-	headers[@"Accept"] = @"application/json";
-	NSString *key = self.config.apiKey;
-	if ([key length] > 0)
-		headers[@"X-API-Key"] = key;
-	r.headers = headers;
-
+	[self applyCommonHeadersToRequest:r];
 	return r;
+}
+
+// v1.0.1：下载请求按服务端返回的 audio.url 拼地址，为空才回退固定路径。
+// servedURL 可能是相对路径（/api/v1/...），也可能是绝对 URL。
+- (LNKRequest *)audioRequestForServedURL:(NSString *)servedURL
+                            fallbackPath:(NSString *)fallbackPath
+{
+	NSString *urlString = nil;
+	if ([servedURL length] > 0) {
+		if ([servedURL hasPrefix:@"https://"] || [servedURL hasPrefix:@"http://"]) {
+			urlString = servedURL;
+		} else {
+			NSString *p = [servedURL hasPrefix:@"/"] ? servedURL
+				: [@"/" stringByAppendingString:servedURL];
+			urlString = [self.config absoluteURLStringForPath:p query:nil];
+		}
+	} else if ([fallbackPath length] > 0) {
+		urlString = [self.config absoluteURLStringForPath:fallbackPath query:nil];
+	}
+
+	LNKRequest *r = [LNKRequest requestWithURL:urlString ?: @""];
+	r.timeout = 300;         // 1–5 MB 音频在慢速 Wi-Fi 下留足
+	r.connectTimeout = 15;
+
+	if (![urlString hasPrefix:@"https://"]) {
+		r.url = @"";
+		return r;
+	}
+
+	[self applyCommonHeadersToRequest:r];
+	return r;
+}
+
+// v1.0.1：续传时若已有强 ETag，注入 If-Range。弱 ETag（W/"..."）不能用于
+// If-Range（RFC 7233 要求强校验器），会被服务端忽略退回 200，因此跳过。
+- (void)applyResumeHeadersToRequest:(LNKRequest *)r
+                               etag:(NSString *)etag
+                         resumeFrom:(long long)offset
+{
+	if (r == nil || offset <= 0 || [etag length] == 0)
+		return;
+	NSString *t = [etag stringByTrimmingCharactersInSet:
+		[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+	if ([t length] == 0 || [t hasPrefix:@"W/"] || [t hasPrefix:@"w/"])
+		return;
+	if (![t hasPrefix:@"\""])
+		t = [NSString stringWithFormat:@"\"%@\"", t];
+	[r setHeader:t forName:@"If-Range"];
 }
 
 - (NSError *)errorWithCode:(MHAPIErrorCode)code message:(NSString *)message
@@ -145,12 +235,7 @@ static MHAPI *gShared = nil;
 	LNKRequest *r = [LNKRequest requestWithURL:urlString];
 	r.timeout = 20;
 	r.connectTimeout = 12;
-	NSMutableDictionary *headers = [NSMutableDictionary dictionary];
-	headers[@"User-Agent"] = MHUserAgent;
-	headers[@"Accept"] = @"application/json";
-	if ([self.config.apiKey length] > 0)
-		headers[@"X-API-Key"] = self.config.apiKey;
-	r.headers = headers;
+	[self applyCommonHeadersToRequest:r];
 
 	return [self sendRetriableRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
 		NSError *fatal = [self errorForResponse:resp transport:e];
@@ -241,52 +326,47 @@ static MHAPI *gShared = nil;
                          progress:(LNKProgressBlock)progress
                        completion:(void (^)(NSString *, NSError *))completion
 {
-	NSString *rawPath = [NSString stringWithFormat:@"/api/v1/briefing/audio/%@.mp3", date ?: @""];
-	LNKRequest *r = [self requestForPath:rawPath query:nil];
-	if ([r.url length] == 0) {
-		if (completion) completion(nil,
-			[self errorWithCode:MHAPIErrorCodeInsecureURL message:@"服务器地址必须是 https://"]);
-		return nil;
-	}
-	r.timeout = 300;          // 1.1 MB 音频在慢速 Wi-Fi 下也要留足
-	r.connectTimeout = 15;
-
-	return [[LNKClient sharedClient] downloadRequest:r toPath:path resumeFrom:offset
-		progress:progress
-		completion:^(NSString *savedPath, NSError *err) {
-			if (completion) completion(savedPath, err);
-		}];
+	return [self downloadAudioForDate:date toPath:path resumeFrom:offset
+		servedURL:nil etag:nil progress:progress completion:completion];
 }
 
-// 带缓存破缓存的下载：URL 追加 ?v=<sha256 前 8 位>。
-// 实测发现同一 URL 会被边缘缓存住旧内容，导致下载文件的 sha256/size 与
-// /briefing/latest 里的元信息对不上；加上内容指纹后每次都拿到当前真实文件。
+// v1.0.1：优先用服务端返回的 audio.url（servedURL），为空回退固定路径；
+// 续传且 etag 为强 ETag 时注入 If-Range。不再拼 ?v= 破缓存参数。
 - (LNKTask *)downloadAudioForDate:(NSString *)date
                            toPath:(NSString *)path
                        resumeFrom:(long long)offset
-                          version:(NSString *)version
+                        servedURL:(NSString *)servedURL
+                            etag:(NSString *)etag
                          progress:(LNKProgressBlock)progress
                        completion:(void (^)(NSString *, NSError *))completion
 {
-	NSMutableDictionary *query = [NSMutableDictionary dictionary];
-	if ([version length] >= 8)
-		query[@"v"] = [version substringToIndex:8];
-	else if ([version length] > 0)
-		query[@"v"] = version;
-
-	NSString *rawPath = [NSString stringWithFormat:@"/api/v1/briefing/audio/%@.mp3", date ?: @""];
-	LNKRequest *r = [self requestForPath:rawPath query:([query count] > 0 ? query : nil)];
+	NSString *fallback = [NSString stringWithFormat:@"/api/v1/briefing/audio/%@.mp3", date ?: @""];
+	LNKRequest *r = [self audioRequestForServedURL:servedURL fallbackPath:fallback];
 	if ([r.url length] == 0) {
 		if (completion) completion(nil,
 			[self errorWithCode:MHAPIErrorCodeInsecureURL message:@"服务器地址必须是 https://"]);
 		return nil;
 	}
-	r.timeout = 300;
-	r.connectTimeout = 15;
+	[self applyResumeHeadersToRequest:r etag:etag resumeFrom:offset];
+	return [self downloadRequest:r toPath:path resumeFrom:offset
+		progress:progress completion:completion];
+}
 
+// 统一的下载执行入口，附带一行结构化诊断日志（不含密钥）。
+- (LNKTask *)downloadRequest:(LNKRequest *)r
+                      toPath:(NSString *)path
+                  resumeFrom:(long long)offset
+                    progress:(LNKProgressBlock)progress
+                  completion:(void (^)(NSString *, NSError *))completion
+{
+	NSTimeInterval start = [NSDate timeIntervalSinceReferenceDate];
 	return [[LNKClient sharedClient] downloadRequest:r toPath:path resumeFrom:offset
 		progress:progress
 		completion:^(NSString *savedPath, NSError *err) {
+			double ms = ([NSDate timeIntervalSinceReferenceDate] - start) * 1000.0;
+			MHLog(@"MHAPI DOWNLOAD %@ resume=%lld rc=%@ size=%lld elapsed=%.0fms",
+				[self logPathForRequest:r], offset, err ? @"fail" : @"ok",
+				savedPath ? [MHAPI fileSizeAtPath:savedPath] : (long long)-1, ms);
 			if (completion) completion(savedPath, err);
 		}];
 }
@@ -405,43 +485,100 @@ static MHAPI *gShared = nil;
 
 #pragma mark - 瞬时网络错误自动退避重试（仅 idempotent GET/HEAD）
 
+// v1.0.1：重试上限 3 次，间隔 1s → 2s → 4s。
+static const NSInteger MHAPIMaxRetries = 3;
+
+// 证书校验失败 / 主机名不匹配 / CA 不可信等安全类 TLS 错误：永不重试。
+- (BOOL)isCertificateTLSFailure:(NSError *)e
+{
+	if (e == nil || ![e.domain isEqualToString:LNKErrorDomain])
+		return NO;
+	NSNumber *tls = e.userInfo[LNKTLSErrorCodeKey];
+	if ([tls isKindOfClass:[NSNumber class]])
+		return ([tls integerValue] != LNKTLSErrorNone);
+	return NO;
+}
+
 - (BOOL)isTransientNetworkError:(NSError *)e
 {
 	if (e == nil)
 		return NO;
-	// 用户主动取消或 TLS 证书校验失败：绝不重试。
-	if ([e.domain isEqualToString:LNKErrorDomain] &&
-		(e.code == LNKErrorCodeCancelled || e.code == LNKErrorCodeTLS ||
-		 e.code == LNKErrorCodeInvalidURL || e.code == LNKErrorCodeTooManyRedirects ||
-		 e.code == LNKErrorCodeRedirectNotAllowed))
-		return NO;
-	if (e.userInfo[LNKTLSErrorCodeKey] != nil)
-		return NO;
-	if ([e.domain isEqualToString:LNKErrorDomain] &&
-		(e.code == LNKErrorCodeTimeout || e.code == LNKErrorCodeTransport))
-		return YES;
+	if ([e.domain isEqualToString:LNKErrorDomain]) {
+		// 用户主动取消 / URL 非法 / 重定向异常：绝不重试。
+		if (e.code == LNKErrorCodeCancelled ||
+			e.code == LNKErrorCodeInvalidURL ||
+			e.code == LNKErrorCodeTooManyRedirects ||
+			e.code == LNKErrorCodeRedirectNotAllowed)
+			return NO;
+		// 证书类 TLS 错误（安全）：绝不重试。
+		if ([self isCertificateTLSFailure:e])
+			return NO;
+		// LNK 只在证书校验失败时产出 LNKErrorCodeTLS；握手阶段 EOF / 连接重置
+		// （UNEXPECTED_EOF_WHILE_READING / SSL_ERROR_SYSCALL / CURLE_RECV_ERROR /
+		//  CURLE_GOT_NOTHING / CURLE_SSL_CONNECT_ERROR）会被映射成 Transport。
+		// 此分支放行「TLS 码但无证书分类」的握手断连，允许重试。
+		if (e.code == LNKErrorCodeTLS)
+			return YES;
+		if (e.code == LNKErrorCodeTimeout || e.code == LNKErrorCodeTransport)
+			return YES;
+	}
 	NSString *d = [[e localizedDescription] lowercaseString];
 	if ([d length] == 0)
 		return NO;
 	NSArray *keys = @[@"eof", @"reset", @"timed out", @"timeout", @"could not connect",
-		@"connection", @"network", @"ssl", @"broken pipe", @"recv", @"send", @"curl"];
+		@"connection", @"network", @"ssl connect", @"got nothing", @"broken pipe",
+		@"recv", @"send"];
 	for (NSString *k in keys)
 		if ([d rangeOfString:k].location != NSNotFound)
 			return YES;
 	return NO;
 }
 
-// GET/HEAD 遇瞬时错误（TLS EOF / 连接重置 / 超时）最多重试 2 次：0.8s、1.8s。
-// POST/PATCH 为写请求，绝不自动重试（避免重复投喂/重复重建）。
+// 5xx（尤其 502/503/504）在 GET/HEAD 下可退避重试；写接口与全部 4xx 一律不重试。
+- (BOOL)shouldRetryStatus:(NSInteger)status method:(NSString *)method retriesLeft:(NSInteger)left
+{
+	if (left <= 0)
+		return NO;
+	BOOL isRead = ([method isEqualToString:LNKMethodGET] || [method isEqualToString:@"HEAD"]);
+	if (!isRead)
+		return NO;
+	return (status >= 500 && status <= 599);
+}
+
+#pragma mark - 结构化请求日志（不含密钥）
+
+- (NSString *)logPathForRequest:(LNKRequest *)r
+{
+	NSURL *u = [NSURL URLWithString:r.url ?: @""];
+	NSString *p = [u path];
+	return [p length] > 0 ? p : (r.url ?: @"-");
+}
+
+- (void)logRequestFinished:(LNKRequest *)r
+                  response:(LNKResponse *)resp
+                     error:(NSError *)e
+                     start:(NSTimeInterval)start
+                   retries:(NSInteger)retries
+{
+	NSInteger status = resp ? resp.statusCode : (e ? -1 : 0);
+	double ms = ([NSDate timeIntervalSinceReferenceDate] - start) * 1000.0;
+	MHLog(@"MHAPI %@ %@ status=%ld elapsed=%.0fms retries=%ld",
+		r.method ?: @"GET", [self logPathForRequest:r], (long)status, ms, (long)retries);
+}
+
 - (LNKTask *)sendRetriableRequest:(LNKRequest *)r completion:(LNKResponseDataBlock)completion
 {
-	return [self sendRetriableRequest:r retriesLeft:2 rootTask:nil completion:completion];
+	NSTimeInterval start = [NSDate timeIntervalSinceReferenceDate];
+	return [self sendRetriableRequest:r retriesLeft:MHAPIMaxRetries rootTask:nil
+		startTime:start retries:0 completion:completion];
 }
 
 - (LNKTask *)sendRetriableRequest:(LNKRequest *)r
-                       retriesLeft:(NSInteger)left
-                          rootTask:(LNKTask *)rootTask
-                        completion:(LNKResponseDataBlock)completion
+                      retriesLeft:(NSInteger)left
+                         rootTask:(LNKTask *)rootTask
+                        startTime:(NSTimeInterval)start
+                          retries:(NSInteger)retries
+                       completion:(LNKResponseDataBlock)completion
 {
 	BOOL isRead = ([r.method isEqualToString:LNKMethodGET] ||
 		[r.method isEqualToString:@"HEAD"]);
@@ -449,6 +586,7 @@ static MHAPI *gShared = nil;
 	task = [[LNKClient sharedClient] sendRequest:r completion:^(LNKResponse *resp, NSData *data, NSError *e) {
 		LNKTask *cancelCheck = rootTask ?: task;
 		if ([cancelCheck isCancelled]) {
+			[self logRequestFinished:r response:resp error:e start:start retries:retries];
 			if (completion)
 				completion(resp, data, e ?: [NSError errorWithDomain:LNKErrorDomain
 					code:LNKErrorCodeCancelled
@@ -459,13 +597,21 @@ static MHAPI *gShared = nil;
 		// 因此必须用 (resp == nil || resp.statusCode == 0) 判定未收到 HTTP 响应。
 		BOOL noHTTP = (resp == nil || resp.statusCode == 0);
 		BOOL transient = (noHTTP && e != nil && [self isTransientNetworkError:e]);
-		if (transient && isRead && left > 0) {
-			NSTimeInterval delay = (left == 2) ? 0.8 : 1.8;
-			MHLog(@"MHAPI 瞬时网络错误(%@)，%.1fs 后重试（剩 %ld 次）",
-				[e localizedDescription], delay, (long)(left - 1));
+		NSInteger status = resp ? resp.statusCode : 0;
+		BOOL retryStatus = (resp != nil &&
+			[self shouldRetryStatus:status method:r.method retriesLeft:left]);
+		if (isRead && left > 0 && (transient || retryStatus)) {
+			// 1s → 2s → 4s
+			NSTimeInterval delay = (NSTimeInterval)(1 << (MHAPIMaxRetries - left));
+			NSString *why = transient
+				? [e localizedDescription]
+				: [NSString stringWithFormat:@"HTTP %ld", (long)status];
+			MHLog(@"MHAPI %@ %@ 可重试(%@)，%.0fs 后重试（剩 %ld 次）",
+				r.method ?: @"GET", [self logPathForRequest:r], why, delay, (long)(left - 1));
 			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
 				dispatch_get_main_queue(), ^{
 					if ([cancelCheck isCancelled]) {
+						[self logRequestFinished:r response:nil error:nil start:start retries:retries];
 						if (completion)
 							completion(nil, nil, [NSError errorWithDomain:LNKErrorDomain
 								code:LNKErrorCodeCancelled
@@ -473,10 +619,12 @@ static MHAPI *gShared = nil;
 						return;
 					}
 					[self sendRetriableRequest:r retriesLeft:left - 1
-						rootTask:cancelCheck completion:completion];
+						rootTask:cancelCheck startTime:start retries:retries + 1
+						completion:completion];
 				});
 			return;
 		}
+		[self logRequestFinished:r response:resp error:e start:start retries:retries];
 		if (completion)
 			completion(resp, data, e);
 	}];
@@ -559,44 +707,24 @@ static MHAPI *gShared = nil;
 	return [self sendJSONRequest:r completion:completion];
 }
 
-// etag 里带引号和非法字符，清洗成 URL 安全串再拼 ?v=，破边缘缓存。
-static NSString *MHFeedCleanVersion(NSString *raw)
-{
-	if ([raw length] == 0)
-		return @"";
-	NSMutableString *out = [NSMutableString stringWithCapacity:[raw length]];
-	NSCharacterSet *allowed = [NSCharacterSet alphanumericCharacterSet];
-	for (NSUInteger i = 0; i < [raw length]; i++) {
-		unichar c = [raw characterAtIndex:i];
-		if ([allowed characterIsMember:c])
-			[out appendFormat:@"%C", c];
-	}
-	return out;
-}
-
 - (LNKTask *)downloadFeedAudio:(NSString *)episodeId
                         toPath:(NSString *)path
                     resumeFrom:(long long)offset
-                       version:(NSString *)version
+                     servedURL:(NSString *)servedURL
+                         etag:(NSString *)etag
                       progress:(LNKProgressBlock)progress
                     completion:(void (^)(NSString *, NSError *))completion
 {
-	NSString *clean = MHFeedCleanVersion(version);
-	NSDictionary *q = [clean length] > 0 ? @{@"v": clean} : nil;
-	NSString *rawPath = [NSString stringWithFormat:@"/api/v1/feeds/audio/%@.mp3", episodeId ?: @""];
-	LNKRequest *r = [self requestForPath:rawPath query:q];
+	NSString *fallback = [NSString stringWithFormat:@"/api/v1/feeds/audio/%@.mp3", episodeId ?: @""];
+	LNKRequest *r = [self audioRequestForServedURL:servedURL fallbackPath:fallback];
 	if ([r.url length] == 0) {
 		if (completion) completion(nil,
 			[self errorWithCode:MHAPIErrorCodeInsecureURL message:@"服务器地址必须是 https://"]);
 		return nil;
 	}
-	r.timeout = 300;
-	r.connectTimeout = 15;
-	return [[LNKClient sharedClient] downloadRequest:r toPath:path resumeFrom:offset
-		progress:progress
-		completion:^(NSString *savedPath, NSError *err) {
-			if (completion) completion(savedPath, err);
-		}];
+	[self applyResumeHeadersToRequest:r etag:etag resumeFrom:offset];
+	return [self downloadRequest:r toPath:path resumeFrom:offset
+		progress:progress completion:completion];
 }
 
 - (LNKTask *)triggerFeedsSync:(MHJSONBlock)completion

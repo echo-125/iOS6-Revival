@@ -118,6 +118,11 @@ typedef void (^MHRefreshCompletion)(MHRefreshOutcome outcome,
 - (void)patchSettings:(NSDictionary *)patch completion:(void (^)(NSError *error))completion;
 - (void)searchCities:(NSString *)query completion:(void (^)(NSArray *cities, NSError *error))completion;
 
+// v1.0.1：城市搜索请求序号。每次真正发请求 begin 一次拿到递增 token，
+// 回调里用 isCitySearchResultCurrent: 判断是否已被更新的输入取代（过期即丢弃）。
+- (NSInteger)beginCitySearch;
+- (BOOL)isCitySearchResultCurrent:(NSInteger)seq;
+
 #pragma mark - 连播队列
 
 // 按队列顺序构建已启用源的音频轨道（已缓存的填 localPath）。
