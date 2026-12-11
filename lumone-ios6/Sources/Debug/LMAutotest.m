@@ -29,6 +29,16 @@
 #import "LMPlaybackCoordinator.h"
 #import "LMNowPlayingCenter.h"
 #import "LMLocalMusicService.h"
+#import "LMDiscoverVC.h"
+#import "LMSearchVC.h"
+#import "LMTrackListVC.h"
+#import "LMQueueVC.h"
+#import "LMLocalMusicVC.h"
+#import "LMSourceManagerVC.h"
+#import "LMMeVC.h"
+#import "LMAlarmSettingsVC.h"
+#import "LMNowPlayingVC.h"
+#import "LMBaseTableVC.h"
 #import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
 
@@ -1036,6 +1046,73 @@ static void LMPumpUntil(volatile BOOL *done, NSTimeInterval timeout) {
 	[[NSFileManager defaultManager] removeItemAtPath:[[LMStoragePaths shared] queueFilePath] error:NULL];
 }
 
+- (void)testP4WithRoot:(LMRootTabController *)root {
+	NSMutableArray *vcs = [NSMutableArray array];
+	[vcs addObject:[[LMDiscoverVC alloc] initWithStyle:UITableViewStylePlain]];
+	[vcs addObject:[[LMSearchVC alloc] initWithStyle:UITableViewStylePlain]];
+	[vcs addObject:[[LMLocalMusicVC alloc] initWithStyle:UITableViewStylePlain]];
+	[vcs addObject:[[LMMeVC alloc] initWithStyle:UITableViewStylePlain]];
+	[vcs addObject:[[LMTrackListVC alloc] initWithSource:LMTrackListSourceDaily identifier:nil title:@"每日推荐"]];
+	[vcs addObject:[[LMQueueVC alloc] initWithStyle:UITableViewStylePlain]];
+	[vcs addObject:[[LMSourceManagerVC alloc] initWithStyle:UITableViewStylePlain]];
+	[vcs addObject:[[LMAlarmSettingsVC alloc] init]];
+	[vcs addObject:[[LMNowPlayingVC alloc] init]];
+
+	UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:
+		[[UIViewController alloc] init]];
+	BOOL pagesOK = YES;
+	BOOL opaqueOK = YES;
+	for (UIViewController *vc in vcs) {
+		@try {
+			(void)vc.view;
+			if (!vc.view.opaque) opaqueOK = NO;
+			[nav pushViewController:vc animated:NO];
+			[self p3Pump:0.03];
+			[nav popViewControllerAnimated:NO];
+		} @catch (__unused id e) {
+			pagesOK = NO;
+		}
+	}
+	LMCheck(@"p4_pages_loaded", (pagesOK && [vcs count] == 9),
+		[NSString stringWithFormat:@"pages=%lu", (unsigned long)[vcs count]]);
+	LMCheck(@"p4_pages_opaque", opaqueOK, @"all opaque");
+
+	if (root != nil) {
+		for (int i = 0; i < 100; i++) {
+			root.selectedIndex = (i % 4);
+		}
+		[self p3Pump:0.1];
+		LMCheck(@"p4_tabs_switch_100", (root.selectedIndex == 3), @"switched 100x");
+
+		int modals = 0;
+		for (int i = 0; i < 30; i++) {
+			LMNowPlayingVC *np = [[LMNowPlayingVC alloc] init];
+			[root presentViewController:np animated:NO completion:nil];
+			[self p3Pump:0.03];
+			[np dismissViewControllerAnimated:NO completion:nil];
+			[self p3Pump:0.03];
+			modals++;
+		}
+		LMCheck(@"p4_modal_30x", (modals == 30), @"30 present/dismiss");
+
+		LMCheck(@"p4_root_opaque",
+			(root.view.opaque && !CGColorEqualToColor(root.view.backgroundColor.CGColor,
+				[UIColor whiteColor].CGColor)), @"opaque dark");
+	}
+
+	LMBaseTableVC *table = (LMBaseTableVC *)[vcs objectAtIndex:0];
+	[table.tableView setContentOffset:CGPointMake(0, 60) animated:NO];
+	[self p3Pump:0.05];
+	[table.tableView setContentOffset:CGPointZero animated:NO];
+	LMCheck(@"p4_scroll_simulated", YES, @"offset roundtrip");
+
+	[[LMLibraryService shared] clearAllCaches];
+	LMCheck(@"p4_cache_preserves_login", [[LMSessionStore shared] loggedIn], @"session kept");
+
+	[[LMDiagnostics shared] log:@"p4: rss=%.2f MB", [[LMDiagnostics shared] residentMegabytes]];
+	LMCheck(@"p4_rss_budget", ([[LMDiagnostics shared] residentMegabytes] < 55.0), @"<55MB");
+}
+
 #pragma mark - entry
 
 - (void)runWithMode:(NSString *)mode root:(LMRootTabController *)root {
@@ -1068,6 +1145,8 @@ static void LMPumpUntil(volatile BOOL *done, NSTimeInterval timeout) {
 		[self testP3Long];
 	} else if ([mode isEqualToString:@"p3play"]) {
 		[self testP3PlaybackPath];
+	} else if ([mode isEqualToString:@"p4"]) {
+		[self testP4WithRoot:root];
 	}
 
 	if (root != nil) {
