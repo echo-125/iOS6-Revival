@@ -1,0 +1,106 @@
+[1797090666.098] === launch: LumoneIOS6 iPhone on iOS 6.1.3 ===
+[1797090666.099] storage: dirsOK=1 err=(null)
+[1797090666.101] storage: isolation=1
+[1797090666.102] storage: paths
+  /var/mobile/Library/Caches/lumone
+  /var/mobile/Library/Application Support/lumone
+  /var/mobile/Library/Application Support/lumone/lumone_session.json
+  /var/mobile/Library/Caches/lumone/last_queue.json
+  /var/mobile/Library/Caches/lumone/playlists_cache.json
+  /var/mobile/Library/Caches/lumone/cloud_cache.json
+  /var/mobile/Library/Caches/lumone/local_music_cache.json
+  /var/mobile/Library/Caches/lumone/lyrics
+  /var/mobile/Library/Caches/lumone/local_lyrics
+  /var/mobile/lumone_m2.log
+
+[1797090666.104] session: loggedIn=1
+[1797090666.109] ca: using bundle /Applications/LumoneIOS6.app/ca-bundle.crt (override absent)
+[1797090666.127] ca: using bundle /Applications/LumoneIOS6.app/ca-bundle.crt (override absent)
+[1797090666.127] network: control+media clients started
+[1797090666.161] PROXY listening 127.0.0.1:65479
+[1797090666.164] queue: restored 1 tracks idx=0
+[1797090666.170] nowplaying: remote control enabled
+[1797090666.399] ui: root ready rss=17.6 MB
+[1797090666.400] autotest: requested mode=p5
+[1797090666.400] openURL: route=p5 url=lmone://p5
+[1797090666.400] === becameActive ===
+[1797090666.701] === autotest mode: p5 ===
+[1797090666.704] PASS storage_paths_isolated   /var/mobile/Library/Caches/lumone
+  /var/mobile/Library/Application Support/lumone
+  /var/mobile/Library/Application Support/lumone/lumone_session.json
+  /var/mobile/Library/Caches/lumone/last_queue.json
+  /var/mobile/Library/Caches/lumone/playlists_cache.json
+  /var/mobile/Library/Caches/lumone/cloud_cache.json
+  /var/mobile/Library/Caches/lumone/local_music_cache.json
+  /var/mobile/Library/Caches/lumone/lyrics
+  /var/mobile/Library/Caches/lumone/local_lyrics
+  /var/mobile/lumone_m2.log
+
+[1797090666.704] PASS storage_dirs_created ok
+[1797090666.705] PASS cache_dir_exists /var/mobile/Library/Caches/lumone
+[1797090666.705] PASS log_path_prefixed /var/mobile/lumone_m2.log
+[1797090666.705] PASS session_path_under_lumone_dir /var/mobile/Library/Application Support/lumone/lumone_session.json
+[1797090666.705] PASS legacy_session_path_separate /var/mobile/Library/Application Support/lumone_session.json
+[1797090666.705] PASS crypto_aes128_vector 3AD77BB40D7A3660A89ECAF32466EF97A254BE88E037DDD9D79FB6411C3F9DF8
+[1797090666.706] PASS crypto_eapi_vector len=160 match=1
+[1797090666.706] PASS crypto_device_id_52 4436CC1E064DACCAB44A3B164B1E596CCB59306B2B2C0ABC58CC
+[1797090666.712] PASS qr_image_rendered yes
+[1797090666.712] PASS track_global_key netease:12345
+[1797090666.713] PASS resource_expired expired
+[1797090666.713] PASS resource_no_expiry_usable usable
+[1797090666.713] PASS policy_https_ok https
+[1797090666.713] PASS policy_http_blocked http
+[1797090666.713] PASS policy_credential_detect cookie
+[1797090666.713] PASS router_alarm alarm
+[1797090666.713] PASS router_ping ping
+[1797090666.713] PASS router_rejects_foreign foreign scheme rejected
+[1797090668.699] P5PROBE src=pyncmd status=521 ok=0 ms=1985
+[1797090668.849] P5PROBE src=kuwo status=200 ok=0 ms=150
+[1797090668.956] P5PROBE src=kugou status=200 ok=1 ms=107
+[1797090668.956] PASS p5_probe_recorded 3 endpoints probed
+[1797090668.957] PASS p5_match_exact exact
+[1797090668.957] PASS p5_match_version_stripped version
+[1797090668.957] PASS p5_reject_title title
+[1797090668.957] PASS p5_reject_duration duration
+[1797090668.967] PASS p5_aggregator_mock source=mock
+[1797090668.980] PASS p5_alarm_source_switch 测试歌单
+[1797090668.992] alarm: cancelled
+[1797090669.009] alarm: scheduled 01:00 repeat=1 src=每日推荐 fire=2026-12-12 17:00:00 +0000
+[1797090669.013] PASS p5_alarm_scheduled daily scheduled
+[1797090669.013] sleep: timer 60s
+[1797090669.013] alarm: trigger #1 source=每日推荐
+[1797090669.314] alarm: level1 daily recommend (30 tracks)
+[1797090669.507] nowplaying: audio session active (playback)
+[1797090669.619] media: load url=m701.music.126.net gen=2 switchMs=112.00 autoPlay=1
+[1797090670.148] PASS p5_alarm_cancels_sleep sleep cancelled
+[1797090670.148] PASS p5_alarm_level1_daily 每日推荐
+[1797090670.165] alarm: cancelled
+[1797090670.184] alarm: scheduled 01:01 repeat=0 src=每日推荐 fire=2026-12-12 17:01:00 +0000
+[1797090670.184] alarm: trigger #2 source=每日推荐
+[1797090670.233] queue: saved 30 tracks idx=0 mode=sequential
+[1797090670.612] alarm: level1 daily recommend (30 tracks)
+[1797090670.951] PASS p5_alarm_once_disabled one-shot self-disabled
+[1797090670.965] alarm: cancelled
+[1797090670.966] PASS p5_alarm_cancelled cancelled
+[1797090670.972] PASS p5_alarm_cancel_removes no notifications
+[1797090670.972] alarm: trigger #3 source=每日推荐
+[1797090671.503] local: scanned 214 playable tracks
+[1797090671.505] nowplaying: audio session active (playback)
+[1797090671.515] media: load url=item gen=5 switchMs=9.95 autoPlay=1
+[1797090671.515] alarm: level2 local cache (214 tracks, start=164)
+[1797090671.515] PASS p5_alarm_level2_local 本地缓存
+[1797090671.515] alarm: trigger #4 source=每日推荐
+[1797090671.570] alarm: level4 fallback ring
+[1797090671.596] nowplaying: audio session active (playback)
+[1797090671.601] media: load url=m701.music.126.net gen=6 switchMs=4.83 autoPlay=1
+[1797090672.096] PASS p5_alarm_level4_ring 铃声降级
+[1797090672.115] alarm: cancelled
+[1797090672.115] PROXY invalidateAll sessions=0 conns=0
+[1797090672.353] queue: saved 214 tracks idx=164 mode=sequential
+[1797090672.631] PASS ui_root_is_tabbar tabbar
+[1797090672.631] PASS ui_tab_count_4 count=4
+[1797090672.632] PASS ui_dark_opaque_root opaque dark
+[1797090672.632] PASS ui_first_tab_loaded loaded
+[1797090672.632] rss_after_suite=25.80 MB
+[1797090672.632] === SUMMARY === summary: checks=38 failures=0
+[1797090672.632] autotest: DONE
