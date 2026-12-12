@@ -5,11 +5,17 @@
 # 并把数据分区与软链状态一并打出来。
 #
 #   PowerShell:
-#     $env:DEVICE_IP="192.168.1.101"; $env:DEVICE_PW="alpine"
+#     $env:DEVICE_IP="<手机IP>"; $env:DEVICE_PW="<root密码>"
 #     $env:WSLENV="DEVICE_IP/u:DEVICE_PW/u"
 #     wsl -d Ubuntu-26.04-LTS -- bash "/mnt/d/workspace/agent/ios6/MorningHubIOS6/scripts/install.sh"
 set -u
 cd "$(dirname "$0")/.." || exit 1
+
+# 本地密钥/设备信息（已 gitignore）：存在就载入，环境变量优先覆盖。
+if [ -f ".mh_secrets" ]; then
+	# shellcheck disable=SC1091
+	. ./.mh_secrets
+fi
 : "${DEVICE_IP:?先 export DEVICE_IP=<手机IP>}"
 : "${DEVICE_PW:?先 export DEVICE_PW=<root密码>}"
 

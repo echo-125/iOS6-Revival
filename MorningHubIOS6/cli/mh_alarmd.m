@@ -391,7 +391,9 @@ static void MHPumpUntil(volatile BOOL *done, NSTimeInterval timeout)
 static NSDictionary *MHFetchJSON(NSString *pathWithQuery, NSTimeInterval timeout)
 {
 	NSDictionary *config = MHLoadPlist(kConfigPath);
-	NSString *baseURL = MHStringValue(config, @"baseURL", @"https://example.invalid");
+	// 不内置真实域名：只读 config.plist，缺失则空串 → 下面的 https 校验会返回 nil。
+	// 真实值见 AGENT.md §19。
+	NSString *baseURL = MHStringValue(config, @"baseURL", @"");
 	NSString *apiKey = MHStringValue(config, @"apiKey", @"");
 
 	if ([baseURL hasSuffix:@"/"])
@@ -451,7 +453,8 @@ static BOOL MHDownloadURLPathToFile(NSString *urlPathWithQuery, NSString *finalP
 	if ([finalPath length] == 0)
 		return NO;
 	NSDictionary *config = MHLoadPlist(kConfigPath);
-	NSString *baseURL = MHStringValue(config, @"baseURL", @"https://example.invalid");
+	// 同上：不内置真实域名，缺失即空串，下面 hasPrefix 校验会拒绝。
+	NSString *baseURL = MHStringValue(config, @"baseURL", @"");
 	NSString *apiKey = MHStringValue(config, @"apiKey", @"");
 	if ([baseURL hasSuffix:@"/"])
 		baseURL = [baseURL substringToIndex:[baseURL length] - 1];

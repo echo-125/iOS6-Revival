@@ -85,7 +85,7 @@ bash scripts/verify.sh
 
 ```bash
 export DEVICE_IP=192.168.1.x   # 替换为设备局域网 IP
-export DEVICE_PW=alpine        # 替换为设备 root 密码
+export DEVICE_PW=<root密码>      # 替换为设备 root 密码
 bash scripts/dev.sh            # WeatherIOS6: 增量热替换可执行文件
 # 或使用完整 .deb 部署：
 bash scripts/deploy.sh         # kumone-ios6: 安装 App + KumoneAlarmHook.dylib
@@ -224,7 +224,7 @@ bash scripts/verify.sh
 
 ```bash
 export DEVICE_IP=192.168.1.x   # Your iPhone 4s LAN IP
-export DEVICE_PW=alpine        # Root SSH password
+export DEVICE_PW=<root-password> # Root SSH password
 bash scripts/dev.sh            # WeatherIOS6: incremental binary hot-swap
 # Or full .deb deployment:
 bash scripts/deploy.sh         # kumone-ios6: installs App + KumoneAlarmHook.dylib

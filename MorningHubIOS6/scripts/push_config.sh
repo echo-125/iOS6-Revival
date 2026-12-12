@@ -2,27 +2,31 @@
 # push_config.sh —— 零手敲配置：把宿主环境变量写进设备的 config.plist。
 #
 # 用法（PowerShell 侧，密钥不落在命令行上）：
-#   $env:MH_BASE_URL="https://example.invalid"
+#   $env:MH_BASE_URL="https://<你的后端域名>"
 #   $env:MH_API_KEY="<你的 key>"
 #   $env:WSLENV="MH_BASE_URL/u:MH_API_KEY/u:MH_MONITOR_INTERVAL/u:DEVICE_IP/u:DEVICE_PW/u"
 #   wsl -d Ubuntu-26.04-LTS -- bash /mnt/d/workspace/agent/ios6/MorningHubIOS6/scripts/push_config.sh
 #
-# 密钥来源优先级：环境变量 MH_API_KEY > 同目录 ../.mh_secrets（本地文件，已 gitignore）。
-# 密钥绝不写进仓库里的任何文件。
+# 所有真实值（域名 / 密钥 / 设备密码）都**不写进这个脚本**：
+#   来源优先级：环境变量 > 项目根 .mh_secrets（本地文件，已 gitignore）。
+# 本机真实值见 AGENT.md §19（该文件不入版本库）。
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
+# 先从 .mh_secrets 载入本地值（如果存在），环境变量优先覆盖。
+if [ -f ".mh_secrets" ]; then
+	# shellcheck disable=SC1091
+	. ./.mh_secrets
+fi
+
 : "${DEVICE_IP:?先 export DEVICE_IP=<手机IP>（PowerShell 里需要 WSLENV 透传）}"
-DEVICE_PW="${DEVICE_PW:-alpine}"
-BASE_URL="${MH_BASE_URL:-https://example.invalid}"
+DEVICE_PW="${DEVICE_PW:?先 export DEVICE_PW=<root密码>，或写进 .mh_secrets}"
+# 没有默认域名：必须显式提供，避免把域名硬编码进版本库。
+: "${MH_BASE_URL:?先 export MH_BASE_URL=https://<你的后端域名>，或写进 .mh_secrets}"
+BASE_URL="$MH_BASE_URL"
 MONITOR_INTERVAL="${MH_MONITOR_INTERVAL:-30}"
 
 API_KEY="${MH_API_KEY:-}"
-if [ -z "$API_KEY" ] && [ -f ".mh_secrets" ]; then
-	# shellcheck disable=SC1091
-	. ./.mh_secrets
-	API_KEY="${MH_API_KEY:-}"
-fi
 if [ -z "$API_KEY" ]; then
 	echo "push_config.sh: 缺少 API Key" >&2
 	echo "  PowerShell: \$env:MH_API_KEY=\"<key>\"; \$env:WSLENV=\"MH_API_KEY/u\"  然后重跑" >&2

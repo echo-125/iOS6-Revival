@@ -38,3 +38,6 @@ LegacyNetworkKit/build/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# 隐私审计报告（含域名等私有资产记录，不入库）
+PRIVACY_TODO.md

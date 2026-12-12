@@ -12,3 +12,11 @@ control text eol=lf
 # 文本类文档与 plist 也用 LF（README 里嵌了大量 shell 片段）
 *.md text eol=lf
 *.plist text eol=lf
+# 忽略规则文件本身也锁 LF，否则 core.autocrlf=true 会把它们转成 CRLF
+.gitignore text eol=lf
+.gitattributes text eol=lf
+# 构建期 Python 脚本也在 WSL 里跑，同样必须 LF
+*.py text eol=lf
+# 密钥模板会被 shell source，必须 LF
+.mh_secrets.example text eol=lf
+.mh_secrets text eol=lf
