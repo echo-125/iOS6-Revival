@@ -96,7 +96,7 @@ static const CGFloat kLMLyricRowHeight = 44.0;
 	BOOL active = ((NSInteger)indexPath.row == _currentIndex);
 	main.text = line.text ?: @"";
 	main.font = active ? LMFontLyricCurrent() : LMFontLyricNormal();
-	main.textColor = active ? LMColorAccent() : LMColorTextMuted();
+	main.textColor = active ? LMColorAccent() : LMColorLyricIdle();
 	NSString *translation = (self.showTranslation && [line.translation length] > 0)
 		? line.translation : @"";
 	trans.text = translation;

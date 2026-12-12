@@ -9,8 +9,8 @@
 
 - 设备：iPhone 4s (iPhone4,1) / iOS 6.1.3 / armv7，`/var/mobile/LegacyApps/LumoneIOS6.app`
 - 部署方式：增量编译 + `ldid -Hsha1 -S` + SSH 原子覆盖（`LumoneIOS6.new` → `mv -f`），**未生成 `.deb`/`.ipa`**
-- 最终纯净二进制：`FINALPACKAGE=1 ENABLE_AUTOTEST=0`，3,801,440 bytes
-- 冷启动日志：`session: loggedIn=1`、`PROXY listening 127.0.0.1:64769`、`ui: root ready rss=15.5 MB`，无新增 CrashReporter（`evidence/ui/device-launch.log`）
+- 最终纯净二进制：`FINALPACKAGE=1 ENABLE_AUTOTEST=0`，3,801,648 bytes，sha256 `67fad20996c5c14ff5c766b979dda584d7a252d38c3e5ab15329d9dfb6403051`（与设备侧 openssl 校验一致，`evidence/ui/binary-sha256.txt`）
+- 冷启动日志：`session: loggedIn=1`、`PROXY listening 127.0.0.1:64826`、`ui: root ready rss=15.3 MB`，无新增 CrashReporter（`evidence/ui/device-launch.log`）
 - 与 `kumone-ios6` / `KumoneAlarmHook` 共存，未触碰封版工程
 
 ## 2. 视觉与交互重构
@@ -36,8 +36,8 @@
 
 - `suite=all`：**checks=108 failures=0**（`evidence/ui/autotest-all.log`），无新增 CrashReporter。
 - P4 新增 10 组硬断言（平面导航/Tab、自绘搜索、2+3 卡片、歌单分组头、本地工具条/占位图、我的分组卡/无系统箭头、5 键与圆形播控、传输徽章、歌词居中裁剪、音源状态点、滚动路径 opaque），p4: **42/42**。
-- 切歌主线程（清理后台代理流后稳态）：**max 7.72 ms**（<12ms）。
-- 运行内存：suite 结束 48.34 MB（<55MB）；冷启动 root ready 15.5 MB。
+- 切歌主线程（清理后台代理流后稳态）：**max 6.61 ms**（<12ms）。
+- 运行内存：suite 结束 47.89 MB（<55MB）；冷启动 root ready 15.3 MB。
 - UI/二进制轻量门禁（`scripts/ui_gate.sh`，`evidence/ui/gate.log`）：
   - ARM V7 / EXECUTE / PIE、`LC_VERSION_MIN_IPHONEOS 6.0`、`ldid` sha1；
   - iOS 7+ 禁用符号 6 项全 0、无动态 libcurl/libssl/libcrypto、Security.framework 已链接；

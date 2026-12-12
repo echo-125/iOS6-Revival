@@ -1,0 +1,7 @@
+Lumone iOS 6 — final clean binary (2026-12-12 18:22)
+built: FINALPACKAGE=1 ENABLE_AUTOTEST=0
+size: 3801648 bytes
+sha256: 67fad20996c5c14ff5c766b979dda584d7a252d38c3e5ab15329d9dfb6403051
+path (device): /var/mobile/LegacyApps/LumoneIOS6.app/LumoneIOS6
+device hash verified equal via openssl dgst -sha256.
+signature: ldid -Hsha1 -S (gate: Hash choices=sha1)

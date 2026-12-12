@@ -36,6 +36,10 @@ UIColor *LMColorBadgeProxy(void)        { return LMHexColor(0x38BDF8); }
 UIColor *LMColorBar(void)               { return LMHexColor(0x0D0E11); }
 UIColor *LMColorMiniBar(void)           { return LMHexColor(0x161920); }
 UIColor *LMColorChip(void)              { return LMHexColor(0x181B22); }
+UIColor *LMColorTabIdle(void)           { return LMHexColor(0x687082); }
+UIColor *LMColorLyricIdle(void)         { return LMHexColor(0x5A6275); }
+UIColor *LMColorHeartIdle(void)         { return LMHexColor(0x7D8596); }
+UIColor *LMColorSectionTitle(void)      { return LMHexColor(0x697082); }
 
 // Legacy aliases: the old names keep working while all call sites migrate.
 UIColor *LMColorRaised(void)        { return LMColorSurface(); }

@@ -31,6 +31,10 @@ UIColor *LMColorBadgeProxy(void);        // #38BDF8
 UIColor *LMColorBar(void);               // #0D0E11
 UIColor *LMColorMiniBar(void);           // #161920
 UIColor *LMColorChip(void);              // #181B22
+UIColor *LMColorTabIdle(void);           // #687082
+UIColor *LMColorLyricIdle(void);         // #5A6275
+UIColor *LMColorHeartIdle(void);         // #7D8596
+UIColor *LMColorSectionTitle(void);      // #697082
 
 // Back-compat aliases used across older call sites.
 UIColor *LMColorRaised(void);

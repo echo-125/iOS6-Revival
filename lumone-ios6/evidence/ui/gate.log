@@ -1,5 +1,5 @@
 === app: .theos/obj/armv7/LumoneIOS6.app ===
-=== binary: 3801440 bytes ===
+=== binary: 3801648 bytes ===
 --- mach-o (expect ARM V7 EXECUTE PIE) ---
      MH_MAGIC      ARM         V7  0x00     EXECUTE    27       3188   NOUNDEFS DYLDLINK TWOLEVEL PIE
   PASS: ARM V7

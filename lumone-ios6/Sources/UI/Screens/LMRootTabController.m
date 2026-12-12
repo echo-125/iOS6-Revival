@@ -47,7 +47,7 @@
 		UITabBarItem *item = [self.tabBar.items objectAtIndex:i];
 		LMIcon icon = (LMIcon)[[icons objectAtIndex:i] integerValue];
 		UIImage *selected = [LMIconFactory icon:icon color:LMColorAccent() size:25];
-		UIImage *normal = [LMIconFactory icon:icon color:LMColorTextSecondary() size:25];
+		UIImage *normal = [LMIconFactory icon:icon color:LMColorTabIdle() size:25];
 		[item setFinishedSelectedImage:selected withFinishedUnselectedImage:normal];
 		item.title = [titles objectAtIndex:i];
 		LMApplyTabItemTitles(item);

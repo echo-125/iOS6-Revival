@@ -511,7 +511,7 @@ enum {
 	}
 	self.hearted = liked;
 	[self.heartButton setImage:[LMIconFactory icon:(liked ? LMIconHeartFilled : LMIconHeart)
-		color:(liked ? LMColorDanger() : LMColorTextSecondary()) size:22.0]
+		color:(liked ? LMColorDanger() : LMColorHeartIdle()) size:22.0]
 		forState:UIControlStateNormal];
 }
 

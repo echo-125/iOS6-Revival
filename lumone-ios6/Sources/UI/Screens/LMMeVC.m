@@ -225,7 +225,7 @@ enum {
 	label.backgroundColor = LMColorBase();
 	label.opaque = YES;
 	label.font = [UIFont fontWithName:@"HelveticaNeue-Medium" size:12.0];
-	label.textColor = LMColorTextMuted();
+	label.textColor = LMColorSectionTitle();
 	label.text = [titles objectAtIndex:section];
 	[view addSubview:label];
 	return view;
