@@ -17,11 +17,12 @@ layout/Library/
 # 半成品项目与本地 Agent 规范，不纳入版本控制
 DailyNews/
 AGENT.md
+# Kumone 的可行性分析是本地调研材料，不随仓库分发
+kumone-ios6/Kumone-LocalAudioProxy-Feasibility.md
 
 # 本地工作产物与第三方参考资料，不入库
 .scratch/
 yozora/
-audit-yozora-network-kit/
 briefing-feed-poc/
 
 # LegacyNetworkKit：prebuilt/include、prebuilt/lib、resources 都是接入必需品，
@@ -34,17 +35,3 @@ LegacyNetworkKit/build/
 Thumbs.db
 desktop.ini
 .DS_Store
-
-# 允许 lumone-ios6 的 P2 脱敏验收证据入库（父目录不能被整体忽略）
-!lumone-ios6/evidence/p2/
-!lumone-ios6/evidence/p2/**
-!lumone-ios6/evidence/p3/
-!lumone-ios6/evidence/p3/**
-!lumone-ios6/evidence/p4/
-!lumone-ios6/evidence/p4/**
-!lumone-ios6/evidence/p5/
-!lumone-ios6/evidence/p5/**
-!lumone-ios6/evidence/p6/
-!lumone-ios6/evidence/p6/**
-!lumone-ios6/evidence/ui/
-!lumone-ios6/evidence/ui/**

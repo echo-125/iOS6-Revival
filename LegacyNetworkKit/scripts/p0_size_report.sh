@@ -15,7 +15,21 @@ printf '  %-14s %9d bytes  %6d KB\n' TOTAL "$total" "$((total/1024))"
 
 echo
 echo "=== final binary (output) ==="
-BIN=$(find "$R"/LNKPoC/.theos/obj -name 'LNKPoC' -type f -path '*armv7*' | head -1)
+# LNKPoC was removed from the workspace after the Lumone release sealed; its
+# measurements are preserved in REPORT.md. Fall back to the WeatherIOS6 binary,
+# which also statically links the same three archives.
+if [ -d "$R/LNKPoC" ]; then
+    BIN=$(find "$R"/LNKPoC/.theos/obj -name 'LNKPoC' -type f -path '*armv7*' | head -1)
+elif [ -d "$R/WeatherIOS6" ]; then
+    BIN=$(find "$R"/WeatherIOS6/.theos/obj -name 'MyWeather' -type f -path '*armv7*' | head -1)
+    echo "  (LNKPoC absent; measuring WeatherIOS6 instead)"
+else
+    BIN=""
+fi
+if [ -z "${BIN:-}" ] || [ ! -f "$BIN" ]; then
+    echo "  no built binary found (build a consumer app first)"
+    exit 0
+fi
 echo "  $BIN"
 s=$(stat -c %s "$BIN")
 printf '  stripped size: %d bytes (%d KB)\n' "$s" "$((s/1024))"
@@ -37,4 +51,8 @@ done
 
 echo
 echo "=== deb size ==="
-ls -l "$R"/LNKPoC/packages/*.deb 2>/dev/null
+if [ -d "$R/LNKPoC" ]; then
+    ls -l "$R"/LNKPoC/packages/*.deb 2>/dev/null
+else
+    ls -l "$R"/WeatherIOS6/packages/*.deb 2>/dev/null || echo "  (no .deb built yet)"
+fi

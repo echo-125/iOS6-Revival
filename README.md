@@ -152,6 +152,13 @@ iOS 6.1.3 真机无法运行 XCUITest / instruments，项目采用「App 内置�
 - **第三方组件**：天气图标 [meteocons](https://github.com/basmilius/meteocons)（Bas Milius，MIT）仅用于本地预览缓存目录 `WeatherIOS6/evidence/`（已被 `.gitignore` 排除，不随源码仓库分发）；LegacyNetworkKit 内含 OpenSSL(Apache-2.0) / curl(MIT 类) / zlib / Mozilla CA bundle(MPL-2.0)，详见其 `THIRD_PARTY_NOTICES.txt`；其余代码均为原创。
 - **开源许可**：待定 —— 具体开源许可证由维护者后续确定。
 
+### 仓库状态
+
+- 远程：`https://github.com/echo-125/iOS6-Revival.git`（`origin/main`）
+- 本地 `main` 领先远程 **54 个提交**、落后 0，尚未推送。
+- 与远程相比：新增 305 个文件（`lumone-ios6/` 226、`MorningHubIOS6/` 76、`LegacyNetworkKit/` 3）、删除 20（`LNKPoC/`）、修改 10。
+- 查看差异：`python scripts/remote_diff.py`
+
 ---
 
 <a id="en"></a>

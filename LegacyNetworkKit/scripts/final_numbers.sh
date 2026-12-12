@@ -14,9 +14,16 @@ printf '  %-14s %8d KB\n' TOTAL "$((tot/1024))"
 
 echo
 echo "=== LNKPoC binary and deb ==="
-B=$(find "$R"/LNKPoC/.theos/obj -name LNKPoC -type f -path '*armv7*' | head -1)
-[ -n "$B" ] && printf '  binary: %d KB\n' "$(( $(stat -c %s "$B") / 1024 ))"
-ls -l "$R"/LNKPoC/packages/*.deb 2>/dev/null | awk '{printf "  deb:    %d KB  %s\n", $5/1024, $9}'
+# LNKPoC was removed from the workspace after the Lumone release sealed; the
+# numbers it produced are recorded in REPORT.md. Report absence instead of
+# emitting an empty/broken line.
+if [ -d "$R/LNKPoC" ]; then
+    B=$(find "$R"/LNKPoC/.theos/obj -name LNKPoC -type f -path '*armv7*' | head -1)
+    [ -n "$B" ] && printf '  binary: %d KB\n' "$(( $(stat -c %s "$B") / 1024 ))"
+    ls -l "$R"/LNKPoC/packages/*.deb 2>/dev/null | awk '{printf "  deb:    %d KB  %s\n", $5/1024, $9}'
+else
+    echo "  (LNKPoC harness not present; historical figures in REPORT.md)"
+fi
 
 echo
 echo "=== WeatherIOS6 binary and deb (with LNK linked) ==="
