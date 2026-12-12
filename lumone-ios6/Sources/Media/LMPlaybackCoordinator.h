@@ -21,6 +21,14 @@ typedef NS_ENUM(NSInteger, LMPlaybackMode) {
 @property (nonatomic, readonly) LMTrack *currentTrack;
 @property (nonatomic, readonly) BOOL isPlaying;
 
+// Read-only presentation facts for the player badge. Purely UI display: they
+// never influence resolution or playback.
+@property (nonatomic, readonly, copy) NSString *currentSource;   // netease|kugou|kuwo|pyncmd|local
+@property (nonatomic, readonly, assign) BOOL currentIsProxied;
+@property (nonatomic, readonly, assign) BOOL currentIsLocal;
+// "fm" while a Personal FM queue is the source of playback; nil otherwise.
+@property (nonatomic, copy) NSString *queueContext;
+
 @property (nonatomic, copy) void (^onStateChange)(void);
 @property (nonatomic, copy) void (^onToast)(NSString *message);
 
@@ -39,6 +47,7 @@ typedef NS_ENUM(NSInteger, LMPlaybackMode) {
 - (void)startSleepAfterCurrentTrack;
 - (void)cancelSleepTimer;
 @property (nonatomic, readonly) BOOL sleepTimerActive;
+@property (nonatomic, readonly) NSTimeInterval sleepRemainingSeconds;
 
 // Queue persistence (writes Caches/lumone/last_queue.json; never audio URLs).
 - (void)saveQueueSoon;

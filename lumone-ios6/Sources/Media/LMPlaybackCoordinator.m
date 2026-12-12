@@ -24,6 +24,9 @@ static const NSTimeInterval kLMRetryDelay = 0.6;
 @property (nonatomic, assign) NSUInteger queueGeneration;
 @property (nonatomic, copy) NSString *currentProxyToken;
 @property (nonatomic, assign) NSInteger trackRetryCount;
+@property (nonatomic, copy) NSString *currentSource;
+@property (nonatomic, assign) BOOL currentIsProxied;
+@property (nonatomic, assign) BOOL currentIsLocal;
 @end
 
 @implementation LMPlaybackCoordinator
@@ -203,6 +206,9 @@ static const NSTimeInterval kLMRetryDelay = 0.6;
 
 - (void)playResource:(LMPlaybackResource *)resource track:(LMTrack *)track
 		  completion:(void (^)(BOOL, NSTimeInterval))completion {
+	self.currentSource = resource.source;
+	self.currentIsProxied = (resource.kind == LMResourceKindProxied);
+	self.currentIsLocal = [resource.source isEqualToString:@"local"];
 	__weak LMPlaybackCoordinator *weakSelf = self;
 	NSURL *playURL = nil;
 	if (resource.kind == LMResourceKindDirectURL) {
@@ -302,6 +308,10 @@ static const NSTimeInterval kLMRetryDelay = 0.6;
 #pragma mark - sleep timer
 
 - (BOOL)sleepTimerActive { return (self.sleepTimer != nil); }
+
+- (NSTimeInterval)sleepRemainingSeconds {
+	return self.sleepTimer != nil ? self.sleepRemaining : 0.0;
+}
 
 - (void)startSleepTimer:(NSTimeInterval)seconds {
 	[self cancelSleepTimer];
