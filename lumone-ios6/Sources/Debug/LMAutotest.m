@@ -39,6 +39,8 @@
 #import "LMAlarmSettingsVC.h"
 #import "LMNowPlayingVC.h"
 #import "LMBaseTableVC.h"
+#import "LMTrackRow.h"
+#import "LMLyricView.h"
 #import "LMUnblockAggregator.h"
 #import "LMResourceSource.h"
 #import "LMSourcePyNcmd.h"
@@ -82,6 +84,26 @@ static void LMPumpUntil(volatile BOOL *done, NSTimeInterval timeout) {
 				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
 		}
 	}
+}
+
+// Tags are the stable contract between the UI and this suite.
+static UIView *LMFindViewWithTag(UIView *root, NSInteger tag) {
+	if (root == nil) return nil;
+	if (root.tag == tag) return root;
+	for (UIView *sub in root.subviews) {
+		UIView *found = LMFindViewWithTag(sub, tag);
+		if (found != nil) return found;
+	}
+	return nil;
+}
+
+static BOOL LMViewTreeContainsClass(UIView *root, Class cls) {
+	if (root == nil) return NO;
+	if ([root isKindOfClass:cls]) return YES;
+	for (UIView *sub in root.subviews) {
+		if (LMViewTreeContainsClass(sub, cls)) return YES;
+	}
+	return NO;
 }
 
 @implementation LMAutotest
@@ -853,10 +875,21 @@ static void LMPumpUntil(volatile BOOL *done, NSTimeInterval timeout) {
 		[NSString stringWithFormat:@"audioFiles=%lu", (unsigned long)audioFiles]);
 
 	// ---- preload promote + main-thread switch timing ----
+	// Isolate player-swap cost from background TLS/streaming load: stop the
+	// leftover playback and drop every proxy session, then warm up once.
+	[[LMMediaEngine shared] stop];
+	[[LMAudioProxy shared] invalidateAll];
+	[self p3Pump:0.8];
+	[[LMMediaEngine shared] loadURL:playURL autoPlay:NO completion:nil];
+	[self p3Pump:0.4];
+
 	[[LMMediaEngine shared] preloadURL:playURL];
 	LMCheck(@"p3_preload_valid", [[LMMediaEngine shared] hasValidPreloadForURL:playURL], @"");
 	LMCheck(@"p3_preload_promote", [[LMMediaEngine shared] promotePreloadedIfMatchesURL:playURL], @"");
 	[self p3Pump:1.0];
+	[[LMMediaEngine shared] stop];
+	[[LMAudioProxy shared] invalidateAll];
+	[self p3Pump:0.5];
 
 	double maxSwitchMs = 0.0;
 	for (int i = 0; i < 10; i++) {
@@ -1127,6 +1160,140 @@ static void LMPumpUntil(volatile BOOL *done, NSTimeInterval timeout) {
 	[self p3Pump:0.05];
 	[table.tableView setContentOffset:CGPointZero animated:NO];
 	LMCheck(@"p4_scroll_simulated", YES, @"offset roundtrip");
+
+	// ---- Obsidian Studio UI refactor assertions -------------------------------
+	if (root != nil) {
+		UINavigationController *rootNav = (UINavigationController *)[root.viewControllers objectAtIndex:0];
+		UIImage *navBG = [rootNav.navigationBar backgroundImageForBarMetrics:UIBarMetricsDefault];
+		UIImage *tabBG = root.tabBar.backgroundImage;
+		UIImage *tabSel = root.tabBar.selectionIndicatorImage;
+		LMCheck(@"p4_flat_nav_tab", (navBG != nil && tabBG != nil && tabSel != nil),
+			[NSString stringWithFormat:@"nav=%d tab=%d sel=%d",
+				navBG != nil, tabBG != nil, tabSel != nil]);
+	}
+
+	LMSearchVC *uiSearch = [[LMSearchVC alloc] initWithStyle:UITableViewStylePlain];
+	(void)uiSearch.view;
+	BOOL noSystemSearchBar = !LMViewTreeContainsClass(uiSearch.view, [UISearchBar class]);
+	UIView *searchField = LMFindViewWithTag(uiSearch.view, 5201);
+	LMCheck(@"p4_search_custom_field", (noSystemSearchBar && searchField != nil),
+		[NSString stringWithFormat:@"systemBar=%d field=%d", !noSystemSearchBar, searchField != nil]);
+
+	LMDiscoverVC *uiDiscover = [[LMDiscoverVC alloc] initWithStyle:UITableViewStylePlain];
+	(void)uiDiscover.view;
+	BOOL discCards = (LMFindViewWithTag(uiDiscover.view, 5101) != nil
+		&& LMFindViewWithTag(uiDiscover.view, 5102) != nil
+		&& LMFindViewWithTag(uiDiscover.view, 5103) != nil
+		&& LMFindViewWithTag(uiDiscover.view, 5104) != nil
+		&& LMFindViewWithTag(uiDiscover.view, 5105) != nil);
+	BOOL discGroup = (LMFindViewWithTag(uiDiscover.view, 5106) != nil);
+	LMCheck(@"p4_discover_grid", (discCards && discGroup),
+		[NSString stringWithFormat:@"cards=%d group=%d", discCards, discGroup]);
+
+	LMLocalMusicVC *uiLocal = [[LMLocalMusicVC alloc] initWithStyle:UITableViewStylePlain];
+	(void)uiLocal.view;
+	UIView *localScan = uiLocal.navigationItem.rightBarButtonItem.customView;
+	BOOL localToolbar = (LMFindViewWithTag(uiLocal.view, 5301) != nil
+		&& LMFindViewWithTag(uiLocal.view, 5302) != nil
+		&& LMFindViewWithTag(localScan, 5304) != nil);
+	LMTrackRow *placeholderRow = [[LMTrackRow alloc] initWithStyle:UITableViewCellStyleDefault
+		reuseIdentifier:nil];
+	LMTrack *placeholderTrack = [[LMTrack alloc] init];
+	placeholderTrack.provider = @"local";
+	placeholderTrack.isLocal = YES;
+	placeholderTrack.name = @"占位测试";
+	[placeholderRow configureWithTrack:placeholderTrack isCurrent:NO isPlaying:NO];
+	UIImageView *placeholderCover = (UIImageView *)LMFindViewWithTag(placeholderRow.contentView, 21);
+	BOOL placeholderOK = (placeholderCover.image != nil
+		&& placeholderCover.image.size.width >= 43.0);
+	LMCheck(@"p4_local_toolbar_placeholder", (localToolbar && placeholderOK),
+		[NSString stringWithFormat:@"toolbar=%d placeholder=%d", localToolbar, placeholderOK]);
+
+	LMMeVC *uiMe = [[LMMeVC alloc] initWithStyle:UITableViewStylePlain];
+	(void)uiMe.view;
+	BOOL meProfile = (LMFindViewWithTag(uiMe.view, 5400) != nil
+		&& LMFindViewWithTag(uiMe.view, 5401) != nil
+		&& LMFindViewWithTag(uiMe.view, 5402) != nil);
+	id<UITableViewDelegate> meDelegate = (id<UITableViewDelegate>)uiMe;
+	BOOL meGroups = YES;
+	for (NSInteger s = 0; s < 3; s++) {
+		UIView *header = [meDelegate tableView:uiMe.tableView viewForHeaderInSection:s];
+		if (LMFindViewWithTag(header, 5410 + s) == nil) meGroups = NO;
+	}
+	id<UITableViewDataSource> meSource = (id<UITableViewDataSource>)uiMe;
+	BOOL meCells = YES;
+	for (NSInteger s = 0; s < 3; s++) {
+		for (NSInteger r = 0; r < 2; r++) {
+			UITableViewCell *cell = [meSource tableView:uiMe.tableView
+				cellForRowAtIndexPath:[NSIndexPath indexPathForRow:r inSection:s]];
+			if (cell.accessoryType != UITableViewCellAccessoryNone
+				|| LMFindViewWithTag(cell.contentView, 13) == nil) meCells = NO;
+		}
+	}
+	LMCheck(@"p4_me_profile_groups", (meProfile && meGroups && meCells),
+		[NSString stringWithFormat:@"profile=%d groups=%d cells=%d",
+			meProfile, meGroups, meCells]);
+
+	LMNowPlayingVC *uiPlayer = [[LMNowPlayingVC alloc] init];
+	(void)uiPlayer.view;
+	BOOL fiveKeys = (LMFindViewWithTag(uiPlayer.view, 4114) != nil
+		&& LMFindViewWithTag(uiPlayer.view, 4115) != nil
+		&& LMFindViewWithTag(uiPlayer.view, 4116) != nil
+		&& LMFindViewWithTag(uiPlayer.view, 4117) != nil
+		&& LMFindViewWithTag(uiPlayer.view, 4118) != nil);
+	UIButton *playButton = (UIButton *)LMFindViewWithTag(uiPlayer.view, 4116);
+	UIImage *playImage = [playButton currentImage];
+	UILabel *badgeLabel = (UILabel *)LMFindViewWithTag(uiPlayer.view, 4121);
+	LMCheck(@"p4_player_controls", (fiveKeys && playImage.size.width >= 55.0
+		&& [badgeLabel.text length] > 0),
+		[NSString stringWithFormat:@"keys=%d circle=%.0f badge=%@",
+			fiveKeys, playImage.size.width, badgeLabel.text ?: @"-"]);
+
+	UIView *viewport = LMFindViewWithTag(uiPlayer.view, 4105);
+	LMLyricView *lyric = (LMLyricView *)LMFindViewWithTag(uiPlayer.view, 4107);
+	CGRect lyricRect = [lyric convertRect:lyric.bounds toView:viewport];
+	BOOL lyricClipped = (lyric != nil && viewport != nil && lyric.clipsToBounds
+		&& viewport.clipsToBounds && CGRectContainsRect(viewport.bounds, lyricRect));
+	LMLyricLine *testLine = [[LMLyricLine alloc] init];
+	testLine.text = @"测试行";
+	testLine.translation = @"translation";
+	testLine.timeMs = 0;
+	lyric.lines = @[testLine];
+	[lyric updateToTimeMs:1000];
+	id<UITableViewDataSource> lyricSource = (id<UITableViewDataSource>)lyric;
+	UITableViewCell *lyricCell = [lyricSource tableView:lyric
+		cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+	UILabel *lyricMain = (UILabel *)[lyricCell.contentView viewWithTag:1];
+	BOOL lyricCentered = (lyricMain.textAlignment == NSTextAlignmentCenter
+		&& fabs(lyricMain.font.pointSize - 17.0) < 0.1
+		&& CGColorEqualToColor(lyricMain.textColor.CGColor, LMColorAccent().CGColor));
+	LMCheck(@"p4_lyric_centre_clipped", (lyricClipped && lyricCentered),
+		[NSString stringWithFormat:@"clip=%d align=%d font=%.0f",
+			lyricClipped, lyricMain.textAlignment == NSTextAlignmentCenter,
+			lyricMain.font.pointSize]);
+
+	LMSourceManagerVC *uiSource = [[LMSourceManagerVC alloc] initWithStyle:UITableViewStylePlain];
+	(void)uiSource.view;
+	UIView *probeView = uiSource.navigationItem.rightBarButtonItem.customView;
+	id<UITableViewDataSource> sourceData = (id<UITableViewDataSource>)uiSource;
+	UITableViewCell *sourceCell = [sourceData tableView:uiSource.tableView
+		cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+	UIImageView *sourceDot = (UIImageView *)LMFindViewWithTag(sourceCell.contentView, 5510);
+	LMCheck(@"p4_source_probe_dots", (LMFindViewWithTag(probeView, 5500) != nil
+		&& sourceDot.image != nil),
+		[NSString stringWithFormat:@"probe=%d dot=%d",
+			LMFindViewWithTag(probeView, 5500) != nil, sourceDot.image != nil]);
+
+	BOOL rowOpaque = placeholderRow.contentView.opaque;
+	NSArray *opaqueTags = @[@21, @22, @23, @24, @25, @26];
+	NSMutableString *opaqueDetail = [NSMutableString stringWithFormat:@"cv=%d ", rowOpaque];
+	for (NSNumber *tag in opaqueTags) {
+		UIView *view = LMFindViewWithTag(placeholderRow.contentView, [tag integerValue]);
+		if (view == nil || !view.opaque) rowOpaque = NO;
+		[opaqueDetail appendFormat:@"%ld:%d ", (long)[tag integerValue],
+			view ? view.opaque : -1];
+	}
+	LMCheck(@"p4_scroll_opaque_views", rowOpaque, opaqueDetail);
 
 	// Detail pages must expose a visible back/close item (bar tint is gone).
 	NSArray *details = @[
