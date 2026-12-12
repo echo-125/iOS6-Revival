@@ -17,5 +17,6 @@
 // (UTF-8 BOM / UTF-8 / GB18030 / Latin1) -> embedded metadata -> nil.
 - (NSArray *)lyricsForLocalTrack:(LMTrack *)track;
 - (UIImage *)artworkForTrack:(LMTrack *)track size:(CGSize)size;
+- (UIImage *)cachedArtworkForTrack:(LMTrack *)track size:(CGSize)size;
 
 @end

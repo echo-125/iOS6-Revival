@@ -112,7 +112,7 @@
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
 	LMPlaylist *playlist = [self.playlists objectAtIndex:indexPath.row];
 	LMTrackListVC *vc = [[LMTrackListVC alloc] initWithSource:LMTrackListSourcePlaylist
-		identifier:playlist.playlistId title:playlist.name];
+		identifier:playlist.playlistId title:playlist.name coverPath:playlist.coverPath];
 	[self.navigationController pushViewController:vc animated:YES];
 }
 

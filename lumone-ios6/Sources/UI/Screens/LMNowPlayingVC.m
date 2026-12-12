@@ -11,6 +11,7 @@
 #import "LMImageLoader.h"
 #import "LMLyricService.h"
 #import "LMLocalMusicService.h"
+#import "LMIconFactory.h"
 
 @interface LMNowPlayingVC () <UIActionSheetDelegate>
 @property (nonatomic, strong) UIImageView *coverView;
@@ -59,13 +60,13 @@
 	[sleep addTarget:self action:@selector(openSleep) forControlEvents:UIControlEventTouchUpInside];
 	[self.view addSubview:sleep];
 
-	self.coverView = [[UIImageView alloc] initWithFrame:CGRectMake(20, 52, 280, 280)];
+	self.coverView = [[UIImageView alloc] initWithFrame:CGRectMake(40, 44, 240, 240)];
 	self.coverView.backgroundColor = LMColorRaised();
 	self.coverView.opaque = YES;
 	self.coverView.contentMode = UIViewContentModeScaleAspectFill;
 	[self.view addSubview:self.coverView];
 
-	self.lyricView = [[LMLyricView alloc] initWithFrame:CGRectMake(20, 52, 280, 280)];
+	self.lyricView = [[LMLyricView alloc] initWithFrame:CGRectMake(40, 44, 240, 240)];
 	self.lyricView.hidden = YES;
 	[self.view addSubview:self.lyricView];
 
@@ -73,26 +74,26 @@
 	[self.coverView addGestureRecognizer:tap];
 	self.coverView.userInteractionEnabled = YES;
 
-	self.titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 338, 288, 24)];
+	self.titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 296, 288, 24)];
 	self.titleLabel.backgroundColor = LMColorSunken(); self.titleLabel.opaque = YES;
 	self.titleLabel.font = LMFontPlayerTitle();
 	self.titleLabel.textColor = LMColorTextPrimary();
 	[self.view addSubview:self.titleLabel];
 
-	self.artistLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 362, 220, 18)];
+	self.artistLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 320, 220, 18)];
 	self.artistLabel.backgroundColor = LMColorSunken(); self.artistLabel.opaque = YES;
 	self.artistLabel.font = LMFontPlayerArtist();
 	self.artistLabel.textColor = LMColorTextSecondary();
 	[self.view addSubview:self.artistLabel];
 
-	self.badgeLabel = [[UILabel alloc] initWithFrame:CGRectMake(236, 362, 68, 18)];
+	self.badgeLabel = [[UILabel alloc] initWithFrame:CGRectMake(236, 320, 68, 18)];
 	self.badgeLabel.backgroundColor = LMColorSunken(); self.badgeLabel.opaque = YES;
 	self.badgeLabel.font = LMFontMono();
 	self.badgeLabel.textColor = LMColorAccentDim();
 	self.badgeLabel.textAlignment = NSTextAlignmentRight;
 	[self.view addSubview:self.badgeLabel];
 
-	self.slider = [[LMProgressSlider alloc] initWithFrame:CGRectMake(16, 386, 288, 22)];
+	self.slider = [[LMProgressSlider alloc] initWithFrame:CGRectMake(16, 346, 288, 22)];
 	[self.view addSubview:self.slider];
 	__weak LMNowPlayingVC *weakSelf = self;
 	self.slider.onSeek = ^(double seconds) {
@@ -100,28 +101,28 @@
 		[weakSelf refresh];
 	};
 
-	self.timeLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 408, 288, 14)];
+	self.timeLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 370, 288, 14)];
 	self.timeLabel.backgroundColor = LMColorSunken(); self.timeLabel.opaque = YES;
 	self.timeLabel.font = LMFontMono();
 	self.timeLabel.textColor = LMColorTextTertiary();
 	[self.view addSubview:self.timeLabel];
 
 	UIButton *prev = [UIButton buttonWithType:UIButtonTypeCustom];
-	prev.frame = CGRectMake(36, 428, 44, 44);
+	prev.frame = CGRectMake(36, 396, 44, 44);
 	prev.backgroundColor = LMColorSunken(); prev.opaque = YES;
 	[prev setImage:[LMIconFactory icon:LMIconPrev color:LMColorTextPrimary() size:26] forState:UIControlStateNormal];
 	[prev addTarget:self action:@selector(prev) forControlEvents:UIControlEventTouchUpInside];
 	[self.view addSubview:prev];
 
 	self.playButton = [UIButton buttonWithType:UIButtonTypeCustom];
-	self.playButton.frame = CGRectMake(132, 422, 56, 56);
+	self.playButton.frame = CGRectMake(132, 388, 56, 56);
 	self.playButton.backgroundColor = LMColorAccent();
 	self.playButton.opaque = YES;
 	[self.playButton addTarget:self action:@selector(togglePlay) forControlEvents:UIControlEventTouchUpInside];
 	[self.view addSubview:self.playButton];
 
 	UIButton *next = [UIButton buttonWithType:UIButtonTypeCustom];
-	next.frame = CGRectMake(240, 428, 44, 44);
+	next.frame = CGRectMake(240, 396, 44, 44);
 	next.backgroundColor = LMColorSunken(); next.opaque = YES;
 	[next setImage:[LMIconFactory icon:LMIconNext color:LMColorTextPrimary() size:26] forState:UIControlStateNormal];
 	[next addTarget:self action:@selector(nextTrack) forControlEvents:UIControlEventTouchUpInside];
@@ -133,7 +134,7 @@
 	[self.view addSubview:self.modeButton];
 
 	self.heartButton = [UIButton buttonWithType:UIButtonTypeCustom];
-	self.heartButton.frame = CGRectMake(8, 428, 32, 44);
+	self.heartButton.frame = CGRectMake(8, 396, 32, 44);
 	self.heartButton.backgroundColor = LMColorSunken(); self.heartButton.opaque = YES;
 	[self.heartButton setImage:[LMIconFactory icon:LMIconHeart color:LMColorTextTertiary() size:20] forState:UIControlStateNormal];
 	[self.view addSubview:self.heartButton];
@@ -162,7 +163,23 @@
 		color:LMColorSunken() size:26] forState:UIControlStateNormal];
 	self.slider.duration = [[LMMediaEngine shared] duration];
 	[self updateTime];
-	if (track != nil && track.isLocal == NO && [track.coverPath length] > 0) {
+	if (track == nil) {
+		self.titleLabel.text = @"未在播放";
+		return;
+	}
+	if (track.isLocal) {
+		UIImage *art = [[LMLocalMusicService shared] cachedArtworkForTrack:track size:CGSizeMake(240.0, 240.0)];
+		if (art != nil) {
+			self.coverView.image = art;
+		} else if (track.localPersistentID != nil) {
+			dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+				UIImage *image = [[LMLocalMusicService shared] artworkForTrack:track
+					size:CGSizeMake(240.0, 240.0)];
+				if (image == nil) return;
+				dispatch_async(dispatch_get_main_queue(), ^{ self.coverView.image = image; });
+			});
+		}
+	} else if ([track.coverPath length] > 0) {
 		NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:track.coverPath size:400];
 		UIImage *cached = [[LMImageLoader shared] cachedImageForURL:url];
 		if (cached != nil) self.coverView.image = cached;

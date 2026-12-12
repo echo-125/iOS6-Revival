@@ -3,6 +3,7 @@
 #import "LMSegmented.h"
 #import "LMToast.h"
 #import "LMAlarmManager.h"
+#import "LMBackButton.h"
 
 @interface LMAlarmSettingsVC ()
 @property (nonatomic, strong) UISwitch *enableSwitch;
@@ -16,6 +17,7 @@
 - (void)viewDidLoad {
 	[super viewDidLoad];
 	self.title = @"闹钟设置";
+	[LMBackButton installBackOn:self];
 	self.view.backgroundColor = LMColorBase();
 	self.view.opaque = YES;
 

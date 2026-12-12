@@ -14,6 +14,7 @@ static const CGFloat kLMTrackRowHeight = 56.0;
 @property (nonatomic, strong) UILabel *subLabel;
 @property (nonatomic, strong) UILabel *durationLabel;
 @property (nonatomic, strong) LMImageRequest *imageRequest;
+@property (nonatomic, strong) NSNumber *currentLocalPid;
 @end
 
 @implementation LMTrackRow
@@ -81,8 +82,23 @@ static const CGFloat kLMTrackRowHeight = 56.0;
 	_titleLabel.textColor = isCurrent ? LMColorAccent() : LMColorTextPrimary();
 
 	UIImage *cached = nil;
+	self.currentLocalPid = nil;
 	if (track.isLocal) {
-		cached = nil;
+		cached = [[LMLocalMusicService shared] cachedArtworkForTrack:track size:CGSizeMake(44.0, 44.0)];
+		if (cached == nil && track.localPersistentID != nil) {
+			NSNumber *pid = track.localPersistentID;
+			self.currentLocalPid = pid;
+			__weak LMTrackRow *weakSelf = self;
+			dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+				UIImage *art = [[LMLocalMusicService shared] artworkForTrack:track size:CGSizeMake(44.0, 44.0)];
+				if (art == nil) return;
+				dispatch_async(dispatch_get_main_queue(), ^{
+					LMTrackRow *self_ = weakSelf;
+					if (self_ == nil || ![self_.currentLocalPid isEqual:pid]) return;
+					self_.cover.image = art;
+				});
+			});
+		}
 	} else if ([track.coverPath length] > 0) {
 		NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:track.coverPath size:88];
 		cached = [[LMImageLoader shared] cachedImageForURL:url];

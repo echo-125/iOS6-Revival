@@ -15,4 +15,8 @@ typedef NS_ENUM(NSInteger, LMTrackListSource) {
 - (instancetype)initWithSource:(LMTrackListSource)source
 					identifier:(NSString *)identifier
 						 title:(NSString *)title;
+- (instancetype)initWithSource:(LMTrackListSource)source
+					identifier:(NSString *)identifier
+						 title:(NSString *)title
+					 coverPath:(NSString *)coverPath;
 @end

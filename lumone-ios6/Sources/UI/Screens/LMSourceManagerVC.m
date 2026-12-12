@@ -1,6 +1,7 @@
 #import "LMSourceManagerVC.h"
 #import "LMTheme.h"
 #import "LMToast.h"
+#import "LMBackButton.h"
 
 @interface LMSourceManagerVC ()
 @property (nonatomic, strong) NSArray *sources; // dicts: id, name, note
@@ -11,6 +12,7 @@
 - (void)viewDidLoad {
 	[super viewDidLoad];
 	self.title = @"音源管理";
+	[LMBackButton installBackOn:self];
 	// P4 seeds the registry UI; P5 fills live probe results.
 	self.sources = @[
 		@{@"id": @"netease", @"name": @"网易云（官方）", @"note": @"官方 eapi，始终启用"},

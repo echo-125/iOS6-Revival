@@ -166,6 +166,19 @@ static const NSTimeInterval kLMRetryDelay = 0.6;
 	[[LMMediaEngine shared] stop];
 	self.currentProxyToken = nil;
 
+	// Local library tracks play straight from their file URL (no provider call).
+	if (track.isLocal && track.localAssetURL != nil) {
+		LMPlaybackResource *local = [[LMPlaybackResource alloc] init];
+		local.urlString = [track.localAssetURL absoluteString];
+		NSString *ext = [[track.localAssetURL pathExtension] lowercaseString];
+		local.mime = ([ext isEqualToString:@"m4a"] || [ext isEqualToString:@"aac"] ||
+			[ext isEqualToString:@"mp4"]) ? @"audio/mp4" : @"audio/mpeg";
+		local.source = @"local";
+		local.kind = LMResourceKindDirectURL;
+		[self playResource:local track:track completion:completion];
+		return;
+	}
+
 	__weak LMPlaybackCoordinator *weakSelf = self;
 	[[LMNetEaseProvider shared] resolvePlaybackResourceForTrack:track
 		completion:^(LMPlaybackResource *resource, NSError *error) {

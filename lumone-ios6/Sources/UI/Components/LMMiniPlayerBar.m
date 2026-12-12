@@ -4,6 +4,7 @@
 #import "LMIconFactory.h"
 #import "LMImageLoader.h"
 #import "LMNetEaseProvider.h"
+#import "LMLocalMusicService.h"
 
 @implementation LMMiniPlayerBar {
 	UIImageView *_cover;
@@ -74,7 +75,18 @@
 	_artist.text = track.artist ?: @"";
 	[self setPlaying:isPlaying];
 	UIImage *cached = nil;
-	if ([track.coverPath length] > 0) {
+	if (track.isLocal) {
+		cached = [[LMLocalMusicService shared] cachedArtworkForTrack:track size:CGSizeMake(40.0, 40.0)];
+		if (cached == nil && track.localPersistentID != nil) {
+			LMTrack *localTrack = track;
+			dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+				UIImage *art = [[LMLocalMusicService shared] artworkForTrack:localTrack
+					size:CGSizeMake(40.0, 40.0)];
+				if (art == nil) return;
+				dispatch_async(dispatch_get_main_queue(), ^{ _cover.image = art; });
+			});
+		}
+	} else if ([track.coverPath length] > 0) {
 		NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:track.coverPath size:80];
 		cached = [[LMImageLoader shared] cachedImageForURL:url];
 		if (cached == nil && url != nil) {

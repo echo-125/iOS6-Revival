@@ -2,6 +2,7 @@
 #import "LMTheme.h"
 #import "LMTrack.h"
 #import "LMPlaybackCoordinator.h"
+#import "LMBackButton.h"
 
 @implementation LMQueueVC
 
@@ -9,6 +10,7 @@
 	[super viewDidLoad];
 	self.title = [NSString stringWithFormat:@"播放队列 (%lu)",
 		(unsigned long)[[[LMPlaybackCoordinator shared] queue] count]];
+	[LMBackButton installCloseOn:self];
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {

@@ -6,11 +6,15 @@
 #import "LMPlaybackCoordinator.h"
 #import "LMNowPlayingVC.h"
 #import "LMToast.h"
+#import "LMBackButton.h"
+#import "LMImageLoader.h"
+#import "LMNetEaseProvider.h"
 
 @interface LMTrackListVC ()
 @property (nonatomic, assign) LMTrackListSource source;
 @property (nonatomic, copy) NSString *identifier;
 @property (nonatomic, copy) NSString *screenTitle;
+@property (nonatomic, copy) NSString *coverPath;
 @property (nonatomic, strong) NSMutableArray *tracks;
 @end
 
@@ -19,11 +23,19 @@
 - (instancetype)initWithSource:(LMTrackListSource)source
 					identifier:(NSString *)identifier
 						 title:(NSString *)title {
+	return [self initWithSource:source identifier:identifier title:title coverPath:nil];
+}
+
+- (instancetype)initWithSource:(LMTrackListSource)source
+					identifier:(NSString *)identifier
+						 title:(NSString *)title
+					 coverPath:(NSString *)coverPath {
 	self = [super initWithStyle:UITableViewStylePlain];
 	if (self) {
 		_source = source;
 		_identifier = [identifier copy];
 		_screenTitle = [title copy];
+		_coverPath = [coverPath copy];
 		_tracks = [NSMutableArray array];
 	}
 	return self;
@@ -32,16 +44,34 @@
 - (void)viewDidLoad {
 	[super viewDidLoad];
 	self.title = self.screenTitle;
+	[LMBackButton installBackOn:self];
 	[self buildHeader];
 	[self load];
 }
 
 - (void)buildHeader {
-	UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kLMScreenWidth, 92.0)];
+	UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kLMScreenWidth, 104.0)];
 	header.backgroundColor = LMColorBase();
 	header.opaque = YES;
 
-	UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16, 10, 288, 24)];
+	if ([self.coverPath length] > 0) {
+		UIImageView *cover = [[UIImageView alloc] initWithFrame:CGRectMake(12, 10, 52, 52)];
+		cover.backgroundColor = LMColorRaised();
+		cover.opaque = YES;
+		cover.contentMode = UIViewContentModeScaleAspectFill;
+		[header addSubview:cover];
+		NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:self.coverPath size:104];
+		UIImage *cached = [[LMImageLoader shared] cachedImageForURL:url];
+		if (cached != nil) cover.image = cached;
+		else if (url != nil) {
+			[[LMImageLoader shared] loadImageWithURL:url completion:^(UIImage *image) {
+				if (image != nil) cover.image = image;
+			}];
+		}
+	}
+
+	CGFloat textX = ([self.coverPath length] > 0) ? 76.0 : 16.0;
+	UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(textX, 10, 288 - textX + 16, 24)];
 	title.backgroundColor = LMColorBase();
 	title.opaque = YES;
 	title.font = LMFontTitle();
@@ -49,8 +79,17 @@
 	title.text = self.screenTitle;
 	[header addSubview:title];
 
+	UILabel *count = [[UILabel alloc] initWithFrame:CGRectMake(textX, 34, 288 - textX + 16, 16)];
+	count.backgroundColor = LMColorBase();
+	count.opaque = YES;
+	count.font = LMFontSub();
+	count.textColor = LMColorTextSecondary();
+	count.text = @"加载中…";
+	count.tag = 0x51;
+	[header addSubview:count];
+
 	UIButton *playAll = [UIButton buttonWithType:UIButtonTypeCustom];
-	playAll.frame = CGRectMake(16, 44, 120, 34);
+	playAll.frame = CGRectMake(16, 66, 120, 32);
 	playAll.backgroundColor = LMColorAccent();
 	playAll.opaque = YES;
 	[playAll setTitle:@"播放全部" forState:UIControlStateNormal];
@@ -76,6 +115,10 @@
 			else [self_ hideEmpty];
 		}
 		[self_.tableView reloadData];
+		UILabel *count = (UILabel *)[self_.tableView.tableHeaderView viewWithTag:0x51];
+		if (count != nil) {
+			count.text = [NSString stringWithFormat:@"%lu 首", (unsigned long)[self_.tracks count]];
+		}
 	};
 	if (self.source == LMTrackListSourcePlaylist) {
 		[[LMLibraryService shared] fetchPlaylistTracks:self.identifier completion:handler];

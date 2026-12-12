@@ -1128,6 +1128,42 @@ static void LMPumpUntil(volatile BOOL *done, NSTimeInterval timeout) {
 	[table.tableView setContentOffset:CGPointZero animated:NO];
 	LMCheck(@"p4_scroll_simulated", YES, @"offset roundtrip");
 
+	// Detail pages must expose a visible back/close item (bar tint is gone).
+	NSArray *details = @[
+		[[LMTrackListVC alloc] initWithSource:LMTrackListSourceDaily identifier:nil title:@"每日推荐"],
+		[[LMQueueVC alloc] initWithStyle:UITableViewStylePlain],
+		[[LMSourceManagerVC alloc] initWithStyle:UITableViewStylePlain],
+		[[LMAlarmSettingsVC alloc] init],
+	];
+	BOOL backOK = YES;
+	for (UIViewController *vc in details) {
+		[nav pushViewController:vc animated:NO];
+		(void)vc.view; // force viewDidLoad so the back/close item is installed
+		if (vc.navigationItem.leftBarButtonItem == nil) backOK = NO;
+		[nav popViewControllerAnimated:NO];
+	}
+	LMCheck(@"p4_back_buttons", backOK, @"back/close items present");
+
+	// Local tracks must play from their asset URL without a provider round-trip.
+	NSArray *locals = [[LMLocalMusicService shared] allLocalTracks];
+	if ([locals count] > 0) {
+		LMTrack *localTrack = [locals objectAtIndex:0];
+		[[LMPlaybackCoordinator shared] setQueue:@[localTrack] startIndex:0];
+		__block BOOL localDone = NO;
+		__block BOOL localOK = NO;
+		[[LMPlaybackCoordinator shared] playTrackAtIndex:0
+			completion:^(BOOL ok, NSTimeInterval readyMs) {
+				localOK = ok;
+				localDone = YES;
+			}];
+		LMPumpUntil(&localDone, 25);
+		LMCheck(@"p4_local_playback", localOK, localTrack.name ?: @"local");
+		[[LMMediaEngine shared] stop];
+		[[LMAudioProxy shared] invalidateAll];
+	} else {
+		LMCheck(@"p4_local_playback", NO, @"no local tracks");
+	}
+
 	[[LMLibraryService shared] clearAllCaches];
 	LMCheck(@"p4_cache_preserves_login", [[LMSessionStore shared] loggedIn], @"session kept");
 

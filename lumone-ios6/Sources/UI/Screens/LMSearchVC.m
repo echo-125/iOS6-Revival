@@ -144,7 +144,8 @@
 	} else if ([item isKindOfClass:[LMPlaylist class]]) {
 		LMPlaylist *p = item;
 		[self.navigationController pushViewController:
-			[[LMTrackListVC alloc] initWithSource:LMTrackListSourcePlaylist identifier:p.playlistId title:p.name]
+			[[LMTrackListVC alloc] initWithSource:LMTrackListSourcePlaylist
+				identifier:p.playlistId title:p.name coverPath:p.coverPath]
 			animated:YES];
 	}
 }

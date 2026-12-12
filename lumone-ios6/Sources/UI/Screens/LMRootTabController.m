@@ -36,22 +36,29 @@
 		page.title = [titles objectAtIndex:i];
 		UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
 		nav.navigationBar.barStyle = UIBarStyleBlackOpaque;
-		nav.navigationBar.tintColor = LMColorAccent();
+		nav.navigationBar.tintColor = nil;
 		NSDictionary *attrs = @{UITextAttributeTextColor: LMColorTextPrimary(),
 			UITextAttributeTextShadowColor: [UIColor clearColor],
 			UITextAttributeFont: LMFontSection()};
 		[nav.navigationBar setTitleTextAttributes:attrs];
+		UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, kLMNavBarHeight - 0.5,
+			kLMScreenWidth, 0.5)];
+		line.backgroundColor = LMColorLine();
+		line.opaque = YES;
+		[nav.navigationBar addSubview:line];
 		[navs addObject:nav];
 	}
 	self.viewControllers = navs;
 
 	self.tabBar.opaque = YES;
 	self.tabBar.backgroundColor = LMColorRaised();
-	self.tabBar.tintColor = LMColorAccent();
+	self.tabBar.tintColor = nil;
 	for (NSUInteger i = 0; i < [self.tabBar.items count]; i++) {
 		UITabBarItem *item = [self.tabBar.items objectAtIndex:i];
 		LMIcon icon = (LMIcon)[[icons objectAtIndex:i] integerValue];
-		item.image = [LMIconFactory icon:icon color:LMColorTextSecondary() size:24];
+		UIImage *selected = [LMIconFactory icon:icon color:LMColorAccent() size:24];
+		UIImage *normal = [LMIconFactory icon:icon color:LMColorTextSecondary() size:24];
+		[item setFinishedSelectedImage:selected withFinishedUnselectedImage:normal];
 		item.title = [titles objectAtIndex:i];
 	}
 

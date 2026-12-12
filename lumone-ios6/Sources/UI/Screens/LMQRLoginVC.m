@@ -8,6 +8,7 @@
 #import "LMMediaEngine.h"
 #import "LMTrack.h"
 #import "LMDiagnostics.h"
+#import "LMBackButton.h"
 
 @interface LMQRLoginVC ()
 @property (nonatomic, strong) UILabel *statusLabel;
@@ -25,6 +26,7 @@
 	self.title = @"我的";
 	self.view.backgroundColor = LMColorBase();
 	self.view.opaque = YES;
+	[LMBackButton installBackOn:self];
 
 	// Content area on a 4s is ~367pt tall (480 - status 20 - nav 44 - tab 49).
 	// Keep every control above y=330 so nothing hides behind the tab bar.

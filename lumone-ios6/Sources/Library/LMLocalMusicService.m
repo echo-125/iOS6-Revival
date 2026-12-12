@@ -13,6 +13,13 @@
 
 @implementation LMLocalMusicService
 
++ (NSCache *)artCache {
+	static NSCache *cache = nil;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{ cache = [[NSCache alloc] init]; cache.countLimit = 120; });
+	return cache;
+}
+
 + (instancetype)shared {
 	static LMLocalMusicService *shared = nil;
 	static dispatch_once_t once;
@@ -110,8 +117,17 @@
 	return @[];
 }
 
+- (UIImage *)cachedArtworkForTrack:(LMTrack *)track size:(CGSize)size {
+	if (track.localPersistentID == nil) return nil;
+	NSString *key = [NSString stringWithFormat:@"%@-%.0fx%.0f",
+		track.localPersistentID, size.width, size.height];
+	return [[LMLocalMusicService artCache] objectForKey:key];
+}
+
 - (UIImage *)artworkForTrack:(LMTrack *)track size:(CGSize)size {
 	if (track == nil) return nil;
+	UIImage *cached = [self cachedArtworkForTrack:track size:size];
+	if (cached != nil) return cached;
 	MPMediaQuery *query = [MPMediaQuery songsQuery];
 	MPMediaPropertyPredicate *pred = [MPMediaPropertyPredicate predicateWithValue:track.localPersistentID
 		forProperty:MPMediaItemPropertyPersistentID];
@@ -119,7 +135,13 @@
 	NSArray *items = [query items];
 	if ([items count] == 0) return nil;
 	MPMediaItemArtwork *artwork = [[items objectAtIndex:0] valueForProperty:MPMediaItemPropertyArtwork];
-	return [artwork imageWithSize:size];
+	UIImage *image = [artwork imageWithSize:size];
+	if (image != nil && track.localPersistentID != nil) {
+		NSString *key = [NSString stringWithFormat:@"%@-%.0fx%.0f",
+			track.localPersistentID, size.width, size.height];
+		[[LMLocalMusicService artCache] setObject:image forKey:key];
+	}
+	return image;
 }
 
 @end
