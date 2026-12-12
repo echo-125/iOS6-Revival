@@ -10,8 +10,9 @@
 //              LRU for instant track switches.
 //   L2 disk:   Library/Caches/lumone/covers/<md5>.png
 // Images are decoded at scale 1.0 on a background queue and pre-baked into an
-// opaque, dark-background-coloured bitmap with 4pt rounded corners, so the UI
-// layer never uses layer.cornerRadius / clearColor on a scrolling path.
+// opaque, dark-background-coloured bitmap with 6pt (list) / 10pt (player)
+// rounded corners and a 1px hairline, so the UI layer never uses
+// layer.cornerRadius / clearColor on a scrolling path.
 @interface LMImageLoader : NSObject
 
 + (instancetype)shared;
@@ -23,6 +24,12 @@
 // Full-size (400px) variant for the player page.
 - (LMImageRequest *)loadLargeImageWithURL:(NSURL *)url
                                completion:(void (^)(UIImage *image))completion;
+
+// Pre-bake a locally supplied artwork (MPMediaItemArtwork) onto an opaque
+// rounded bitmap with a 1px hairline, cached by key. The UI layer must never
+// round corners with CALayer on a scrolling path.
+- (UIImage *)prebakedArtwork:(UIImage *)source cacheKey:(NSString *)key
+	side:(CGFloat)side radius:(CGFloat)radius;
 
 - (void)clearMemoryCache;
 - (NSUInteger)currentCost;

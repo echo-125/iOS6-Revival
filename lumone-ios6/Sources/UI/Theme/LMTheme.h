@@ -1,7 +1,7 @@
 #import <UIKit/UIKit.h>
 
-// Dark Obsidian palette + Lumen Amber accent. Every colour is opaque; there is
-// no clearColor anywhere in the UI. All metrics are fixed for 320x480.
+// Obsidian Studio palette: near-black surfaces and a warm amber accent. Every
+// UIColor returned here is fully opaque. All metrics are fixed for 320x480.
 extern const CGFloat kLMScreenWidth;
 extern const CGFloat kLMScreenHeight;
 extern const CGFloat kLMStatusBarHeight;
@@ -10,22 +10,77 @@ extern const CGFloat kLMTabBarHeight;
 extern const CGFloat kLMMiniPlayerHeight;
 extern const CGFloat kLMRowHeight;
 
-UIColor *LMColorBase(void);
-UIColor *LMColorRaised(void);
-UIColor *LMColorSunken(void);
-UIColor *LMColorLine(void);
-UIColor *LMColorTextPrimary(void);
-UIColor *LMColorTextSecondary(void);
-UIColor *LMColorTextTertiary(void);
-UIColor *LMColorAccent(void);
-UIColor *LMColorAccentDim(void);
-UIColor *LMColorDanger(void);
-UIColor *LMColorSuccess(void);
+UIColor *LMColorBase(void);              // #0B0C0F
+UIColor *LMColorSurface(void);           // #15171D
+UIColor *LMColorElevated(void);          // #1C2029
+UIColor *LMColorPressed(void);           // #222633
+UIColor *LMColorSunken(void);            // #08090C
+UIColor *LMColorLine(void);              // #222630
+UIColor *LMColorLineStrong(void);        // #242834
+UIColor *LMColorTextPrimary(void);       // #F4F5F7
+UIColor *LMColorTextSecondary(void);     // #8E95A5
+UIColor *LMColorTextMuted(void);         // #585F70
+UIColor *LMColorTextTime(void);          // #788092
+UIColor *LMColorChevron(void);           // #5E6678
+UIColor *LMColorAccent(void);            // #F2B43B
+UIColor *LMColorAccentSurface(void);     // #261F12
+UIColor *LMColorAccentTranslation(void); // #C8A252
+UIColor *LMColorDanger(void);            // #EB5757
+UIColor *LMColorSuccess(void);           // #3CC47C
+UIColor *LMColorBadgeProxy(void);        // #38BDF8
+UIColor *LMColorBar(void);               // #0D0E11
+UIColor *LMColorMiniBar(void);           // #161920
+UIColor *LMColorChip(void);              // #181B22
 
-UIFont *LMFontTitle(void);
-UIFont *LMFontSection(void);
-UIFont *LMFontBody(void);
-UIFont *LMFontSub(void);
-UIFont *LMFontPlayerTitle(void);
-UIFont *LMFontPlayerArtist(void);
-UIFont *LMFontMono(void);
+// Back-compat aliases used across older call sites.
+UIColor *LMColorRaised(void);
+UIColor *LMColorTextTertiary(void);
+UIColor *LMColorAccentDim(void);
+
+UIFont *LMFontTitle(void);        // 22 medium
+UIFont *LMFontNavTitle(void);     // 18 medium
+UIFont *LMFontSection(void);      // 13 medium
+UIFont *LMFontBody(void);         // 16
+UIFont *LMFontSub(void);          // 12
+UIFont *LMFontCaption(void);      // 11
+UIFont *LMFontPlayerTitle(void);  // 18 medium
+UIFont *LMFontPlayerArtist(void); // 13
+UIFont *LMFontMono(void);         // Menlo 11
+UIFont *LMFontLyricCurrent(void); // 17 medium
+UIFont *LMFontLyricNormal(void);  // 14
+UIFont *LMFontLyricTranslation(void); // 13
+
+// One-time CoreGraphics rasterisation, cached by key. All card/capsule images
+// are opaque (corners are the parent base colour) so scrolling never blends
+// with clearColor. Card/capsule images are stretchable with cap insets.
+UIImage *LMImageCard(CGFloat radius);
+UIImage *LMImageCardFilled(CGFloat radius, UIColor *fill, UIColor *border);
+UIImage *LMImageCapsule(UIColor *fill, UIColor *border, CGFloat height);
+UIImage *LMImagePlayCircle(BOOL pause, CGFloat diameter);
+UIImage *LMImageChevron(CGFloat height);
+UIImage *LMImagePlaceholderCover(CGFloat side, CGFloat radius);
+UIImage *LMImageCircle(CGFloat diameter, UIColor *fill, UIColor *border);
+
+// A small solid status dot with transparent corners (used on opaque pills).
+UIImage *LMImageDot(CGFloat diameter, UIColor *color);
+
+// Grouped-card backgrounds: rounded top / straight middle / rounded bottom, so
+// a three-row settings group reads as one continuous card with inner hairlines.
+typedef NS_ENUM(NSInteger, LMGroupCardPosition) {
+	LMGroupCardTop = 0,
+	LMGroupCardMiddle,
+	LMGroupCardBottom,
+};
+UIImage *LMImageGroupCard(LMGroupCardPosition position);
+UIImage *LMImageNavBackground(void);
+UIImage *LMImageTabBarBackground(void);
+UIImage *LMImageTabSelectionIndicator(void);
+
+// Flat chrome: the nav bar loses its iOS6 gloss gradient, the tab bar loses the
+// grey selected square. Titles are rendered left-aligned by LMNavController.
+void LMApplyFlatNavBar(UINavigationBar *bar);
+void LMApplyFlatTabBar(UITabBar *bar);
+void LMApplyTabItemTitles(UITabBarItem *item);
+
+// A 1px opaque hairline sized for the current screen scale.
+UIView *LMSeparatorLine(CGFloat width, UIColor *color);

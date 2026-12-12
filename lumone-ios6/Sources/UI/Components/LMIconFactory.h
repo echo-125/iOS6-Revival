@@ -19,6 +19,20 @@ typedef NS_ENUM(NSInteger, LMIcon) {
 	LMIconShuffle,
 	LMIconRepeat,
 	LMIconTrash,
+	LMIconChevronDown,
+	LMIconClose,
+	LMIconCalendar,
+	LMIconRadio,
+	LMIconPulse,
+	LMIconRadar,
+	LMIconCloud,
+	LMIconSearch,
+	LMIconLyrics,
+	LMIconScan,
+	LMIconQuality,
+	LMIconStorage,
+	LMIconInfo,
+	LMIconAccount,
 };
 
 // One-time CoreGraphics icon rasterisation, cached by (icon, colour, size).

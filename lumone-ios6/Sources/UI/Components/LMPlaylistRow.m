@@ -8,6 +8,8 @@
 @property (nonatomic, strong) UIImageView *cover;
 @property (nonatomic, strong) UILabel *nameLabel;
 @property (nonatomic, strong) UILabel *countLabel;
+@property (nonatomic, strong) UIImageView *chevron;
+@property (nonatomic, strong) UIView *separator;
 @property (nonatomic, strong) LMImageRequest *imageRequest;
 @end
 
@@ -21,25 +23,39 @@
 		self.contentView.opaque = YES;
 		self.selectionStyle = UITableViewCellSelectionStyleNone;
 
-		_cover = [[UIImageView alloc] initWithFrame:CGRectMake(12.0, 8.0, 52.0, 52.0)];
-		_cover.backgroundColor = LMColorRaised();
+		_cover = [[UIImageView alloc] initWithFrame:CGRectMake(12.0, 8.0, 48.0, 48.0)];
+		_cover.tag = 21;
+		_cover.backgroundColor = LMColorElevated();
 		_cover.opaque = YES;
 		_cover.contentMode = UIViewContentModeScaleAspectFill;
+		_cover.image = LMImagePlaceholderCover(48.0, 6.0);
 		[self.contentView addSubview:_cover];
 
-		_nameLabel = [[UILabel alloc] initWithFrame:CGRectMake(76.0, 16.0, 228.0, 20.0)];
+		_nameLabel = [[UILabel alloc] initWithFrame:CGRectMake(72.0, 11.0, 208.0, 20.0)];
 		_nameLabel.backgroundColor = LMColorBase();
 		_nameLabel.opaque = YES;
 		_nameLabel.font = LMFontBody();
 		_nameLabel.textColor = LMColorTextPrimary();
+		_nameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
 		[self.contentView addSubview:_nameLabel];
 
-		_countLabel = [[UILabel alloc] initWithFrame:CGRectMake(76.0, 37.0, 228.0, 16.0)];
+		_countLabel = [[UILabel alloc] initWithFrame:CGRectMake(72.0, 33.0, 208.0, 16.0)];
 		_countLabel.backgroundColor = LMColorBase();
 		_countLabel.opaque = YES;
 		_countLabel.font = LMFontSub();
 		_countLabel.textColor = LMColorTextSecondary();
 		[self.contentView addSubview:_countLabel];
+
+		_chevron = [[UIImageView alloc] initWithFrame:CGRectMake(292.0, 25.0, 12.0, 14.0)];
+		_chevron.image = LMImageChevron(14.0);
+		_chevron.backgroundColor = LMColorBase();
+		_chevron.opaque = YES;
+		[self.contentView addSubview:_chevron];
+
+		_separator = LMSeparatorLine(248.0, LMColorLine());
+		_separator.frame = CGRectMake(72.0, 64.0 - _separator.frame.size.height,
+			248.0, _separator.frame.size.height);
+		[self.contentView addSubview:_separator];
 	}
 	return self;
 }
@@ -48,7 +64,8 @@
 	[super prepareForReuse];
 	[self.imageRequest cancel];
 	self.imageRequest = nil;
-	self.cover.image = nil;
+	self.cover.image = LMImagePlaceholderCover(48.0, 6.0);
+	self.cover.opaque = YES;
 }
 
 - (void)configureWithPlaylist:(LMPlaylist *)playlist {
@@ -58,15 +75,20 @@
 		([playlist.creatorName length] > 0 ? [NSString stringWithFormat:@" · %@", playlist.creatorName] : @"")];
 	UIImage *cached = nil;
 	if ([playlist.coverPath length] > 0) {
-		NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:playlist.coverPath size:104];
+		NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:playlist.coverPath size:96];
 		cached = [[LMImageLoader shared] cachedImageForURL:url];
 		if (cached == nil && url != nil) {
+			__weak LMPlaylistRow *weakSelf = self;
 			self.imageRequest = [[LMImageLoader shared] loadImageWithURL:url completion:^(UIImage *image) {
-				if (image != nil) self.cover.image = image;
+				if (image != nil) {
+					weakSelf.cover.image = image;
+					weakSelf.cover.opaque = YES;
+				}
 			}];
 		}
 	}
-	self.cover.image = cached;
+	self.cover.image = cached ?: LMImagePlaceholderCover(48.0, 6.0);
+	self.cover.opaque = YES;
 }
 
 @end

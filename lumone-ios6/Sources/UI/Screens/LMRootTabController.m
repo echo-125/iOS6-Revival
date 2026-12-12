@@ -1,6 +1,7 @@
 #import "LMRootTabController.h"
 #import "LMTheme.h"
 #import "LMIconFactory.h"
+#import "LMNavController.h"
 #import "LMDiscoverVC.h"
 #import "LMSearchVC.h"
 #import "LMLocalMusicVC.h"
@@ -9,10 +10,12 @@
 #import "LMNowPlayingVC.h"
 #import "LMPlaybackCoordinator.h"
 #import "LMNowPlayingCenter.h"
+#import "LMMediaEngine.h"
 #import "LMTrack.h"
 
 @interface LMRootTabController ()
 @property (nonatomic, strong) LMMiniPlayerBar *miniBar;
+@property (nonatomic, strong) NSTimer *miniTimer;
 @end
 
 @implementation LMRootTabController
@@ -34,39 +37,28 @@
 	for (NSUInteger i = 0; i < [pages count]; i++) {
 		UIViewController *page = [pages objectAtIndex:i];
 		page.title = [titles objectAtIndex:i];
-		UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
-		nav.navigationBar.barStyle = UIBarStyleBlackOpaque;
-		nav.navigationBar.tintColor = nil;
-		NSDictionary *attrs = @{UITextAttributeTextColor: LMColorTextPrimary(),
-			UITextAttributeTextShadowColor: [UIColor clearColor],
-			UITextAttributeFont: LMFontSection()};
-		[nav.navigationBar setTitleTextAttributes:attrs];
-		UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, kLMNavBarHeight - 0.5,
-			kLMScreenWidth, 0.5)];
-		line.backgroundColor = LMColorLine();
-		line.opaque = YES;
-		[nav.navigationBar addSubview:line];
+		LMNavController *nav = [[LMNavController alloc] initWithRootViewController:page];
 		[navs addObject:nav];
 	}
 	self.viewControllers = navs;
 
-	self.tabBar.opaque = YES;
-	self.tabBar.backgroundColor = LMColorRaised();
-	self.tabBar.tintColor = nil;
+	LMApplyFlatTabBar(self.tabBar);
 	for (NSUInteger i = 0; i < [self.tabBar.items count]; i++) {
 		UITabBarItem *item = [self.tabBar.items objectAtIndex:i];
 		LMIcon icon = (LMIcon)[[icons objectAtIndex:i] integerValue];
-		UIImage *selected = [LMIconFactory icon:icon color:LMColorAccent() size:24];
-		UIImage *normal = [LMIconFactory icon:icon color:LMColorTextSecondary() size:24];
+		UIImage *selected = [LMIconFactory icon:icon color:LMColorAccent() size:25];
+		UIImage *normal = [LMIconFactory icon:icon color:LMColorTextSecondary() size:25];
 		[item setFinishedSelectedImage:selected withFinishedUnselectedImage:normal];
 		item.title = [titles objectAtIndex:i];
+		LMApplyTabItemTitles(item);
 	}
 
 	self.miniBar = [[LMMiniPlayerBar alloc] initWithFrame:CGRectMake(0, 0, kLMScreenWidth, kLMMiniPlayerHeight)];
 	self.miniBar.hidden = YES;
 	__weak LMRootTabController *weakSelf = self;
 	self.miniBar.onOpenPlayer = ^{
-		[weakSelf presentViewController:[[LMNowPlayingVC alloc] init] animated:YES completion:nil];
+		LMRootTabController *self_ = weakSelf;
+		[self_ presentViewController:[[LMNowPlayingVC alloc] init] animated:YES completion:nil];
 	};
 	self.miniBar.onPlayPause = ^{ [[LMPlaybackCoordinator shared] togglePlayPause]; [weakSelf refreshMini]; };
 	self.miniBar.onNext = ^{ [[LMPlaybackCoordinator shared] next]; [weakSelf refreshMini]; };
@@ -75,6 +67,14 @@
 
 	[LMPlaybackCoordinator shared].onStateChange = ^{ [weakSelf refreshMini]; };
 	[self refreshMini];
+
+	// Progress hairline updates at 2 Hz, the same rhythm as the player page.
+	self.miniTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 target:self
+		selector:@selector(miniTick) userInfo:nil repeats:YES];
+}
+
+- (void)dealloc {
+	[self.miniTimer invalidate];
 }
 
 - (void)viewWillLayoutSubviews {
@@ -92,7 +92,19 @@
 	} else {
 		self.miniBar.hidden = NO;
 		[self.miniBar updateWithTrack:track isPlaying:[[LMPlaybackCoordinator shared] isPlaying]];
+		[self miniTick];
 	}
+}
+
+- (void)miniTick {
+	if (self.miniBar.hidden) return;
+	// Only poll AVFoundation while audio is actually advancing. Paused strips
+	// must not touch AVPlayer/AVPlayerItem every 500ms: those property reads
+	// contend with the media engine's player-swap path.
+	if (![[LMPlaybackCoordinator shared] isPlaying]) return;
+	double dur = [[LMMediaEngine shared] duration];
+	double cur = [[LMMediaEngine shared] currentTime];
+	[self.miniBar setProgress:(dur > 0.0) ? (CGFloat)(cur / dur) : 0.0];
 }
 
 - (BOOL)canBecomeFirstResponder { return YES; }

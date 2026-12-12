@@ -66,6 +66,7 @@ LM_SOURCES = \
 	Sources/UI/Components/LMBaseTableVC.m \
 	Sources/UI/Components/LMLyricView.m \
 	Sources/UI/Components/LMBackButton.m \
+	Sources/UI/Screens/LMNavController.m \
 	Sources/UI/Screens/LMRootTabController.m \
 	Sources/UI/Screens/LMDiscoverVC.m \
 	Sources/UI/Screens/LMSearchVC.m \

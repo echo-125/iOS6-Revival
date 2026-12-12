@@ -1,7 +1,7 @@
 #import "LMBackButton.h"
 #import "LMTheme.h"
+#import "LMIconFactory.h"
 #import <objc/runtime.h>
-#import <QuartzCore/QuartzCore.h>
 
 @interface LMBarActionTarget : NSObject
 @property (nonatomic, copy) void (^block)(void);
@@ -14,18 +14,28 @@
 
 @implementation LMBackButton
 
++ (UIBarButtonItem *)imageItem:(UIImage *)image accessibility:(NSString *)label
+	target:(id)target action:(SEL)action {
+	UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+	button.frame = CGRectMake(0, 0, 34.0, 34.0);
+	button.backgroundColor = LMColorBar();
+	button.opaque = YES;
+	[button setImage:image forState:UIControlStateNormal];
+	[button addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];
+	button.accessibilityLabel = label;
+	UIBarButtonItem *item = [[UIBarButtonItem alloc] initWithCustomView:button];
+	return item;
+}
+
 + (void)installItemOn:(UIViewController *)controller title:(NSString *)title block:(void (^)(void))block {
 	LMBarActionTarget *target = [[LMBarActionTarget alloc] init];
 	target.block = block;
 	objc_setAssociatedObject(controller, @selector(installBackOn:), target, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
-	UIBarButtonItem *item = [[UIBarButtonItem alloc] initWithTitle:title
-		style:UIBarButtonItemStyleBordered target:target action:@selector(fire)];
-	@try {
-		[item setTitleTextAttributes:@{UITextAttributeTextColor: LMColorAccent()}
-			forState:UIControlStateNormal];
-	} @catch (__unused id e) {}
-	@try { item.tintColor = LMColorAccent(); } @catch (__unused id e) {}
+	BOOL close = [title rangeOfString:@"关闭"].location != NSNotFound;
+	UIImage *image = [LMIconFactory icon:(close ? LMIconClose : LMIconBack)
+		color:LMColorTextPrimary() size:(close ? 18.0 : 22.0)];
+	UIBarButtonItem *item = [self imageItem:image accessibility:title target:target action:@selector(fire)];
 	controller.navigationItem.leftBarButtonItem = item;
 }
 

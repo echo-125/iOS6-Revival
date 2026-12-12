@@ -78,15 +78,10 @@ static const CGFloat kLMLargeSide = 400.0;
 		[[LMCrypto md5HexOfString:key] stringByAppendingString:@".png"]];
 }
 
-- (UIImage *)prebakedImageFromData:(NSData *)data large:(BOOL)large {
-	if ([data length] == 0) {
+- (UIImage *)bakeSource:(UIImage *)source side:(CGFloat)side radius:(CGFloat)radius {
+	if (source == nil || side < 2.0) {
 		return nil;
 	}
-	UIImage *source = [UIImage imageWithData:data];
-	if (source == nil) {
-		return nil;
-	}
-	CGFloat side = large ? kLMLargeSide : kLMThumbSide;
 	UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), YES, 1.0);
 	CGContextRef ctx = UIGraphicsGetCurrentContext();
 	if (ctx != NULL) {
@@ -94,7 +89,7 @@ static const CGFloat kLMLargeSide = 400.0;
 		CGContextFillRect(ctx, CGRectMake(0.0, 0.0, side, side));
 	}
 	UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0.0, 0.0, side, side)
-												   cornerRadius:4.0];
+		cornerRadius:radius];
 	[clip addClip];
 	CGFloat sw = source.size.width;
 	CGFloat sh = source.size.height;
@@ -104,9 +99,41 @@ static const CGFloat kLMLargeSide = 400.0;
 		CGFloat h = sh * scale;
 		[source drawInRect:CGRectMake((side - w) / 2.0, (side - h) / 2.0, w, h)];
 	}
+	// A hairline outline keeps very dark covers from dissolving into the page.
+	UIBezierPath *border = [UIBezierPath bezierPathWithRoundedRect:
+		CGRectMake(0.5, 0.5, side - 1.0, side - 1.0) cornerRadius:radius];
+	[LMColorLineStrong() setStroke];
+	border.lineWidth = 1.0;
+	[border stroke];
 	UIImage *result = UIGraphicsGetImageFromCurrentImageContext();
 	UIGraphicsEndImageContext();
 	return result;
+}
+
+- (UIImage *)prebakedImageFromData:(NSData *)data large:(BOOL)large {
+	if ([data length] == 0) {
+		return nil;
+	}
+	UIImage *source = [UIImage imageWithData:data];
+	if (source == nil) {
+		return nil;
+	}
+	return [self bakeSource:source
+		side:(large ? kLMLargeSide : kLMThumbSide)
+		radius:(large ? 10.0 : 6.0)];
+}
+
+- (UIImage *)prebakedArtwork:(UIImage *)source cacheKey:(NSString *)key
+	side:(CGFloat)side radius:(CGFloat)radius {
+	if (source == nil || [key length] == 0) return source;
+	UIImage *cached = [self.thumbCache objectForKey:key];
+	if (cached != nil) return cached;
+	UIImage *baked = [self bakeSource:source side:side radius:radius];
+	if (baked != nil) {
+		NSUInteger cost = (NSUInteger)(side * side * 4.0);
+		[self.thumbCache setObject:baked forKey:key cost:cost];
+	}
+	return baked ?: source;
 }
 
 - (void)storeImage:(UIImage *)image key:(NSString *)key large:(BOOL)large {
