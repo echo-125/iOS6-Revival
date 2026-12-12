@@ -51,6 +51,10 @@ static NSString *LMProxyTokenPrefix(NSString *token) {
 	NSMutableDictionary *_sessions;
 	NSMutableSet *_connections;
 	NSMutableArray *_recentRanges;
+	// Recently revoked tokens, so a post-invalidate request answers 410 (Gone)
+	// instead of 404 (unknown), which is what tells AVFoundation to re-resolve
+	// rather than treat the URL as permanently broken.
+	NSMutableArray *_invalidatedTokens;
 	NSUInteger _nextConnectionID;
 	NSUInteger _requestCount;
 	NSUInteger _rangeRequestCount;
@@ -82,6 +86,7 @@ static NSString *LMProxyTokenPrefix(NSString *token) {
 		_sessions = [NSMutableDictionary dictionary];
 		_connections = [NSMutableSet set];
 		_recentRanges = [NSMutableArray array];
+		_invalidatedTokens = [NSMutableArray array];
 	}
 	return self;
 }
@@ -205,13 +210,14 @@ static NSString *LMProxyTokenPrefix(NSString *token) {
 	return [self start];
 }
 
-- (void)acceptLoop {
+- (void)acceptLoopWithGeneration:(NSNumber *)generationBox {
 	@autoreleasepool {
+		NSUInteger generation = [generationBox unsignedIntegerValue];
 		while (YES) {
 			int listenFD = -1;
 			[_lock lock];
 			// A newer listener replaced us: exit without touching its socket.
-			if (!_running || _listenFD < 0) {
+			if (generation != _listenerGeneration || !_running || _listenFD < 0) {
 				[_lock unlock];
 				break;
 			}
@@ -224,7 +230,7 @@ static NSString *LMProxyTokenPrefix(NSString *token) {
 			int cfd = accept(listenFD, (struct sockaddr *)&caddr, &clen);
 			if (cfd < 0) {
 				[_lock lock];
-				BOOL stillMine = _running;
+				BOOL stillMine = (generation == _listenerGeneration) && _running;
 				[_lock unlock];
 				if (!stillMine) {
 					break;
@@ -238,9 +244,13 @@ static NSString *LMProxyTokenPrefix(NSString *token) {
 					LMLog(@"PROXY listener died errno=%d; will rebuild on next use", errno);
 					int deadFD = -1;
 					[_lock lock];
-					_running = NO;
-					deadFD = _listenFD;
-					_listenFD = -1;
+					if (generation == _listenerGeneration) {
+						_running = NO;
+						deadFD = _listenFD;
+						_listenFD = -1;
+						// Retire this generation so a rebuild always opens a new one.
+						_listenerGeneration += 1;
+					}
 					[_lock unlock];
 					if (deadFD >= 0) close(deadFD);
 					break;
@@ -260,6 +270,11 @@ static NSString *LMProxyTokenPrefix(NSString *token) {
 
 			LMAudioProxyConnection *conn = nil;
 			[_lock lock];
+			if (generation != _listenerGeneration) {
+				[_lock unlock];
+				close(cfd);
+				break;
+			}
 			if ([_connections count] >= (NSUInteger)kLMProxyMaxConnections) {
 				conn = nil;
 			} else {
@@ -277,7 +292,7 @@ static NSString *LMProxyTokenPrefix(NSString *token) {
 			}
 			[conn start];
 		}
-		LMLog(@"PROXY accept loop exit");
+		LMLog(@"PROXY accept loop exit (gen=%lu)", (unsigned long)generation);
 	}
 }
 
@@ -385,6 +400,12 @@ static NSString *LMProxyTokenPrefix(NSString *token) {
 		// its re-resolve block, which closes over the track) alive in the registry
 		// for the whole process lifetime, one per track ever played.
 		[_sessions removeObjectForKey:token];
+		// Remember the token so a later request for it answers 410 Gone (it
+		// existed and was revoked) rather than 404 Not Found (never existed).
+		[_invalidatedTokens addObject:token];
+		while ([_invalidatedTokens count] > 32) {
+			[_invalidatedTokens removeObjectAtIndex:0];
+		}
 	}
 	NSMutableArray *victims = [NSMutableArray array];
 	for (LMAudioProxyConnection *c in _connections) {
@@ -398,6 +419,14 @@ static NSString *LMProxyTokenPrefix(NSString *token) {
 	}
 	LMLog(@"PROXY invalidate token=%.6s conns=%lu", [token UTF8String],
 		(unsigned long)[victims count]);
+}
+
+- (BOOL)wasTokenInvalidated:(NSString *)token {
+	if ([token length] == 0) return NO;
+	[_lock lock];
+	BOOL known = [_invalidatedTokens containsObject:token];
+	[_lock unlock];
+	return known;
 }
 
 - (void)invalidateAll {

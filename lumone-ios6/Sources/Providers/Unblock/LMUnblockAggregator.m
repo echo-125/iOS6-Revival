@@ -19,13 +19,26 @@ static NSString *LMNorm(NSString *s) {
 
 static NSString *LMVersionStripped(NSString *s) {
 	if (![s isKindOfClass:[NSString class]]) return @"";
-	// Strip the first bracket group wherever it appears, not just after index 0:
-	// a leading "(" produced an empty string, and callers then rejected every
-	// perfectly valid candidate.
-	NSRange open = [s rangeOfString:@"("];
-	if (open.location != NSNotFound) s = [s substringToIndex:open.location];
-	NSRange open2 = [s rangeOfString:@"（"];
-	if (open2.location != NSNotFound) s = [s substringToIndex:open2.location];
+	// Strip a *trailing* version/parenthetical group only. Cutting at the first
+	// "(" anywhere (the old behaviour) turned a title that legitimately starts
+	// with one, e.g. "(Intro)", into an empty string, and the empty result then
+	// failed every candidate comparison.
+	NSRange open = [s rangeOfString:@"(" options:NSBackwardsSearch];
+	if (open.location != NSNotFound && open.location > 0) {
+		NSRange close = [s rangeOfString:@")" options:0
+			range:NSMakeRange(open.location, [s length] - open.location)];
+		if (close.location != NSNotFound) {
+			s = [s substringToIndex:open.location];
+		}
+	}
+	NSRange open2 = [s rangeOfString:@"（" options:NSBackwardsSearch];
+	if (open2.location != NSNotFound && open2.location > 0) {
+		NSRange close2 = [s rangeOfString:@"）" options:0
+			range:NSMakeRange(open2.location, [s length] - open2.location)];
+		if (close2.location != NSNotFound) {
+			s = [s substringToIndex:open2.location];
+		}
+	}
 	return LMNorm(s);
 }
 

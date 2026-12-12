@@ -5,9 +5,12 @@
 #import "LMTheme.h"
 #import "LegacyNetworkKit.h"
 
-static const NSUInteger kLMThumbBytesLimit = 8 * 1024 * 1024;
-static const NSUInteger kLMThumbCountLimit = 240;
-static const NSUInteger kLMLargeCountLimit = 6;
+static const NSUInteger kLMThumbBytesLimit = 6 * 1024 * 1024;
+static const NSUInteger kLMThumbCountLimit = 160;
+// Large covers are baked at @2x, so a 400pt entry is 800x800 px ~= 2.5 MB and a
+// 248pt player cover ~= 1 MB. Six entries therefore cost up to 15 MB of the
+// 55 MB budget; three still covers prev/current/next plus the lock screen.
+static const NSUInteger kLMLargeCountLimit = 3;
 static const CGFloat kLMThumbSide = 88.0;
 static const CGFloat kLMLargeSide = 400.0;
 

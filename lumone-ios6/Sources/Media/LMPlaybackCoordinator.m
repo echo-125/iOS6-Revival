@@ -220,7 +220,6 @@ NSString *const kLMPlaybackDidFailNotification = @"kLMPlaybackDidFailNotificatio
 	// instead of racing the track the user actually selected.
 	self.playGeneration += 1;
 	NSUInteger gen = self.playGeneration;
-	self.trackRetryCount = 0;
 	LMTrack *track = [self.queue objectAtIndex:index];
 	[[LMMediaEngine shared] stop];
 	// Release the previous track's proxy session immediately; otherwise a long
@@ -314,6 +313,9 @@ NSString *const kLMPlaybackDidFailNotification = @"kLMPlaybackDidFailNotificatio
 	}
 
 	[[LMNowPlayingCenter shared] activateAudioSession];
+	// The switch budget is measured around the main-thread critical section only:
+	// building the item and attaching KVO. The AVFoundation-ready callback below
+	// is asynchronous and must not be charged to it.
 	[[LMMediaEngine shared] loadURL:playURL autoPlay:YES completion:^(BOOL ok, NSTimeInterval readyMs, NSError *error) {
 		(void)error;
 		LMPlaybackCoordinator *self_ = weakSelf;
@@ -362,13 +364,15 @@ NSString *const kLMPlaybackDidFailNotification = @"kLMPlaybackDidFailNotificatio
 	// 2 retries x 0.6s, then advance/skip.
 	if (self.trackRetryCount < kLMMaxTrackRetries) {
 		self.trackRetryCount += 1;
-		LMLog(@"retry: %@ attempt %ld", [track globalKey], (long)self.trackRetryCount);
+		NSInteger retryIndex = self.currentIndex;
+		LMLog(@"retry: %@ attempt %ld/%ld", [track globalKey],
+			(long)self.trackRetryCount, (long)kLMMaxTrackRetries);
 		__weak LMPlaybackCoordinator *weakSelf = self;
 		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kLMRetryDelay * NSEC_PER_SEC)),
 			dispatch_get_main_queue(), ^{
 				LMPlaybackCoordinator *self_ = weakSelf;
 				if (self_ == nil || gen != self_.playGeneration) return;
-				[self_ playTrackAtIndex:self_.currentIndex completion:completion];
+				[self_ retryTrackFromDisk:retryIndex generation:gen completion:completion];
 			});
 		return;
 	}
@@ -391,6 +395,42 @@ NSString *const kLMPlaybackDidFailNotification = @"kLMPlaybackDidFailNotificatio
 		return;
 	}
 	[self next];
+}
+
+// A retry must not reopen the play generation (that would reset trackRetryCount
+// and retry forever — the previous behaviour). It re-enters the resolve/load
+// path with the *same* generation, so the counter keeps counting.
+- (void)retryTrackFromDisk:(NSInteger)index generation:(NSUInteger)gen
+				completion:(void (^)(BOOL, NSTimeInterval))completion {
+	if (gen != self.playGeneration) return;
+	if (index < 0 || index >= (NSInteger)[self.queue count]) return;
+	LMTrack *track = [self.queue objectAtIndex:index];
+	[self invalidateCurrentProxyToken];
+	self.currentSource = track.isLocal ? @"local" : nil;
+	self.currentIsLocal = track.isLocal;
+	self.currentIsProxied = NO;
+	if (track.isLocal && track.localAssetURL != nil) {
+		LMPlaybackResource *local = [[LMPlaybackResource alloc] init];
+		local.urlString = [track.localAssetURL absoluteString];
+		NSString *ext = [[track.localAssetURL pathExtension] lowercaseString];
+		local.mime = ([ext isEqualToString:@"m4a"] || [ext isEqualToString:@"aac"] ||
+			[ext isEqualToString:@"mp4"]) ? @"audio/mp4" : @"audio/mpeg";
+		local.source = @"local";
+		local.kind = LMResourceKindDirectURL;
+		[self playResource:local track:track generation:gen completion:completion];
+		return;
+	}
+	__weak LMPlaybackCoordinator *weakSelf = self;
+	[[LMNetEaseProvider shared] resolvePlaybackResourceForTrack:track
+		completion:^(LMPlaybackResource *resource, NSError *error) {
+			LMPlaybackCoordinator *self_ = weakSelf;
+			if (self_ == nil || gen != self_.playGeneration) return;
+			if (error != nil || resource == nil || [resource.urlString length] == 0) {
+				[self_ trackFailed:track generation:gen completion:completion];
+				return;
+			}
+			[self_ playResource:resource track:track generation:gen completion:completion];
+		}];
 }
 
 #pragma mark - sleep timer

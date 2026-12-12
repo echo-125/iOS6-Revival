@@ -331,7 +331,12 @@ static BOOL LMProxySendAll(int fd, const void *buf, size_t len) {
 
 		LMAudioProxySession *session = [_proxy sessionForToken:token];
 		if (session == nil) {
-			[self sendSimpleError:404 reason:@"Not Found"];
+			// A revoked token is 410 Gone (it existed, it was withdrawn); a token
+			// that was never issued stays 404. Conflating the two made AVFoundation
+			// give up instead of re-resolving the track.
+			BOOL revoked = [_proxy wasTokenInvalidated:token];
+			[self sendSimpleError:(revoked ? 410 : 404)
+				reason:(revoked ? @"Gone" : @"Not Found")];
 			[self finishOnce];
 			return;
 		}

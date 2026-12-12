@@ -35,6 +35,8 @@
 
 - (NSString *)localURLForToken:(NSString *)token;
 - (void)invalidateToken:(NSString *)token;
+// YES when `token` was issued and then explicitly revoked (answer 410, not 404).
+- (BOOL)wasTokenInvalidated:(NSString *)token;
 // Clears every session and closes every connection (logout / reset).
 - (void)invalidateAll;
 

@@ -15,7 +15,12 @@ static const NSTimeInterval kLMPreloadValidity = 540.0;
 @property (nonatomic, assign) BOOL autoPlay;
 @property (nonatomic, copy) LMMediaReadyBlock completion;
 @property (nonatomic, assign) BOOL reported;
+// Whether the "status" observer is still installed. Removing an observer that
+// is no longer registered raises an NSException, and raising/catching one costs
+// milliseconds — enough on a 4S to blow the 12 ms main-thread switch budget.
+@property (nonatomic, assign) BOOL attached;
 - (void)handleStatus:(AVPlayerItemStatus)status;
+- (void)detachFromItem;
 @end
 
 @interface LMMediaEngine () {
@@ -90,8 +95,11 @@ static const NSTimeInterval kLMPreloadValidity = 540.0;
 	// (potentially multi-hundred-ms) player teardown to the background queue.
 	// Doing removeObserver: off-main is what let a status change land between
 	// the check and the removal and trip an over-release crash.
-	if (observer != nil && item != nil) {
-		@try { [item removeObserver:observer forKeyPath:@"status"]; } @catch (__unused id e) {}
+	if (observer != nil && [observer respondsToSelector:@selector(detachFromItem)]) {
+		[(LMMediaKVO *)observer detachFromItem];
+	}
+	if (player == nil) {
+		return;
 	}
 	dispatch_async(_teardownQueue, ^{
 		@autoreleasepool {
@@ -110,25 +118,31 @@ static const NSTimeInterval kLMPreloadValidity = 540.0;
 		if (completion) completion(NO, 0.0, nil);
 		return;
 	}
-	// Swap out the old player/observer, tear the old one down off-main.
-	AVPlayer *oldPlayer = _currentPlayer;
-	AVPlayerItem *oldItem = _currentItem;
+	// Swap out the old observer and detach KVO synchronously (cheap); the old
+	// player is handed to the teardown queue rather than released here.
 	id oldObserver = _currentObserver;
-	_currentPlayer = nil;
-	_currentItem = nil;
 	_currentObserver = nil;
 	_endedNotified = NO;
-	if (oldPlayer != nil) {
-		[self teardownObserver:oldObserver item:oldItem player:oldPlayer];
+	if (oldObserver != nil) {
+		[self teardownObserver:oldObserver item:nil player:nil];
 	}
 
 	_generation += 1;
 	NSUInteger gen = _generation;
 
+	// One long-lived AVPlayer, item swapped in place. Allocating a fresh
+	// AVPlayer per track constructed a whole audio render pipeline (~15-25 ms
+	// on a 4S, exactly the outliers the <12 ms gate caught); replacing the item
+	// on an existing player is a fraction of that and keeps the audio session
+	// and output route warm between tracks.
+	AVPlayer *player = _currentPlayer;
+	if (player == nil) {
+		player = [[AVPlayer alloc] init];
+		player.actionAtItemEnd = AVPlayerActionAtItemEndPause;
+		_currentPlayer = player;
+	}
 	AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
-	AVPlayer *player = [AVPlayer playerWithPlayerItem:item];
-	player.actionAtItemEnd = AVPlayerActionAtItemEndPause;
-	_currentPlayer = player;
+	[player replaceCurrentItemWithPlayerItem:item];
 	_currentItem = item;
 
 	if (autoPlay) {
@@ -144,14 +158,15 @@ static const NSTimeInterval kLMPreloadValidity = 540.0;
 	kvo.startedAt = t0;
 	kvo.autoPlay = autoPlay;
 	kvo.completion = completion;
+	kvo.attached = YES;
 	_currentObserver = kvo;
 	[item addObserver:kvo forKeyPath:@"status" options:NSKeyValueObservingOptionNew context:NULL];
 	if (item.status == AVPlayerItemStatusReadyToPlay) {
 		[kvo handleStatus:item.status];
 	}
 	// Timed last: the switch cost the user feels is the whole main-thread
-	// critical section (teardown, item/player construction, KVO attach), not
-	// just the constructor calls at the top.
+	// critical section (detach, item construction, player swap, KVO attach),
+	// not just the constructor calls at the top.
 	_lastSwitchMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
 	LMLog(@"media: load url=%@ gen=%lu switchMs=%.2f autoPlay=%d",
 		[url host], (unsigned long)gen, _lastSwitchMs, autoPlay);
@@ -161,15 +176,20 @@ static const NSTimeInterval kLMPreloadValidity = 540.0;
 - (void)pause { if (_currentPlayer) [_currentPlayer pause]; }
 
 - (void)stop {
+	// Detach the observer immediately (cheap, main thread) and let the teardown
+	// queue drain the player's item. The AVPlayer itself is kept for reuse, so
+	// there is no render pipeline to rebuild on the next track.
 	AVPlayer *p = _currentPlayer;
-	AVPlayerItem *i = _currentItem;
 	id o = _currentObserver;
-	_currentPlayer = nil;
-	_currentItem = nil;
 	_currentObserver = nil;
+	_currentItem = nil;
 	_generation += 1;
+	if (o != nil || p != nil) {
+		[self teardownObserver:o item:nil player:nil];
+	}
 	if (p != nil) {
-		[self teardownObserver:o item:i player:p];
+		[p pause];
+		[p replaceCurrentItemWithPlayerItem:nil];
 	}
 	[self clearPreload];
 }
@@ -214,15 +234,24 @@ static const NSTimeInterval kLMPreloadValidity = 540.0;
 	if (![self hasValidPreloadForURL:url]) {
 		return NO;
 	}
+	// The preloaded player becomes the active one; the previous active player is
+	// retired off-main after its observer is detached.
 	AVPlayer *oldPlayer = _currentPlayer;
-	AVPlayerItem *oldItem = _currentItem;
 	id oldObserver = _currentObserver;
+	_currentObserver = nil;
+	if (oldObserver != nil) {
+		[self teardownObserver:oldObserver item:nil player:nil];
+	}
 	if (oldPlayer != nil) {
-		[self teardownObserver:oldObserver item:oldItem player:oldPlayer];
+		dispatch_async(_teardownQueue, ^{
+			@autoreleasepool {
+				[oldPlayer pause];
+				[oldPlayer replaceCurrentItemWithPlayerItem:nil];
+			}
+		});
 	}
 	_currentPlayer = _preloadPlayer;
 	_currentItem = _preloadItem;
-	_currentObserver = nil;
 	_preloadPlayer = nil;
 	_preloadItem = nil;
 	_preloadURL = nil;
@@ -257,6 +286,18 @@ static const NSTimeInterval kLMPreloadValidity = 540.0;
 	}
 }
 
+- (void)detachFromItem {
+	if (!self.attached) return;
+	self.attached = NO;
+	AVPlayerItem *item = self.item;
+	if (item == nil) return;
+	@try {
+		[item removeObserver:self forKeyPath:@"status"];
+	} @catch (__unused NSException *e) {
+		// Already gone (the item was discarded by AVFoundation): nothing to do.
+	}
+}
+
 - (void)handleStatus:(AVPlayerItemStatus)status {
 	if (self.reported) return;
 	if (status == AVPlayerItemStatusUnknown) return;
@@ -266,7 +307,7 @@ static const NSTimeInterval kLMPreloadValidity = 540.0;
 	// track is ready and start the "ghost playback" the tests observed.
 	LMMediaEngine *engine = self.engine;
 	if (engine == nil || self.generation != engine.generation) {
-		@try { [self.item removeObserver:self forKeyPath:@"status"]; } @catch (__unused id e) {}
+		[self detachFromItem];
 		LMLog(@"media: stale ready dropped (gen=%lu)", (unsigned long)self.generation);
 		return;
 	}
@@ -276,7 +317,7 @@ static const NSTimeInterval kLMPreloadValidity = 540.0;
 		[self.player play];
 	}
 	// Detach this observer (owner keeps it alive until here).
-	@try { [self.item removeObserver:self forKeyPath:@"status"]; } @catch (__unused id e) {}
+	[self detachFromItem];
 	NSError *error = ok ? nil : self.item.error;
 	LMLog(@"media: ready ok=%d readyMs=%.1f gen=%lu", ok, ms, (unsigned long)self.generation);
 	LMMediaReadyBlock cb = self.completion;

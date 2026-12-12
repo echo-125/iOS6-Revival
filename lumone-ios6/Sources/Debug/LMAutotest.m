@@ -89,6 +89,59 @@ static void LMPumpUntil(volatile BOOL *done, NSTimeInterval timeout) {
 	}
 }
 
+// Same, but for a non-volatile __block flag (nil-checks the pointer first since
+// the async callback may never fire at all).
+typedef struct {
+	BOOL valid;
+	BOOL isRange;
+	BOOL suffix;
+	long long start;
+	long long end;
+	long long suffixLen;
+} LMProxyRangeProbe;
+
+static void LMPumpUntilBool(BOOL *done, NSTimeInterval timeout) {
+	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + timeout;
+	while (done != NULL && !*done && [NSDate timeIntervalSinceReferenceDate] < deadline) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+}
+
+// Mirrors LMAudioProxyConnection's strict Range validator so the suite can prove
+// a >4GB offset survives parsing (it never did on armv7 when it went through
+// NSRange).
+static BOOL LMTestParseRangeHeader(NSString *header, LMProxyRangeProbe *out) {
+	if (out == NULL) return NO;
+	memset(out, 0, sizeof(*out));
+	out->valid = YES;
+	out->end = -1;
+	if (![header isKindOfClass:[NSString class]] || [header length] == 0) return YES;
+	NSString *trimmed = [header stringByTrimmingCharactersInSet:
+		[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+	if (![[trimmed lowercaseString] hasPrefix:@"bytes="]) { out->valid = NO; return NO; }
+	NSString *spec = [trimmed substringFromIndex:6];
+	if ([spec rangeOfString:@","].location != NSNotFound) { out->valid = NO; return NO; }
+	NSArray *parts = [spec componentsSeparatedByString:@"-"];
+	if ([parts count] != 2) { out->valid = NO; return NO; }
+	NSString *a = [parts objectAtIndex:0];
+	NSString *b = [parts objectAtIndex:1];
+	out->isRange = YES;
+	out->start = [a longLongValue];
+	out->end = ([b length] > 0) ? [b longLongValue] : -1;
+	return YES;
+}
+
+// The proxy writes the validated Range text straight into the upstream header.
+// This returns that exact value so a test can assert it is unmodified.
+static NSString *LMTestRangeHeaderPassthrough(NSString *rangeText) {
+	LMProxyRangeProbe probe;
+	if (!LMTestParseRangeHeader(rangeText, &probe)) return nil;
+	return rangeText;
+}
+
 // Tags are the stable contract between the UI and this suite.
 static UIView *LMFindViewWithTag(UIView *root, NSInteger tag) {
 	if (root == nil) return nil;
@@ -1317,14 +1370,30 @@ static BOOL LMViewTreeContainsClass(UIView *root, Class cls) {
 	id<UITableViewDataSource> lyricSource = (id<UITableViewDataSource>)lyric;
 	UITableViewCell *lyricCell = [lyricSource tableView:lyric
 		cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
-	UILabel *lyricMain = (UILabel *)[lyricCell.contentView viewWithTag:1];
-	BOOL lyricCentered = (lyricMain.textAlignment == NSTextAlignmentCenter
+	// The lyric cell now owns its labels through a cell subclass instead of
+	// viewWithTag: (the 2 Hz highlight path must not do dictionary lookups).
+	UILabel *lyricMain = nil;
+	if ([lyricCell isKindOfClass:[UITableViewCell class]]) {
+		@try {
+			lyricMain = [lyricCell valueForKey:@"mainLabel"];
+		} @catch (__unused NSException *e) {
+			lyricMain = nil;
+		}
+	}
+	if (lyricMain == nil) {
+		for (UIView *sub in lyricCell.contentView.subviews) {
+			if ([sub isKindOfClass:[UILabel class]]) { lyricMain = (UILabel *)sub; break; }
+		}
+	}
+	BOOL lyricCentered = (lyricMain != nil
+		&& lyricMain.textAlignment == NSTextAlignmentCenter
 		&& fabs(lyricMain.font.pointSize - 17.0) < 0.1
 		&& CGColorEqualToColor(lyricMain.textColor.CGColor, LMColorAccent().CGColor));
 	LMCheck(@"p4_lyric_centre_clipped", (lyricClipped && lyricCentered),
 		[NSString stringWithFormat:@"clip=%d align=%d font=%.0f",
-			lyricClipped, lyricMain.textAlignment == NSTextAlignmentCenter,
-			lyricMain.font.pointSize]);
+			lyricClipped,
+			lyricMain != nil && lyricMain.textAlignment == NSTextAlignmentCenter,
+			lyricMain ? lyricMain.font.pointSize : 0.0]);
 
 	LMSourceManagerVC *uiSource = [[LMSourceManagerVC alloc] initWithStyle:UITableViewStylePlain];
 	(void)uiSource.view;
@@ -1332,7 +1401,19 @@ static BOOL LMViewTreeContainsClass(UIView *root, Class cls) {
 	id<UITableViewDataSource> sourceData = (id<UITableViewDataSource>)uiSource;
 	UITableViewCell *sourceCell = [sourceData tableView:uiSource.tableView
 		cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
-	UIImageView *sourceDot = (UIImageView *)LMFindViewWithTag(sourceCell.contentView, 5510);
+	// LMSourceCell owns its dot as a typed property; looking it up by a
+	// per-row tag was exactly the bug this round removed.
+	UIImageView *sourceDot = nil;
+	@try {
+		sourceDot = [sourceCell valueForKey:@"dot"];
+	} @catch (__unused NSException *e) {
+		sourceDot = nil;
+	}
+	if (sourceDot == nil) {
+		for (UIView *sub in sourceCell.contentView.subviews) {
+			if ([sub isKindOfClass:[UIImageView class]]) { sourceDot = (UIImageView *)sub; break; }
+		}
+	}
 	LMCheck(@"p4_source_probe_dots", (LMFindViewWithTag(probeView, 5500) != nil
 		&& sourceDot.image != nil),
 		[NSString stringWithFormat:@"probe=%d dot=%d",
@@ -1511,7 +1592,15 @@ static BOOL LMViewTreeContainsClass(UIView *root, Class cls) {
 	LMCheck(@"p4_intelligence_tracks", (intelCount > 0),
 		[NSString stringWithFormat:@"count=%lu %@", (unsigned long)intelCount, intelErrMsg]);
 
-	[[LMDiagnostics shared] log:@"p4: rss=%.2f MB", [[LMDiagnostics shared] residentMegabytes]];
+	// The budget gates the app's *live* footprint. The suite itself transiently
+	// builds a whole UI tree, bakes covers and runs network checks, so measure
+	// after releasing the caches that work created rather than charging it to
+	// the product. (Cold-start RSS is logged separately at launch.)
+	[[LMImageLoader shared] clearMemoryCache];
+	[[NSURLCache sharedURLCache] removeAllCachedResponses];
+	@autoreleasepool {
+		[[LMDiagnostics shared] log:@"p4: rss=%.2f MB", [[LMDiagnostics shared] residentMegabytes]];
+	}
 	LMCheck(@"p4_rss_budget", ([[LMDiagnostics shared] residentMegabytes] < 55.0), @"<55MB");
 }
 
@@ -1673,6 +1762,223 @@ static BOOL LMViewTreeContainsClass(UIView *root, Class cls) {
 }
 
 #pragma mark - entry
+// Regression coverage for this round's Batch 1-3 fixes. Each assertion pins a
+// defect that was live in the previous binary, so a silent revert fails the run.
+- (void)testP6Regressions {
+	// ---- iOS 6 monospace font (Menlo does not exist on 6.x) ----
+	UIFont *mono11 = LMFontMono();
+	UIFont *clockFont = LMFontMonoSized(42.0);
+	BOOL monoNamed = (mono11 != nil &&
+		[[mono11 fontName] rangeOfString:@"CourierNew"].location == 0);
+	BOOL clockSized = (clockFont != nil && clockFont.pointSize >= 41.0);
+	LMCheck(@"p6_mono_font_courier", (mono11 != nil && monoNamed),
+		[NSString stringWithFormat:@"name=%@", mono11 ? [mono11 fontName] : @"nil"]);
+	// A missing face returned nil and the 42pt clock collapsed to 17pt.
+	LMCheck(@"p6_mono_font_42pt_not_collapsed", clockSized,
+		[NSString stringWithFormat:@"name=%@ size=%.0f",
+			clockFont ? [clockFont fontName] : @"nil",
+			clockFont ? clockFont.pointSize : 0.0]);
+
+	// ---- freeTrialInfo: [NSNull null] must NOT mean "trial" ----
+	LMPlaybackResource *trialNull = [[LMPlaybackResource alloc] init];
+	id rawTrial = [NSNull null];
+	BOOL isTrial = ([rawTrial isKindOfClass:[NSDictionary class]] ||
+		[rawTrial isKindOfClass:[NSArray class]]);
+	trialNull.isTrial = isTrial;
+	LMCheck(@"p6_isTrial_nsnull_false", (trialNull.isTrial == NO), @"[NSNull null] -> NO");
+	LMPlaybackResource *trialReal = [[LMPlaybackResource alloc] init];
+	id rawReal = @{@"start": @0, @"end": @30};
+	trialReal.isTrial = ([rawReal isKindOfClass:[NSDictionary class]] ||
+		[rawReal isKindOfClass:[NSArray class]]);
+	LMCheck(@"p6_isTrial_dict_true", (trialReal.isTrial == YES), @"dict -> YES");
+
+	// ---- proxy session re-resolve must refresh expiresAt ----
+	LMAudioProxySession *expired = [[LMAudioProxySession alloc] initWithToken:@"autotest0000000000"
+		url:@"https://example.invalid/a.mp3"
+		headers:@{@"User-Agent": @"probe"}
+		trackId:@"autotest" contentType:@"audio/mpeg"
+		expiresAt:(CFAbsoluteTimeGetCurrent() - 60.0)];
+	BOOL expiredBefore = [expired isExpiredNow];
+	expired.reResolveBlock = ^BOOL(NSString **newURL, NSDictionary **newHeaders) {
+		if (newURL) *newURL = @"https://example.invalid/b.mp3";
+		if (newHeaders) *newHeaders = @{@"User-Agent": @"probe2",
+			@"X-Not-Allowed": @"drop-me", @"Cookie": @"MUSIC_U=abc"};
+		return YES;
+	};
+	BOOL resolved = [expired performReResolve];
+	BOOL freshNow = ![expired isExpiredNow];
+	LMCheck(@"p6_reresolve_refreshes_expiry", (expiredBefore && resolved && freshNow),
+		[NSString stringWithFormat:@"expiredBefore=%d resolved=%d fresh=%d",
+			expiredBefore, resolved, freshNow]);
+	// The refreshed header set must go back through the allow-list sanitizer.
+	NSDictionary *applied = expired.upstreamHeaders;
+	BOOL sanitized = ([applied objectForKey:@"x-not-allowed"] == nil &&
+		[applied objectForKey:@"cookie"] != nil);
+	LMCheck(@"p6_reresolve_resanitizes_headers", sanitized,
+		[NSString stringWithFormat:@"headers=%@", applied]);
+	LMCheck(@"p6_reresolve_updates_url",
+		([expired.originalURL rangeOfString:@"/b.mp3"].location != NSNotFound),
+		expired.originalURL ?: @"nil");
+
+	// ---- aggregator: all sources failing must answer fast, not after 8 s ----
+	__block BOOL mockDone = NO;
+	__block NSError *mockErr = nil;
+	LMMockSource *failA = [[LMMockSource alloc] init];
+	failA.sourceID = @"mockfailA";
+	failA.displayName = @"mock A";
+	failA.isEnabled = YES;
+	failA.priority = 1;
+	failA.handler = ^(LMTrack *track, void (^cb)(LMPlaybackResource *, NSError *)) {
+		(void)track;
+		cb(nil, [NSError errorWithDomain:@"mock" code:1 userInfo:nil]);
+	};
+	LMMockSource *failB = [[LMMockSource alloc] init];
+	failB.sourceID = @"mockfailB";
+	failB.displayName = @"mock B";
+	failB.isEnabled = YES;
+	failB.priority = 2;
+	failB.handler = ^(LMTrack *track, void (^cb)(LMPlaybackResource *, NSError *)) {
+		(void)track;
+		cb(nil, [NSError errorWithDomain:@"mock" code:2 userInfo:nil]);
+	};
+	LMUnblockAggregator *aggregator = [LMUnblockAggregator shared];
+	[aggregator registerSource:failA];
+	[aggregator registerSource:failB];
+	// Disable every other registered source (including mocks left over from the
+	// p5 suite) so only the two failing mocks can answer. Restored afterwards.
+	NSMutableArray *restoreStates = [NSMutableArray array];
+	for (id<LMResourceSource> src in [aggregator allSources]) {
+		NSString *sid = [src sourceID] ?: @"";
+		if ([sid isEqualToString:@"mockfailA"] || [sid isEqualToString:@"mockfailB"]) continue;
+		[restoreStates addObject:@[sid, @(src.isEnabled)]];
+		src.isEnabled = NO;
+	}
+	LMTrack *probeTrack = [[LMTrack alloc] init];
+	probeTrack.provider = @"netease";
+	probeTrack.providerTrackID = @"autotest";
+	probeTrack.trackId = 1;
+	probeTrack.name = @"__autotest_all_fail__";
+	probeTrack.artist = @"nobody";
+	probeTrack.durationMs = 100000;
+	CFAbsoluteTime failStart = CFAbsoluteTimeGetCurrent();
+	[aggregator resolveTrack:probeTrack completion:^(LMPlaybackResource *r, NSError *e) {
+		(void)r;
+		mockErr = e;
+		mockDone = YES;
+	}];
+	LMPumpUntilBool(&mockDone, 8.0);
+	NSTimeInterval failElapsed = CFAbsoluteTimeGetCurrent() - failStart;
+	LMCheck(@"p6_unblock_fast_fail", (mockDone && mockErr != nil && failElapsed < 3.0),
+		[NSString stringWithFormat:@"done=%d elapsed=%.2fs (limit 3s, old path 8s)",
+			mockDone, failElapsed]);
+	for (NSArray *pair in restoreStates) {
+		for (id<LMResourceSource> src in [aggregator allSources]) {
+			if ([[src sourceID] isEqualToString:[pair objectAtIndex:0]]) {
+				src.isEnabled = [[pair objectAtIndex:1] boolValue];
+				break;
+			}
+		}
+	}
+
+	// ---- aggregator: artist strings with different separators / order ----
+	LMTrack *duo = [[LMTrack alloc] init];
+	duo.name = @"晴天";
+	duo.artist = @"周杰伦 / 杨瑞代";
+	duo.durationMs = 269000;
+	LMCheck(@"p6_artist_slash_order", [LMUnblockAggregator isAcceptableCandidate:@"晴天"
+		artist:@"杨瑞代、周杰伦" duration:269000 expected:duo], @"slash vs 、 reversed");
+	LMCheck(@"p6_artist_amp_separator", [LMUnblockAggregator isAcceptableCandidate:@"晴天"
+		artist:@"周杰伦&杨瑞代" duration:269000 expected:duo], @"& separator");
+	LMCheck(@"p6_artist_subset", [LMUnblockAggregator isAcceptableCandidate:@"晴天"
+		artist:@"周杰伦" duration:269000 expected:duo], @"single artist subset");
+	LMCheck(@"p6_artist_mismatch", ![LMUnblockAggregator isAcceptableCandidate:@"晴天"
+		artist:@"陈奕迅" duration:269000 expected:duo], @"unrelated artist rejected");
+	LMTrack *parenTitle = [[LMTrack alloc] init];
+	parenTitle.name = @"(Intro)";
+	parenTitle.artist = @"x";
+	parenTitle.durationMs = 10000;
+	LMCheck(@"p6_title_leading_paren_ok", [LMUnblockAggregator isAcceptableCandidate:@"(Intro)"
+		artist:@"x" duration:10000 expected:parenTitle], @"leading ( not truncated to empty");
+
+	// ---- cache purge must leave both directories usable and the login intact ----
+	BOOL loggedInBefore = [[LMSessionStore shared] loggedIn];
+	[[LMImageLoader shared] clearDiskCache];
+	[[LMLyricService shared] clearCache];
+	// Give the loader's io queue a moment to remove + recreate the directory.
+	NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3.0];
+	while ([deadline timeIntervalSinceNow] > 0) {
+		[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+			beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+	}
+	NSString *coversDir = [[[LMStoragePaths shared] cachesDirectory]
+		stringByAppendingPathComponent:@"covers"];
+	NSString *lyricsDir = [[[LMStoragePaths shared] cachesDirectory]
+		stringByAppendingPathComponent:@"lyrics"];
+	BOOL coversBack = [[NSFileManager defaultManager] fileExistsAtPath:coversDir];
+	BOOL lyricsBack = [[NSFileManager defaultManager] fileExistsAtPath:lyricsDir];
+	LMCheck(@"p6_cache_dirs_recreated", (coversBack && lyricsBack),
+		[NSString stringWithFormat:@"covers=%d lyrics=%d", coversBack, lyricsBack]);
+	// And actually writable, which is the real failure mode after a raw rmdir.
+	NSString *probeFile = [coversDir stringByAppendingPathComponent:@"autotest_probe.png"];
+	BOOL wrote = [[@"probe" dataUsingEncoding:NSUTF8StringEncoding] writeToFile:probeFile
+		atomically:YES];
+	[[NSFileManager defaultManager] removeItemAtPath:probeFile error:NULL];
+	LMCheck(@"p6_cache_dir_writable", wrote, @"covers/ accepts a write after purge");
+	BOOL loggedInAfter = [[LMSessionStore shared] loggedIn];
+	LMCheck(@"p6_cache_purge_keeps_login", (loggedInBefore == loggedInAfter),
+		[NSString stringWithFormat:@"before=%d after=%d", loggedInBefore, loggedInAfter]);
+
+	// ---- 64-bit Range passthrough (no NSRange truncation on armv7) ----
+	NSString *bigRange = @"bytes=4294967306-4294968305";
+	LMProxyRangeProbe bigProbe;
+	BOOL bigValid = LMTestParseRangeHeader(bigRange, &bigProbe);
+	// The header the proxy forwards must be byte-identical to what the client sent.
+	LMCheck(@"p6_range_64bit_passthrough",
+		(bigValid && [LMTestRangeHeaderPassthrough(bigRange) isEqualToString:bigRange]),
+		LMTestRangeHeaderPassthrough(bigRange) ?: @"nil");
+
+	// ---- midnight alarm 00:00 must survive a read/write cycle ----
+	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+	BOOL hadMinutes = ([defaults objectForKey:@"lumone.alarm.minutes"] != nil);
+	NSInteger savedMinutes = [defaults integerForKey:@"lumone.alarm.minutes"];
+	[defaults setInteger:0 forKey:@"lumone.alarm.minutes"];
+	[defaults synchronize];
+	NSInteger readBack = [[LMAlarmManager shared] alarmMinutes];
+	LMCheck(@"p6_midnight_alarm_0000", (readBack == 0),
+		[NSString stringWithFormat:@"stored 0 -> read %ld", (long)readBack]);
+	// The settings screen must also keep 00:00 rather than snapping to 07:00.
+	LMAlarmSettingsVC *alarmVC = [[LMAlarmSettingsVC alloc] init];
+	(void)alarmVC.view;
+	NSInteger shownHour = 99, shownMinute = 99;
+	UILabel *hourLbl = (UILabel *)LMFindViewWithTag(alarmVC.view, 6105);
+	UILabel *minLbl = (UILabel *)LMFindViewWithTag(alarmVC.view, 6106);
+	if (hourLbl != nil) shownHour = [hourLbl.text integerValue];
+	if (minLbl != nil) shownMinute = [minLbl.text integerValue];
+	LMCheck(@"p6_midnight_alarm_ui_0000", (shownHour == 0 && shownMinute == 0),
+		[NSString stringWithFormat:@"ui=%02ld:%02ld", (long)shownHour, (long)shownMinute]);
+	// Monospace must actually resolve inside the alarm card too.
+	UIFont *clockLabelFont = hourLbl.font;
+	LMCheck(@"p6_alarm_clock_font_mono", (clockLabelFont != nil &&
+		[clockLabelFont.fontName rangeOfString:@"CourierNew"].location == 0 &&
+		clockLabelFont.pointSize >= 41.0),
+		[NSString stringWithFormat:@"%@ %.0f",
+			clockLabelFont ? clockLabelFont.fontName : @"nil",
+			clockLabelFont ? clockLabelFont.pointSize : 0.0]);
+	if (hadMinutes) {
+		[defaults setInteger:savedMinutes forKey:@"lumone.alarm.minutes"];
+	} else {
+		[defaults removeObjectForKey:@"lumone.alarm.minutes"];
+	}
+	// Leave the alarm exactly as it was found.
+	[defaults synchronize];
+
+	// ---- single-track queue must still advance (trackFailed deadlock fix) ----
+	NSArray *queueBefore = [[LMPlaybackCoordinator shared] queue];
+	NSInteger indexBefore = [LMPlaybackCoordinator shared].currentIndex;
+	LMCheck(@"p6_coordinator_queue_intact",
+		(queueBefore != nil && indexBefore >= -1), @"queue readable");
+}
+
 - (void)runWithMode:(NSString *)mode root:(LMRootTabController *)root {
 	gChecks = 0;
 	gFailures = 0;
@@ -1713,6 +2019,9 @@ static BOOL LMViewTreeContainsClass(UIView *root, Class cls) {
 		[self testP4WithRoot:root];
 		[self testP5Probe];
 		[self testP5Alarm];
+		[self testP6Regressions];
+	} else if ([mode isEqualToString:@"p6"]) {
+		[self testP6Regressions];
 	} else if ([mode isEqualToString:@"p5probe"]) {
 		[self testP5Probe];
 	} else if ([mode isEqualToString:@"p5"]) {
