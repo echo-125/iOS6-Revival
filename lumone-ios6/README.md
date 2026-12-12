@@ -46,7 +46,7 @@ bash scripts/deploy.sh                # dpkg -i + uicache
 - RTC 闹钟（每日/一次性、四级降级）+ SpringBoard 唤醒插件。
 
 ## 验收
-- `lmone://p4` 42/42；`p5` 37/37；`suite=all` 108/108；`bash scripts/ui_gate.sh <app>` PASS。
+- `lmone://p4` 45/45；`p5` 37/37；`suite=all` 111/111；`bash scripts/ui_gate.sh <app>` PASS。
 - 详见 `ACCEPTANCE.md` 与本轮 `UI-REFACTOR.md`。
 
 ## 共存 / 回滚

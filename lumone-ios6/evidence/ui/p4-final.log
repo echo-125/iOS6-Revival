@@ -1,7 +1,7 @@
-[1797071058.171] === launch: LumoneIOS6 iPhone on iOS 6.1.3 ===
-[1797071058.172] storage: dirsOK=1 err=(null)
-[1797071058.175] storage: isolation=1
-[1797071058.176] storage: paths
+[1797075047.767] === launch: LumoneIOS6 iPhone on iOS 6.1.3 ===
+[1797075047.769] storage: dirsOK=1 err=(null)
+[1797075047.771] storage: isolation=1
+[1797075047.772] storage: paths
   /var/mobile/Library/Caches/lumone
   /var/mobile/Library/Application Support/lumone
   /var/mobile/Library/Application Support/lumone/lumone_session.json
@@ -13,20 +13,20 @@
   /var/mobile/Library/Caches/lumone/local_lyrics
   /var/mobile/lumone_m2.log
 
-[1797071058.177] session: loggedIn=1
-[1797071058.183] ca: using bundle /Applications/LumoneIOS6.app/ca-bundle.crt (override absent)
-[1797071058.217] ca: using bundle /Applications/LumoneIOS6.app/ca-bundle.crt (override absent)
-[1797071058.218] network: control+media clients started
-[1797071058.218] PROXY listening 127.0.0.1:64829
-[1797071058.222] queue: restored 1 tracks idx=0
-[1797071058.229] nowplaying: remote control enabled
-[1797071058.369] cache=hit key=playlists:0:30
-[1797071058.398] ui: root ready rss=16.1 MB
-[1797071058.398] autotest: requested mode=p4
-[1797071058.398] openURL: route=p4 url=lmone://p4
-[1797071058.399] === becameActive ===
-[1797071058.699] === autotest mode: p4 ===
-[1797071058.701] PASS storage_paths_isolated   /var/mobile/Library/Caches/lumone
+[1797075047.773] session: loggedIn=1
+[1797075047.779] ca: using bundle /Applications/LumoneIOS6.app/ca-bundle.crt (override absent)
+[1797075047.813] ca: using bundle /Applications/LumoneIOS6.app/ca-bundle.crt (override absent)
+[1797075047.814] network: control+media clients started
+[1797075047.814] PROXY listening 127.0.0.1:64960
+[1797075047.821] queue: restored 1 tracks idx=0
+[1797075047.827] nowplaying: remote control enabled
+[1797075047.980] cache=hit key=playlists:0:30
+[1797075048.020] ui: root ready rss=16.5 MB
+[1797075048.020] autotest: requested mode=p4
+[1797075048.020] openURL: route=p4 url=lmone://p4
+[1797075048.021] === becameActive ===
+[1797075048.322] === autotest mode: p4 ===
+[1797075048.324] PASS storage_paths_isolated   /var/mobile/Library/Caches/lumone
   /var/mobile/Library/Application Support/lumone
   /var/mobile/Library/Application Support/lumone/lumone_session.json
   /var/mobile/Library/Caches/lumone/last_queue.json
@@ -37,56 +37,59 @@
   /var/mobile/Library/Caches/lumone/local_lyrics
   /var/mobile/lumone_m2.log
 
-[1797071058.702] PASS storage_dirs_created ok
-[1797071058.702] PASS cache_dir_exists /var/mobile/Library/Caches/lumone
-[1797071058.702] PASS log_path_prefixed /var/mobile/lumone_m2.log
-[1797071058.703] PASS session_path_under_lumone_dir /var/mobile/Library/Application Support/lumone/lumone_session.json
-[1797071058.703] PASS legacy_session_path_separate /var/mobile/Library/Application Support/lumone_session.json
-[1797071058.703] PASS crypto_aes128_vector 3AD77BB40D7A3660A89ECAF32466EF97A254BE88E037DDD9D79FB6411C3F9DF8
-[1797071058.704] PASS crypto_eapi_vector len=160 match=1
-[1797071058.705] PASS crypto_device_id_52 57501629240D4888E7E7A7B07D27037BF3976B7F1697326856D6
-[1797071058.712] PASS qr_image_rendered yes
-[1797071058.712] PASS track_global_key netease:12345
-[1797071058.713] PASS resource_expired expired
-[1797071058.713] PASS resource_no_expiry_usable usable
-[1797071058.713] PASS policy_https_ok https
-[1797071058.713] PASS policy_http_blocked http
-[1797071058.713] PASS policy_credential_detect cookie
-[1797071058.713] PASS router_alarm alarm
-[1797071058.713] PASS router_ping ping
-[1797071058.713] PASS router_rejects_foreign foreign scheme rejected
-[1797071058.737] cache=hit key=playlists:0:30
-[1797071060.275] local: scanned 214 playable tracks
-[1797071060.907] PASS p4_pages_loaded pages=9
-[1797071060.907] PASS p4_pages_opaque all opaque
-[1797071061.277] PASS p4_tabs_switch_100 switched 100x
-[1797071065.282] PASS p4_modal_30x 30 present/dismiss
-[1797071065.282] PASS p4_root_opaque opaque dark
-[1797071065.335] PASS p4_scroll_simulated offset roundtrip
-[1797071065.335] PASS p4_flat_nav_tab nav=1 tab=1 sel=1
-[1797071065.343] PASS p4_search_custom_field systemBar=0 field=1
-[1797071065.360] cache=hit key=playlists:0:30
-[1797071065.365] PASS p4_discover_grid cards=1 group=1
-[1797071065.377] PASS p4_local_toolbar_placeholder toolbar=1 placeholder=1
-[1797071065.401] PASS p4_me_profile_groups profile=1 groups=1 cells=1
-[1797071065.411] PASS p4_player_controls keys=1 circle=56 badge=直连
-[1797071065.418] PASS p4_lyric_centre_clipped clip=1 align=1 font=17
-[1797071065.437] PASS p4_source_probe_dots probe=1 dot=1
-[1797071065.437] PASS p4_scroll_opaque_views cv=1 21:1 22:1 23:1 24:1 25:1 26:1 
-[1797071065.594] PASS p4_back_buttons back/close items present
-[1797071065.606] nowplaying: audio session active (playback)
-[1797071065.625] media: load url=item gen=2 switchMs=18.75 autoPlay=1
-[1797071065.716] media: ready ok=1 readyMs=108.9 gen=2
-[1797071065.771] PASS p4_local_playback 爱呀
-[1797071065.771] PROXY invalidateAll sessions=0 conns=0
-[1797071065.780] PASS p4_cache_preserves_login session kept
-[1797071065.780] p4: rss=41.91 MB
-[1797071065.780] PASS p4_rss_budget <55MB
-[1797071065.782] PASS ui_root_is_tabbar tabbar
-[1797071065.782] PASS ui_tab_count_4 count=4
-[1797071065.782] PASS ui_dark_opaque_root opaque dark
-[1797071065.782] PASS ui_first_tab_loaded loaded
-[1797071065.782] rss_after_suite=41.92 MB
-[1797071065.782] === SUMMARY === summary: checks=42 failures=0
-[1797071065.782] autotest: DONE
-[1797071066.400] queue: saved 1 tracks idx=0 mode=sequential
+[1797075048.325] PASS storage_dirs_created ok
+[1797075048.326] PASS cache_dir_exists /var/mobile/Library/Caches/lumone
+[1797075048.326] PASS log_path_prefixed /var/mobile/lumone_m2.log
+[1797075048.326] PASS session_path_under_lumone_dir /var/mobile/Library/Application Support/lumone/lumone_session.json
+[1797075048.326] PASS legacy_session_path_separate /var/mobile/Library/Application Support/lumone_session.json
+[1797075048.327] PASS crypto_aes128_vector 3AD77BB40D7A3660A89ECAF32466EF97A254BE88E037DDD9D79FB6411C3F9DF8
+[1797075048.327] PASS crypto_eapi_vector len=160 match=1
+[1797075048.328] PASS crypto_device_id_52 F9D83E28AA19C787ADB6922800A6300EFC2855C9BF13C13A7F7F
+[1797075048.334] PASS qr_image_rendered yes
+[1797075048.334] PASS track_global_key netease:12345
+[1797075048.334] PASS resource_expired expired
+[1797075048.334] PASS resource_no_expiry_usable usable
+[1797075048.334] PASS policy_https_ok https
+[1797075048.334] PASS policy_http_blocked http
+[1797075048.334] PASS policy_credential_detect cookie
+[1797075048.334] PASS router_alarm alarm
+[1797075048.335] PASS router_ping ping
+[1797075048.335] PASS router_rejects_foreign foreign scheme rejected
+[1797075048.362] cache=hit key=playlists:0:30
+[1797075049.872] local: scanned 214 playable tracks
+[1797075050.332] PASS p4_pages_loaded pages=9
+[1797075050.332] PASS p4_pages_opaque all opaque
+[1797075050.720] PASS p4_tabs_switch_100 switched 100x
+[1797075054.771] PASS p4_modal_30x 30 present/dismiss
+[1797075054.771] PASS p4_root_opaque opaque dark
+[1797075054.824] PASS p4_scroll_simulated offset roundtrip
+[1797075054.824] PASS p4_flat_nav_tab nav=1 tab=1 sel=1
+[1797075054.832] PASS p4_search_custom_field systemBar=0 field=1
+[1797075054.849] cache=hit key=playlists:0:30
+[1797075054.854] PASS p4_discover_grid cards=1 group=1
+[1797075054.866] PASS p4_local_toolbar_placeholder toolbar=1 placeholder=1
+[1797075054.890] PASS p4_me_profile_groups profile=1 groups=1 cells=1
+[1797075054.894] PASS p4_me_layout_initial titleW=140 gap=8 initial=E
+[1797075054.895] PASS p4_play_all_vector image=1 title=播放全部
+[1797075054.909] PASS p4_alarm_dark_clock switchMaxX=296 hourY=136 statusMaxY=304 picker=0
+[1797075054.920] PASS p4_player_controls keys=1 circle=56 badge=直连
+[1797075054.926] PASS p4_lyric_centre_clipped clip=1 align=1 font=17
+[1797075054.962] PASS p4_source_probe_dots probe=1 dot=1
+[1797075054.962] PASS p4_scroll_opaque_views cv=1 21:1 22:1 23:1 24:1 25:1 26:1 
+[1797075055.010] PASS p4_back_buttons back/close items present
+[1797075055.063] nowplaying: audio session active (playback)
+[1797075055.081] media: load url=item gen=2 switchMs=18.32 autoPlay=1
+[1797075055.350] media: ready ok=1 readyMs=287.3 gen=2
+[1797075055.355] PASS p4_local_playback 爱呀
+[1797075055.355] PROXY invalidateAll sessions=0 conns=0
+[1797075055.361] PASS p4_cache_preserves_login session kept
+[1797075055.361] p4: rss=38.36 MB
+[1797075055.361] PASS p4_rss_budget <55MB
+[1797075055.378] PASS ui_root_is_tabbar tabbar
+[1797075055.378] PASS ui_tab_count_4 count=4
+[1797075055.378] PASS ui_dark_opaque_root opaque dark
+[1797075055.378] PASS ui_first_tab_loaded loaded
+[1797075055.378] rss_after_suite=38.38 MB
+[1797075055.378] === SUMMARY === summary: checks=45 failures=0
+[1797075055.378] autotest: DONE
+[1797075055.814] queue: saved 1 tracks idx=0 mode=sequential

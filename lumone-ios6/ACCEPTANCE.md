@@ -33,6 +33,7 @@
 - 初始 `lmone://p4`：31/31（9 页实例化、100 次 Tab、30 次 Modal、opaque、清缓存保登录、RSS 38.00MB）。
 - UI 修复轮 `lmone://p4` 复跑：**33/33 failures=0**（新增 `p4_back_buttons`、`p4_local_playback`）；零新增崩溃。
 - 2026-12-12 Obsidian Studio UI 重构后：p4 **42/42**、`suite=all` 108/108、`scripts/ui_gate.sh` PASS（详见 `UI-REFACTOR.md`）。
+- 2026-12-12 实机精修轮 2：p4 **45/45**、`suite=all` 111/111、`ui_gate.sh` PASS，真机纯净二进制冷启动 `loggedIn=1`。
 - 性能：滚动路径全 `opaque=YES`、无 `layer.cornerRadius/shadow/masksToBounds`、固定行高、封面预烘焙、刷新 ≤2Hz。
 - 实机修复（`224bac3`）：导航/Tab 深色化；本地音乐直读 `assetURL` 播放并加载 MPMedia 封面；详情/队列/音源/闹钟/登录加返回/关闭键；歌单详情补封面；播放页控件上移不贴边。
 

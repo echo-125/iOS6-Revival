@@ -60,3 +60,19 @@ c89cf68 feat(lumone-ui): 播放页与歌词重构（Hi-Fi 传输徽章/圆形播
 - 本轮只做真机热推，**没有生成新的 `.deb` / `.ipa`**；正式发布包仍为 P6 的 2.0.0（修复前二进制），需要时按 `bash scripts/build.sh` + `bash scripts/verify.sh p6` 重建。
 - 自动化已覆盖结构与静态红线；最终视觉观感请以真机截图人工确认为准（本轮未内置截图工具）。
 - 回滚：重新热推旧二进制或重装 P6 的 `.deb` 即可；登录态文件未改动。
+
+---
+
+## 6. 实机精修轮 2（2026-12-12 19:xx，按真机截图）
+
+1. **去掉「播放全部」蓝色 Emoji**：`LMTrackListVC` / `LMLocalMusicVC` 改为 `LMIconPlay` 深色矢量三角 `UIImage` + 居中标题（`imageEdgeInsets/titleEdgeInsets`），gate 新增 `▶ 播放全部` 零命中检查。
+2. **预烘焙画布色**：`LMTheme` 增加 `LMImageCapsuleOnCanvas` / `LMImageCircleOnCanvas` / `LMImagePlaceholderCoverOnCanvas` / `LMImageToggle` 与 `LMColorCacheKey`，缓存键按底色区分；`LMImageLoader` 新增 side/radius/canvas 通用加载与 canvas-aware 本地封面预烘焙：
+   - 我的资料卡头像 → `#15171D`；
+   - 本地工具栏播放/排序胶囊 → `#12141A`（新增 `LMColorToolbar`）；
+   - MiniPlayer 38×38 占位/封面 → `#161920`；
+   - 播放页 248×248 封面/徽章/译文胶囊 → `#08090C`。
+3. **我的页排版与首字符**：设置行标题固定 140pt、右侧副文案 72pt，间距 8pt；首字符跳过空格/标点/横杠，`-ecHo-X-` → `E`，并按文字尺寸在 44pt 圆徽章内水平垂直居中。
+4. **闹钟页重做**：自绘深色琥珀 `LMImageToggle`（51×31，右内边距 12pt，与标题垂直居中）；移除 `UIDatePicker`，改为 `#15171D` 圆角数字时钟卡（Menlo 42pt `HH : MM`）、小时/分钟各上下 44×30 琥珀 `+/-`（TouchDown 立即步进 + 0.14s 长按连调）、`07:00/07:30/08:00` 快捷胶囊；状态行显示下次响铃（今天/明天）与上次来源，「试听铃声」胶囊位于 MiniPlayer 之上，外层 `UIScrollView` 可滚动兼容；改动即时持久化并重排闹钟。
+5. **每日推荐头图与高亮**：页头改为琥珀日历图标 + 当日 `M/d` 日期（52×52 圆角卡）；当前曲判断从「队列下标相等」改为「双方 `globalKey` 非空且字符串相等」，`爱呀` 在播时不再误亮 `被忘却的你和我`。
+
+**精修轮验证**：p4 **45/45**（新增 Me 排版/首字符、矢量播放图标、闹钟深色时钟断言）、`suite=all` **111/111 failures=0**、切歌 max **10.78 ms**、suite RSS **44.55 MB**、gate PASS。最终纯净二进制 3,835,024 bytes，sha256 `fc6f8bcf79c8fe5782ed056dc44fdedc9b1671f14e725efc86469456d6060011`，设备冷启动 `loggedIn=1`、代理 `127.0.0.1:65018`、RSS 15.3 MB，无新增 CrashReporter。

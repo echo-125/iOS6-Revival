@@ -1,7 +1,7 @@
-[1797071094.415] === launch: LumoneIOS6 iPhone on iOS 6.1.3 ===
-[1797071094.416] storage: dirsOK=1 err=(null)
-[1797071094.418] storage: isolation=1
-[1797071094.419] storage: paths
+[1797075235.605] === launch: LumoneIOS6 iPhone on iOS 6.1.3 ===
+[1797075235.607] storage: dirsOK=1 err=(null)
+[1797075235.608] storage: isolation=1
+[1797075235.610] storage: paths
   /var/mobile/Library/Caches/lumone
   /var/mobile/Library/Application Support/lumone
   /var/mobile/Library/Application Support/lumone/lumone_session.json
@@ -13,21 +13,21 @@
   /var/mobile/Library/Caches/lumone/local_lyrics
   /var/mobile/lumone_m2.log
 
-[1797071094.420] session: loggedIn=1
-[1797071094.426] ca: using bundle /Applications/LumoneIOS6.app/ca-bundle.crt (override absent)
-[1797071094.456] ca: using bundle /Applications/LumoneIOS6.app/ca-bundle.crt (override absent)
-[1797071094.457] network: control+media clients started
-[1797071094.457] PROXY listening 127.0.0.1:64832
-[1797071094.462] queue: restored 1 tracks idx=0
-[1797071094.468] nowplaying: remote control enabled
-[1797071094.623] ui: root ready rss=15.4 MB
-[1797071094.623] openURL: route=ping url=lmone://ping
-[1797071094.623] route: ping ok
-[1797071094.623] === becameActive ===
---- session file ---
--rw------- 1 mobile mobile 1476 Dec 12 18:19 /var/mobile/Library/Application Support/lumone/lumone_session.json
+[1797075235.613] session: loggedIn=1
+[1797075235.618] ca: using bundle /Applications/LumoneIOS6.app/ca-bundle.crt (override absent)
+[1797075235.647] ca: using bundle /Applications/LumoneIOS6.app/ca-bundle.crt (override absent)
+[1797075235.648] network: control+media clients started
+[1797075235.648] PROXY listening 127.0.0.1:65018
+[1797075235.652] queue: restored 1 tracks idx=0
+[1797075235.659] nowplaying: remote control enabled
+[1797075235.818] ui: root ready rss=15.3 MB
+[1797075235.818] openURL: route=ping url=lmone://ping
+[1797075235.819] route: ping ok
+[1797075235.819] === becameActive ===
+--- session ---
+-rw------- 1 mobile mobile 1476 Dec 12 19:31 /var/mobile/Library/Application Support/lumone/lumone_session.json
 --- device sha256 ---
-SHA256(/var/mobile/LegacyApps/LumoneIOS6.app/LumoneIOS6)= 67fad20996c5c14ff5c766b979dda584d7a252d38c3e5ab15329d9dfb6403051
+SHA256(/var/mobile/LegacyApps/LumoneIOS6.app/LumoneIOS6)= fc6f8bcf79c8fe5782ed056dc44fdedc9b1671f14e725efc86469456d6060011
 --- crash ---
 total 1564
 lrwxr-xr-x 1 root   mobile    45 Dec 11 14:35 LatestCrash-MorningHubIOS6.plist -> MorningHubIOS6_2026-12-11-143548_iPhone.plist
