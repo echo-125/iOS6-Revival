@@ -1,28 +1,31 @@
 # Lumone iOS 6 — 总验收与上线交接（P4 / P5 / P6）
 
-> 日期：2026-12-12 · 设备：iPhone 4s (iPhone4,1) / iOS 6.1.3 / armv7
+> 日期：2026-12-12（P4/P5/P6）· **封版 2026-12-13** · 设备：iPhone 4s (iPhone4,1) / iOS 6.1.3 / armv7
 > 合并来源：`FINAL-HANDOFF.md` + `P4-ACCEPTANCE.md` + `P5-ACCEPTANCE.md` + `P6-ACCEPTANCE.md`
-> 结论：**P4/P5/P6 全部完成**；`suite=all` 97/97、`verify.sh p6` PASSED、回滚/共存/Respring 均通过。
+> 结论：**P4/P5/P6 全部完成，Release 2.0.0 已封版并装机**；`suite=all` 140/140、`ui_gate.sh` PASS。
 
 ---
 
-## 0. 当前装机状态（重要）
+## 0. 当前装机状态（封版，2026-12-13）
 
 - 安装包：`com.lumone.ios6 2.0.0`（Release，`ENABLE_AUTOTEST=0`）+ `com.kumone.ios6 1.3.1` 共存。
 - 安装路径：`/Applications/LumoneIOS6.app -> /var/mobile/LegacyApps/LumoneIOS6.app`
 - SpringBoard 插件：`/Library/MobileSubstrate/DynamicLibraries/LumoneAlarmHook.{dylib,plist}`（与 `KumoneAlarmHook` 共存）。
-- 正式 deb（`2.0.0`）sha256：`111f43347877a39726aac395167b6eee3302b486df4fc36eb4f1973623c976c4`（P6 发布件）。
-- **注意**：P6 之后又做了一轮实机 UI 修复（commit `224bac3`），按用户要求**未重新打包**，设备当前可执行文件为热替换的新二进制；正式 deb 仍是修复前版本。需要正式包时执行 `bash scripts/build.sh` + `bash scripts/verify.sh p6` 重建。
-- 真实登录态：`Library/Application Support/lumone/lumone_session.json`（`MUSIC_U`），回滚演练全程保持，请勿删除该目录。
+- 正式 deb sha256：`8edb1ca9cb04b482bd4bab5e92d33d7c06a4b8126cf11b035d44b6da611c5632`
+  （`com.lumone.ios6_2.0.0_iphoneos-arm.deb`，2,365,096 B）；包内二进制 `e1d7f47e…`（3,920,608 B，`Hash choices=sha1`，测试符号已剥离）。
+- **覆盖升级已验证**：`dpkg -i` 就地升级后应用二进制、`/Applications` 软链接、四档图标与 tweak 全部完好——`postrm` 的 `$1 = remove|purge` 守卫生效，不再误删应用与日志。
+- App 图标：2048 原件经 `scripts/make_app_icon.py` 生成四档（114/57/58/29），全部不透明；`verify_app_icon.py` 按 17.5% 遮罩模拟 padding=0、四角全红。
+- 真实登录态：`Library/Application Support/lumone/lumone_session.json`（`MUSIC_U`），封版全程保持，**请勿删除该目录**。封版冷启动复核 `isLoggedIn=1`、代理就绪、队列恢复 214 首、RSS 15.4 MB。
+
 
 ---
 
 ## 1. P4 · 全新深色高性能 UI
 
 ### 1.1 主题 / 图标 / 组件
-- `LMTheme` 深色 Design Tokens：`bgBase #0E0F12`、`bgRaised #17191E`、`bgSunken #08090B`、`line #262A31`、文本三级、`accent #F0B429`、`accentDim #8A6A1E`、`danger #E5533D`、`success #3FB27F`；仅系统 / HelveticaNeue / Menlo 字体。
+- `LMTheme` 深色 Design Tokens：`bgBase #0E0F12`、`bgRaised #17191E`、`bgSunken #08090B`、`line #262A31`、文本三级、`accent #F0B429`、`accentDim #8A6A1E`、`danger #E5533D`、`success #3FB27F`；仅系统 / HelveticaNeue / CourierNew（等宽）字体。
 - `LMIconFactory`：CoreGraphics 一次性绘制并缓存 Tab/播控/心形/队列/更多/返回/音源/闹钟/循环等图标。
-- App 图标：`Icon.png` 57×57、`Icon@2x.png` 114×114（深色+琥珀光带，`scripts/gen_icons.py` 生成），写入 `Info.plist` `CFBundleIconFiles`。
+- App 图标：`Icon@2x.png` 114×114、`Icon.png` 57×57、`Icon-Small@2x.png` 58×58、`Icon-Small.png` 29×29，由 `scripts/make_app_icon.py` 从 2048 原件生成（红色卡片 + 白色 L，四角由 iOS 遮罩成形），写入 `Info.plist` `CFBundleIconFiles`。
 - 组件：`LMBaseTableVC`（底部安全区 49+48、空态/加载）、`LMTrackRow`(56pt)、`LMPlaylistRow`(68pt)、`LMSegmented`(32pt+2pt 光带)、`LMProgressSlider`(3pt+12pt，拖动不 seek)、`LMMiniPlayerBar`(48pt)、`LMLyricView`(整行高亮/译文)、`LMToast`(1px 描边无阴影)、`LMBackButton`(自绘返回/关闭)。
 
 ### 1.2 导航与 10 页面
@@ -34,6 +37,7 @@
 - UI 修复轮 `lmone://p4` 复跑：**33/33 failures=0**（新增 `p4_back_buttons`、`p4_local_playback`）；零新增崩溃。
 - 2026-12-12 Obsidian Studio UI 重构后：p4 **42/42**、`suite=all` 108/108、`scripts/ui_gate.sh` PASS（详见 `UI-REFACTOR.md`）。
 - 2026-12-12 实机精修轮 2：p4 **45/45**、`suite=all` 111/111、`ui_gate.sh` PASS，真机纯净二进制冷启动 `loggedIn=1`。
+- **2026-12-13 封版轮**：`suite=all` **140/140 failures=0**（新增 21 条 P0 回归断言，见 §7）；切歌主线程 **8.13 ms**；RSS 峰值 **50.45 MB**；`ui_gate.sh` PASS；`tweak/` 0 error 0 warning；纯净二进制冷启动 `isLoggedIn=1`。
 - 性能：滚动路径全 `opaque=YES`、无 `layer.cornerRadius/shadow/masksToBounds`、固定行高、封面预烘焙、刷新 ≤2Hz。
 - 实机修复（`224bac3`）：导航/Tab 深色化；本地音乐直读 `assetURL` 播放并加载 MPMedia 封面；详情/队列/音源/闹钟/登录加返回/关闭键；歌单详情补封面；播放页控件上移不贴边。
 
@@ -138,12 +142,13 @@ sshpass -p "$DEVICE_PW" ssh root@$DEVICE_IP 'dpkg -i /tmp/l.deb; uicache'
 2. 第三方源仅 **kugou** 存活；pyncmd/kuwo 上游波动，插件保留、默认优先存活源，仲裁以 mock 验证。
 3. 回滚演练使用 P3 期归档 deb（非另一个 2.0.0 构建）。
 4. 拔耳机自动暂停由音频中断自动化覆盖，建议人工再确认。
-5. P6 之后 UI 修复轮未重新打包；当前设备为热替换二进制，正式 deb 仍是修复前版本。
+5. ~~P6 之后 UI 修复轮未重新打包~~ → **已解决**：2.0.0 已按最终代码 + 新图标正式打包并覆盖升级验证。
 6. UI 仍待打磨项：导航标题居中（设计为左对齐）、搜索框未深色化、Tab 选中无 3pt 底光带、「我的」分组标题缺失、音源管理未显示实时探活状态、播放页徽章未细分 `HTTPS/直连/解锁源`。
+7. App 图标顶部高光带在遮罩后仍可见一道浅弧——判定为原件的玻璃反光设计元素，予以保留。
 
 ---
 
-## 8. 提交清单（P4–P6 + 修复轮）
+## 8. 提交清单（P4–P6 + 修复轮 + 封版轮）
 
 | 阶段 | commits |
 | :-- | :-- |
@@ -151,3 +156,25 @@ sshpass -p "$DEVICE_PW" ssh root@$DEVICE_IP 'dpkg -i /tmp/l.deb; uicache'
 | P5 | `e1e1793`（三源+仲裁）、`f9edf59`（RTC 闹钟）、`7394861`（SpringBoard 插件+验收） |
 | P6 | `8862a4a`（suite=all）、`c26cc41`（verify 终极门禁）、`2c1e69a`（发布/回滚/共存/文档） |
 | UI 修复 | `224bac3`（深色导航/Tab、本地播放、返回键、封面、播放页布局） |
+| UI 精修轮 1/2 | `475a54b`→`8e55496`（Obsidian 基础视觉 → 实机精修五处 + 证据） |
+| **封版轮** | `82a1dce`（Batch 1 P0）、`14a0673`（Batch 2）、`319d2f6`（Batch 3）、`b529d54`（回归轮修 7 缺陷）、`0ded713`/`eac5d49`（证据）、`e95b88e`（新 App 图标） |
+
+---
+
+## 9. 封版轮（2026-12-13）补齐的 P0 回归断言
+
+`LMAutotest -testP6Regressions`，21 条，全部通过：
+
+| 断言 | 钉住的缺陷 |
+| :-- | :-- |
+| `p6_mono_font_courier` / `_42pt_not_collapsed` | iOS 6 无 Menlo，42pt 时钟坍缩为 17pt |
+| `p6_isTrial_nsnull_false` / `_dict_true` | `freeTrialInfo: [NSNull null]` 被误判为试听 |
+| `p6_reresolve_refreshes_expiry` | 重解析不刷新 `expiresAt`，长播中途 410 |
+| `p6_reresolve_resanitizes_headers` | 新 header 未经 allow-list 清洗 |
+| `p6_unblock_fast_fail` | 解锁源全失败仍死等 8s |
+| `p6_artist_slash_order` / `_amp_separator` / `_subset` / `_mismatch` | 多分隔符歌手比对失败 |
+| `p6_title_leading_paren_ok` | 标题以 `(` 开头被截成空串 |
+| `p6_cache_dirs_recreated` / `_writable` / `_purge_keeps_login` | 清缓存裸删目录导致落盘永久失效 |
+| `p6_range_64bit_passthrough` | armv7 下 Range 经 `NSRange` 溢出 |
+| `p6_midnight_alarm_0000` / `_ui_0000` | `00:00` 被当成未设置重置为 `07:00` |
+| `p6_alarm_clock_font_mono` | 闹钟卡字体未真正解析为等宽 |
