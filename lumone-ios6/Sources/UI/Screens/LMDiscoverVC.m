@@ -32,8 +32,6 @@ enum {
 		self.backgroundColor = LMColorBase();
 		self.opaque = YES;
 		[self setBackgroundImage:LMImageCard(8.0) forState:UIControlStateNormal];
-		[self setBackgroundImage:LMImageCardFilled(8.0, LMColorPressed(), LMColorLineStrong())
-			forState:UIControlStateHighlighted];
 
 		if (glow) {
 			UIView *strip = [[UIView alloc] initWithFrame:CGRectMake(0.5, 10.0, 2.5, frame.size.height - 20.0)];
@@ -47,12 +45,12 @@ enum {
 		UIImageView *iconView = [[UIImageView alloc] initWithFrame:CGRectMake(iconX,
 			(frame.size.height - iconSide) / 2.0, iconSide, iconSide)];
 		iconView.image = [LMIconFactory icon:icon color:LMColorAccent() size:iconSide];
-		iconView.backgroundColor = LMColorBase();
+		iconView.backgroundColor = LMColorSurface();
 		iconView.opaque = YES;
 		[self addSubview:iconView];
 
 		UILabel *titleLabel = [[UILabel alloc] init];
-		titleLabel.backgroundColor = LMColorBase();
+		titleLabel.backgroundColor = LMColorSurface();
 		titleLabel.opaque = YES;
 		titleLabel.textColor = LMColorTextPrimary();
 		titleLabel.font = hero ? LMFontSection() : LMFontSub();
@@ -68,7 +66,7 @@ enum {
 
 		if ([subtitle length] > 0) {
 			UILabel *sub = [[UILabel alloc] init];
-			sub.backgroundColor = LMColorBase();
+			sub.backgroundColor = LMColorSurface();
 			sub.opaque = YES;
 			sub.textColor = LMColorTextSecondary();
 			sub.font = LMFontCaption();

@@ -1,7 +1,7 @@
-[1797069823.497] === launch: LumoneIOS6 iPhone on iOS 6.1.3 ===
-[1797069823.498] storage: dirsOK=1 err=(null)
-[1797069823.500] storage: isolation=1
-[1797069823.501] storage: paths
+[1797070369.996] === launch: LumoneIOS6 iPhone on iOS 6.1.3 ===
+[1797070369.997] storage: dirsOK=1 err=(null)
+[1797070369.999] storage: isolation=1
+[1797070370.000] storage: paths
   /var/mobile/Library/Caches/lumone
   /var/mobile/Library/Application Support/lumone
   /var/mobile/Library/Application Support/lumone/lumone_session.json
@@ -13,17 +13,20 @@
   /var/mobile/Library/Caches/lumone/local_lyrics
   /var/mobile/lumone_m2.log
 
-[1797069823.506] ca: using bundle /Applications/LumoneIOS6.app/ca-bundle.crt (override absent)
-[1797069823.525] ca: using bundle /Applications/LumoneIOS6.app/ca-bundle.crt (override absent)
-[1797069823.526] network: control+media clients started
-[1797069823.526] PROXY listening 127.0.0.1:64645
-[1797069823.531] queue: restored 1 tracks idx=0
-[1797069823.537] nowplaying: remote control enabled
-[1797069823.696] autotest: requested mode=all
-[1797069823.696] openURL: route=all url=lmone://all
-[1797069823.697] === becameActive ===
-[1797069823.997] === autotest mode: all ===
-[1797069824.000] PASS storage_paths_isolated   /var/mobile/Library/Caches/lumone
+[1797070370.002] session: loggedIn=1
+[1797070370.008] ca: using bundle /Applications/LumoneIOS6.app/ca-bundle.crt (override absent)
+[1797070370.041] ca: using bundle /Applications/LumoneIOS6.app/ca-bundle.crt (override absent)
+[1797070370.042] network: control+media clients started
+[1797070370.043] PROXY listening 127.0.0.1:64709
+[1797070370.048] queue: restored 1 tracks idx=0
+[1797070370.054] nowplaying: remote control enabled
+[1797070370.193] cache=hit key=playlists:0:30
+[1797070370.222] ui: root ready rss=16.1 MB
+[1797070370.222] autotest: requested mode=all
+[1797070370.223] openURL: route=all url=lmone://all
+[1797070370.223] === becameActive ===
+[1797070370.524] === autotest mode: all ===
+[1797070370.527] PASS storage_paths_isolated   /var/mobile/Library/Caches/lumone
   /var/mobile/Library/Application Support/lumone
   /var/mobile/Library/Application Support/lumone/lumone_session.json
   /var/mobile/Library/Caches/lumone/last_queue.json
@@ -34,252 +37,248 @@
   /var/mobile/Library/Caches/lumone/local_lyrics
   /var/mobile/lumone_m2.log
 
-[1797069824.001] PASS storage_dirs_created ok
-[1797069824.001] PASS cache_dir_exists /var/mobile/Library/Caches/lumone
-[1797069824.001] PASS log_path_prefixed /var/mobile/lumone_m2.log
-[1797069824.001] PASS session_path_under_lumone_dir /var/mobile/Library/Application Support/lumone/lumone_session.json
-[1797069824.001] PASS legacy_session_path_separate /var/mobile/Library/Application Support/lumone_session.json
-[1797069824.002] PASS crypto_aes128_vector 3AD77BB40D7A3660A89ECAF32466EF97A254BE88E037DDD9D79FB6411C3F9DF8
-[1797069824.002] PASS crypto_eapi_vector len=160 match=1
-[1797069824.003] PASS crypto_device_id_52 16FA684B722D49C8189189B62AFDEC8A2CBFAC457064CFB60A69
-[1797069824.009] PASS qr_image_rendered yes
-[1797069824.009] PASS track_global_key netease:12345
-[1797069824.009] PASS resource_expired expired
-[1797069824.009] PASS resource_no_expiry_usable usable
-[1797069824.010] PASS policy_https_ok https
-[1797069824.010] PASS policy_http_blocked http
-[1797069824.010] PASS policy_credential_detect cookie
-[1797069824.010] PASS router_alarm alarm
-[1797069824.010] PASS router_ping ping
-[1797069824.010] PASS router_rejects_foreign foreign scheme rejected
-[1797069824.719] TLSPROBE transport=lnk label=web url=https://music.163.com/ status=200 tls=0.455 errCode=0 http=HTTP/1.1
-[1797069825.183] TLSPROBE transport=system label=web url=https://music.163.com/ status=200 err=none
-[1797069825.285] TLSPROBE transport=lnk label=eapi_url url=https://interface.music.163.com/eapi/song/enhance/player/url status=200 tls=0.000 errCode=0 http=HTTP/1.1
-[1797069825.540] TLSPROBE transport=system label=eapi_url url=https://interface.music.163.com/eapi/song/enhance/player/url status=200 err=none
-[1797069825.540] PASS tls_lnk_reachable web=200 eapi=200
-[1797069825.540] PASS tls_lnk_web_200 status=200
-[1797069825.540] PASS tls_probe_recorded system_web=200 system_eapi=200
-[1797069825.541] RESOLVE loggedIn=1 migrated=0
-[1797069825.541] PASS p2_session_resolved migrated=0
-[1797069825.609] PASS p2_account_200 ok
-[1797069825.609] PASS p2_logged_in session
-[1797069825.940] PASS p2_search_type_1 items=5
-[1797069826.220] PASS p2_search_type_1000 items=5
-[1797069826.446] PASS p2_search_type_10 items=5
-[1797069826.547] PASS p2_search_type_100 items=5
-[1797069826.547] PASS p2_search_items song=5 pl=5 al=5 ar=5
-[1797069826.834] cache=hit key=playlists:0:5
-[1797069826.837] PASS p2_playlists_page first=168 second=168
-[1797069826.947] PASS p2_playlists_last_page count=7 hasMore=0
-[1797069827.018] PASS p2_playlists_empty_page count=0
-[1797069827.118] PASS p2_search_empty_page count=0
-[1797069827.500] PASS p2_cloud_page count=10
-[1797069827.697] PASS p2_cloud_empty_page count=0
-[1797069828.059] PASS p2_resolve_url 想你就写信 (Live)
-[1797069828.062] cache=hit key=lyric
-[1797069828.063] PASS p2_lyric_lines lines=33
-[1797069828.075] PASS p2_cover_loaded first
-[1797069828.075] PASS p2_cover_cache_hit memory
-[1797069828.121] session: marked expired (HTTP/biz 301)
-[1797069828.121] PASS p2_needslogin_301 err=9001
-[1797069828.221] PASS lyric_sample_pure_lrc lines=3
-[1797069828.222] PASS lyric_sample_translation lines=2
-[1797069828.222] PASS lyric_sample_untimed lines=0
-[1797069829.005] PASS p3_playable_track 想你就写信 (Live)
-[1797069829.005] PASS p3_proxy_running listener
-[1797069829.005] PROXY register track=netease:509781655 token=bbeec3 ttl=600s
-[1797069829.005] PASS p3_proxy_registered http://127.0.0.1:64645/audio/bbeec31f8182780e9ef07e1ba2478e11
-[1797069829.005] PASS p3_proxy_loopback http://127.0.0.1:64645/audio/bbeec31f8182780e9ef07e1ba2478e11
-[1797069829.415] PASS p3_range_first status=206 len=1024
-[1797069829.416] PROXY conn=1 token=bbeec3 method=GET range=bytes=0-1023 upRange=bytes=0-1023 host=m701.music.126.net status=206 cr=bytes 0-1023/3820077 bytes=1024/1024 bufMax=0 pause=0 resume=0 cancel=- dur=0.4s err=-
-[1797069829.416] PROXY conn=1 finished bytes=1024 cancelled=0 active=0
-[1797069829.420] PROXY conn=2 token=bbeec3 method=GET range=- upRange=- host=m701.music.126.net status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
-[1797069829.420] PROXY conn=2 finished bytes=0 cancelled=0 active=0
-[1797069829.423] PASS p3_range_malformed_400 status=400
-[1797069829.426] PROXY conn=3 token=012345 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
-[1797069829.426] PROXY conn=3 finished bytes=0 cancelled=0 active=0
-[1797069829.427] PASS p3_token_unknown_404 status=404
-[1797069829.428] PROXY invalidate token=bbeec3 conns=0
-[1797069829.435] PROXY conn=4 token=bbeec3 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
-[1797069829.435] PROXY conn=4 finished bytes=0 cancelled=0 active=0
-[1797069829.436] PASS p3_token_invalidated_410 status=410
-[1797069829.437] PROXY register track=netease:509781655 token=fb9490 ttl=600s
-[1797069829.449] nowplaying: audio session active (playback)
-[1797069829.467] media: load url=127.0.0.1 gen=1 switchMs=17.76 autoPlay=1
-[1797069829.838] PROXY conn=5 token=fb9490 method=GET range=bytes=0-1 upRange=bytes=0-1 host=m701.music.126.net status=206 cr=bytes 0-1/3820077 bytes=2/2 bufMax=0 pause=0 resume=0 cancel=- dur=0.1s err=-
-[1797069829.838] PROXY conn=5 finished bytes=2 cancelled=0 active=0
-[1797069829.906] PROXY conn=6 token=fb9490 method=GET range=bytes=0-3820076 upRange=bytes=0-3820076 host=m701.music.126.net status=206 cr=bytes 0-3820076/3820077 bytes=33695/3820077 bufMax=12132 pause=0 resume=0 cancel=downstream body write failed dur=0.1s err=cancelled
-[1797069829.907] PROXY conn=6 finished bytes=33695 cancelled=1 active=0
-[1797069830.019] media: ready ok=1 readyMs=569.7 gen=1
-[1797069831.544] PASS p3_playback_ready readyMs=570 dur=238.7
-[1797069831.544] PASS p3_playback_progress t=1.27 dur=238.7
-[1797069831.569] PROXY conn=7 token=fb9490 method=GET range=bytes=29651-3820076 upRange=bytes=29651-3820076 host=m701.music.126.net status=206 cr=bytes 29651-3820076/3820077 bytes=3790426/3790426 bufMax=51016 pause=0 resume=0 cancel=- dur=1.6s err=-
-[1797069831.569] PROXY conn=7 finished bytes=3790426 cancelled=0 active=0
-[1797069835.246] PASS p3_seek_quarters dur=238.7
-[1797069836.892] PASS p3_seek_rapid 5 rapid seeks survived
-[1797069836.903] PASS p3_no_audio_disk_cache audioFiles=0
-[1797069836.904] PROXY invalidateAll sessions=2 conns=0
-[1797069837.731] media: load url=127.0.0.1 gen=3 switchMs=5.94 autoPlay=0
-[1797069838.015] PROXY conn=8 token=fb9490 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
-[1797069838.015] PROXY conn=8 finished bytes=0 cancelled=0 active=0
-[1797069838.039] media: ready ok=0 readyMs=314.0 gen=3
-[1797069838.155] media: preload url=127.0.0.1
-[1797069838.155] PASS p3_preload_valid 
-[1797069838.155] media: promoted preloaded player (no re-stream)
-[1797069838.155] PASS p3_preload_promote 
-[1797069838.645] PROXY conn=9 token=fb9490 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
-[1797069838.645] PROXY conn=9 finished bytes=0 cancelled=0 active=0
-[1797069839.181] PROXY invalidateAll sessions=0 conns=0
-[1797069839.703] media: load url=127.0.0.1 gen=6 switchMs=6.12 autoPlay=0
-[1797069840.199] PROXY conn=10 token=fb9490 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
-[1797069840.199] PROXY conn=10 finished bytes=0 cancelled=0 active=0
-[1797069840.213] media: load url=127.0.0.1 gen=7 switchMs=6.51 autoPlay=0
-[1797069840.740] media: load url=127.0.0.1 gen=8 switchMs=5.39 autoPlay=0
-[1797069840.827] PROXY conn=11 token=fb9490 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
-[1797069840.827] PROXY conn=11 finished bytes=0 cancelled=0 active=0
-[1797069841.211] PROXY conn=12 token=fb9490 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
-[1797069841.211] PROXY conn=12 finished bytes=0 cancelled=0 active=0
-[1797069841.230] media: ready ok=0 readyMs=495.6 gen=8
-[1797069841.287] media: load url=127.0.0.1 gen=9 switchMs=4.31 autoPlay=0
-[1797069841.805] media: load url=127.0.0.1 gen=10 switchMs=5.91 autoPlay=0
-[1797069841.833] PROXY conn=13 token=fb9490 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
-[1797069841.834] PROXY conn=13 finished bytes=0 cancelled=0 active=0
-[1797069842.237] PROXY conn=14 token=fb9490 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
-[1797069842.237] PROXY conn=14 finished bytes=0 cancelled=0 active=0
-[1797069842.256] media: ready ok=0 readyMs=456.4 gen=10
-[1797069842.312] media: load url=127.0.0.1 gen=11 switchMs=4.45 autoPlay=0
-[1797069842.830] media: load url=127.0.0.1 gen=12 switchMs=5.43 autoPlay=0
-[1797069842.864] PROXY conn=15 token=fb9490 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
-[1797069842.864] PROXY conn=15 finished bytes=0 cancelled=0 active=0
-[1797069842.887] PROXY conn=16 token=fb9490 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
-[1797069842.887] PROXY conn=16 finished bytes=0 cancelled=0 active=0
-[1797069843.253] PROXY conn=17 token=fb9490 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
-[1797069843.253] PROXY conn=17 finished bytes=0 cancelled=0 active=0
-[1797069843.273] media: ready ok=0 readyMs=448.1 gen=12
-[1797069843.382] media: load url=127.0.0.1 gen=13 switchMs=5.97 autoPlay=0
-[1797069843.858] PROXY conn=18 token=fb9490 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
-[1797069843.858] PROXY conn=18 finished bytes=0 cancelled=0 active=0
-[1797069843.879] media: ready ok=0 readyMs=503.1 gen=13
-[1797069843.936] media: load url=127.0.0.1 gen=14 switchMs=4.76 autoPlay=0
-[1797069844.454] media: load url=127.0.0.1 gen=15 switchMs=5.82 autoPlay=0
-[1797069844.478] PROXY conn=19 token=fb9490 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
-[1797069844.478] PROXY conn=19 finished bytes=0 cancelled=0 active=0
-[1797069844.877] PROXY conn=20 token=fb9490 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
-[1797069844.877] PROXY conn=20 finished bytes=0 cancelled=0 active=0
-[1797069844.902] media: ready ok=0 readyMs=453.4 gen=15
-[1797069845.005] PASS p3_switch_under_12ms maxSwitchMs=6.51
-[1797069845.006] PROXY register track=netease:509781655 token=1905ab ttl=600s
-[1797069845.006] PASS p3_r03_reresolve_ok expired -> refreshed
-[1797069845.006] PASS p3_r03_reresolve_circuit no-loop guard
-[1797069845.006] PROXY invalidate token=1905ab conns=0
-[1797069845.811] queue: saved 1 tracks idx=0 mode=sequential
-[1797069853.009] retry: netease:0 attempt 1
-[1797069861.612] retry: netease:0 attempt 2
-[1797069870.215] track failed permanently: netease:0
-[1797069870.215] PASS p3_retry_exhausted 2 retries then fail
-[1797069878.217] retry: netease:0 attempt 1
-[1797069886.820] retry: netease:0 attempt 2
-[1797069895.424] track failed permanently: netease:0
-[1797069903.426] retry: netease:0 attempt 1
-[1797069912.029] retry: netease:0 attempt 2
-[1797069920.633] track failed permanently: netease:0
-[1797069928.636] retry: netease:0 attempt 1
-[1797069937.240] retry: netease:0 attempt 2
-[1797069945.843] track failed permanently: netease:0
-[1797069945.843] PASS p3_degrade_sequential degraded
-[1797069945.848] queue: saved 2 tracks idx=1 mode=sequential
-[1797069945.849] queue: restored 1 tracks idx=0
-[1797069945.849] PASS p3_queue_persist_reload valid=1 (invalid dropped)
-[1797069945.849] sleep: timer 1s
-[1797069946.653] queue: saved 1 tracks idx=0 mode=sequential
-[1797069948.467] PASS p3_sleep_countdown fired
-[1797069948.959] local: scanned 214 playable tracks
-[1797069948.959] local: playable tracks=214
-[1797069948.959] PASS p3_local_scan localTracks=214
-[1797069948.965] PASS p3_local_lyrics lines=2
-[1797069948.966] PASS p3_nowplaying_update set
-[1797069949.098] media: load url=127.0.0.1 gen=28 switchMs=131.16 autoPlay=1
-[1797069949.587] PROXY conn=21 token=fb9490 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
-[1797069949.587] PROXY conn=21 finished bytes=0 cancelled=0 active=0
-[1797069949.611] media: ready ok=0 readyMs=644.6 gen=28
-[1797069950.432] audio: interruption began -> paused
-[1797069951.051] PASS p3_interruption_pause paused on interruption
-[1797069951.051] audio: interruption ended (manual resume allowed)
-[1797069951.051] PROXY invalidateAll sessions=1 conns=0
-[1797069952.282] PASS p3_proxy_cleanup active=0
-[1797069952.306] cache=hit key=playlists:0:30
-[1797069953.070] PASS p4_pages_loaded pages=9
-[1797069953.070] PASS p4_pages_opaque all opaque
-[1797069953.450] PASS p4_tabs_switch_100 switched 100x
-[1797069957.496] PASS p4_modal_30x 30 present/dismiss
-[1797069957.496] PASS p4_root_opaque opaque dark
-[1797069957.548] PASS p4_scroll_simulated offset roundtrip
-[1797069957.548] PASS p4_flat_nav_tab nav=1 tab=1 sel=1
-[1797069957.556] PASS p4_search_custom_field systemBar=0 field=1
-[1797069957.573] cache=hit key=playlists:0:30
-[1797069957.579] PASS p4_discover_grid cards=1 group=1
-[1797069957.591] PASS p4_local_toolbar_placeholder toolbar=1 placeholder=1
-[1797069957.615] PASS p4_me_profile_groups profile=1 groups=1 cells=1
-[1797069957.626] PASS p4_player_controls keys=1 circle=56 badge=直连
-[1797069957.632] PASS p4_lyric_centre_clipped clip=1 align=1 font=17
-[1797069957.651] PASS p4_source_probe_dots probe=1 dot=1
-[1797069957.651] PASS p4_scroll_opaque_views cv=1 21:1 22:1 23:1 24:1 25:1 26:1 
-[1797069957.808] PASS p4_back_buttons back/close items present
-[1797069957.810] nowplaying: audio session active (playback)
-[1797069957.819] media: load url=item gen=31 switchMs=8.61 autoPlay=1
-[1797069957.937] media: ready ok=1 readyMs=126.1 gen=31
-[1797069957.994] PASS p4_local_playback 爱呀
-[1797069957.994] PROXY invalidateAll sessions=0 conns=0
-[1797069958.002] PASS p4_cache_preserves_login session kept
-[1797069958.002] p4: rss=46.76 MB
-[1797069958.002] PASS p4_rss_budget <55MB
-[1797069958.543] P5PROBE src=pyncmd status=503 ok=0 ms=538
-[1797069958.613] queue: saved 1 tracks idx=0 mode=sequential
-[1797069958.668] P5PROBE src=kuwo status=200 ok=0 ms=125
-[1797069959.263] P5PROBE src=kugou status=200 ok=1 ms=595
-[1797069959.263] PASS p5_probe_recorded 3 endpoints probed
-[1797069959.263] PASS p5_match_exact exact
-[1797069959.263] PASS p5_match_version_stripped version
-[1797069959.263] PASS p5_reject_title title
-[1797069959.263] PASS p5_reject_duration duration
-[1797069959.272] PASS p5_aggregator_mock source=mock
-[1797069959.280] alarm: cancelled
-[1797069959.292] alarm: scheduled 01:00 repeat=1 fire=2026-12-12 17:00:00 +0000
-[1797069959.298] PASS p5_alarm_scheduled daily scheduled
-[1797069959.298] sleep: timer 60s
-[1797069959.298] alarm: trigger #1
-[1797069959.609] alarm: level1 daily recommend (30 tracks)
-[1797069959.711] nowplaying: audio session active (playback)
-[1797069959.810] media: load url=m801.music.126.net gen=34 switchMs=98.96 autoPlay=1
-[1797069960.502] PASS p5_alarm_cancels_sleep sleep cancelled
-[1797069960.502] PASS p5_alarm_level1_daily 每日推荐
-[1797069960.515] alarm: cancelled
-[1797069960.532] alarm: scheduled 01:01 repeat=0 fire=2026-12-12 17:01:00 +0000
-[1797069960.533] alarm: trigger #2
-[1797069960.561] queue: saved 30 tracks idx=0 mode=sequential
-[1797069960.850] alarm: level1 daily recommend (30 tracks)
-[1797069961.131] nowplaying: audio session active (playback)
-[1797069961.136] media: load url=m801.music.126.net gen=36 switchMs=5.35 autoPlay=1
-[1797069961.546] PASS p5_alarm_once_disabled one-shot self-disabled
-[1797069961.555] alarm: cancelled
-[1797069961.555] PASS p5_alarm_cancelled cancelled
-[1797069961.563] PASS p5_alarm_cancel_removes no notifications
-[1797069961.564] alarm: trigger #3
-[1797069961.576] nowplaying: audio session active (playback)
-[1797069961.593] media: load url=item gen=38 switchMs=17.38 autoPlay=1
-[1797069961.594] alarm: level2 local cache 有我呢
-[1797069961.594] PASS p5_alarm_level2_local 本地缓存
-[1797069961.594] alarm: trigger #4
-[1797069961.665] alarm: level4 fallback ring
-[1797069961.743] media: ready ok=1 readyMs=166.6 gen=38
-[1797069962.102] PASS p5_alarm_level4_ring 铃声降级
-[1797069962.117] alarm: cancelled
-[1797069962.118] PROXY invalidateAll sessions=0 conns=0
-[1797069962.378] queue: saved 1 tracks idx=0 mode=sequential
-[1797069962.624] PASS ui_root_is_tabbar tabbar
-[1797069962.624] PASS ui_tab_count_4 count=4
-[1797069962.624] PASS ui_dark_opaque_root opaque dark
-[1797069962.624] PASS ui_first_tab_loaded loaded
-[1797069962.624] rss_after_suite=47.36 MB
-[1797069962.625] === SUMMARY === summary: checks=108 failures=0
-[1797069962.625] autotest: DONE
+[1797070370.528] PASS storage_dirs_created ok
+[1797070370.528] PASS cache_dir_exists /var/mobile/Library/Caches/lumone
+[1797070370.528] PASS log_path_prefixed /var/mobile/lumone_m2.log
+[1797070370.528] PASS session_path_under_lumone_dir /var/mobile/Library/Application Support/lumone/lumone_session.json
+[1797070370.529] PASS legacy_session_path_separate /var/mobile/Library/Application Support/lumone_session.json
+[1797070370.529] PASS crypto_aes128_vector 3AD77BB40D7A3660A89ECAF32466EF97A254BE88E037DDD9D79FB6411C3F9DF8
+[1797070370.530] PASS crypto_eapi_vector len=160 match=1
+[1797070370.530] PASS crypto_device_id_52 81D64337B22DC5C3BBA10C659DAF2ADE7CC0BE6EB83D6916BBAC
+[1797070370.536] PASS qr_image_rendered yes
+[1797070370.537] PASS track_global_key netease:12345
+[1797070370.537] PASS resource_expired expired
+[1797070370.537] PASS resource_no_expiry_usable usable
+[1797070370.537] PASS policy_https_ok https
+[1797070370.537] PASS policy_http_blocked http
+[1797070370.537] PASS policy_credential_detect cookie
+[1797070370.537] PASS router_alarm alarm
+[1797070370.537] PASS router_ping ping
+[1797070370.537] PASS router_rejects_foreign foreign scheme rejected
+[1797070371.541] TLSPROBE transport=lnk label=web url=https://music.163.com/ status=200 tls=0.626 errCode=0 http=HTTP/1.1
+[1797070372.064] TLSPROBE transport=system label=web url=https://music.163.com/ status=200 err=none
+[1797070372.279] TLSPROBE transport=lnk label=eapi_url url=https://interface.music.163.com/eapi/song/enhance/player/url status=200 tls=0.102 errCode=0 http=HTTP/1.1
+[1797070372.524] TLSPROBE transport=system label=eapi_url url=https://interface.music.163.com/eapi/song/enhance/player/url status=200 err=none
+[1797070372.524] PASS tls_lnk_reachable web=200 eapi=200
+[1797070372.524] PASS tls_lnk_web_200 status=200
+[1797070372.524] PASS tls_probe_recorded system_web=200 system_eapi=200
+[1797070372.525] RESOLVE loggedIn=1 migrated=0
+[1797070372.525] PASS p2_session_resolved migrated=0
+[1797070372.602] PASS p2_account_200 ok
+[1797070372.602] PASS p2_logged_in session
+[1797070372.961] PASS p2_search_type_1 items=5
+[1797070373.265] PASS p2_search_type_1000 items=5
+[1797070373.470] PASS p2_search_type_10 items=5
+[1797070373.578] PASS p2_search_type_100 items=5
+[1797070373.578] PASS p2_search_items song=5 pl=5 al=5 ar=5
+[1797070374.008] cache=hit key=playlists:0:5
+[1797070374.012] PASS p2_playlists_page first=168 second=168
+[1797070374.136] PASS p2_playlists_last_page count=7 hasMore=0
+[1797070374.197] PASS p2_playlists_empty_page count=0
+[1797070374.310] PASS p2_search_empty_page count=0
+[1797070374.615] PASS p2_cloud_page count=10
+[1797070374.699] PASS p2_cloud_empty_page count=0
+[1797070375.080] PASS p2_resolve_url 想你就写信 (Live)
+[1797070375.082] cache=hit key=lyric
+[1797070375.084] PASS p2_lyric_lines lines=33
+[1797070375.547] PASS p2_cover_loaded first
+[1797070375.547] PASS p2_cover_cache_hit memory
+[1797070375.595] session: marked expired (HTTP/biz 301)
+[1797070375.596] PASS p2_needslogin_301 err=9001
+[1797070375.709] PASS lyric_sample_pure_lrc lines=3
+[1797070375.710] PASS lyric_sample_translation lines=2
+[1797070375.710] PASS lyric_sample_untimed lines=0
+[1797070376.411] PASS p3_playable_track 想你就写信 (Live)
+[1797070376.411] PASS p3_proxy_running listener
+[1797070376.411] PROXY register track=netease:509781655 token=841513 ttl=600s
+[1797070376.411] PASS p3_proxy_registered http://127.0.0.1:64709/audio/8415130313685dbabb0bf7cf58043c69
+[1797070376.411] PASS p3_proxy_loopback http://127.0.0.1:64709/audio/8415130313685dbabb0bf7cf58043c69
+[1797070377.859] PASS p3_range_first status=206 len=1024
+[1797070377.860] PROXY conn=1 token=841513 method=GET range=bytes=0-1023 upRange=bytes=0-1023 host=m801.music.126.net status=206 cr=bytes 0-1023/3820077 bytes=1024/1024 bufMax=0 pause=0 resume=0 cancel=- dur=1.4s err=-
+[1797070377.860] PROXY conn=1 finished bytes=1024 cancelled=0 active=0
+[1797070377.863] PROXY conn=2 token=841513 method=GET range=- upRange=- host=m801.music.126.net status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797070377.864] PROXY conn=2 finished bytes=0 cancelled=0 active=0
+[1797070377.865] PASS p3_range_malformed_400 status=400
+[1797070377.870] PROXY conn=3 token=012345 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797070377.870] PROXY conn=3 finished bytes=0 cancelled=0 active=0
+[1797070377.871] PASS p3_token_unknown_404 status=404
+[1797070377.872] PROXY invalidate token=841513 conns=0
+[1797070377.879] PROXY conn=4 token=841513 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797070377.879] PROXY conn=4 finished bytes=0 cancelled=0 active=0
+[1797070377.880] PASS p3_token_invalidated_410 status=410
+[1797070377.880] PROXY register track=netease:509781655 token=c88d17 ttl=600s
+[1797070377.933] nowplaying: audio session active (playback)
+[1797070377.952] media: load url=127.0.0.1 gen=1 switchMs=18.92 autoPlay=1
+[1797070378.339] PROXY conn=5 token=c88d17 method=GET range=bytes=0-1 upRange=bytes=0-1 host=m801.music.126.net status=206 cr=bytes 0-1/3820077 bytes=2/2 bufMax=0 pause=0 resume=0 cancel=- dur=0.1s err=-
+[1797070378.339] PROXY conn=5 finished bytes=2 cancelled=0 active=0
+[1797070378.497] media: ready ok=1 readyMs=563.3 gen=1
+[1797070379.876] PROXY conn=6 token=c88d17 method=GET range=bytes=0-3820076 upRange=bytes=0-3820076 host=m801.music.126.net status=206 cr=bytes 0-3820076/3820077 bytes=3820077/3820077 bufMax=42928 pause=0 resume=0 cancel=- dur=1.5s err=-
+[1797070379.876] PROXY conn=6 finished bytes=3820077 cancelled=0 active=0
+[1797070380.006] PASS p3_playback_ready readyMs=563 dur=238.7
+[1797070380.006] PASS p3_playback_progress t=1.26 dur=238.7
+[1797070383.703] PASS p3_seek_quarters dur=238.7
+[1797070385.349] PASS p3_seek_rapid 5 rapid seeks survived
+[1797070385.364] PASS p3_no_audio_disk_cache audioFiles=0
+[1797070385.364] PROXY invalidateAll sessions=2 conns=0
+[1797070386.186] media: load url=127.0.0.1 gen=3 switchMs=5.92 autoPlay=0
+[1797070386.482] PROXY conn=7 token=c88d17 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797070386.482] PROXY conn=7 finished bytes=0 cancelled=0 active=0
+[1797070386.505] media: ready ok=0 readyMs=324.8 gen=3
+[1797070386.622] media: preload url=127.0.0.1
+[1797070386.622] PASS p3_preload_valid 
+[1797070386.622] media: promoted preloaded player (no re-stream)
+[1797070386.622] PASS p3_preload_promote 
+[1797070387.116] PROXY conn=8 token=c88d17 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797070387.116] PROXY conn=8 finished bytes=0 cancelled=0 active=0
+[1797070387.653] PROXY invalidateAll sessions=0 conns=0
+[1797070388.175] media: load url=127.0.0.1 gen=6 switchMs=5.79 autoPlay=0
+[1797070388.673] PROXY conn=9 token=c88d17 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797070388.673] PROXY conn=9 finished bytes=0 cancelled=0 active=0
+[1797070388.692] media: load url=127.0.0.1 gen=7 switchMs=5.18 autoPlay=0
+[1797070389.215] media: load url=127.0.0.1 gen=8 switchMs=6.27 autoPlay=0
+[1797070389.320] PROXY conn=10 token=c88d17 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797070389.321] PROXY conn=10 finished bytes=0 cancelled=0 active=0
+[1797070389.712] PROXY conn=11 token=c88d17 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797070389.712] PROXY conn=11 finished bytes=0 cancelled=0 active=0
+[1797070389.733] media: ready ok=0 readyMs=524.7 gen=8
+[1797070389.740] media: load url=127.0.0.1 gen=9 switchMs=5.54 autoPlay=0
+[1797070390.259] media: load url=127.0.0.1 gen=10 switchMs=6.13 autoPlay=0
+[1797070390.357] PROXY conn=12 token=c88d17 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797070390.357] PROXY conn=12 finished bytes=0 cancelled=0 active=0
+[1797070390.753] PROXY conn=13 token=c88d17 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797070390.753] PROXY conn=13 finished bytes=0 cancelled=0 active=0
+[1797070390.773] media: ready ok=0 readyMs=520.0 gen=10
+[1797070390.781] media: load url=127.0.0.1 gen=11 switchMs=7.72 autoPlay=0
+[1797070391.300] media: load url=127.0.0.1 gen=12 switchMs=6.04 autoPlay=0
+[1797070391.392] PROXY conn=14 token=c88d17 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797070391.392] PROXY conn=14 finished bytes=0 cancelled=0 active=0
+[1797070391.802] PROXY conn=15 token=c88d17 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797070391.802] PROXY conn=15 finished bytes=0 cancelled=0 active=0
+[1797070391.822] media: ready ok=0 readyMs=527.7 gen=12
+[1797070391.828] media: load url=127.0.0.1 gen=13 switchMs=5.28 autoPlay=0
+[1797070392.348] media: load url=127.0.0.1 gen=14 switchMs=7.64 autoPlay=0
+[1797070392.443] PROXY conn=16 token=c88d17 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797070392.443] PROXY conn=16 finished bytes=0 cancelled=0 active=0
+[1797070392.825] PROXY conn=17 token=c88d17 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797070392.825] PROXY conn=17 finished bytes=0 cancelled=0 active=0
+[1797070392.845] media: ready ok=0 readyMs=504.4 gen=14
+[1797070392.902] media: load url=127.0.0.1 gen=15 switchMs=5.00 autoPlay=0
+[1797070393.415] PASS p3_switch_under_12ms maxSwitchMs=7.72
+[1797070393.415] PROXY register track=netease:509781655 token=5449f3 ttl=600s
+[1797070393.415] PASS p3_r03_reresolve_ok expired -> refreshed
+[1797070393.415] PASS p3_r03_reresolve_circuit no-loop guard
+[1797070393.415] PROXY invalidate token=5449f3 conns=0
+[1797070393.449] PROXY conn=18 token=c88d17 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797070393.449] PROXY conn=18 finished bytes=0 cancelled=0 active=0
+[1797070394.221] queue: saved 1 tracks idx=0 mode=sequential
+[1797070401.418] retry: netease:0 attempt 1
+[1797070410.022] retry: netease:0 attempt 2
+[1797070418.625] track failed permanently: netease:0
+[1797070418.625] PASS p3_retry_exhausted 2 retries then fail
+[1797070426.628] retry: netease:0 attempt 1
+[1797070435.231] retry: netease:0 attempt 2
+[1797070443.835] track failed permanently: netease:0
+[1797070451.837] retry: netease:0 attempt 1
+[1797070460.440] retry: netease:0 attempt 2
+[1797070469.044] track failed permanently: netease:0
+[1797070477.047] retry: netease:0 attempt 1
+[1797070485.650] retry: netease:0 attempt 2
+[1797070494.254] track failed permanently: netease:0
+[1797070494.254] PASS p3_degrade_sequential degraded
+[1797070494.258] queue: saved 2 tracks idx=1 mode=sequential
+[1797070494.260] queue: restored 1 tracks idx=0
+[1797070494.260] PASS p3_queue_persist_reload valid=1 (invalid dropped)
+[1797070494.260] sleep: timer 1s
+[1797070495.063] queue: saved 1 tracks idx=0 mode=sequential
+[1797070496.876] PASS p3_sleep_countdown fired
+[1797070497.376] local: scanned 214 playable tracks
+[1797070497.376] local: playable tracks=214
+[1797070497.376] PASS p3_local_scan localTracks=214
+[1797070497.382] PASS p3_local_lyrics lines=2
+[1797070497.383] PASS p3_nowplaying_update set
+[1797070497.482] media: load url=127.0.0.1 gen=28 switchMs=98.45 autoPlay=1
+[1797070497.980] PROXY conn=19 token=c88d17 method=GET range=- upRange=- host=- status=0 cr=- bytes=0/-1 bufMax=0 pause=0 resume=0 cancel=- dur=0.0s err=-
+[1797070497.980] PROXY conn=19 finished bytes=0 cancelled=0 active=0
+[1797070498.007] media: ready ok=0 readyMs=624.0 gen=28
+[1797070498.830] audio: interruption began -> paused
+[1797070499.448] PASS p3_interruption_pause paused on interruption
+[1797070499.448] audio: interruption ended (manual resume allowed)
+[1797070499.449] PROXY invalidateAll sessions=1 conns=0
+[1797070500.672] PASS p3_proxy_cleanup active=0
+[1797070500.698] cache=hit key=playlists:0:30
+[1797070501.468] PASS p4_pages_loaded pages=9
+[1797070501.468] PASS p4_pages_opaque all opaque
+[1797070501.863] PASS p4_tabs_switch_100 switched 100x
+[1797070505.895] PASS p4_modal_30x 30 present/dismiss
+[1797070505.895] PASS p4_root_opaque opaque dark
+[1797070505.948] PASS p4_scroll_simulated offset roundtrip
+[1797070505.948] PASS p4_flat_nav_tab nav=1 tab=1 sel=1
+[1797070505.956] PASS p4_search_custom_field systemBar=0 field=1
+[1797070505.973] cache=hit key=playlists:0:30
+[1797070505.979] PASS p4_discover_grid cards=1 group=1
+[1797070505.991] PASS p4_local_toolbar_placeholder toolbar=1 placeholder=1
+[1797070506.015] PASS p4_me_profile_groups profile=1 groups=1 cells=1
+[1797070506.026] PASS p4_player_controls keys=1 circle=56 badge=直连
+[1797070506.032] PASS p4_lyric_centre_clipped clip=1 align=1 font=17
+[1797070506.050] PASS p4_source_probe_dots probe=1 dot=1
+[1797070506.051] PASS p4_scroll_opaque_views cv=1 21:1 22:1 23:1 24:1 25:1 26:1 
+[1797070506.208] PASS p4_back_buttons back/close items present
+[1797070506.209] nowplaying: audio session active (playback)
+[1797070506.219] media: load url=item gen=31 switchMs=8.98 autoPlay=1
+[1797070506.336] media: ready ok=1 readyMs=125.8 gen=31
+[1797070506.343] PASS p4_local_playback 爱呀
+[1797070506.343] PROXY invalidateAll sessions=0 conns=0
+[1797070506.356] PASS p4_cache_preserves_login session kept
+[1797070506.356] p4: rss=46.96 MB
+[1797070506.356] PASS p4_rss_budget <55MB
+[1797070507.015] queue: saved 1 tracks idx=0 mode=sequential
+[1797070521.746] P5PROBE src=pyncmd status=200 ok=1 ms=15382
+[1797070522.052] P5PROBE src=kuwo status=200 ok=0 ms=306
+[1797070522.522] P5PROBE src=kugou status=200 ok=1 ms=470
+[1797070522.522] PASS p5_probe_recorded 3 endpoints probed
+[1797070522.523] PASS p5_match_exact exact
+[1797070522.523] PASS p5_match_version_stripped version
+[1797070522.523] PASS p5_reject_title title
+[1797070522.523] PASS p5_reject_duration duration
+[1797070522.527] PASS p5_aggregator_mock source=mock
+[1797070522.537] alarm: cancelled
+[1797070522.546] alarm: scheduled 01:00 repeat=1 fire=2026-12-12 17:00:00 +0000
+[1797070522.552] PASS p5_alarm_scheduled daily scheduled
+[1797070522.552] sleep: timer 60s
+[1797070522.552] alarm: trigger #1
+[1797070522.947] alarm: level1 daily recommend (30 tracks)
+[1797070523.056] nowplaying: audio session active (playback)
+[1797070523.151] media: load url=m701.music.126.net gen=34 switchMs=94.33 autoPlay=1
+[1797070523.573] PASS p5_alarm_cancels_sleep sleep cancelled
+[1797070523.573] PASS p5_alarm_level1_daily 每日推荐
+[1797070523.588] alarm: cancelled
+[1797070523.610] alarm: scheduled 01:01 repeat=0 fire=2026-12-12 17:01:00 +0000
+[1797070523.610] alarm: trigger #2
+[1797070523.691] media: ready ok=1 readyMs=634.0 gen=34
+[1797070523.743] queue: saved 30 tracks idx=0 mode=sequential
+[1797070523.910] alarm: level1 daily recommend (30 tracks)
+[1797070524.185] nowplaying: audio session active (playback)
+[1797070524.194] media: load url=m801.music.126.net gen=36 switchMs=8.95 autoPlay=1
+[1797070524.242] PASS p5_alarm_once_disabled one-shot self-disabled
+[1797070524.252] alarm: cancelled
+[1797070524.252] PASS p5_alarm_cancelled cancelled
+[1797070524.256] PASS p5_alarm_cancel_removes no notifications
+[1797070524.256] alarm: trigger #3
+[1797070524.673] nowplaying: audio session active (playback)
+[1797070524.686] media: load url=item gen=38 switchMs=12.06 autoPlay=1
+[1797070524.686] alarm: level2 local cache 终身误
+[1797070524.686] PASS p5_alarm_level2_local 本地缓存
+[1797070524.686] alarm: trigger #4
+[1797070524.738] alarm: level4 fallback ring
+[1797070524.996] media: ready ok=1 readyMs=322.0 gen=38
+[1797070525.069] queue: saved 1 tracks idx=0 mode=sequential
+[1797070525.173] PASS p5_alarm_level4_ring 铃声降级
+[1797070525.187] alarm: cancelled
+[1797070525.187] PROXY invalidateAll sessions=0 conns=0
+[1797070525.701] PASS ui_root_is_tabbar tabbar
+[1797070525.702] PASS ui_tab_count_4 count=4
+[1797070525.702] PASS ui_dark_opaque_root opaque dark
+[1797070525.702] PASS ui_first_tab_loaded loaded
+[1797070525.702] rss_after_suite=48.34 MB
+[1797070525.702] === SUMMARY === summary: checks=108 failures=0
+[1797070525.702] autotest: DONE
