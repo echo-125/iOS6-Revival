@@ -1316,6 +1316,14 @@ static void LMPumpUntil(volatile BOOL *done, NSTimeInterval timeout) {
 		[self testP3PlaybackPath];
 	} else if ([mode isEqualToString:@"p4"]) {
 		[self testP4WithRoot:root];
+	} else if ([mode isEqualToString:@"all"]) {
+		[self testP2TLS];
+		[self testP2Library];
+		[self testLyricSamples];
+		[self testP3];
+		[self testP4WithRoot:root];
+		[self testP5Probe];
+		[self testP5Alarm];
 	} else if ([mode isEqualToString:@"p5probe"]) {
 		[self testP5Probe];
 	} else if ([mode isEqualToString:@"p5"]) {

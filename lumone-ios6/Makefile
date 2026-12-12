@@ -89,7 +89,7 @@ LumoneIOS6_LDFLAGS = $(LNK_LDFLAGS)
 
 ifeq ($(ENABLE_AUTOTEST),1)
 LumoneIOS6_CFLAGS = $(LNK_CFLAGS) $(LM_INCLUDES) -DLM_ENABLE_AUTOTEST=1
-LumoneIOS6_FILES += Sources/Debug/LMAutotest.m
+LumoneIOS6_FILES += Sources/Debug/LMAutotest.m Sources/Debug/LMTestSuite.m
 else
 LumoneIOS6_CFLAGS = $(LNK_CFLAGS) $(LM_INCLUDES)
 endif

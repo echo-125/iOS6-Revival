@@ -18,6 +18,7 @@
 #import "LMDefines.h"
 #ifdef LM_ENABLE_AUTOTEST
 #import "LMAutotest.h"
+#import "LMTestSuite.h"
 #endif
 
 #ifdef LM_ENABLE_AUTOTEST
@@ -85,7 +86,17 @@
 	NSURL *url = [launchOptions objectForKey:UIApplicationLaunchOptionsURLKey];
 	if (url != nil && [LMRouter isLumoneURL:url]) {
 		NSString *route = [LMRouter routeForURL:url];
-		mode = ([route isEqualToString:@"autotest"] || [route length] == 0) ? @"p1" : route;
+		if ([route isEqualToString:@"autotest"]) {
+			NSString *suite = nil;
+			for (NSString *pair in [[url query] componentsSeparatedByString:@"&"]) {
+				if ([pair hasPrefix:@"suite="]) suite = [pair substringFromIndex:6];
+			}
+			mode = ([suite length] > 0) ? suite : @"all";
+		} else if ([route length] > 0) {
+			mode = route;
+		} else {
+			mode = @"all";
+		}
 	}
 	if ([mode length] == 0) {
 		NSString *trigger = [NSString stringWithContentsOfFile:LM_TRIGGER_PATH
@@ -114,7 +125,7 @@
 	self.pendingAutotestMode = nil;
 	if ([mode length] == 0)
 		return;
-	[[LMAutotest shared] runWithMode:mode root:self.rootController];
+	[[LMTestSuite shared] runMode:mode root:self.rootController];
 }
 #endif
 
@@ -130,8 +141,13 @@
 	LMLog(@"openURL: route=%@ url=%@", route, url);
 #ifdef LM_ENABLE_AUTOTEST
 	if ([route isEqualToString:@"autotest"] || [route isEqualToString:@"p1"] ||
-	    [route isEqualToString:@"ui"]) {
-		self.pendingAutotestMode = ([route isEqualToString:@"autotest"]) ? @"p1" : route;
+	    [route isEqualToString:@"ui"] || [route isEqualToString:@"p2"] ||
+	    [route isEqualToString:@"p2tls"] || [route isEqualToString:@"p3"] ||
+	    [route isEqualToString:@"p3play"] || [route isEqualToString:@"p3long"] ||
+	    [route isEqualToString:@"p4"] || [route isEqualToString:@"p5"] ||
+	    [route isEqualToString:@"p5probe"] || [route isEqualToString:@"all"] ||
+	    [route isEqualToString:@"p1"] || [route isEqualToString:@"p6"]) {
+		self.pendingAutotestMode = ([route isEqualToString:@"autotest"]) ? @"all" : route;
 		[self performSelector:@selector(lm_runPendingAutotest) withObject:nil afterDelay:0.3];
 		return YES;
 	}
