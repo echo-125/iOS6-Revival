@@ -3,6 +3,8 @@
 #import "LMLyricLine.h"
 
 static const CGFloat kLMLyricRowHeight = 44.0;
+static const CGFloat kLMLyricTopInset = 68.0;
+static const CGFloat kLMLyricBottomInset = 136.0;
 
 @interface LMLyricView () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) NSArray *lines;
@@ -23,8 +25,9 @@ static const CGFloat kLMLyricRowHeight = 44.0;
 		self.delegate = self;
 		self.rowHeight = kLMLyricRowHeight;
 		self.showTranslation = YES;
-		// (248 - 44) / 2: lets the current line, the first and the last all centre.
-		self.contentInset = UIEdgeInsetsMake(102.0, 0.0, 102.0, 0.0);
+		// Top inset places the active line in the upper-middle golden zone while
+		// letting up to 4 full rows fit cleanly inside the 248pt viewport.
+		self.contentInset = UIEdgeInsetsMake(kLMLyricTopInset, 0.0, kLMLyricBottomInset, 0.0);
 		self.scrollIndicatorInsets = self.contentInset;
 		_lines = @[];
 		_currentIndex = -1;
@@ -41,7 +44,7 @@ static const CGFloat kLMLyricRowHeight = 44.0;
 
 - (void)setLines:(NSArray *)lines {
 	_lines = [lines copy] ?: @[];
-	_currentIndex = -1;
+	_currentIndex = [_lines count] > 0 ? 0 : -1;
 	self.contentOffset = CGPointMake(0, -self.contentInset.top);
 	[self reloadData];
 }
@@ -68,29 +71,34 @@ static const CGFloat kLMLyricRowHeight = 44.0;
 	UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:ident];
 	UILabel *main = nil;
 	UILabel *trans = nil;
+	CGFloat labelW = MAX(160.0, tableView.bounds.size.width - 32.0);
 	if (cell == nil) {
 		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:ident];
 		cell.backgroundColor = LMColorSunken();
 		cell.contentView.backgroundColor = LMColorSunken();
 		cell.contentView.opaque = YES;
 		cell.selectionStyle = UITableViewCellSelectionStyleNone;
-		main = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 3.0, 288.0, 22.0)];
+		main = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 3.0, labelW, 22.0)];
 		main.tag = 1;
 		main.backgroundColor = LMColorSunken();
 		main.opaque = YES;
+		main.autoresizingMask = UIViewAutoresizingFlexibleWidth;
 		main.textAlignment = NSTextAlignmentCenter;
 		main.lineBreakMode = NSLineBreakByTruncatingTail;
 		[cell.contentView addSubview:main];
-		trans = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 26.0, 288.0, 14.0)];
+		trans = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 26.0, labelW, 14.0)];
 		trans.tag = 2;
 		trans.backgroundColor = LMColorSunken();
 		trans.opaque = YES;
+		trans.autoresizingMask = UIViewAutoresizingFlexibleWidth;
 		trans.textAlignment = NSTextAlignmentCenter;
 		trans.lineBreakMode = NSLineBreakByTruncatingTail;
 		[cell.contentView addSubview:trans];
 	} else {
 		main = (UILabel *)[cell.contentView viewWithTag:1];
 		trans = (UILabel *)[cell.contentView viewWithTag:2];
+		main.frame = CGRectMake(16.0, 3.0, labelW, 22.0);
+		trans.frame = CGRectMake(16.0, 26.0, labelW, 14.0);
 	}
 	LMLyricLine *line = [_lines objectAtIndex:indexPath.row];
 	BOOL active = ((NSInteger)indexPath.row == _currentIndex);
@@ -107,6 +115,25 @@ static const CGFloat kLMLyricRowHeight = 44.0;
 }
 
 - (void)updateToTimeMs:(NSInteger)timeMs {
+	if ([_lines count] == 0) {
+		_currentIndex = -1;
+		return;
+	}
+	// Untimed plain lyrics (all timestamps 0 across multiple lines): keep readable
+	// without forcing row 0 highlight or snapping scroll position back.
+	BOOL untimed = ([_lines count] > 1);
+	if (untimed) {
+		for (LMLyricLine *line in _lines) {
+			if (line.timeMs > 0) { untimed = NO; break; }
+		}
+	}
+	if (untimed) {
+		if (_currentIndex != -1) {
+			_currentIndex = -1;
+			[self reloadData];
+		}
+		return;
+	}
 	NSInteger found = -1;
 	for (NSInteger i = (NSInteger)[_lines count] - 1; i >= 0; i--) {
 		LMLyricLine *line = [_lines objectAtIndex:i];
@@ -115,6 +142,7 @@ static const CGFloat kLMLyricRowHeight = 44.0;
 			break;
 		}
 	}
+	if (found < 0) found = 0;
 	if (found == _currentIndex) return;
 	NSInteger previous = _currentIndex;
 	_currentIndex = found;
@@ -127,8 +155,12 @@ static const CGFloat kLMLyricRowHeight = 44.0;
 	if (found >= 0 && found < (NSInteger)[_lines count]) {
 		[self reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:found inSection:0]]
 			withRowAnimation:UITableViewRowAnimationNone];
-		[self scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:found inSection:0]
-			atScrollPosition:UITableViewScrollPositionMiddle animated:YES];
+		CGFloat targetY = (CGFloat)found * kLMLyricRowHeight - kLMLyricTopInset;
+		CGFloat minY = -self.contentInset.top;
+		CGFloat maxY = MAX(minY, self.contentSize.height + self.contentInset.bottom - self.bounds.size.height);
+		if (targetY < minY) targetY = minY;
+		if (targetY > maxY) targetY = maxY;
+		[self setContentOffset:CGPointMake(0.0, targetY) animated:YES];
 	}
 }
 

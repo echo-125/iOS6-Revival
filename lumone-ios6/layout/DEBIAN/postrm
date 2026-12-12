@@ -1,9 +1,16 @@
 #!/bin/sh
 # Remove only what we own. Never touch the legacy app's files or data.
-APP=LumoneIOS6
-rm -f /Applications/$APP.app
-rm -f /var/mobile/lumone_m2.log
-rm -f /var/mobile/lumone_alarm_hook.log
-rm -f /var/mobile/lumone_autotest.trigger
-su mobile -c /usr/bin/uicache >/dev/null 2>&1 || /usr/bin/uicache >/dev/null 2>&1 || true
+#
+# $1 is "remove" for an uninstall and "upgrade <old-version>" when dpkg replaces
+# this package with a newer build. The old script ran unconditionally, so every
+# `dpkg -i` of a new .deb deleted the freshly installed app bundle, its logs and
+# the pending autotest trigger. Guard on the action.
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+	APP=LumoneIOS6
+	rm -f /Applications/$APP.app
+	rm -f /var/mobile/lumone_m2.log
+	rm -f /var/mobile/lumone_alarm_hook.log
+	rm -f /var/mobile/lumone_autotest.trigger
+	su mobile -c /usr/bin/uicache >/dev/null 2>&1 || /usr/bin/uicache >/dev/null 2>&1 || true
+fi
 exit 0

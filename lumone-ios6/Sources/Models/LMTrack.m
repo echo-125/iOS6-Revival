@@ -22,25 +22,42 @@
 	if (![dictionary isKindOfClass:[NSDictionary class]])
 		return nil;
 	LMTrack *t = [[LMTrack alloc] init];
-	t.provider = dictionary[@"provider"] ?: @"netease";
-	t.providerTrackID = dictionary[@"pid"];
-	t.trackIdString = dictionary[@"id"];
-	t.name = dictionary[@"name"];
-	t.artist = dictionary[@"artist"];
-	t.album = dictionary[@"album"];
-	t.durationMs = [dictionary[@"dur"] integerValue];
-	t.coverPath = dictionary[@"cover"];
-	t.coverLargePath = dictionary[@"cover_lg"];
-	t.isCloud = [dictionary[@"isCloud"] boolValue];
-	t.noCopyright = [dictionary[@"noCopyright"] boolValue];
-	t.isLocal = [dictionary[@"isLocal"] boolValue];
-	t.trackId = [dictionary[@"trackId"] longLongValue];
+	// Cached queue files are rewritten by every schema change and can also be
+	// hand-edited on a jailbroken device. Assigning [NSNull null] to an NSString
+	// property and popping it back crashes the crash reporter's best customer,
+	// so every field goes through a type check.
+	id provider = dictionary[@"provider"];
+	t.provider = [provider isKindOfClass:[NSString class]] ? provider : @"netease";
+	id pid = dictionary[@"pid"];
+	t.providerTrackID = [pid isKindOfClass:[NSString class]] ? pid : nil;
+	id tid = dictionary[@"id"];
+	t.trackIdString = [tid isKindOfClass:[NSString class]] ? tid : nil;
+	id name = dictionary[@"name"];
+	t.name = [name isKindOfClass:[NSString class]] ? name : @"";
+	id artist = dictionary[@"artist"];
+	t.artist = [artist isKindOfClass:[NSString class]] ? artist : @"";
+	id album = dictionary[@"album"];
+	t.album = [album isKindOfClass:[NSString class]] ? album : @"";
+	id dur = dictionary[@"dur"];
+	t.durationMs = [dur respondsToSelector:@selector(integerValue)] ? [dur integerValue] : 0;
+	id cover = dictionary[@"cover"];
+	t.coverPath = [cover isKindOfClass:[NSString class]] ? cover : @"";
+	id coverLg = dictionary[@"cover_lg"];
+	t.coverLargePath = [coverLg isKindOfClass:[NSString class]] ? coverLg : @"";
+	id isCloud = dictionary[@"isCloud"];
+	t.isCloud = [isCloud respondsToSelector:@selector(boolValue)] ? [isCloud boolValue] : NO;
+	id noCopy = dictionary[@"noCopyright"];
+	t.noCopyright = [noCopy respondsToSelector:@selector(boolValue)] ? [noCopy boolValue] : NO;
+	id isLocal = dictionary[@"isLocal"];
+	t.isLocal = [isLocal respondsToSelector:@selector(boolValue)] ? [isLocal boolValue] : NO;
+	id trackId = dictionary[@"trackId"];
+	t.trackId = [trackId respondsToSelector:@selector(longLongValue)] ? [trackId longLongValue] : 0;
 	NSString *asset = dictionary[@"localAssetURL"];
 	if ([asset isKindOfClass:[NSString class]] && [asset length] > 0)
 		t.localAssetURL = [NSURL URLWithString:asset];
-	id pid = dictionary[@"localPersistentID"];
-	if ([pid isKindOfClass:[NSNumber class]])
-		t.localPersistentID = pid;
+	id localPid = dictionary[@"localPersistentID"];
+	if ([localPid isKindOfClass:[NSNumber class]])
+		t.localPersistentID = localPid;
 	return t;
 }
 

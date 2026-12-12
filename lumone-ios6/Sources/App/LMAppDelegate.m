@@ -54,6 +54,13 @@
 	[[LMNetworkClient controlClient] start];
 	[[LMNetworkClient mediaClient] start];
 	LMLog(@"network: control+media clients started");
+	if ([[LMSessionStore shared] loggedIn]) {
+		[[LMNetEaseProvider shared] refreshLikedTrackIDsIfNeeded];
+		[[LMNetEaseProvider shared] fetchAccountWithCompletion:^(NSDictionary *json, NSError *error) {
+			(void)json;
+			(void)error;
+		}];
+	}
 
 	// P3: bring up the loopback media proxy and restore the last queue.
 	[[LMAudioProxy sharedProxy] ensureRunning];

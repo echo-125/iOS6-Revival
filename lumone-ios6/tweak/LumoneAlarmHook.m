@@ -19,20 +19,31 @@ static void lm_HookLog(NSString *fmt, ...) {
 	va_end(args);
 	NSTimeInterval ts = [[NSDate date] timeIntervalSince1970];
 	NSString *line = [NSString stringWithFormat:@"[%.3f] %@\n", ts, msg];
-	NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:lm_HookLogPath error:NULL];
-	unsigned long long size = [[attrs objectForKey:NSFileSize] unsignedLongLongValue];
-	if (size >= lm_HookMaxLogBytes) {
-		NSString *reset = [NSString stringWithFormat:@"[%.3f] [hook log truncated]\n%@", ts, line];
-		[[reset dataUsingEncoding:NSUTF8StringEncoding] writeToFile:lm_HookLogPath atomically:YES];
-		return;
-	}
-	NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
-	NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:lm_HookLogPath];
-	if (fh == nil) [data writeToFile:lm_HookLogPath atomically:YES];
-	else {
-		[fh seekToEndOfFile];
-		[fh writeData:data];
-		[fh closeFile];
+	// This runs inside SpringBoard. A throwing filesystem call (full data
+	// partition, unreadable handle) would take the whole shell down with it, so
+	// every file operation is fenced and a failure is simply dropped.
+	@try {
+		NSDictionary *attrs = [[NSFileManager defaultManager]
+			attributesOfItemAtPath:lm_HookLogPath error:NULL];
+		unsigned long long size = [[attrs objectForKey:NSFileSize] unsignedLongLongValue];
+		if (size >= lm_HookMaxLogBytes) {
+			NSString *reset = [NSString stringWithFormat:@"[%.3f] [hook log truncated]\n%@", ts, line];
+			[[reset dataUsingEncoding:NSUTF8StringEncoding] writeToFile:lm_HookLogPath atomically:YES];
+			return;
+		}
+		NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
+		NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:lm_HookLogPath];
+		if (fh == nil) {
+			[data writeToFile:lm_HookLogPath atomically:YES];
+		} else {
+			@try {
+				[fh seekToEndOfFile];
+				[fh writeData:data];
+			} @finally {
+				[fh closeFile];
+			}
+		}
+	} @catch (__unused NSException *e) {
 	}
 }
 
@@ -73,13 +84,17 @@ static void lm_TriggerAlarmLaunch(void) {
 				away, @selector(unlockWithSound:unlockSource:), NO, 0);
 			lm_HookLog(@"unlocked away controller (locked=%d dimmed=%d)", locked ? 1 : 0, dimmed ? 1 : 0);
 		}
-		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
 			dispatch_get_main_queue(), ^{
 				NSURL *url = [NSURL URLWithString:@"lmone://alarm"];
 				SEL openSel = @selector(openURL:allowUnlock:animated:);
 				if (ua != nil && url != nil && [ua respondsToSelector:openSel]) {
-					((BOOL (*)(id, SEL, id, BOOL, BOOL))objc_msgSend)(ua, openSel, url, YES, NO);
-					lm_HookLog(@"dispatched lmone://alarm via SBUserAgent");
+					BOOL opened = ((BOOL (*)(id, SEL, id, BOOL, BOOL))objc_msgSend)(
+						ua, openSel, url, YES, NO);
+					// Record the return value: a NO here is the difference between
+					// "SpringBoard refused the launch" and "the app never woke up",
+					// which are completely different bugs.
+					lm_HookLog(@"dispatched lmone://alarm via SBUserAgent (opened=%d)", opened ? 1 : 0);
 				} else {
 					lm_HookLog(@"SBUserAgent openURL unavailable");
 				}
@@ -91,6 +106,10 @@ static void (*lm_orig_SBApp_fireNotification)(__unsafe_unretained id, SEL, __uns
 static void lm_hook_SBApp_fireNotification(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id notif) {
 	// ALL notifications (including other apps') are delivered untouched.
 	lm_orig_SBApp_fireNotification(self, _cmd, notif);
+	// The debounce check, the log lines and the launch dispatch all move to the
+	// main queue: this hook runs on whichever thread SpringBoard posted from,
+	// and the debounce timestamp plus the SB* controller calls below are only
+	// safe when serialised against one another.
 	@autoreleasepool {
 		NSString *bid = [self respondsToSelector:@selector(bundleIdentifier)]
 			? ((NSString *(*)(id, SEL))objc_msgSend)(self, @selector(bundleIdentifier)) : nil;
@@ -102,14 +121,20 @@ static void lm_hook_SBApp_fireNotification(__unsafe_unretained id self, SEL _cmd
 		if (!([flag respondsToSelector:@selector(boolValue)] && [flag boolValue])) {
 			return;
 		}
-		CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-		if (lm_lastTriggerAt > 0.0 && (now - lm_lastTriggerAt) < 15.0) {
-			lm_HookLog(@"hook debounced");
-			return;
-		}
-		lm_lastTriggerAt = now;
-		lm_HookLog(@"intercepted lumone_alarm notification");
-		lm_TriggerAlarmLaunch();
+		dispatch_async(dispatch_get_main_queue(), ^{
+			@try {
+				CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+				if (lm_lastTriggerAt > 0.0 && (now - lm_lastTriggerAt) < 15.0) {
+					lm_HookLog(@"hook debounced");
+					return;
+				}
+				lm_lastTriggerAt = now;
+				lm_HookLog(@"intercepted lumone_alarm notification");
+				lm_TriggerAlarmLaunch();
+			} @catch (__unused NSException *e) {
+				lm_HookLog(@"hook handler exception");
+			}
+		});
 	}
 }
 

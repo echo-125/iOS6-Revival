@@ -63,6 +63,7 @@ static const NSTimeInterval kLMPreloadValidity = 540.0;
 }
 
 - (AVPlayer *)player { return _currentPlayer; }
+- (NSUInteger)generation { return _generation; }
 - (BOOL)isPlaying { return (_currentPlayer != nil && _currentPlayer.rate > 0.0); }
 - (NSTimeInterval)currentTime {
 	return (_currentPlayer != nil) ? CMTimeGetSeconds(_currentPlayer.currentTime) : 0.0;
@@ -81,15 +82,22 @@ static const NSTimeInterval kLMPreloadValidity = 540.0;
 	}
 }
 
+
 #pragma mark - teardown
 
 - (void)teardownObserver:(id)observer item:(AVPlayerItem *)item player:(AVPlayer *)player {
+	// Detach the KVO synchronously on the calling thread, then hand the
+	// (potentially multi-hundred-ms) player teardown to the background queue.
+	// Doing removeObserver: off-main is what let a status change land between
+	// the check and the removal and trip an over-release crash.
+	if (observer != nil && item != nil) {
+		@try { [item removeObserver:observer forKeyPath:@"status"]; } @catch (__unused id e) {}
+	}
 	dispatch_async(_teardownQueue, ^{
-		if (observer != nil && item != nil) {
-			@try { [item removeObserver:observer forKeyPath:@"status"]; } @catch (__unused id e) {}
+		@autoreleasepool {
+			[player pause];
+			[player replaceCurrentItemWithPlayerItem:nil];
 		}
-		[player pause];
-		[player replaceCurrentItemWithPlayerItem:nil];
 	});
 }
 
@@ -122,10 +130,6 @@ static const NSTimeInterval kLMPreloadValidity = 540.0;
 	player.actionAtItemEnd = AVPlayerActionAtItemEndPause;
 	_currentPlayer = player;
 	_currentItem = item;
-	_lastSwitchMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
-
-	LMLog(@"media: load url=%@ gen=%lu switchMs=%.2f autoPlay=%d",
-		[url host], (unsigned long)gen, _lastSwitchMs, autoPlay);
 
 	if (autoPlay) {
 		[player play];
@@ -145,6 +149,12 @@ static const NSTimeInterval kLMPreloadValidity = 540.0;
 	if (item.status == AVPlayerItemStatusReadyToPlay) {
 		[kvo handleStatus:item.status];
 	}
+	// Timed last: the switch cost the user feels is the whole main-thread
+	// critical section (teardown, item/player construction, KVO attach), not
+	// just the constructor calls at the top.
+	_lastSwitchMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
+	LMLog(@"media: load url=%@ gen=%lu switchMs=%.2f autoPlay=%d",
+		[url host], (unsigned long)gen, _lastSwitchMs, autoPlay);
 }
 
 - (void)play { if (_currentPlayer) [_currentPlayer play]; }
@@ -251,6 +261,15 @@ static const NSTimeInterval kLMPreloadValidity = 540.0;
 	if (self.reported) return;
 	if (status == AVPlayerItemStatusUnknown) return;
 	self.reported = YES;
+	// A status change can be delivered after the engine already swapped to a
+	// newer item; reporting it would tell the coordinator that a superseded
+	// track is ready and start the "ghost playback" the tests observed.
+	LMMediaEngine *engine = self.engine;
+	if (engine == nil || self.generation != engine.generation) {
+		@try { [self.item removeObserver:self forKeyPath:@"status"]; } @catch (__unused id e) {}
+		LMLog(@"media: stale ready dropped (gen=%lu)", (unsigned long)self.generation);
+		return;
+	}
 	NSTimeInterval ms = (CFAbsoluteTimeGetCurrent() - self.startedAt) * 1000.0;
 	BOOL ok = (status == AVPlayerItemStatusReadyToPlay);
 	if (ok && self.autoPlay) {

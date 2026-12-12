@@ -11,8 +11,59 @@
 
 enum {
 	LMTagSourceProbe = 5500,
-	LMTagSourceDotBase = 5510,
 };
+
+// A dedicated cell subclass owns its subviews. The old code re-pointed `tag`
+// on every configure (dot.tag = base + row, toggle.tag = 1000 + row) and then
+// looked the views up by tag on reuse: the second pass found nothing, and a
+// recycled row rendered the previous row's dot colour and switch state.
+@interface LMSourceCell : UITableViewCell
+@property (nonatomic, strong) UIImageView *card;
+@property (nonatomic, strong) UIImageView *dot;
+@property (nonatomic, strong) UILabel *nameLabel;
+@property (nonatomic, strong) UILabel *noteLabel;
+@property (nonatomic, strong) UISwitch *toggle;
+@end
+
+@implementation LMSourceCell
+
+- (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+	self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+	if (self) {
+		self.backgroundColor = LMColorBase();
+		self.contentView.backgroundColor = LMColorBase();
+		self.contentView.opaque = YES;
+		self.selectionStyle = UITableViewCellSelectionStyleNone;
+
+		_card = [[UIImageView alloc] initWithFrame:CGRectMake(12, 4, 296, 56)];
+		_card.backgroundColor = LMColorSurface();
+		_card.opaque = YES;
+		[self.contentView addSubview:_card];
+
+		_dot = [[UIImageView alloc] initWithFrame:CGRectMake(26, 20, 8, 8)];
+		[self.contentView addSubview:_dot];
+
+		_nameLabel = [[UILabel alloc] initWithFrame:CGRectMake(40, 11, 196, 20)];
+		_nameLabel.backgroundColor = LMColorSurface();
+		_nameLabel.opaque = YES;
+		_nameLabel.font = LMFontBody();
+		_nameLabel.textColor = LMColorTextPrimary();
+		[self.contentView addSubview:_nameLabel];
+
+		_noteLabel = [[UILabel alloc] initWithFrame:CGRectMake(40, 32, 196, 15)];
+		_noteLabel.backgroundColor = LMColorSurface();
+		_noteLabel.opaque = YES;
+		_noteLabel.font = LMFontCaption();
+		_noteLabel.textColor = LMColorTextMuted();
+		[self.contentView addSubview:_noteLabel];
+
+		_toggle = [[UISwitch alloc] initWithFrame:CGRectMake(244, 17, 51, 31)];
+		[self.contentView addSubview:_toggle];
+	}
+	return self;
+}
+
+@end
 
 @interface LMSourceManagerVC ()
 @property (nonatomic, strong) NSArray *sources; // dicts: id, name, note, enabled, kind
@@ -103,70 +154,31 @@ enum {
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
 	static NSString *ident = @"src";
-	UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:ident];
-	UILabel *name = nil;
-	UILabel *note = nil;
-	UIImageView *dot = nil;
-	UISwitch *toggle = nil;
-	UIView *card = nil;
+	LMSourceCell *cell = (LMSourceCell *)[tableView dequeueReusableCellWithIdentifier:ident];
 	if (cell == nil) {
-		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:ident];
-		cell.backgroundColor = LMColorBase();
-		cell.contentView.backgroundColor = LMColorBase();
-		cell.contentView.opaque = YES;
-		cell.selectionStyle = UITableViewCellSelectionStyleNone;
-
-		card = [[UIImageView alloc] initWithFrame:CGRectMake(12, 4, 296, 56)];
-		card.backgroundColor = LMColorSurface();
-		card.tag = 11;
-		[cell.contentView addSubview:card];
-
-		dot = [[UIImageView alloc] initWithFrame:CGRectMake(26, 20, 8, 8)];
-		dot.tag = 12;
-		[cell.contentView addSubview:dot];
-
-		name = [[UILabel alloc] initWithFrame:CGRectMake(40, 11, 196, 20)];
-		name.tag = 1;
-		name.backgroundColor = LMColorSurface();
-		name.opaque = YES;
-		name.font = LMFontBody();
-		name.textColor = LMColorTextPrimary();
-		[cell.contentView addSubview:name];
-
-		note = [[UILabel alloc] initWithFrame:CGRectMake(40, 32, 196, 15)];
-		note.tag = 2;
-		note.backgroundColor = LMColorSurface();
-		note.opaque = YES;
-		note.font = LMFontCaption();
-		note.textColor = LMColorTextMuted();
-		[cell.contentView addSubview:note];
-
-		toggle = [[UISwitch alloc] initWithFrame:CGRectMake(244, 17, 51, 31)];
-		toggle.tag = 3;
-		[toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];
-		[cell.contentView addSubview:toggle];
-	} else {
-		card = [cell.contentView viewWithTag:11];
-		dot = (UIImageView *)[cell.contentView viewWithTag:12];
-		name = (UILabel *)[cell.contentView viewWithTag:1];
-		note = (UILabel *)[cell.contentView viewWithTag:2];
-		toggle = (UISwitch *)[cell.contentView viewWithTag:3];
+		cell = [[LMSourceCell alloc] initWithStyle:UITableViewCellStyleDefault
+			reuseIdentifier:ident];
+		[cell.toggle addTarget:self action:@selector(toggleChanged:)
+			forControlEvents:UIControlEventValueChanged];
 	}
 	NSDictionary *source = [self.sources objectAtIndex:indexPath.row];
 	NSString *sid = [source objectForKey:@"id"];
 	NSString *statusText = [self statusTextForID:sid];
 	UIColor *statusColor = [self statusColorForID:sid];
-	dot.tag = LMTagSourceDotBase + indexPath.row;
-	dot.image = LMImageCircleOnCanvas(8.0, statusColor, statusColor, LMColorSurface());
-	name.text = [source objectForKey:@"name"];
-	note.text = [NSString stringWithFormat:@"%@ · %@", statusText, [source objectForKey:@"note"]];
-	note.textColor = LMColorTextMuted();
-	toggle.tag = 1000 + indexPath.row;
+	cell.dot.image = LMImageCircleOnCanvas(8.0, statusColor, statusColor, LMColorSurface());
+	cell.nameLabel.text = [source objectForKey:@"name"];
+	cell.noteLabel.text = [NSString stringWithFormat:@"%@ · %@", statusText,
+		[source objectForKey:@"note"]];
+	cell.noteLabel.textColor = LMColorTextMuted();
 	NSString *key = [NSString stringWithFormat:@"lumone.source.%@.enabled", sid];
 	BOOL enabled = ([[NSUserDefaults standardUserDefaults] objectForKey:key] != nil)
 		? [[NSUserDefaults standardUserDefaults] boolForKey:key] : [sid isEqualToString:@"netease"];
-	toggle.on = enabled;
-	toggle.enabled = ![sid isEqualToString:@"netease"];
+	cell.toggle.on = enabled;
+	cell.toggle.enabled = ![sid isEqualToString:@"netease"];
+	// The switch reports through this tag; it is stable per row and only read
+	// while the row is on screen, so it cannot go stale the way the old
+	// view-lookup-by-tag scheme did.
+	cell.toggle.tag = 1000 + indexPath.row;
 	return cell;
 }
 
@@ -211,20 +223,26 @@ enum {
 	[self.probeButton setTitle:@"探测中" forState:UIControlStateNormal];
 	self.probeGeneration += 1;
 	NSInteger gen = self.probeGeneration;
+	// Every probe callback below is asynchronous and can outlive the screen.
+	// Capturing self strongly here kept the whole controller (and its table view)
+	// alive until each source replied, or forever if one never did.
+	__weak LMSourceManagerVC *weakSelf = self;
 
 	// NetEase: a single search proves the official channel end-to-end.
 	[[LMNetEaseProvider shared] searchWithKeywords:@"晴天" type:LMSearchTypeSong
 		limit:1 offset:0
 		completion:^(NSArray *items, BOOL hasMore, NSError *error) {
-			if (gen != self.probeGeneration) return;
-			[self setStatusForID:@"netease" alive:(error == nil && [items count] > 0)];
+			(void)hasMore;
+			LMSourceManagerVC *self_ = weakSelf;
+			if (self_ == nil || gen != self_.probeGeneration) return;
+			[self_ setStatusForID:@"netease" alive:(error == nil && [items count] > 0)];
 		}];
 
 	LMTrack *probe = [self probeTrack];
 	for (id<LMResourceSource> source in [[LMUnblockAggregator shared] allSources]) {
 		NSString *sid = source.sourceID ?: @"";
-		__weak LMSourceManagerVC *weakSelf = self;
 		[source resolveTrack:probe completion:^(LMPlaybackResource *resource, NSError *error) {
+			(void)error;
 			LMSourceManagerVC *self_ = weakSelf;
 			if (self_ == nil || gen != self_.probeGeneration) return;
 			[self_ setStatusForID:sid alive:(resource != nil && [resource.urlString length] > 0)];
@@ -234,9 +252,10 @@ enum {
 	// Re-enable the button after a bounded wait even if a source never calls back.
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15 * NSEC_PER_SEC)),
 		dispatch_get_main_queue(), ^{
-			if (gen != self.probeGeneration) return;
-			[self.probeButton setTitle:@"探活" forState:UIControlStateNormal];
-			self.probeButton.enabled = YES;
+			LMSourceManagerVC *self_ = weakSelf;
+			if (self_ == nil || gen != self_.probeGeneration) return;
+			[self_.probeButton setTitle:@"探活" forState:UIControlStateNormal];
+			self_.probeButton.enabled = YES;
 		});
 }
 

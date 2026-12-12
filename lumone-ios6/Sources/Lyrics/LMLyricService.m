@@ -66,6 +66,14 @@
 	return out;
 }
 
+- (void)clearCache {
+	// LMDiskCache -clear already removes the directory and recreates it. Doing
+	// it through the cache object rather than a raw removeItemAtPath: is what
+	// keeps lyric writes working after a cache purge.
+	[self.cache clear];
+	[[LMDiagnostics shared] log:@"lyric: disk cache cleared"];
+}
+
 - (void)linesForTrackId:(long long)trackId completion:(LMLyricCompletion)completion {
 	if (trackId <= 0) {
 		if (completion) completion(@[], nil);

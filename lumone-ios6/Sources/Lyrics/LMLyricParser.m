@@ -1,14 +1,6 @@
 #import "LMLyricParser.h"
 #import "LMLyricLine.h"
 
-@interface LMRawLyricEntry : NSObject
-@property (nonatomic, assign) NSInteger timeMs;
-@property (nonatomic, copy) NSString *text;
-@end
-
-@implementation LMRawLyricEntry
-@end
-
 @implementation LMLyricParser
 
 + (NSArray *)parseLRCBody:(NSString *)body {
@@ -57,18 +49,38 @@
 				fraction = val / scale;
 			}
 			NSInteger timeMs = (NSInteger)llround(((double)(minutes * 60 + seconds) + fraction) * 1000.0);
-			LMRawLyricEntry *entry = [[LMRawLyricEntry alloc] init];
+			LMLyricLine *entry = [[LMLyricLine alloc] init];
 			entry.timeMs = timeMs;
 			entry.text = content;
+			entry.translation = @"";
 			[result addObject:entry];
 		}
 	}
 
-	[result sortUsingComparator:^NSComparisonResult(LMRawLyricEntry *a, LMRawLyricEntry *b) {
+	[result sortUsingComparator:^NSComparisonResult(LMLyricLine *a, LMLyricLine *b) {
 		if (a.timeMs < b.timeMs) return NSOrderedAscending;
 		if (a.timeMs > b.timeMs) return NSOrderedDescending;
 		return NSOrderedSame;
 	}];
+	return result;
+}
+
++ (NSArray *)parsePlainTextBody:(NSString *)body {
+	if (![body isKindOfClass:[NSString class]] || [body length] == 0) {
+		return @[];
+	}
+	NSArray *raw = [body componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]];
+	NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+	NSMutableArray *result = [NSMutableArray array];
+	for (NSString *rawLine in raw) {
+		NSString *line = [rawLine stringByTrimmingCharactersInSet:ws];
+		if ([line length] == 0) continue;
+		LMLyricLine *entry = [[LMLyricLine alloc] init];
+		entry.timeMs = 0;
+		entry.text = line;
+		entry.translation = @"";
+		[result addObject:entry];
+	}
 	return result;
 }
 
@@ -119,13 +131,14 @@
 			[pieces addObject:piece];
 		}
 		NSString *text = [[pieces componentsJoinedByString:@""] stringByTrimmingCharactersInSet:ws];
-		LMRawLyricEntry *entry = [[LMRawLyricEntry alloc] init];
+		LMLyricLine *entry = [[LMLyricLine alloc] init];
 		entry.timeMs = startMs;
 		entry.text = text;
+		entry.translation = @"";
 		[result addObject:entry];
 	}
 
-	[result sortUsingComparator:^NSComparisonResult(LMRawLyricEntry *a, LMRawLyricEntry *b) {
+	[result sortUsingComparator:^NSComparisonResult(LMLyricLine *a, LMLyricLine *b) {
 		if (a.timeMs < b.timeMs) return NSOrderedAscending;
 		if (a.timeMs > b.timeMs) return NSOrderedDescending;
 		return NSOrderedSame;
@@ -138,7 +151,7 @@
 	NSInteger bestDiff = NSIntegerMax;
 	NSUInteger count = [entries count];
 	for (NSUInteger i = 0; i < count; i++) {
-		LMRawLyricEntry *cand = [entries objectAtIndex:i];
+		LMLyricLine *cand = [entries objectAtIndex:i];
 		NSInteger diff = labs((long)(cand.timeMs - timeMs));
 		if (diff < bestDiff) {
 			bestDiff = diff;
@@ -173,14 +186,14 @@
 	}
 
 	NSMutableArray *merged = [NSMutableArray arrayWithCapacity:[original count]];
-	for (LMRawLyricEntry *entry in original) {
+	for (LMLyricLine *entry in original) {
 		if ([entry.text length] == 0) {
 			continue;
 		}
 		NSString *translated = @"";
 		NSUInteger idx = [self nearestIndexForTimeMs:entry.timeMs inEntries:translation];
 		if (idx != NSNotFound) {
-			translated = [(LMRawLyricEntry *)[translation objectAtIndex:idx] text] ?: @"";
+			translated = [(LMLyricLine *)[translation objectAtIndex:idx] text] ?: @"";
 		}
 		LMLyricLine *line = [[LMLyricLine alloc] init];
 		line.timeMs = entry.timeMs;

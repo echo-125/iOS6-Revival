@@ -12,4 +12,5 @@
 @property (nonatomic, copy) void (^onNext)(void);
 - (void)updateWithTrack:(LMTrack *)track isPlaying:(BOOL)isPlaying;
 - (void)setProgress:(CGFloat)progress;
+- (void)setCurrentTime:(double)currentTime duration:(double)duration;
 @end

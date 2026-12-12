@@ -33,6 +33,12 @@
                               radius:(CGFloat)radius
                               canvas:(UIColor *)canvas
                           completion:(void (^)(UIImage *image))completion;
+- (LMImageRequest *)loadImageWithURL:(NSURL *)url
+                                side:(CGFloat)side
+                              radius:(CGFloat)radius
+                              canvas:(UIColor *)canvas
+                         borderColor:(UIColor *)borderColor
+                          completion:(void (^)(UIImage *image))completion;
 
 // Pre-bake a locally supplied artwork (MPMediaItemArtwork) onto an opaque
 // rounded bitmap with a 1px hairline, cached by key. The UI layer must never
@@ -43,6 +49,9 @@
 	side:(CGFloat)side radius:(CGFloat)radius canvas:(UIColor *)canvas;
 
 - (void)clearMemoryCache;
+// Wipes memory + the on-disk covers directory, then recreates the directory on
+// the loader's io queue so later downloads cache normally again.
+- (void)clearDiskCache;
 - (NSUInteger)currentCost;
 - (NSUInteger)largeCacheCount;
 

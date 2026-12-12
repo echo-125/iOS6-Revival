@@ -123,6 +123,10 @@ enum {
 		self_.qrView.image = image;
 		self_.statusLabel.text = @"等待扫码…";
 		self_.statusLabel.textColor = LMColorTextSecondary();
+		// The QR request is a network round-trip; the user may have popped the
+		// screen while it was in flight. Starting a 2 Hz poll timer on a
+		// controller with no window would keep it (and its block) alive forever.
+		if (self_.view.window == nil) return;
 		[self_ startPolling];
 	}];
 }

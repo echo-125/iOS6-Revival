@@ -41,6 +41,8 @@
 #import "LMBaseTableVC.h"
 #import "LMTrackRow.h"
 #import "LMLyricView.h"
+#import "LMIconFactory.h"
+#import "LMNavController.h"
 #import "LMUnblockAggregator.h"
 #import "LMResourceSource.h"
 #import "LMSourcePyNcmd.h"
@@ -1264,12 +1266,13 @@ static BOOL LMViewTreeContainsClass(UIView *root, Class cls) {
 	LMAlarmSettingsVC *uiAlarm = [[LMAlarmSettingsVC alloc] init];
 	(void)uiAlarm.view;
 	UIButton *alarmSwitch = (UIButton *)LMFindViewWithTag(uiAlarm.view, 5601);
+	UIView *alarmSource = LMFindViewWithTag(uiAlarm.view, 5605);
 	UILabel *alarmHour = (UILabel *)LMFindViewWithTag(uiAlarm.view, 6105);
 	UILabel *alarmMinute = (UILabel *)LMFindViewWithTag(uiAlarm.view, 6106);
 	UILabel *alarmStatus = (UILabel *)LMFindViewWithTag(uiAlarm.view, 5602);
 	UIView *alarmQuick = LMFindViewWithTag(uiAlarm.view, 6110);
 	BOOL alarmNoPicker = !LMViewTreeContainsClass(uiAlarm.view, [UIDatePicker class]);
-	BOOL alarmLayout = (alarmSwitch != nil && alarmNoPicker
+	BOOL alarmLayout = (alarmSwitch != nil && alarmSource != nil && alarmNoPicker
 		&& CGRectGetMaxX(alarmSwitch.frame) <= 296.5
 		&& alarmHour != nil && alarmMinute != nil
 		&& CGRectGetMinY(alarmHour.frame) >= 96.0
@@ -1291,10 +1294,13 @@ static BOOL LMViewTreeContainsClass(UIView *root, Class cls) {
 	UIButton *playButton = (UIButton *)LMFindViewWithTag(uiPlayer.view, 4116);
 	UIImage *playImage = [playButton currentImage];
 	UILabel *badgeLabel = (UILabel *)LMFindViewWithTag(uiPlayer.view, 4121);
+	UIView *artistView = LMFindViewWithTag(uiPlayer.view, 4109);
+	BOOL artistTapReady = (artistView != nil && artistView.userInteractionEnabled
+		&& [artistView.gestureRecognizers count] > 0);
 	LMCheck(@"p4_player_controls", (fiveKeys && playImage.size.width >= 55.0
-		&& [badgeLabel.text length] > 0),
-		[NSString stringWithFormat:@"keys=%d circle=%.0f badge=%@",
-			fiveKeys, playImage.size.width, badgeLabel.text ?: @"-"]);
+		&& [badgeLabel.text length] > 0 && artistTapReady),
+		[NSString stringWithFormat:@"keys=%d circle=%.0f badge=%@ artistTap=%d",
+			fiveKeys, playImage.size.width, badgeLabel.text ?: @"-", artistTapReady]);
 
 	UIView *viewport = LMFindViewWithTag(uiPlayer.view, 4105);
 	LMLyricView *lyric = (LMLyricView *)LMFindViewWithTag(uiPlayer.view, 4107);
@@ -1372,6 +1378,21 @@ static BOOL LMViewTreeContainsClass(UIView *root, Class cls) {
 			}];
 		LMPumpUntil(&localDone, 25);
 		LMCheck(@"p4_local_playback", localOK, localTrack.name ?: @"local");
+
+		__block BOOL locLyrDone = NO;
+		__block NSUInteger locLyrCount = 0;
+		__block BOOL locLyrOnline = NO;
+		[[LMLocalMusicService shared] fetchLyricsForLocalTrack:localTrack
+			completion:^(NSArray *lines, BOOL matchedOnline) {
+				locLyrCount = [lines count];
+				locLyrOnline = matchedOnline;
+				locLyrDone = YES;
+			}];
+		LMPumpUntil(&locLyrDone, 25);
+		LMCheck(@"p4_local_lyric_match", (locLyrCount > 0),
+			[NSString stringWithFormat:@"track=%@ lines=%lu online=%d",
+				localTrack.name ?: @"", (unsigned long)locLyrCount, locLyrOnline ? 1 : 0]);
+
 		[[LMMediaEngine shared] stop];
 		[[LMAudioProxy shared] invalidateAll];
 	} else {
@@ -1380,6 +1401,114 @@ static BOOL LMViewTreeContainsClass(UIView *root, Class cls) {
 
 	[[LMLibraryService shared] clearAllCaches];
 	LMCheck(@"p4_cache_preserves_login", [[LMSessionStore shared] loggedIn], @"session kept");
+
+	// ---- Retina @2x cover baking + orientation (no mirroring) ----
+	UIGraphicsBeginImageContextWithOptions(CGSizeMake(40.0, 40.0), YES, 1.0);
+	[[UIColor redColor] setFill];
+	UIRectFill(CGRectMake(0.0, 0.0, 40.0, 20.0));
+	[[UIColor blueColor] setFill];
+	UIRectFill(CGRectMake(0.0, 20.0, 40.0, 20.0));
+	UIImage *orientSrc = UIGraphicsGetImageFromCurrentImageContext();
+	UIGraphicsEndImageContext();
+	UIImage *orientBaked = [[LMImageLoader shared] prebakedArtwork:orientSrc
+		cacheKey:@"p4_orient_test" side:44.0 radius:6.0 canvas:LMColorBase()];
+	CGFloat expectedScale = [[UIScreen mainScreen] scale];
+	BOOL scaleOK = (orientBaked != nil && orientBaked.scale >= expectedScale - 0.1);
+	BOOL notFlipped = NO;
+	if (orientBaked != nil && orientBaked.CGImage != NULL) {
+		unsigned char px[4] = {0};
+		CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+		CGContextRef pctx = CGBitmapContextCreate(px, 1, 1, 8, 4, cs,
+			kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+		CGColorSpaceRelease(cs);
+		if (pctx != NULL) {
+			// Draw top slice (red) into 1x1 context -> should be red-dominant, not blue.
+			CGImageRef img = orientBaked.CGImage;
+			size_t ih = CGImageGetHeight(img);
+			CGImageRef topHalf = CGImageCreateWithImageInRect(img, CGRectMake(10, 4, 4, 4));
+			if (topHalf != NULL && ih > 8) {
+				CGContextDrawImage(pctx, CGRectMake(0, 0, 1, 1), topHalf);
+				notFlipped = (px[0] > 180 && px[2] < 80);
+				CGImageRelease(topHalf);
+			}
+			CGContextRelease(pctx);
+		}
+	}
+	LMCheck(@"p4_cover_retina_2x_upright", (scaleOK && notFlipped),
+		[NSString stringWithFormat:@"scale=%.1f/%.1f upright=%d",
+			orientBaked ? orientBaked.scale : 0.0, expectedScale, notFlipped]);
+
+	// ---- @2x vector icons loaded ----
+	UIImage *repOneIcon = [LMIconFactory icon:LMIconRepeatOne color:LMColorAccent() size:22.0];
+	UIImage *discIcon = [LMIconFactory icon:LMIconTabDiscover color:LMColorAccent() size:25.0];
+	BOOL iconsOK = (repOneIcon != nil && discIcon != nil
+		&& repOneIcon.scale >= expectedScale - 0.1 && discIcon.scale >= expectedScale - 0.1);
+	LMCheck(@"p4_icons_2x", iconsOK,
+		[NSString stringWithFormat:@"rep1=%.1f disc=%.1f",
+			repOneIcon ? repOneIcon.scale : 0.0, discIcon ? discIcon.scale : 0.0]);
+
+	// ---- Modal queue nav title must not collide with close button ----
+	LMQueueVC *qvc = [[LMQueueVC alloc] initWithStyle:UITableViewStylePlain];
+	LMNavController *qnav = [[LMNavController alloc] initWithRootViewController:qvc];
+	(void)qnav.view;
+	[qnav.view layoutIfNeeded];
+	UILabel *qTitle = (UILabel *)LMFindViewWithTag(qnav.navigationBar, 9001);
+	LMCheck(@"p4_queue_title_clear", (qTitle != nil && qTitle.frame.origin.x >= 44.0),
+		[NSString stringWithFormat:@"x=%.1f", qTitle ? qTitle.frame.origin.x : -1.0]);
+
+	// ---- Account avatarUrl + Intelligence Mode live API checks ----
+	__block BOOL accDone = NO;
+	[[LMNetEaseProvider shared] fetchAccountWithCompletion:^(NSDictionary *json, NSError *error) {
+		(void)json;
+		(void)error;
+		accDone = YES;
+	}];
+	LMPumpUntil(&accDone, 25);
+	NSString *avatarUrl = [[LMSessionStore shared] avatarUrl];
+	LMCheck(@"p4_account_avatar_url", ([avatarUrl length] > 0),
+		([avatarUrl length] > 0) ? @"present" : @"empty");
+
+	__block BOOL intelDone = NO;
+	__block NSUInteger intelCount = 0;
+	__block NSString *intelErrMsg = @"";
+	[[LMNetEaseProvider shared] fetchPlaylistsWithOffset:0 limit:20
+		completion:^(NSArray *playlists, BOOL hasMore, NSError *plErr) {
+			(void)hasMore;
+			if (plErr != nil || [playlists count] == 0) {
+				intelErrMsg = [plErr localizedDescription] ?: @"no playlists";
+				intelDone = YES;
+				return;
+			}
+			LMPlaylist *likedList = nil;
+			for (LMPlaylist *pl in playlists) {
+				if ([pl isLikedSongsList]) { likedList = pl; break; }
+			}
+			if (likedList == nil) likedList = [playlists objectAtIndex:0];
+			long long pid = [likedList.playlistId longLongValue];
+			[[LMNetEaseProvider shared] fetchLikedTrackIDsWithCompletion:^(NSSet *likedIds, NSError *idErr) {
+				NSArray *allIds = [likedIds allObjects];
+				if ([allIds count] == 0) {
+					intelErrMsg = [idErr localizedDescription] ?: @"no liked ids";
+					intelDone = YES;
+					return;
+				}
+				long long sid = [[allIds objectAtIndex:0] longLongValue];
+				[[LMNetEaseProvider shared] fetchIntelligenceTracksWithSeedId:sid playlistId:pid
+					completion:^(NSArray *tracks, NSError *iErr) {
+						intelCount = [tracks count];
+						if (iErr != nil) intelErrMsg = [iErr localizedDescription] ?: @"err";
+						intelDone = YES;
+					}];
+			}];
+		}];
+	LMPumpUntil(&intelDone, 30);
+	BOOL heartSynced = [[LMNetEaseProvider shared] isTrackLiked:
+		[[[[LMNetEaseProvider shared] likedTrackIDs] anyObject] longLongValue]];
+	LMCheck(@"p4_liked_heart_state", heartSynced,
+		[NSString stringWithFormat:@"likedCount=%lu",
+			(unsigned long)[[[LMNetEaseProvider shared] likedTrackIDs] count]]);
+	LMCheck(@"p4_intelligence_tracks", (intelCount > 0),
+		[NSString stringWithFormat:@"count=%lu %@", (unsigned long)intelCount, intelErrMsg]);
 
 	[[LMDiagnostics shared] log:@"p4: rss=%.2f MB", [[LMDiagnostics shared] residentMegabytes]];
 	LMCheck(@"p4_rss_budget", ([[LMDiagnostics shared] residentMegabytes] < 55.0), @"<55MB");
@@ -1459,6 +1588,11 @@ static BOOL LMViewTreeContainsClass(UIView *root, Class cls) {
 
 - (void)testP5Alarm {
 	LMAlarmManager *m = [LMAlarmManager shared];
+	[m setAlarmSourceType:LMAlarmSourcePlaylist playlistId:@"12345" sourceName:@"测试歌单"];
+	LMCheck(@"p5_alarm_source_switch",
+		(m.sourceType == LMAlarmSourcePlaylist && [[m sourceDisplayName] isEqualToString:@"测试歌单"]),
+		[m sourceDisplayName]);
+	[m setAlarmSourceType:LMAlarmSourceDaily playlistId:nil sourceName:nil];
 	[m cancel];
 	[m resetTriggerDebounce];
 	[m scheduleWithMinutes:60 repeatDaily:YES];
@@ -1530,6 +1664,10 @@ static BOOL LMViewTreeContainsClass(UIView *root, Class cls) {
 	[[LMPlaybackCoordinator shared] cancelSleepTimer];
 	[[LMMediaEngine shared] stop];
 	[[LMAudioProxy shared] invalidateAll];
+	UIViewController *rootVC = [UIApplication sharedApplication].keyWindow.rootViewController;
+	if (rootVC.presentedViewController != nil) {
+		[rootVC dismissViewControllerAnimated:NO completion:nil];
+	}
 	[self p3Pump:0.5];
 }
 

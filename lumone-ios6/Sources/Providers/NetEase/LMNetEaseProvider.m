@@ -10,10 +10,18 @@
 #import "LMDefines.h"
 
 NSString *const LMProviderErrorDomain = @"com.lumone.ios6.provider";
+NSString *const kLMLikedTracksDidChangeNotification = @"LMLikedTracksDidChangeNotification";
 
 static const NSTimeInterval kLMMetadataTimeout = 25.0;
 static const NSTimeInterval kLMPlaylistTimeout = 30.0;
 static const NSTimeInterval kLMResolveTimeout = 25.0;
+
+@interface LMNetEaseProvider ()
+@property (nonatomic, strong) NSSet *likedIDsSet;
+@property (nonatomic, copy) NSString *likedIDsUid;
+@property (nonatomic, assign) BOOL likedIDsLoaded;
+@property (nonatomic, assign) BOOL likedIDsFetching;
+@end
 
 @implementation LMNetEaseProvider
 
@@ -24,6 +32,14 @@ static const NSTimeInterval kLMResolveTimeout = 25.0;
 		shared = [[LMNetEaseProvider alloc] init];
 	});
 	return shared;
+}
+
+- (instancetype)init {
+	self = [super init];
+	if (self) {
+		_likedIDsSet = [NSSet set];
+	}
+	return self;
 }
 
 - (NSString *)providerIdentifier {
@@ -62,7 +78,10 @@ static const NSTimeInterval kLMResolveTimeout = 25.0;
      passthroughCodes:(NSSet *)passthroughCodes
               timeout:(NSTimeInterval)timeout
            completion:(LMProviderJSONCompletion)completion {
-	(void)timeout;
+	// The timeout used to be discarded (`(void)timeout`) while every call site
+	// tuned it per endpoint, so a dead CDN hung the metadata path for the whole
+	// transport default instead of failing fast.
+	NSTimeInterval effectiveTimeout = (timeout > 0.0) ? timeout : 25.0;
 	LMSessionStore *store = [LMSessionStore shared];
 	NSDictionary *cookies = [store cookiesSnapshot];
 	NSDictionary *eapiHeader = [LMCrypto eapiHeaderWithDeviceId:store.deviceId cookies:cookies];
@@ -100,6 +119,7 @@ static const NSTimeInterval kLMResolveTimeout = 25.0;
 	return [[LMNetworkClient controlClient] POST:urlString
 		body:formData
 		headers:headers
+		timeout:effectiveTimeout
 		completion:^(LNKResponse *resp, NSData *data, NSError *e) {
 			LMNetEaseProvider *self_ = weakSelf;
 			if (self_ == nil) {
@@ -219,14 +239,23 @@ static const NSTimeInterval kLMResolveTimeout = 25.0;
 			if ([profile isKindOfClass:[NSDictionary class]]) {
 				[[LMSessionStore shared] setProfileDictionary:profile];
 			}
+			[self refreshLikedTrackIDsIfNeeded];
 			if (completion) completion(json, nil);
 		}];
 }
 
 - (void)logout {
+	self.likedIDsSet = [NSSet set];
+	self.likedIDsUid = nil;
+	self.likedIDsLoaded = NO;
+	self.likedIDsFetching = NO;
 	[self postEAPI:@"/logout" payload:@{} absorbCookies:NO timeout:kLMMetadataTimeout
 		completion:^(NSDictionary *json, NSError *error) {
+			(void)json;
+			(void)error;
 			[[LMSessionStore shared] clearAuthentication];
+			[[NSNotificationCenter defaultCenter] postNotificationName:kLMLikedTracksDidChangeNotification
+				object:self];
 		}];
 }
 
@@ -235,7 +264,7 @@ static const NSTimeInterval kLMResolveTimeout = 25.0;
 - (void)fetchPlaylistsWithOffset:(NSInteger)offset
                            limit:(NSInteger)limit
                       completion:(LMProviderPlaylistsPageCompletion)completion {
-	NSInteger uid = [[[LMSessionStore shared] uid] integerValue];
+	long long uid = [[[LMSessionStore shared] uid] longLongValue];
 	NSDictionary *payload = @{
 		@"uid": @(uid),
 		@"limit": @(limit),
@@ -299,9 +328,33 @@ static const NSTimeInterval kLMResolveTimeout = 25.0;
 		}];
 }
 
+- (void)fmTrashTrackId:(long long)trackId completion:(void (^)(NSError *error))completion {
+	if (trackId <= 0) {
+		if (completion) completion(nil);
+		return;
+	}
+	NSDictionary *payload = @{
+		@"alg": @"RT",
+		@"songId": [NSString stringWithFormat:@"%lld", trackId],
+		@"time": @"25",
+	};
+	[self postEAPI:@"/radio/trash/add" payload:payload absorbCookies:NO timeout:kLMMetadataTimeout
+		completion:^(NSDictionary *json, NSError *error) {
+			(void)json;
+			if (completion) completion(error);
+		}];
+}
+
 - (void)fetchIntelligenceTracksWithSeedId:(long long)seedId
                                 playlistId:(long long)playlistId
                                 completion:(LMProviderTracksCompletion)completion {
+	if (seedId <= 0 || playlistId <= 0) {
+		if (completion) {
+			completion(@[], [self errorWithCode:LMProviderErrorBusiness
+				message:@"缺少红心曲目或歌单 ID" underlying:nil]);
+		}
+		return;
+	}
 	NSDictionary *payload = @{
 		@"songId": @(seedId),
 		@"type": @"fromPlayOne",
@@ -315,7 +368,22 @@ static const NSTimeInterval kLMResolveTimeout = 25.0;
 				if (completion) completion(nil, error);
 				return;
 			}
-			if (completion) completion([self tracksFromArray:[json objectForKey:@"data"]], nil);
+			id data = [json objectForKey:@"data"];
+			NSMutableArray *tracks = [NSMutableArray array];
+			if ([data isKindOfClass:[NSArray class]]) {
+				for (id entry in (NSArray *)data) {
+					if (![entry isKindOfClass:[NSDictionary class]]) continue;
+					id info = [entry objectForKey:@"songInfo"];
+					if (![info isKindOfClass:[NSDictionary class]]) {
+						info = entry;
+					}
+					LMTrack *t = [LMTrack trackWithUpstreamDictionary:info];
+					if (t != nil && t.trackId > 0) {
+						[tracks addObject:t];
+					}
+				}
+			}
+			if (completion) completion(tracks, nil);
 		}];
 }
 
@@ -360,10 +428,81 @@ static const NSTimeInterval kLMResolveTimeout = 25.0;
 		}];
 }
 
+- (void)syncLikedCacheWithSessionUid {
+	NSString *uid = [[LMSessionStore shared] uid] ?: @"";
+	if (![self isLoggedIn] || [uid length] == 0) {
+		if ([self.likedIDsSet count] > 0 || self.likedIDsUid != nil) {
+			self.likedIDsSet = [NSSet set];
+			self.likedIDsUid = nil;
+			self.likedIDsLoaded = NO;
+		}
+		return;
+	}
+	if ([uid isEqualToString:(self.likedIDsUid ?: @"")]) return;
+	self.likedIDsUid = uid;
+	self.likedIDsLoaded = NO;
+	NSString *cacheKey = [NSString stringWithFormat:@"lumone.likedIDs.%@", uid];
+	NSArray *cached = [[NSUserDefaults standardUserDefaults] arrayForKey:cacheKey];
+	NSMutableSet *set = [NSMutableSet set];
+	if ([cached isKindOfClass:[NSArray class]]) {
+		for (id raw in cached) {
+			if ([raw respondsToSelector:@selector(longLongValue)]) {
+				[set addObject:@([raw longLongValue])];
+			}
+		}
+	}
+	self.likedIDsSet = [set copy];
+}
+
+- (void)replaceLikedSet:(NSSet *)newSet persistForUid:(NSString *)uid {
+	self.likedIDsSet = newSet ?: [NSSet set];
+	if ([uid length] > 0) {
+		self.likedIDsUid = uid;
+		NSString *cacheKey = [NSString stringWithFormat:@"lumone.likedIDs.%@", uid];
+		[[NSUserDefaults standardUserDefaults] setObject:[self.likedIDsSet allObjects] forKey:cacheKey];
+		[[NSUserDefaults standardUserDefaults] synchronize];
+	}
+	dispatch_async(dispatch_get_main_queue(), ^{
+		[[NSNotificationCenter defaultCenter] postNotificationName:kLMLikedTracksDidChangeNotification
+			object:self];
+	});
+}
+
+- (NSSet *)likedTrackIDs {
+	[self syncLikedCacheWithSessionUid];
+	return self.likedIDsSet ?: [NSSet set];
+}
+
+- (BOOL)isTrackLiked:(long long)trackId {
+	if (trackId <= 0) return NO;
+	[self syncLikedCacheWithSessionUid];
+	return [self.likedIDsSet containsObject:@(trackId)];
+}
+
+- (void)refreshLikedTrackIDsIfNeeded {
+	[self syncLikedCacheWithSessionUid];
+	if (![self isLoggedIn]) return;
+	long long uid = [[[LMSessionStore shared] uid] longLongValue];
+	if (uid <= 0) return;
+	if (self.likedIDsLoaded || self.likedIDsFetching) return;
+	[self fetchLikedTrackIDsWithCompletion:nil];
+}
+
 - (void)fetchLikedTrackIDsWithCompletion:(void (^)(NSSet *likedIds, NSError *error))completion {
-	NSInteger uid = [[[LMSessionStore shared] uid] integerValue];
+	[self syncLikedCacheWithSessionUid];
+	NSString *uidStr = [[LMSessionStore shared] uid] ?: @"";
+	long long uid = [uidStr longLongValue];
+	if (uid <= 0) {
+		if (completion) completion([NSSet set], nil);
+		return;
+	}
+	self.likedIDsFetching = YES;
+	__weak LMNetEaseProvider *weakSelf = self;
 	[self postEAPI:@"/song/like/get" payload:@{@"uid": @(uid)} absorbCookies:NO timeout:kLMMetadataTimeout
 		completion:^(NSDictionary *json, NSError *error) {
+			LMNetEaseProvider *self_ = weakSelf;
+			if (self_ == nil) return;
+			self_.likedIDsFetching = NO;
 			if (error != nil) {
 				if (completion) completion(nil, error);
 				return;
@@ -377,19 +516,43 @@ static const NSTimeInterval kLMResolveTimeout = 25.0;
 					}
 				}
 			}
-			if (completion) completion([set copy], nil);
+			NSSet *immutable = [set copy];
+			self_.likedIDsLoaded = YES;
+			[self_ replaceLikedSet:immutable persistForUid:uidStr];
+			if (completion) completion(immutable, nil);
 		}];
 }
 
 - (void)setTrackId:(long long)trackId liked:(BOOL)liked completion:(void (^)(NSError *error))completion {
+	if (trackId <= 0) {
+		if (completion) completion(nil);
+		return;
+	}
+	[self syncLikedCacheWithSessionUid];
+	NSString *uidStr = [[LMSessionStore shared] uid] ?: @"";
+	BOOL wasLiked = [self.likedIDsSet containsObject:@(trackId)];
+	NSMutableSet *updated = [NSMutableSet setWithSet:(self.likedIDsSet ?: [NSSet set])];
+	if (liked) [updated addObject:@(trackId)];
+	else [updated removeObject:@(trackId)];
+	[self replaceLikedSet:[updated copy] persistForUid:uidStr];
+
 	NSDictionary *payload = @{
 		@"alg": @"itembased",
 		@"trackId": [NSString stringWithFormat:@"%lld", trackId],
 		@"like": liked ? @"true" : @"false",
 		@"time": @"3",
 	};
+	__weak LMNetEaseProvider *weakSelf = self;
 	[self postEAPI:@"/radio/like" payload:payload absorbCookies:NO timeout:kLMMetadataTimeout
 		completion:^(NSDictionary *json, NSError *error) {
+			(void)json;
+			LMNetEaseProvider *self_ = weakSelf;
+			if (error != nil && self_ != nil) {
+				NSMutableSet *rollback = [NSMutableSet setWithSet:(self_.likedIDsSet ?: [NSSet set])];
+				if (wasLiked) [rollback addObject:@(trackId)];
+				else [rollback removeObject:@(trackId)];
+				[self_ replaceLikedSet:[rollback copy] persistForUid:uidStr];
+			}
 			if (completion) completion(error);
 		}];
 }
@@ -500,7 +663,12 @@ static const NSTimeInterval kLMResolveTimeout = 25.0;
 			resource.mime = isM4A ? @"audio/mp4" : @"audio/mpeg";
 			resource.bitrate = [[item objectForKey:@"br"] integerValue];
 			resource.source = @"netease";
-			resource.isTrial = ([item objectForKey:@"freeTrialInfo"] != nil);
+			// freeTrialInfo arrives as [NSNull null] (not absent) for ordinary
+			// full-length tracks, so a plain `!= nil` marked every normal song a
+			// 30-second trial. Only a real dictionary/array means a trial.
+			id trial = [item objectForKey:@"freeTrialInfo"];
+			resource.isTrial = [trial isKindOfClass:[NSDictionary class]] ||
+				[trial isKindOfClass:[NSArray class]];
 			resource.expiresAt = [[NSDate date] timeIntervalSince1970] + 1200.0;
 			// HTTPS audio must go through the loopback proxy: iOS 6's AVPlayer
 			// cannot be trusted with the CDN's modern TLS. Plain http / local
@@ -512,15 +680,26 @@ static const NSTimeInterval kLMResolveTimeout = 25.0;
 }
 
 - (NSURL *)coverURLForPath:(NSString *)path size:(NSInteger)size {
-	if ([path length] == 0) {
+	if (![path isKindOfClass:[NSString class]] || [path length] == 0) {
 		return nil;
 	}
-	NSString *url = path;
-	NSString *param = [NSString stringWithFormat:@"?param=%ldy%ld", (long)size, (long)size];
-	if ([url rangeOfString:@"?"].location == NSNotFound) {
-		url = [url stringByAppendingString:param];
+	NSRange qRange = [path rangeOfString:@"?"];
+	if (qRange.location == NSNotFound) {
+		return [NSURL URLWithString:[NSString stringWithFormat:@"%@?param=%ldy%ld",
+			path, (long)size, (long)size]];
 	}
-	return [NSURL URLWithString:url];
+	NSString *base = [path substringToIndex:qRange.location];
+	NSString *query = [path substringFromIndex:qRange.location + 1];
+	NSMutableArray *kept = [NSMutableArray array];
+	for (NSString *part in [query componentsSeparatedByString:@"&"]) {
+		if ([part length] == 0 || [part hasPrefix:@"param="]) {
+			continue;
+		}
+		[kept addObject:part];
+	}
+	[kept addObject:[NSString stringWithFormat:@"param=%ldy%ld", (long)size, (long)size]];
+	return [NSURL URLWithString:[NSString stringWithFormat:@"%@?%@",
+		base, [kept componentsJoinedByString:@"&"]]];
 }
 
 @end

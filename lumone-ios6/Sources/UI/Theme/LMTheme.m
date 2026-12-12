@@ -1,4 +1,5 @@
 #import "LMTheme.h"
+#import "LMIconFactory.h"
 
 const CGFloat kLMScreenWidth = 320.0;
 const CGFloat kLMScreenHeight = 480.0;
@@ -40,7 +41,7 @@ UIColor *LMColorChip(void)              { return LMHexColor(0x181B22); }
 UIColor *LMColorTabIdle(void)           { return LMHexColor(0x687082); }
 UIColor *LMColorLyricIdle(void)         { return LMHexColor(0x5A6275); }
 UIColor *LMColorHeartIdle(void)         { return LMHexColor(0x7D8596); }
-UIColor *LMColorSectionTitle(void)      { return LMHexColor(0x697082); }
+UIColor *LMColorSectionTitle(void)      { return LMHexColor(0x848C9E); }
 
 // Legacy aliases: the old names keep working while all call sites migrate.
 UIColor *LMColorRaised(void)        { return LMColorSurface(); }
@@ -71,7 +72,23 @@ UIFont *LMFontSub(void)               { return LMFont(@"HelveticaNeue", 12.0); }
 UIFont *LMFontCaption(void)           { return LMFont(@"HelveticaNeue", 11.0); }
 UIFont *LMFontPlayerTitle(void)       { return LMFont(@"HelveticaNeue-Medium", 18.0); }
 UIFont *LMFontPlayerArtist(void)      { return LMFont(@"HelveticaNeue", 13.0); }
-UIFont *LMFontMono(void)              { return LMFont(@"Menlo-Regular", 11.0); }
+UIFont *LMFontMonoSized(CGFloat size) {
+	// Menlo ships with iOS 7+, so on 6.x fontWithName: returns nil and the label
+	// silently collapses to the 17pt system default. Courier New exists on every
+	// iOS 6 device and is monospaced, which is what the clock card needs.
+	NSString *name = (size >= 20.0) ? @"CourierNewPS-BoldMT" : @"CourierNewPSMT";
+	UIFont *font = [UIFont fontWithName:name size:size];
+	if (font != nil) {
+		return font;
+	}
+	// Bold face missing but regular present (or vice versa): take whichever
+	// monospace face actually resolved before giving up on the design.
+	NSString *alternate = (size >= 20.0) ? @"CourierNewPSMT" : @"CourierNewPS-BoldMT";
+	font = [UIFont fontWithName:alternate size:size];
+	return font ?: [UIFont systemFontOfSize:size];
+}
+
+UIFont *LMFontMono(void)              { return LMFontMonoSized(11.0); }
 UIFont *LMFontLyricCurrent(void)      { return LMFont(@"HelveticaNeue-Medium", 17.0); }
 UIFont *LMFontLyricNormal(void)       { return LMFont(@"HelveticaNeue", 14.0); }
 UIFont *LMFontLyricTranslation(void)  { return LMFont(@"HelveticaNeue", 13.0); }
@@ -92,7 +109,7 @@ static UIImage *LMThemeImage(NSString *key, CGSize size, BOOL opaque,
                              void (^draw)(CGContextRef ctx, CGSize size)) {
 	UIImage *cached = [LMThemeImageCache() objectForKey:key];
 	if (cached != nil) return cached;
-	UIGraphicsBeginImageContextWithOptions(size, opaque, 1.0);
+	UIGraphicsBeginImageContextWithOptions(size, opaque, 0.0);
 	CGContextRef ctx = UIGraphicsGetCurrentContext();
 	if (ctx != NULL && draw != nil) {
 		CGContextSetShouldAntialias(ctx, YES);
@@ -105,15 +122,20 @@ static UIImage *LMThemeImage(NSString *key, CGSize size, BOOL opaque,
 }
 
 UIImage *LMImageCardFilled(CGFloat radius, UIColor *fill, UIColor *border) {
+	return LMImageCardFilledOnCanvas(radius, fill, border, LMColorBase());
+}
+
+UIImage *LMImageCardFilledOnCanvas(CGFloat radius, UIColor *fill, UIColor *border, UIColor *canvas) {
 	if (radius < 0.0) radius = 0.0;
 	UIColor *fillColor = fill ?: LMColorSurface();
 	UIColor *borderColor = border ?: LMColorLineStrong();
+	UIColor *canvasColor = canvas ?: LMColorBase();
 	CGFloat side = radius * 2.0 + 2.0;
-	NSString *key = [NSString stringWithFormat:@"card|%.1f|%@|%@", radius,
-		fillColor, borderColor];
+	NSString *key = [NSString stringWithFormat:@"card|%.1f|%@|%@|%@", radius,
+		fillColor, borderColor, LMColorCacheKey(canvasColor)];
 	UIImage *image = LMThemeImage(key, CGSizeMake(side, side), YES,
 		^(CGContextRef ctx, CGSize size) {
-			[LMColorBase() setFill];
+			[canvasColor setFill];
 			CGContextFillRect(ctx, CGRectMake(0, 0, size.width, size.height));
 			CGRect box = CGRectMake(0.5, 0.5, size.width - 1.0, size.height - 1.0);
 			UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:box
@@ -126,6 +148,33 @@ UIImage *LMImageCardFilled(CGFloat radius, UIColor *fill, UIColor *border) {
 		});
 	CGFloat cap = radius + 1.0;
 	return [image resizableImageWithCapInsets:UIEdgeInsetsMake(cap, cap, cap, cap)];
+}
+
+UIImage *LMImageVerticalFade(CGFloat height, UIColor *color, BOOL bottomUp) {
+	CGFloat h = height > 2.0 ? height : 24.0;
+	UIColor *base = color ?: LMColorSunken();
+	NSString *key = [NSString stringWithFormat:@"vfade|%.1f|%@|%d",
+		h, LMColorCacheKey(base), bottomUp ? 1 : 0];
+	UIImage *image = LMThemeImage(key, CGSizeMake(4.0, h), NO,
+		^(CGContextRef ctx, CGSize size) {
+			const CGFloat *c = CGColorGetComponents(base.CGColor);
+			size_t n = CGColorGetNumberOfComponents(base.CGColor);
+			CGFloat r = (n >= 3) ? c[0] : 0.03;
+			CGFloat g = (n >= 3) ? c[1] : 0.035;
+			CGFloat b = (n >= 3) ? c[2] : 0.047;
+			CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+			CGFloat locs[2] = {0.0, 1.0};
+			CGFloat comps[8] = {
+				r, g, b, bottomUp ? 0.0 : 1.0,
+				r, g, b, bottomUp ? 1.0 : 0.0,
+			};
+			CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 2);
+			CGContextDrawLinearGradient(ctx, grad, CGPointMake(0.0, 0.0),
+				CGPointMake(0.0, size.height), 0);
+			CGGradientRelease(grad);
+			CGColorSpaceRelease(cs);
+		});
+	return [image resizableImageWithCapInsets:UIEdgeInsetsZero];
 }
 
 UIImage *LMImageCard(CGFloat radius) {
@@ -162,26 +211,17 @@ UIImage *LMImageCapsuleOnCanvas(UIColor *fill, UIColor *border, CGFloat height, 
 
 UIImage *LMImagePlayCircle(BOOL pause, CGFloat diameter) {
 	CGFloat d = diameter > 0.0 ? diameter : 56.0;
-	NSString *key = [NSString stringWithFormat:@"playcircle|%d|%.1f", pause ? 1 : 0, d];
+	NSString *key = [NSString stringWithFormat:@"playcircle3|%d|%.1f", pause ? 1 : 0, d];
 	return LMThemeImage(key, CGSizeMake(d, d), NO,
 		^(CGContextRef ctx, CGSize size) {
 			[LMColorAccent() setFill];
 			CGContextFillEllipseInRect(ctx, CGRectMake(0, 0, size.width, size.height));
-			[LMColorSunken() setFill];
-			if (pause) {
-				CGFloat barW = size.width * 0.11;
-				CGFloat barH = size.height * 0.36;
-				CGContextFillRect(ctx, CGRectMake(size.width * 0.36, (size.height - barH) / 2.0,
-					barW, barH));
-				CGContextFillRect(ctx, CGRectMake(size.width * 0.53, (size.height - barH) / 2.0,
-					barW, barH));
-			} else {
-				CGContextMoveToPoint(ctx, size.width * 0.41, size.height * 0.31);
-				CGContextAddLineToPoint(ctx, size.width * 0.41, size.height * 0.69);
-				CGContextAddLineToPoint(ctx, size.width * 0.71, size.height * 0.5);
-				CGContextClosePath(ctx);
-				CGContextFillPath(ctx);
-			}
+			CGFloat glyphSide = floor(size.width * 0.44);
+			UIImage *glyph = [LMIconFactory icon:(pause ? LMIconPause : LMIconPlay)
+				color:LMColorSunken() size:glyphSide];
+			CGFloat gx = floor((size.width - glyphSide) / 2.0) + (pause ? 0.0 : 1.0);
+			CGFloat gy = floor((size.height - glyphSide) / 2.0);
+			[glyph drawInRect:CGRectMake(gx, gy, glyphSide, glyphSide)];
 		});
 }
 
@@ -224,23 +264,12 @@ UIImage *LMImagePlaceholderCoverOnCanvas(CGFloat side, CGFloat radius, UIColor *
 			path.lineWidth = 1.0;
 			[path stroke];
 
-			// Centred music note: two filled heads plus stems/beam.
-			[LMColorTextMuted() setFill];
-			[LMColorTextMuted() setStroke];
-			CGFloat u = size.width;
-			CGFloat headW = u * 0.15;
-			CGContextFillEllipseInRect(ctx, CGRectMake(u * 0.30, u * 0.58, headW, headW * 0.78));
-			CGContextFillEllipseInRect(ctx, CGRectMake(u * 0.52, u * 0.50, headW, headW * 0.78));
-			CGContextSetLineWidth(ctx, u * 0.045);
-			CGContextMoveToPoint(ctx, u * 0.43, u * 0.62);
-			CGContextAddLineToPoint(ctx, u * 0.43, u * 0.33);
-			CGContextMoveToPoint(ctx, u * 0.65, u * 0.55);
-			CGContextAddLineToPoint(ctx, u * 0.65, u * 0.27);
-			CGContextStrokePath(ctx);
-			CGContextSetLineWidth(ctx, u * 0.055);
-			CGContextMoveToPoint(ctx, u * 0.43, u * 0.33);
-			CGContextAddLineToPoint(ctx, u * 0.65, u * 0.27);
-			CGContextStrokePath(ctx);
+			CGFloat glyphSide = MAX(18.0, size.width * 0.44);
+			if (glyphSide > 72.0) glyphSide = 72.0;
+			UIImage *note = [LMIconFactory icon:LMIconNote color:LMColorTextMuted() size:glyphSide];
+			CGFloat gx = (size.width - glyphSide) / 2.0;
+			CGFloat gy = (size.height - glyphSide) / 2.0;
+			[note drawInRect:CGRectMake(gx, gy, glyphSide, glyphSide)];
 		});
 }
 
@@ -394,7 +423,7 @@ void LMApplyFlatNavBar(UINavigationBar *bar) {
 	if (bar == nil) return;
 	UIImage *bg = LMImageNavBackground();
 	UIImage *shadow = [[UIImage alloc] init];
-	UIGraphicsBeginImageContextWithOptions(CGSizeMake(1.0, 1.0), YES, 1.0);
+	UIGraphicsBeginImageContextWithOptions(CGSizeMake(1.0, 1.0), YES, 0.0);
 	CGContextRef ctx = UIGraphicsGetCurrentContext();
 	if (ctx != NULL) {
 		[LMColorLine() setFill];

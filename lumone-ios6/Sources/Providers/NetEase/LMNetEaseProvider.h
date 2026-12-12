@@ -6,6 +6,8 @@
 @class LMTrack;
 @class LMPlaybackResource;
 
+extern NSString *const kLMLikedTracksDidChangeNotification;
+
 typedef NS_ENUM(NSInteger, LMSearchType) {
 	LMSearchTypeSong     = 1,
 	LMSearchTypeAlbum    = 10,
@@ -51,6 +53,7 @@ typedef void (^LMProviderResourceCompletion)(LMPlaybackResource *resource, NSErr
 - (void)fetchPlaylistTracks:(NSString *)playlistId completion:(LMProviderTracksCompletion)completion;
 - (void)fetchDailyRecommendWithCompletion:(LMProviderTracksCompletion)completion;
 - (void)fetchPersonalFMWithCompletion:(LMProviderTracksCompletion)completion;
+- (void)fmTrashTrackId:(long long)trackId completion:(void (^)(NSError *error))completion;
 - (void)fetchIntelligenceTracksWithSeedId:(long long)seedId
                                 playlistId:(long long)playlistId
                                 completion:(LMProviderTracksCompletion)completion;
@@ -61,6 +64,9 @@ typedef void (^LMProviderResourceCompletion)(LMPlaybackResource *resource, NSErr
 - (void)fetchAlbumTracks:(long long)albumId completion:(LMProviderTracksCompletion)completion;
 - (void)fetchLikedTrackIDsWithCompletion:(void (^)(NSSet *likedIds, NSError *error))completion;
 - (void)setTrackId:(long long)trackId liked:(BOOL)liked completion:(void (^)(NSError *error))completion;
+- (NSSet *)likedTrackIDs;
+- (BOOL)isTrackLiked:(long long)trackId;
+- (void)refreshLikedTrackIDsIfNeeded;
 
 // ---- search & lyrics ----
 - (void)searchWithKeywords:(NSString *)keywords

@@ -87,6 +87,10 @@ static const CGFloat kLMTrackRowHeight = 56.0;
 }
 
 - (void)configureWithTrack:(LMTrack *)track isCurrent:(BOOL)isCurrent isPlaying:(BOOL)isPlaying {
+	// Cancel first: configureWith* runs on reused cells, and prepareForReuse is
+	// not guaranteed to have fired for the current row before a reload.
+	[self.imageRequest cancel];
+	self.imageRequest = nil;
 	_titleLabel.text = track.name ?: @"";
 	_subLabel.text = [NSString stringWithFormat:@"%@%@%@",
 		track.artist ?: @"",
@@ -126,7 +130,7 @@ static const CGFloat kLMTrackRowHeight = 56.0;
 			});
 		}
 	} else if ([track.coverPath length] > 0) {
-		NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:track.coverPath size:44];
+		NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:track.coverPath size:140];
 		if (url != nil) {
 			__weak LMTrackRow *weakSelf = self;
 			self.imageRequest = [[LMImageLoader shared] loadImageWithURL:url

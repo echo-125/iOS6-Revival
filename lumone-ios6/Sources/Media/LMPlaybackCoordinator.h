@@ -47,6 +47,7 @@ typedef NS_ENUM(NSInteger, LMPlaybackMode) {
 - (void)startSleepAfterCurrentTrack;
 - (void)cancelSleepTimer;
 @property (nonatomic, readonly) BOOL sleepTimerActive;
+@property (nonatomic, readonly) BOOL sleepAfterTrack;
 @property (nonatomic, readonly) NSTimeInterval sleepRemainingSeconds;
 
 // Queue persistence (writes Caches/lumone/last_queue.json; never audio URLs).

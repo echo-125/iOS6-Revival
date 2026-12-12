@@ -2,6 +2,9 @@
 #import "LMCrypto.h"
 #import "LMDiagnostics.h"
 #import "LMStoragePaths.h"
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
 
 static const NSInteger kLMSessionSchemaVersion = 1;
 
@@ -118,13 +121,49 @@ static NSError *LMSessionError(NSString *message) {
 		[[LMDiagnostics shared] log:@"session: encode failed: %@", error];
 		return;
 	}
-	if (![data writeToFile:self.filePath atomically:YES]) {
-		[[LMDiagnostics shared] log:@"session: write failed at %@", self.filePath];
+	// writeToFile:atomically: creates a temp file with default (world-readable)
+	// permissions and the rename keeps them, so the session cookie jar was
+	// readable by any process on the device. Write a 0600 temp file explicitly
+	// and rename it into place: atomic *and* private.
+	NSString *path = self.filePath;
+	NSString *parent = [path stringByDeletingLastPathComponent];
+	NSFileManager *fm = [NSFileManager defaultManager];
+	[fm createDirectoryAtPath:parent withIntermediateDirectories:YES
+					attributes:@{NSFilePosixPermissions: @0700} error:NULL];
+	[fm setAttributes:@{NSFilePosixPermissions: @0700} ofItemAtPath:parent error:NULL];
+
+	NSString *tmpPath = [path stringByAppendingString:@".tmp"];
+	int fd = open([tmpPath fileSystemRepresentation], O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	if (fd < 0) {
+		[[LMDiagnostics shared] log:@"session: open failed (%d) at %@", errno, tmpPath];
 		return;
 	}
-	[[NSFileManager defaultManager] setAttributes:@{NSFilePosixPermissions: @0600}
-									 ofItemAtPath:self.filePath
-											error:NULL];
+	const uint8_t *bytes = (const uint8_t *)[data bytes];
+	size_t remaining = (size_t)[data length];
+	BOOL writeOK = YES;
+	while (remaining > 0) {
+		ssize_t written = write(fd, bytes, remaining);
+		if (written <= 0) {
+			if (errno == EINTR) continue;
+			writeOK = NO;
+			break;
+		}
+		bytes += written;
+		remaining -= (size_t)written;
+	}
+	// fsync before the rename so a power loss cannot leave an empty session file.
+	if (writeOK) fsync(fd);
+	close(fd);
+	if (!writeOK) {
+		unlink([tmpPath fileSystemRepresentation]);
+		[[LMDiagnostics shared] log:@"session: write failed at %@", path];
+		return;
+	}
+	if (rename([tmpPath fileSystemRepresentation], [path fileSystemRepresentation]) != 0) {
+		unlink([tmpPath fileSystemRepresentation]);
+		[[LMDiagnostics shared] log:@"session: rename failed (%d) at %@", errno, path];
+		return;
+	}
 	_schemaVersion = kLMSessionSchemaVersion;
 }
 

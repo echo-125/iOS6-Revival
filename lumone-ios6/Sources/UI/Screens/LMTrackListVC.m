@@ -10,6 +10,7 @@
 #import "LMIconFactory.h"
 #import "LMImageLoader.h"
 #import "LMNetEaseProvider.h"
+#import "LMPlaylist.h"
 
 @interface LMTrackListVC ()
 @property (nonatomic, assign) LMTrackListSource source;
@@ -17,6 +18,7 @@
 @property (nonatomic, copy) NSString *screenTitle;
 @property (nonatomic, copy) NSString *coverPath;
 @property (nonatomic, strong) NSMutableArray *tracks;
+@property (nonatomic, strong) UIButton *playAllButton;
 @end
 
 @implementation LMTrackListVC
@@ -56,7 +58,13 @@
 	header.opaque = YES;
 
 	BOOL daily = (self.source == LMTrackListSourceDaily);
+	BOOL intelligence = (self.source == LMTrackListSourceIntelligence);
+	BOOL fm = (self.source == LMTrackListSourcePersonalFM);
+	BOOL cloud = (self.source == LMTrackListSourceCloud);
 	BOOL hasCover = ([self.coverPath length] > 0);
+	BOOL specialCard = (daily || intelligence || fm || cloud) && !hasCover;
+	BOOL showsLeftBox = (specialCard || hasCover);
+
 	UIImageView *cover = [[UIImageView alloc] initWithFrame:CGRectMake(12, 10, 52, 52)];
 	cover.backgroundColor = LMColorBase();
 	cover.opaque = YES;
@@ -83,25 +91,34 @@
 		dayLabel.textAlignment = NSTextAlignmentCenter;
 		dayLabel.text = [NSString stringWithFormat:@"%ld/%ld", (long)month, (long)day];
 		[header addSubview:dayLabel];
-	} else {
+	} else if (specialCard) {
+		cover.contentMode = UIViewContentModeScaleToFill;
+		cover.image = LMImageCard(8.0);
+		LMIcon badgeIcon = intelligence ? LMIconPulse : (fm ? LMIconRadio : LMIconCloud);
+		UIImageView *glyph = [[UIImageView alloc] initWithFrame:CGRectMake(25, 23, 26, 26)];
+		glyph.image = [LMIconFactory icon:badgeIcon color:LMColorAccent() size:26];
+		glyph.backgroundColor = LMColorSurface();
+		glyph.opaque = YES;
+		[header addSubview:glyph];
+	} else if (hasCover) {
 		cover.image = LMImagePlaceholderCover(52.0, 8.0);
-		if (hasCover) {
-			NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:self.coverPath size:52];
-			if (url != nil) {
-				__weak UIImageView *weakCover = cover;
-				[[LMImageLoader shared] loadImageWithURL:url side:52.0 radius:8.0
-					canvas:LMColorBase()
-					completion:^(UIImage *image) {
-						if (image != nil) {
-							weakCover.image = image;
-							weakCover.opaque = YES;
-						}
-					}];
-			}
+		NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:self.coverPath size:140];
+		if (url != nil) {
+			__weak UIImageView *weakCover = cover;
+			[[LMImageLoader shared] loadImageWithURL:url side:52.0 radius:8.0
+				canvas:LMColorBase()
+				completion:^(UIImage *image) {
+					if (image != nil) {
+						weakCover.image = image;
+						weakCover.opaque = YES;
+					}
+				}];
 		}
+	} else {
+		cover.hidden = YES;
 	}
 
-	CGFloat textX = (daily || hasCover) ? 76.0 : 16.0;
+	CGFloat textX = showsLeftBox ? 76.0 : 16.0;
 	UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(textX, 14, 288 - textX + 16, 24)];
 	title.backgroundColor = LMColorBase();
 	title.opaque = YES;
@@ -124,19 +141,76 @@
 	playAll.frame = CGRectMake(12, 72, 118, 30);
 	playAll.backgroundColor = LMColorBase();
 	playAll.opaque = YES;
-	[playAll setBackgroundImage:LMImageCapsuleOnCanvas(LMColorAccent(), LMColorAccent(),
-		30.0, LMColorBase()) forState:UIControlStateNormal];
-	[playAll setImage:[LMIconFactory icon:LMIconPlay color:LMColorSunken() size:11]
-		forState:UIControlStateNormal];
-	playAll.imageEdgeInsets = UIEdgeInsetsMake(0, -3, 0, 3);
+	playAll.imageEdgeInsets = UIEdgeInsetsMake(0, -2, 0, 2);
 	[playAll setTitle:@"播放全部" forState:UIControlStateNormal];
-	playAll.titleEdgeInsets = UIEdgeInsetsMake(0, 4, 0, -4);
-	[playAll setTitleColor:LMColorSunken() forState:UIControlStateNormal];
+	playAll.titleEdgeInsets = UIEdgeInsetsMake(0, 3, 0, -3);
 	playAll.titleLabel.font = [UIFont fontWithName:@"HelveticaNeue-Medium" size:12.0];
 	[playAll addTarget:self action:@selector(playAllTapped) forControlEvents:UIControlEventTouchUpInside];
 	[header addSubview:playAll];
+	self.playAllButton = playAll;
+	[self updatePlayAllState];
 
 	self.tableView.tableHeaderView = header;
+}
+
+- (void)updatePlayAllState {
+	BOOL enabled = ([self.tracks count] > 0);
+	self.playAllButton.enabled = enabled;
+	UIColor *fill = enabled ? LMColorAccent() : LMColorChip();
+	UIColor *border = enabled ? LMColorAccent() : LMColorLineStrong();
+	UIColor *fg = enabled ? LMColorSunken() : LMColorTextMuted();
+	[self.playAllButton setBackgroundImage:LMImageCapsuleOnCanvas(fill, border, 30.0, LMColorBase())
+		forState:UIControlStateNormal];
+	[self.playAllButton setImage:[LMIconFactory icon:LMIconPlay color:fg size:13]
+		forState:UIControlStateNormal];
+	[self.playAllButton setTitleColor:fg forState:UIControlStateNormal];
+}
+
+- (void)loadIntelligenceWithCompletion:(LMLibraryTracksCompletion)handler {
+	__weak LMTrackListVC *weakSelf = self;
+	[[LMLibraryService shared] fetchPlaylistsWithOffset:0 limit:30
+		completion:^(NSArray *playlists, BOOL hasMore, NSError *error) {
+			(void)hasMore;
+			if (weakSelf == nil) return;
+			if (error != nil || [playlists count] == 0) {
+				if (handler) handler(@[], error);
+				return;
+			}
+			LMPlaylist *likedList = nil;
+			for (LMPlaylist *pl in playlists) {
+				if ([pl isLikedSongsList]) {
+					likedList = pl;
+					break;
+				}
+			}
+			if (likedList == nil) likedList = [playlists objectAtIndex:0];
+			long long playlistId = [likedList.playlistId longLongValue];
+			if (playlistId <= 0) {
+				if (handler) handler(@[], nil);
+				return;
+			}
+			[[LMNetEaseProvider shared] fetchLikedTrackIDsWithCompletion:^(NSSet *likedIds, NSError *idErr) {
+				if (weakSelf == nil) return;
+				NSArray *allIds = [likedIds allObjects];
+				if ([allIds count] > 0) {
+					NSNumber *seedNum = [allIds objectAtIndex:(arc4random_uniform((uint32_t)[allIds count]))];
+					[[LMNetEaseProvider shared] fetchIntelligenceTracksWithSeedId:[seedNum longLongValue]
+						playlistId:playlistId completion:handler];
+					return;
+				}
+				[[LMLibraryService shared] fetchPlaylistTracks:likedList.playlistId
+					completion:^(NSArray *plTracks, NSError *plErr) {
+						if (weakSelf == nil) return;
+						if (plErr != nil || [plTracks count] == 0) {
+							if (handler) handler(@[], plErr ?: idErr);
+							return;
+						}
+						LMTrack *first = [plTracks objectAtIndex:0];
+						[[LMNetEaseProvider shared] fetchIntelligenceTracksWithSeedId:first.trackId
+							playlistId:playlistId completion:handler];
+					}];
+			}];
+		}];
 }
 
 - (void)load {
@@ -153,6 +227,7 @@
 			else [self_ hideEmpty];
 		}
 		[self_.tableView reloadData];
+		[self_ updatePlayAllState];
 		UILabel *count = (UILabel *)[self_.tableView.tableHeaderView viewWithTag:0x51];
 		if (count != nil) {
 			count.text = [NSString stringWithFormat:@"%lu 首", (unsigned long)[self_.tracks count]];
@@ -165,7 +240,7 @@
 	} else if (self.source == LMTrackListSourcePersonalFM) {
 		[[LMLibraryService shared] fetchPersonalFMWithCompletion:handler];
 	} else if (self.source == LMTrackListSourceIntelligence) {
-		[[LMNetEaseProvider shared] fetchIntelligenceTracksWithSeedId:0 playlistId:0 completion:handler];
+		[self loadIntelligenceWithCompletion:handler];
 	} else if (self.source == LMTrackListSourceCloud) {
 		[[LMLibraryService shared] fetchCloudTracksWithOffset:0 limit:100
 			completion:^(NSArray *tracks, BOOL hasMore, NSInteger total, NSError *error) {

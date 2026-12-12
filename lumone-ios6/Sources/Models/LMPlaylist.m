@@ -5,6 +5,9 @@ static NSString *const kLMPlaylistDailyId = @"daily";
 @implementation LMPlaylist
 
 + (instancetype)playlistWithDictionary:(NSDictionary *)dictionary {
+	if (![dictionary isKindOfClass:[NSDictionary class]]) {
+		return nil;
+	}
 	LMPlaylist *playlist = [[LMPlaylist alloc] init];
 
 	id value = [dictionary objectForKey:@"id"];

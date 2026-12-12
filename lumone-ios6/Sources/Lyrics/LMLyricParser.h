@@ -9,5 +9,6 @@
 
 // Exposed for unit tests / direct parsing.
 + (NSArray *)parseLRCBody:(NSString *)body;
++ (NSArray *)parsePlainTextBody:(NSString *)body;
 
 @end

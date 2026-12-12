@@ -35,7 +35,7 @@ UIColor *LMColorChip(void);              // #181B22
 UIColor *LMColorTabIdle(void);           // #687082
 UIColor *LMColorLyricIdle(void);         // #5A6275
 UIColor *LMColorHeartIdle(void);         // #7D8596
-UIColor *LMColorSectionTitle(void);      // #697082
+UIColor *LMColorSectionTitle(void);      // #848C9E
 
 // Back-compat aliases used across older call sites.
 UIColor *LMColorRaised(void);
@@ -50,7 +50,12 @@ UIFont *LMFontSub(void);          // 12
 UIFont *LMFontCaption(void);      // 11
 UIFont *LMFontPlayerTitle(void);  // 18 medium
 UIFont *LMFontPlayerArtist(void); // 13
-UIFont *LMFontMono(void);         // Menlo 11
+UIFont *LMFontMono(void);         // Courier New 11
+// iOS 6 has no Menlo. Courier New is the only guaranteed monospace face on
+// 6.x, and it keeps the tabular digits the clock and time readouts rely on.
+// The bold variant is used above 20pt so large numerals keep their weight.
+// Never returns nil: falls back to systemFontOfSize:.
+UIFont *LMFontMonoSized(CGFloat size);
 UIFont *LMFontLyricCurrent(void); // 17 medium
 UIFont *LMFontLyricNormal(void);  // 14
 UIFont *LMFontLyricTranslation(void); // 13
@@ -60,6 +65,8 @@ UIFont *LMFontLyricTranslation(void); // 13
 // with clearColor. Card/capsule images are stretchable with cap insets.
 UIImage *LMImageCard(CGFloat radius);
 UIImage *LMImageCardFilled(CGFloat radius, UIColor *fill, UIColor *border);
+UIImage *LMImageCardFilledOnCanvas(CGFloat radius, UIColor *fill, UIColor *border, UIColor *canvas);
+UIImage *LMImageVerticalFade(CGFloat height, UIColor *color, BOOL bottomUp);
 UIImage *LMImageCapsule(UIColor *fill, UIColor *border, CGFloat height);
 UIImage *LMImagePlayCircle(BOOL pause, CGFloat diameter);
 UIImage *LMImageChevron(CGFloat height);

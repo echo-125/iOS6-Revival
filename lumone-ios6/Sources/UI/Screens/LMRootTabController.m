@@ -9,13 +9,37 @@
 #import "LMMiniPlayerBar.h"
 #import "LMNowPlayingVC.h"
 #import "LMPlaybackCoordinator.h"
+#import "LMAlarmManager.h"
 #import "LMNowPlayingCenter.h"
 #import "LMMediaEngine.h"
 #import "LMTrack.h"
+#import <objc/message.h>
+
+NSString *const kLMRequestSearchNotification = @"LMRequestSearchNotification";
+
+// NSTimer retains its target, and the repeating clock below lives for the whole
+// app lifetime. With `target:self` the root tab controller could never be
+// deallocated and its -dealloc (notification unregistration) was dead code.
+// A proxy holds the controller weakly and forwards only while it is alive.
+@interface LMTimerWeakProxy : NSObject
+@property (nonatomic, weak) id target;
+@end
+
+@implementation LMTimerWeakProxy
+- (void)miniTick {
+	id target = self.target;
+	if (target == nil) return;
+	SEL sel = @selector(miniTick);
+	if ([target respondsToSelector:sel]) {
+		((void (*)(id, SEL))objc_msgSend)(target, sel);
+	}
+}
+@end
 
 @interface LMRootTabController ()
 @property (nonatomic, strong) LMMiniPlayerBar *miniBar;
 @property (nonatomic, strong) NSTimer *miniTimer;
+@property (nonatomic, strong) LMTimerWeakProxy *timerProxy;
 @end
 
 @implementation LMRootTabController
@@ -66,15 +90,58 @@
 	[self.view bringSubviewToFront:self.miniBar];
 
 	[LMPlaybackCoordinator shared].onStateChange = ^{ [weakSelf refreshMini]; };
+	[[NSNotificationCenter defaultCenter] addObserver:self
+		selector:@selector(handleAlarmPlayback:)
+		name:kLMAlarmDidStartPlaybackNotification object:nil];
+	[[NSNotificationCenter defaultCenter] addObserver:self
+		selector:@selector(handleSearchRequest:)
+		name:kLMRequestSearchNotification object:nil];
 	[self refreshMini];
 
 	// Progress hairline updates at 2 Hz, the same rhythm as the player page.
-	self.miniTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 target:self
+	self.timerProxy = [[LMTimerWeakProxy alloc] init];
+	self.timerProxy.target = self;
+	self.miniTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 target:self.timerProxy
 		selector:@selector(miniTick) userInfo:nil repeats:YES];
 }
 
 - (void)dealloc {
+	[[NSNotificationCenter defaultCenter] removeObserver:self];
 	[self.miniTimer invalidate];
+	self.miniTimer = nil;
+	self.timerProxy.target = nil;
+}
+
+- (void)handleAlarmPlayback:(NSNotification *)note {
+	(void)note;
+	[self refreshMini];
+	if ([UIApplication sharedApplication].applicationState == UIApplicationStateActive &&
+		self.presentedViewController == nil) {
+		[self presentViewController:[[LMNowPlayingVC alloc] init] animated:YES completion:nil];
+	}
+}
+
+- (void)handleSearchRequest:(NSNotification *)note {
+	NSDictionary *info = [note userInfo];
+	NSString *keyword = [info objectForKey:@"keyword"];
+	if (![keyword isKindOfClass:[NSString class]] || [keyword length] == 0) return;
+	NSInteger typeIndex = [[info objectForKey:@"typeIndex"] integerValue];
+	if (self.presentedViewController != nil) {
+		[self dismissViewControllerAnimated:NO completion:nil];
+	}
+	if ([self.viewControllers count] > 1) {
+		self.selectedIndex = 1;
+		UIViewController *navObj = [self.viewControllers objectAtIndex:1];
+		if ([navObj isKindOfClass:[UINavigationController class]]) {
+			UINavigationController *nav = (UINavigationController *)navObj;
+			[nav popToRootViewControllerAnimated:NO];
+			UIViewController *root = ([nav.viewControllers count] > 0)
+				? [nav.viewControllers objectAtIndex:0] : nil;
+			if ([root isKindOfClass:[LMSearchVC class]]) {
+				[(LMSearchVC *)root searchForKeyword:keyword typeIndex:typeIndex];
+			}
+		}
+	}
 }
 
 - (void)viewWillLayoutSubviews {
@@ -91,8 +158,16 @@
 		self.miniBar.hidden = YES;
 	} else {
 		self.miniBar.hidden = NO;
-		[self.miniBar updateWithTrack:track isPlaying:[[LMPlaybackCoordinator shared] isPlaying]];
-		[self miniTick];
+		BOOL playing = [[LMPlaybackCoordinator shared] isPlaying];
+		[self.miniBar updateWithTrack:track isPlaying:playing];
+		if (playing) {
+			[self miniTick];
+		} else {
+			double dur = [[LMMediaEngine shared] duration];
+			double cur = [[LMMediaEngine shared] currentTime];
+			if (dur <= 0.0 && track.durationMs > 0) dur = track.durationMs / 1000.0;
+			[self.miniBar setCurrentTime:cur duration:dur];
+		}
 	}
 }
 
@@ -104,7 +179,11 @@
 	if (![[LMPlaybackCoordinator shared] isPlaying]) return;
 	double dur = [[LMMediaEngine shared] duration];
 	double cur = [[LMMediaEngine shared] currentTime];
-	[self.miniBar setProgress:(dur > 0.0) ? (CGFloat)(cur / dur) : 0.0];
+	if (dur <= 0.0) {
+		LMTrack *track = [[LMPlaybackCoordinator shared] currentTrack];
+		if (track.durationMs > 0) dur = track.durationMs / 1000.0;
+	}
+	[self.miniBar setCurrentTime:cur duration:dur];
 }
 
 - (BOOL)canBecomeFirstResponder { return YES; }

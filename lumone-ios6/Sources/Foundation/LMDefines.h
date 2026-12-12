@@ -17,4 +17,11 @@
 // ---- logging convenience ----
 #define LMLog(fmt, ...)    [[LMDiagnostics shared] log:(fmt), ##__VA_ARGS__]
 
+// ---- cross-module notifications ----
+// Posted by the playback coordinator when a track cannot be produced at all
+// (unresolvable after retries, or the player refused the item). userInfo:
+//   @"globalKey" -> NSString global key of the failed track (may be absent)
+//   @"reason"    -> NSString short human-readable cause
+extern NSString *const kLMPlaybackDidFailNotification;
+
 #endif

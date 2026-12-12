@@ -14,4 +14,9 @@ typedef void (^LMLyricCompletion)(NSArray *lines, NSError *error);
 // Path examined for a side-loaded lyric (returns the .lrc path even if absent).
 - (NSString *)externalLyricPathForTrackId:(long long)trackId;
 
+// Wipes the lyrics disk cache and recreates the directory, so subsequent
+// fetches still persist (a bare removeItemAtPath: kills disk caching for the
+// rest of the process because the parent directory never comes back).
+- (void)clearCache;
+
 @end

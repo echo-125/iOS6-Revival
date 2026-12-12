@@ -44,6 +44,13 @@ typedef void (^LMNetworkRawCompletion)(LNKResponse *response, NSData *data, NSEr
           headers:(NSDictionary *)headers
        completion:(LMNetworkRawCompletion)completion;
 
+// Same, with an explicit wall-clock timeout (0 keeps the 30 s default).
+- (LNKTask *)POST:(NSString *)url
+             body:(NSData *)body
+          headers:(NSDictionary *)headers
+          timeout:(NSTimeInterval)timeout
+       completion:(LMNetworkRawCompletion)completion;
+
 // Media streaming on this specific client (the audio proxy MUST use mediaClient,
 // i.e. the second independent LNKClient instance).
 - (LNKMediaStream *)mediaStreamRequest:(LNKRequest *)request

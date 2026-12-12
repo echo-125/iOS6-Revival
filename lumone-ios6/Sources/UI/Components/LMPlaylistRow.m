@@ -69,13 +69,17 @@
 }
 
 - (void)configureWithPlaylist:(LMPlaylist *)playlist {
+	// Cancel first: configureWith* runs on reused cells, and prepareForReuse is
+	// not guaranteed to have fired for the current row before a reload.
+	[self.imageRequest cancel];
+	self.imageRequest = nil;
 	_nameLabel.text = playlist.name ?: @"";
 	_countLabel.text = [NSString stringWithFormat:@"%ld 首%@",
 		(long)playlist.trackCount,
 		([playlist.creatorName length] > 0 ? [NSString stringWithFormat:@" · %@", playlist.creatorName] : @"")];
 	self.cover.image = LMImagePlaceholderCover(48.0, 6.0);
 	if ([playlist.coverPath length] > 0) {
-		NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:playlist.coverPath size:48];
+		NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:playlist.coverPath size:140];
 		if (url != nil) {
 			__weak LMPlaylistRow *weakSelf = self;
 			self.imageRequest = [[LMImageLoader shared] loadImageWithURL:url

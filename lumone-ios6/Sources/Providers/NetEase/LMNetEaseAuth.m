@@ -33,7 +33,14 @@
 			}
 			NSString *unikey = [json objectForKey:@"unikey"];
 			if (![unikey isKindOfClass:[NSString class]] || [unikey length] == 0) {
-				if (completion) completion(nil, nil, error);
+				// `error` is nil on this path (the transport succeeded), so the old
+				// code handed the caller (nil, nil, nil): a failure with no reason,
+				// which the login screen rendered as a dead button.
+				NSError *missing = [NSError errorWithDomain:@"LMNetEaseAuthErrorDomain"
+					code:-2
+					userInfo:@{NSLocalizedDescriptionKey: @"二维码 unikey 缺失"}];
+				[[LMDiagnostics shared] log:@"auth: qrcode unikey missing"];
+				if (completion) completion(nil, nil, missing);
 				return;
 			}
 			LMLog(@"auth: unikey prefix=%.6s", [unikey UTF8String]);
@@ -120,7 +127,13 @@
 	[[LMDiagnostics shared] log:@"auth: probing legacy session (%lu cookies)",
 		(unsigned long)[legacyCookies count]];
 	NSDictionary *snapshot = [store temporarilyReplaceCookies:legacyCookies];
-	[[LMNetEaseProvider shared] fetchAccountWithCompletion:^(NSDictionary *json, NSError *error) {
+	// Probing with absorbCookies:YES let a *successful* probe write the legacy
+	// jar into the live store before the snapshot was restored, and a *failed*
+	// probe could still rewrite the on-disk session. Absorb nothing: the probe
+	// only needs to know whether the cookies are accepted.
+	[[LMNetEaseProvider shared] postEAPI:@"/nuser/account/get" payload:@{}
+		absorbCookies:NO timeout:25.0
+		completion:^(NSDictionary *json, NSError *error) {
 		id profile = [json objectForKey:@"profile"];
 		BOOL valid = (error == nil && [profile isKindOfClass:[NSDictionary class]]);
 		[store restoreCookiesSnapshot:snapshot];

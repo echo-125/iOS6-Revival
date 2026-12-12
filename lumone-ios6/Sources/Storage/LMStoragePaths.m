@@ -81,9 +81,18 @@
 		[self localLyricsDirectory],
 	];
 	for (NSString *dir in dirs) {
+		NSError *dirError = nil;
 		BOOL ok = [fm createDirectoryAtPath:dir
-			withIntermediateDirectories:YES attributes:nil error:error];
-		if (!ok && error != NULL && *error != nil) {
+			withIntermediateDirectories:YES attributes:nil error:&dirError];
+		if (!ok) {
+			// The old guard was `!ok && error != NULL && *error != nil`, so a
+			// caller passing NULL (every real call site) got YES on failure.
+			if (error != NULL) {
+				*error = dirError ?: [NSError errorWithDomain:@"com.lumone.ios6.paths"
+					code:1
+					userInfo:@{NSLocalizedDescriptionKey:
+						[NSString stringWithFormat:@"cannot create %@", dir]}];
+			}
 			return NO;
 		}
 	}

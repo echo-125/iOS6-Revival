@@ -40,24 +40,30 @@
 }
 
 - (void)drawRect:(CGRect)rect {
+	(void)rect;
 	CGContextRef ctx = UIGraphicsGetCurrentContext();
 	CGFloat w = self.bounds.size.width;
 	CGFloat h = self.bounds.size.height;
 	CGFloat midY = h / 2.0;
+	CGFloat r = 6.0;
+	CGFloat trackW = (w > r * 2.0) ? (w - r * 2.0) : 0.0;
 	[LMColorLine() setFill];
-	CGContextFillRect(ctx, CGRectMake(0.0, midY - 1.5, w, 3.0));
+	CGContextFillRect(ctx, CGRectMake(r, midY - 1.5, trackW, 3.0));
 	double cur = _dragging ? _dragValue : _currentTime;
 	CGFloat progress = (_duration > 0.0) ? (CGFloat)(cur / _duration) : 0.0;
 	if (progress < 0.0) progress = 0.0;
 	if (progress > 1.0) progress = 1.0;
 	[LMColorAccent() setFill];
-	CGContextFillRect(ctx, CGRectMake(0.0, midY - 1.5, w * progress, 3.0));
-	CGContextFillEllipseInRect(ctx, CGRectMake(w * progress - 6.0, midY - 6.0, 12.0, 12.0));
+	CGContextFillRect(ctx, CGRectMake(r, midY - 1.5, trackW * progress, 3.0));
+	CGFloat cx = r + trackW * progress;
+	CGContextFillEllipseInRect(ctx, CGRectMake(cx - r, midY - r, r * 2.0, r * 2.0));
 }
 
 - (void)updateDrag:(CGPoint)p {
 	CGFloat w = self.bounds.size.width;
-	CGFloat ratio = p.x / (w > 0 ? w : 1.0);
+	CGFloat r = 6.0;
+	CGFloat trackW = (w > r * 2.0) ? (w - r * 2.0) : 1.0;
+	CGFloat ratio = (p.x - r) / trackW;
 	if (ratio < 0.0) ratio = 0.0;
 	if (ratio > 1.0) ratio = 1.0;
 	_dragValue = ratio * _duration;

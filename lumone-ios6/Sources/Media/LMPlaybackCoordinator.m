@@ -16,6 +16,8 @@
 static const NSInteger kLMMaxTrackRetries = 2;
 static const NSTimeInterval kLMRetryDelay = 0.6;
 
+NSString *const kLMPlaybackDidFailNotification = @"kLMPlaybackDidFailNotification";
+
 @interface LMPlaybackCoordinator ()
 @property (nonatomic, assign) NSInteger consecutiveFailures;
 @property (nonatomic, assign) BOOL sleepAfterTrack;
@@ -27,6 +29,11 @@ static const NSTimeInterval kLMRetryDelay = 0.6;
 @property (nonatomic, copy) NSString *currentSource;
 @property (nonatomic, assign) BOOL currentIsProxied;
 @property (nonatomic, assign) BOOL currentIsLocal;
+// Bumped on every manual queue navigation (next/previous/play-at-index). A
+// resolution callback that comes back with a stale generation must not touch
+// the player: that is how a slow resolve for track A used to start playing on
+// top of the track the user had already skipped to.
+@property (nonatomic, assign) NSUInteger playGeneration;
 @end
 
 @implementation LMPlaybackCoordinator
@@ -58,6 +65,14 @@ static const NSTimeInterval kLMRetryDelay = 0.6;
 			name:AVAudioSessionRouteChangeNotification object:nil];
 	}
 	return self;
+}
+
+- (void)dealloc {
+	[[NSNotificationCenter defaultCenter] removeObserver:self];
+	if (_sleepTimer != nil) {
+		dispatch_source_cancel(_sleepTimer);
+		_sleepTimer = nil;
+	}
 }
 
 + (NSString *)modeName:(LMPlaybackMode)mode {
@@ -99,8 +114,12 @@ static const NSTimeInterval kLMRetryDelay = 0.6;
 	[[LMMediaEngine shared] pause];
 	if ([LMMediaEngine shared].player != nil) {
 		LMTrack *t = self.currentTrack;
+		NSURL *cover = ([t.coverPath length] > 0)
+			? [[LMNetEaseProvider shared] coverURLForPath:t.coverPath size:500] : nil;
+		// Pass the existing artwork through: a nil coverURL clears the lock
+		// screen image, so every pause blanked the Now Playing cover.
 		[[LMNowPlayingCenter shared] updateWithTrack:t
-			currentTime:[[LMMediaEngine shared] currentTime] rate:0.0f coverURL:nil];
+			currentTime:[[LMMediaEngine shared] currentTime] rate:0.0f coverURL:cover];
 	}
 	[self notifyState];
 }
@@ -118,8 +137,35 @@ static const NSTimeInterval kLMRetryDelay = 0.6;
 
 - (void)next {
 	if ([self.queue count] == 0) return;
+	if (self.mode == LMPlaybackModeShuffle && ![self.queueContext isEqualToString:@"fm"] &&
+		[self.queue count] > 1) {
+		NSInteger randIdx = (NSInteger)(arc4random_uniform((uint32_t)[self.queue count] - 1));
+		if (randIdx >= self.currentIndex) randIdx += 1;
+		self.currentIndex = randIdx;
+		[self saveQueueSoon];
+		[self playTrackAtIndex:randIdx completion:nil];
+		return;
+	}
 	NSInteger next = self.currentIndex + 1;
-	if (next >= (NSInteger)[self.queue count]) next = 0;
+	if (next >= (NSInteger)[self.queue count]) {
+		if ([self.queueContext isEqualToString:@"fm"]) {
+			__weak LMPlaybackCoordinator *weakSelf = self;
+			[[LMNetEaseProvider shared] fetchPersonalFMWithCompletion:^(NSArray *tracks, NSError *error) {
+				LMPlaybackCoordinator *self_ = weakSelf;
+				if (self_ == nil) return;
+				if (error == nil && [tracks count] > 0) {
+					[self_ setQueue:tracks startIndex:0];
+					[self_ play];
+				} else if ([self_.queue count] > 0) {
+					self_.currentIndex = 0;
+					[self_ saveQueueSoon];
+					[self_ playTrackAtIndex:0 completion:nil];
+				}
+			}];
+			return;
+		}
+		next = 0;
+	}
 	self.currentIndex = next;
 	[self saveQueueSoon];
 	[self playTrackAtIndex:next completion:nil];
@@ -135,10 +181,14 @@ static const NSTimeInterval kLMRetryDelay = 0.6;
 }
 
 - (void)seekTo:(NSTimeInterval)seconds {
+	BOOL playing = [[LMMediaEngine shared] isPlaying];
 	[[LMMediaEngine shared] seekTo:seconds completion:^{
 		LMTrack *t = self.currentTrack;
+		// Report the real playback rate: hard-coding 1.0f told the lock screen a
+		// paused player was advancing, so the elapsed time ran on off-screen.
 		[[LMNowPlayingCenter shared] updateWithTrack:t
-			currentTime:[[LMMediaEngine shared] currentTime] rate:1.0f coverURL:nil];
+			currentTime:[[LMMediaEngine shared] currentTime]
+			rate:(playing ? 1.0f : 0.0f) coverURL:nil];
 	}];
 }
 
@@ -165,9 +215,20 @@ static const NSTimeInterval kLMRetryDelay = 0.6;
 		return;
 	}
 	self.currentIndex = index;
+	// Every entry into the play path opens a new generation. Callbacks from an
+	// older generation (a slow provider resolve, a retry timer) are dropped
+	// instead of racing the track the user actually selected.
+	self.playGeneration += 1;
+	NSUInteger gen = self.playGeneration;
+	self.trackRetryCount = 0;
 	LMTrack *track = [self.queue objectAtIndex:index];
 	[[LMMediaEngine shared] stop];
-	self.currentProxyToken = nil;
+	// Release the previous track's proxy session immediately; otherwise a long
+	// browsing session accumulates one live session per track played.
+	[self invalidateCurrentProxyToken];
+	self.currentSource = track.isLocal ? @"local" : nil;
+	self.currentIsLocal = track.isLocal;
+	self.currentIsProxied = NO;
 
 	// Local library tracks play straight from their file URL (no provider call).
 	if (track.isLocal && track.localAssetURL != nil) {
@@ -178,7 +239,7 @@ static const NSTimeInterval kLMRetryDelay = 0.6;
 			[ext isEqualToString:@"mp4"]) ? @"audio/mp4" : @"audio/mpeg";
 		local.source = @"local";
 		local.kind = LMResourceKindDirectURL;
-		[self playResource:local track:track completion:completion];
+		[self playResource:local track:track generation:gen completion:completion];
 		return;
 	}
 
@@ -186,25 +247,38 @@ static const NSTimeInterval kLMRetryDelay = 0.6;
 	[[LMNetEaseProvider shared] resolvePlaybackResourceForTrack:track
 		completion:^(LMPlaybackResource *resource, NSError *error) {
 			LMPlaybackCoordinator *self_ = weakSelf;
-			if (self_ == nil) return;
+			if (self_ == nil || gen != self_.playGeneration) return;
 			if (error != nil || resource == nil || [resource.urlString length] == 0) {
 				// Grey/no-copyright/trial: fall back to the pluggable unblock sources.
 				[[LMUnblockAggregator shared] resolveTrack:track
 					completion:^(LMPlaybackResource *unblockRes, NSError *unblockErr) {
+						(void)unblockErr;
+						LMPlaybackCoordinator *self2 = weakSelf;
+						if (self2 == nil || gen != self2.playGeneration) return;
 						if (unblockRes != nil && [unblockRes.urlString length] > 0) {
 							LMLog(@"unblock: %@ -> %@", [track globalKey], unblockRes.source);
-							[self_ playResource:unblockRes track:track completion:completion];
+							[self2 playResource:unblockRes track:track generation:gen
+								completion:completion];
 						} else {
-							[self_ trackFailed:track completion:completion];
+							[self2 trackFailed:track generation:gen completion:completion];
 						}
 					}];
 				return;
 			}
-			[self_ playResource:resource track:track completion:completion];
+			[self_ playResource:resource track:track generation:gen completion:completion];
 		}];
 }
 
+- (void)invalidateCurrentProxyToken {
+	NSString *token = self.currentProxyToken;
+	self.currentProxyToken = nil;
+	if ([token length] > 0) {
+		[[LMAudioProxy shared] invalidateToken:token];
+	}
+}
+
 - (void)playResource:(LMPlaybackResource *)resource track:(LMTrack *)track
+	generation:(NSUInteger)gen
 		  completion:(void (^)(BOOL, NSTimeInterval))completion {
 	self.currentSource = resource.source;
 	self.currentIsProxied = (resource.kind == LMResourceKindProxied);
@@ -222,7 +296,7 @@ static const NSTimeInterval kLMRetryDelay = 0.6;
 		NSString *token = [registered objectForKey:@"token"];
 		self.currentProxyToken = token;
 		if ([localURL length] == 0) {
-			[self trackFailed:track completion:completion];
+			[self trackFailed:track generation:gen completion:completion];
 			return;
 		}
 		playURL = [NSURL URLWithString:localURL];
@@ -241,20 +315,21 @@ static const NSTimeInterval kLMRetryDelay = 0.6;
 
 	[[LMNowPlayingCenter shared] activateAudioSession];
 	[[LMMediaEngine shared] loadURL:playURL autoPlay:YES completion:^(BOOL ok, NSTimeInterval readyMs, NSError *error) {
+		(void)error;
 		LMPlaybackCoordinator *self_ = weakSelf;
-		if (self_ == nil) return;
+		if (self_ == nil || gen != self_.playGeneration) return;
 		if (ok) {
 			self_.consecutiveFailures = 0;
 			self_.trackRetryCount = 0;
 			NSURL *cover = nil;
 			if ([track.coverPath length] > 0) {
-				cover = [[LMNetEaseProvider shared] coverURLForPath:track.coverPath size:400];
+				cover = [[LMNetEaseProvider shared] coverURLForPath:track.coverPath size:500];
 			}
 			[[LMNowPlayingCenter shared] updateWithTrack:track
 				currentTime:[[LMMediaEngine shared] currentTime] rate:1.0f coverURL:cover];
 			if (completion) completion(YES, readyMs);
 		} else {
-			[self_ trackFailed:track completion:completion];
+			[self_ trackFailed:track generation:gen completion:completion];
 		}
 		[self_ notifyState];
 	}];
@@ -281,7 +356,9 @@ static const NSTimeInterval kLMRetryDelay = 0.6;
 	return NO;
 }
 
-- (void)trackFailed:(LMTrack *)track completion:(void (^)(BOOL, NSTimeInterval))completion {
+- (void)trackFailed:(LMTrack *)track generation:(NSUInteger)gen
+		 completion:(void (^)(BOOL, NSTimeInterval))completion {
+	if (gen != self.playGeneration) return;
 	// 2 retries x 0.6s, then advance/skip.
 	if (self.trackRetryCount < kLMMaxTrackRetries) {
 		self.trackRetryCount += 1;
@@ -289,20 +366,31 @@ static const NSTimeInterval kLMRetryDelay = 0.6;
 		__weak LMPlaybackCoordinator *weakSelf = self;
 		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kLMRetryDelay * NSEC_PER_SEC)),
 			dispatch_get_main_queue(), ^{
-				[weakSelf playTrackAtIndex:weakSelf.currentIndex completion:completion];
+				LMPlaybackCoordinator *self_ = weakSelf;
+				if (self_ == nil || gen != self_.playGeneration) return;
+				[self_ playTrackAtIndex:self_.currentIndex completion:completion];
 			});
 		return;
 	}
 	self.trackRetryCount = 0;
 	self.consecutiveFailures += 1;
 	LMLog(@"track failed permanently: %@", [track globalKey]);
+	[[NSNotificationCenter defaultCenter] postNotificationName:kLMPlaybackDidFailNotification
+		object:self userInfo:@{@"globalKey": [track globalKey] ?: @"",
+			@"reason": @"resolve/load failed"}];
+	if (completion) completion(NO, 0.0);
+	// Stop only after three consecutive unusable tracks; below that the queue
+	// must keep moving or a single unplayable track freezes playback forever.
+	// The old code fell through here without calling -next, so a <3 failure
+	// streak left a dead player and no further attempts.
 	if (self.consecutiveFailures >= 3) {
 		self.consecutiveFailures = 0;
 		self.mode = LMPlaybackModeSequential; // degrade repeat-one
 		[self pause];
 		if (self.onToast) self.onToast(@"连续 3 首播放失败，已暂停");
+		return;
 	}
-	if (completion) completion(NO, 0.0);
+	[self next];
 }
 
 #pragma mark - sleep timer

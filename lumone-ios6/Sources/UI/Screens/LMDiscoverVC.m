@@ -20,28 +20,22 @@ enum {
 
 @interface LMQuickCardButton : UIButton
 - (instancetype)initWithFrame:(CGRect)frame title:(NSString *)title
-	subtitle:(NSString *)subtitle icon:(LMIcon)icon hero:(BOOL)hero glow:(BOOL)glow;
+	subtitle:(NSString *)subtitle icon:(LMIcon)icon hero:(BOOL)hero;
 @end
 
 @implementation LMQuickCardButton
 
 - (instancetype)initWithFrame:(CGRect)frame title:(NSString *)title
-	subtitle:(NSString *)subtitle icon:(LMIcon)icon hero:(BOOL)hero glow:(BOOL)glow {
+	subtitle:(NSString *)subtitle icon:(LMIcon)icon hero:(BOOL)hero {
 	self = [super initWithFrame:frame];
 	if (self) {
 		self.backgroundColor = LMColorBase();
 		self.opaque = YES;
 		[self setBackgroundImage:LMImageCard(8.0) forState:UIControlStateNormal];
 
-		if (glow) {
-			UIView *strip = [[UIView alloc] initWithFrame:CGRectMake(0.5, 10.0, 2.5, frame.size.height - 20.0)];
-			strip.backgroundColor = LMColorAccent();
-			strip.opaque = YES;
-			[self addSubview:strip];
-		}
-
-		CGFloat iconSide = hero ? 22.0 : 18.0;
+		CGFloat iconSide = hero ? 21.0 : 18.0;
 		CGFloat iconX = hero ? 14.0 : 11.0;
+		CGFloat textX = hero ? (iconX + iconSide + 10.0) : (iconX + iconSide + 6.0);
 		UIImageView *iconView = [[UIImageView alloc] initWithFrame:CGRectMake(iconX,
 			(frame.size.height - iconSide) / 2.0, iconSide, iconSide)];
 		iconView.image = [LMIconFactory icon:icon color:LMColorAccent() size:iconSide];
@@ -56,11 +50,11 @@ enum {
 		titleLabel.font = hero ? LMFontSection() : LMFontSub();
 		titleLabel.text = title;
 		if (hero) {
-			titleLabel.frame = CGRectMake(iconX + iconSide + 8.0, 9.0,
-				frame.size.width - iconX - iconSide - 16.0, 18.0);
+			titleLabel.frame = CGRectMake(textX, 9.0,
+				frame.size.width - textX - 10.0, 18.0);
 		} else {
-			titleLabel.frame = CGRectMake(iconX + iconSide + 6.0, (frame.size.height - 16.0) / 2.0,
-				frame.size.width - iconX - iconSide - 10.0, 16.0);
+			titleLabel.frame = CGRectMake(textX, (frame.size.height - 16.0) / 2.0,
+				frame.size.width - textX - 8.0, 16.0);
 		}
 		[self addSubview:titleLabel];
 
@@ -71,8 +65,8 @@ enum {
 			sub.textColor = LMColorTextSecondary();
 			sub.font = LMFontCaption();
 			sub.text = subtitle;
-			sub.frame = CGRectMake(iconX + iconSide + 8.0, 27.0,
-				frame.size.width - iconX - iconSide - 16.0, 14.0);
+			sub.frame = CGRectMake(textX, 27.0,
+				frame.size.width - textX - 10.0, 14.0);
 			[self addSubview:sub];
 		}
 	}
@@ -136,14 +130,14 @@ enum {
 	CGFloat heroW = (kLMScreenWidth - margin * 2.0 - 8.0) / 2.0;
 	LMQuickCardButton *daily = [[LMQuickCardButton alloc] initWithFrame:
 		CGRectMake(margin, 8.0, heroW, 52.0) title:@"每日推荐" subtitle:@"今日专属"
-		icon:LMIconCalendar hero:YES glow:YES];
+		icon:LMIconCalendar hero:YES];
 	daily.tag = LMTagDiscoverDaily;
 	[daily addTarget:self action:@selector(tapQuick:) forControlEvents:UIControlEventTouchUpInside];
 	[header addSubview:daily];
 
 	LMQuickCardButton *fm = [[LMQuickCardButton alloc] initWithFrame:
 		CGRectMake(margin + heroW + 8.0, 8.0, heroW, 52.0) title:@"私人 FM" subtitle:@"随心漫游"
-		icon:LMIconRadio hero:YES glow:NO];
+		icon:LMIconRadio hero:YES];
 	fm.tag = LMTagDiscoverFM;
 	[fm addTarget:self action:@selector(tapQuick:) forControlEvents:UIControlEventTouchUpInside];
 	[header addSubview:fm];
@@ -157,7 +151,7 @@ enum {
 		LMQuickCardButton *card = [[LMQuickCardButton alloc] initWithFrame:
 			CGRectMake(margin + i * (smallW + gap), 68.0, smallW, 42.0)
 			title:[smallTitles objectAtIndex:i] subtitle:nil
-			icon:(LMIcon)[[smallIcons objectAtIndex:i] integerValue] hero:NO glow:NO];
+			icon:(LMIcon)[[smallIcons objectAtIndex:i] integerValue] hero:NO];
 		card.tag = [[smallTags objectAtIndex:i] integerValue];
 		[card addTarget:self action:@selector(tapQuick:) forControlEvents:UIControlEventTouchUpInside];
 		[header addSubview:card];

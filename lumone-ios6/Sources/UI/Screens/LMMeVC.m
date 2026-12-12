@@ -2,9 +2,13 @@
 #import "LMTheme.h"
 #import "LMToast.h"
 #import "LMIconFactory.h"
+#import "LMImageLoader.h"
+#import "LMLyricService.h"
+#import "LMAlarmManager.h"
 #import "LMSessionStore.h"
 #import "LMStoragePaths.h"
 #import "LMLibraryService.h"
+#import "LMLocalMusicService.h"
 #import "LMNetEaseProvider.h"
 #import "LMNetworkClient.h"
 #import "LMAudioProxy.h"
@@ -106,6 +110,9 @@ enum {
 @property (nonatomic, strong) UILabel *profileName;
 @property (nonatomic, strong) UILabel *profileStatus;
 @property (nonatomic, strong) UILabel *profileInitial;
+@property (nonatomic, strong) UIImageView *profileAvatarView;
+@property (nonatomic, strong) LMImageRequest *avatarRequest;
+@property (nonatomic, copy) NSString *loadedAvatarUrl;
 @property (nonatomic, strong) UIImageView *profileDot;
 @end
 
@@ -137,6 +144,10 @@ static NSString *LMInitialFromNickname(NSString *nickname) {
 		@[@"about", @"diag"],
 	];
 	[self buildProfileHeader];
+	UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kLMScreenWidth, 20.0)];
+	footer.backgroundColor = LMColorBase();
+	footer.opaque = YES;
+	self.tableView.tableFooterView = footer;
 }
 
 - (void)buildProfileHeader {
@@ -168,6 +179,13 @@ static NSString *LMInitialFromNickname(NSString *nickname) {
 	self.profileInitial.textAlignment = NSTextAlignmentCenter;
 	self.profileInitial.text = @"L";
 	[header addSubview:self.profileInitial];
+
+	self.profileAvatarView = [[UIImageView alloc] initWithFrame:CGRectMake(26, 24, 44, 44)];
+	self.profileAvatarView.backgroundColor = LMColorSurface();
+	self.profileAvatarView.opaque = YES;
+	self.profileAvatarView.contentMode = UIViewContentModeScaleAspectFill;
+	self.profileAvatarView.hidden = YES;
+	[header addSubview:self.profileAvatarView];
 
 	self.profileName = [[UILabel alloc] initWithFrame:CGRectMake(82, 24, 196, 22)];
 	self.profileName.tag = LMTagMeName;
@@ -218,11 +236,56 @@ static NSString *LMInitialFromNickname(NSString *nickname) {
 	self.profileStatus.textColor = loggedIn ? LMColorTextSecondary() : LMColorDanger();
 	self.profileDot.image = LMImageDot(6.0,
 		loggedIn ? LMColorSuccess() : LMColorDanger());
+
+	NSString *avatarUrl = loggedIn ? [store avatarUrl] : @"";
+	if (!loggedIn || [avatarUrl length] == 0) {
+		[self.avatarRequest cancel];
+		self.avatarRequest = nil;
+		self.loadedAvatarUrl = nil;
+		self.profileAvatarView.hidden = YES;
+		self.profileAvatarView.image = nil;
+		return;
+	}
+	if ([avatarUrl isEqualToString:self.loadedAvatarUrl] && self.profileAvatarView.image != nil) {
+		self.profileAvatarView.hidden = NO;
+		return;
+	}
+	NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:avatarUrl size:140];
+	if (url == nil) {
+		self.profileAvatarView.hidden = YES;
+		return;
+	}
+	[self.avatarRequest cancel];
+	self.loadedAvatarUrl = avatarUrl;
+	__weak LMMeVC *weakSelf = self;
+	self.avatarRequest = [[LMImageLoader shared] loadImageWithURL:url
+		side:44.0 radius:22.0 canvas:LMColorSurface() borderColor:LMColorAccentTranslation()
+		completion:^(UIImage *image) {
+			LMMeVC *self_ = weakSelf;
+			if (self_ == nil) return;
+			if (image != nil && [[LMSessionStore shared] loggedIn]) {
+				self_.profileAvatarView.image = image;
+				self_.profileAvatarView.opaque = YES;
+				self_.profileAvatarView.hidden = NO;
+			} else {
+				self_.profileAvatarView.hidden = YES;
+			}
+		}];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
 	[super viewWillAppear:animated];
 	[self refreshProfile];
+	[self.tableView reloadData];
+	if ([[LMSessionStore shared] loggedIn] && [[[LMSessionStore shared] avatarUrl] length] == 0) {
+		__weak LMMeVC *weakSelf = self;
+		[[LMNetEaseProvider shared] fetchAccountWithCompletion:^(NSDictionary *json, NSError *error) {
+			(void)json;
+			if (error == nil) {
+				[weakSelf refreshProfile];
+			}
+		}];
+	}
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
@@ -286,7 +349,14 @@ static NSString *LMInitialFromNickname(NSString *nickname) {
 		icon = LMIconSource;
 	} else if ([key isEqualToString:@"alarm"]) {
 		title = @"闹钟设置";
-		detail = @"每日 / 仅一次";
+		LMAlarmManager *am = [LMAlarmManager shared];
+		if (am.enabled) {
+			NSInteger mins = am.alarmMinutes;
+			detail = [NSString stringWithFormat:@"%02ld:%02ld · %@",
+				(long)(mins / 60), (long)(mins % 60), [am sourceDisplayName]];
+		} else {
+			detail = @"未开启";
+		}
 		icon = LMIconAlarm;
 	} else if ([key isEqualToString:@"quality"]) {
 		title = @"播放与音质";
@@ -337,13 +407,18 @@ static NSString *LMInitialFromNickname(NSString *nickname) {
 		[tableView reloadData];
 	} else if ([key isEqualToString:@"cache"]) {
 		[[LMLibraryService shared] clearAllCaches];
-		NSFileManager *fm = [NSFileManager defaultManager];
-		[fm removeItemAtPath:[[[LMStoragePaths shared] cachesDirectory]
-			stringByAppendingPathComponent:@"lyrics"] error:NULL];
-		[fm removeItemAtPath:[[[LMStoragePaths shared] cachesDirectory]
-			stringByAppendingPathComponent:@"covers"] error:NULL];
+		[[LMLocalMusicService shared] clearLocalLyricsCache];
+		// Go through the services instead of deleting the cache roots by hand:
+		// both own their directory and recreate it, so covers and lyrics keep
+		// persisting after the purge. A bare removeItemAtPath: here used to kill
+		// disk caching for the rest of the process.
+		[[LMImageLoader shared] clearDiskCache];
+		[[LMLyricService shared] clearCache];
+		// The session file lives under Application Support, never under Caches,
+		// so the purge above must leave the login intact. Verify rather than
+		// assume, and say so honestly if it did not survive.
 		BOOL still = [[LMSessionStore shared] loggedIn];
-		[LMToast showMessage:still ? @"缓存已清理，登录已保留" : @"缓存已清理"];
+		[LMToast showMessage:still ? @"缓存已清理，登录已保留" : @"缓存已清理（登录态异常）"];
 		[tableView reloadData];
 	} else if ([key isEqualToString:@"diag"]) {
 		NSString *ca = [[[LMNetworkClient controlClient] caBundlePath] lastPathComponent];

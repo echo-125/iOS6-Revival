@@ -15,6 +15,9 @@ typedef void (^LMMediaReadyBlock)(BOOL ok, NSTimeInterval readyMs, NSError *erro
 @property (nonatomic, readonly) NSTimeInterval currentTime;
 @property (nonatomic, readonly) NSTimeInterval duration;
 @property (nonatomic, readonly) NSTimeInterval lastMainThreadSwitchMs;
+// Monotonic load counter. The KVO helper compares it so a late `status`
+// callback for an already-superseded item cannot report a ready track.
+@property (nonatomic, readonly) NSUInteger generation;
 @property (nonatomic, copy) void (^onEnded)(void);
 
 // Loads url into the active player. `completion` fires on the main queue once

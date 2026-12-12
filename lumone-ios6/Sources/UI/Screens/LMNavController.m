@@ -35,7 +35,8 @@
 		return;
 	}
 	self.lmTitleLabel.hidden = NO;
-	CGFloat x = ([self.viewControllers count] > 1) ? 46.0 : 12.0;
+	BOOL hasLeft = ([self.viewControllers count] > 1 || vc.navigationItem.leftBarButtonItem != nil);
+	CGFloat x = hasLeft ? 46.0 : 12.0;
 	self.lmTitleLabel.frame = CGRectMake(x, 0, kLMScreenWidth - x - 96.0, kLMNavBarHeight);
 	self.lmTitleLabel.text = vc.title ?: @"";
 }

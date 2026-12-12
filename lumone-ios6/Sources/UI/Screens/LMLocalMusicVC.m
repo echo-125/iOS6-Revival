@@ -63,11 +63,11 @@ enum {
 	playAll.opaque = YES;
 	[playAll setBackgroundImage:LMImageCapsuleOnCanvas(LMColorAccent(), LMColorAccent(),
 		30.0, LMColorToolbar()) forState:UIControlStateNormal];
-	[playAll setImage:[LMIconFactory icon:LMIconPlay color:LMColorSunken() size:11]
+	[playAll setImage:[LMIconFactory icon:LMIconPlay color:LMColorSunken() size:13]
 		forState:UIControlStateNormal];
-	playAll.imageEdgeInsets = UIEdgeInsetsMake(0, -3, 0, 3);
+	playAll.imageEdgeInsets = UIEdgeInsetsMake(0, -2, 0, 2);
 	[playAll setTitle:@"播放全部" forState:UIControlStateNormal];
-	playAll.titleEdgeInsets = UIEdgeInsetsMake(0, 4, 0, -4);
+	playAll.titleEdgeInsets = UIEdgeInsetsMake(0, 3, 0, -3);
 	[playAll setTitleColor:LMColorSunken() forState:UIControlStateNormal];
 	playAll.titleLabel.font = [UIFont fontWithName:@"HelveticaNeue-Medium" size:12.0];
 	[playAll addTarget:self action:@selector(playAll) forControlEvents:UIControlEventTouchUpInside];

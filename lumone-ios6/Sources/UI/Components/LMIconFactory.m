@@ -9,6 +9,84 @@
 	return cache;
 }
 
++ (NSCache *)templateCache {
+	static NSCache *cache = nil;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{ cache = [[NSCache alloc] init]; });
+	return cache;
+}
+
++ (NSString *)resourceNameForIcon:(LMIcon)icon {
+	switch (icon) {
+		case LMIconTabDiscover: return @"ic_tab_discover";
+		case LMIconTabSearch:
+		case LMIconSearch: return @"ic_tab_search";
+		case LMIconTabLocal: return @"ic_tab_local";
+		case LMIconTabMe:
+		case LMIconAccount: return @"ic_tab_me";
+		case LMIconPlay: return @"ic_play";
+		case LMIconPause: return @"ic_pause";
+		case LMIconNext: return @"ic_next";
+		case LMIconPrev: return @"ic_prev";
+		case LMIconHeart: return @"ic_heart";
+		case LMIconHeartFilled: return @"ic_heart_filled";
+		case LMIconQueue: return @"ic_queue";
+		case LMIconMore: return @"ic_more";
+		case LMIconBack: return @"ic_back";
+		case LMIconSource: return @"ic_source";
+		case LMIconAlarm: return @"ic_alarm";
+		case LMIconShuffle: return @"ic_shuffle";
+		case LMIconRepeat: return @"ic_repeat";
+		case LMIconRepeatOne: return @"ic_repeat_one";
+		case LMIconTrash: return @"ic_trash";
+		case LMIconChevronDown: return @"ic_chevron_down";
+		case LMIconClose: return @"ic_close";
+		case LMIconCalendar: return @"ic_calendar";
+		case LMIconRadio: return @"ic_radio";
+		case LMIconPulse: return @"ic_pulse";
+		case LMIconRadar: return @"ic_radar";
+		case LMIconCloud: return @"ic_cloud";
+		case LMIconLyrics: return @"ic_lyrics";
+		case LMIconScan: return @"ic_scan";
+		case LMIconQuality: return @"ic_quality";
+		case LMIconStorage: return @"ic_storage";
+		case LMIconInfo: return @"ic_info";
+		case LMIconPlus: return @"ic_plus";
+		case LMIconMinus: return @"ic_minus";
+		case LMIconNote: return @"ic_note";
+	}
+	return nil;
+}
+
++ (UIImage *)templateImageForIcon:(LMIcon)icon {
+	NSString *base = [self resourceNameForIcon:icon];
+	if ([base length] == 0) return nil;
+	UIImage *cached = [[self templateCache] objectForKey:base];
+	if (cached != nil) return cached;
+
+	NSBundle *bundle = [NSBundle mainBundle];
+	CGFloat screenScale = [[UIScreen mainScreen] scale];
+	NSString *path = nil;
+	CGFloat imgScale = 1.0;
+	if (screenScale >= 1.5) {
+		path = [bundle pathForResource:[base stringByAppendingString:@"@2x"]
+			ofType:@"png" inDirectory:@"icons"];
+		if (path != nil) imgScale = 2.0;
+	}
+	if (path == nil) {
+		path = [bundle pathForResource:base ofType:@"png" inDirectory:@"icons"];
+		imgScale = 1.0;
+	}
+	if (path == nil) return nil;
+
+	UIImage *raw = [UIImage imageWithContentsOfFile:path];
+	if (raw == nil) return nil;
+	UIImage *scaled = [UIImage imageWithCGImage:raw.CGImage scale:imgScale
+		orientation:UIImageOrientationUp];
+	if (scaled != nil) [[self templateCache] setObject:scaled forKey:base];
+	return scaled;
+}
+
 + (NSString *)keyForIcon:(LMIcon)icon color:(UIColor *)color size:(CGFloat)size {
 	const CGFloat *c = CGColorGetComponents(color.CGColor);
 	size_t n = CGColorGetNumberOfComponents(color.CGColor);
@@ -19,15 +97,39 @@
 }
 
 + (UIImage *)icon:(LMIcon)icon color:(UIColor *)color size:(CGFloat)size {
-	NSString *key = [self keyForIcon:icon color:color size:size];
+	UIColor *tint = color ?: [UIColor whiteColor];
+	NSString *key = [self keyForIcon:icon color:tint size:size];
 	UIImage *cached = [[self cache] objectForKey:key];
 	if (cached != nil) return cached;
 
-	UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, 1.0);
+	UIImage *tmpl = [self templateImageForIcon:icon];
+	if (tmpl != nil) {
+		UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, 0.0);
+		CGContextRef ctx = UIGraphicsGetCurrentContext();
+		if (ctx != NULL) {
+			CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+		}
+		CGRect rect = CGRectMake(0.0, 0.0, size, size);
+		[tmpl drawInRect:rect];
+		if (ctx != NULL) {
+			CGContextSetBlendMode(ctx, kCGBlendModeSourceIn);
+			[tint setFill];
+			CGContextFillRect(ctx, CGRectMake(0.0, 0.0, ceil(size) + 1.0, ceil(size) + 1.0));
+		}
+		UIImage *tinted = UIGraphicsGetImageFromCurrentImageContext();
+		UIGraphicsEndImageContext();
+		if (tinted != nil) {
+			[[self cache] setObject:tinted forKey:key];
+			return tinted;
+		}
+	}
+
+	// CoreGraphics fallback if bundled @2x icons are absent.
+	UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, 0.0);
 	CGContextRef ctx = UIGraphicsGetCurrentContext();
 	CGContextSetShouldAntialias(ctx, YES);
-	[color setStroke];
-	[color setFill];
+	[tint setStroke];
+	[tint setFill];
 	CGContextSetLineWidth(ctx, 1.6);
 	CGContextSetLineCap(ctx, kCGLineCapRound);
 	CGContextSetLineJoin(ctx, kCGLineJoinRound);
@@ -156,23 +258,13 @@
 			CGContextMoveToPoint(ctx, s*0.16, s*0.4);
 			CGContextAddLineToPoint(ctx, s*0.84, s*0.4);
 			CGContextStrokePath(ctx);
-			CGContextMoveToPoint(ctx, s*0.32, s*0.14);
-			CGContextAddLineToPoint(ctx, s*0.32, s*0.26);
-			CGContextMoveToPoint(ctx, s*0.68, s*0.14);
-			CGContextAddLineToPoint(ctx, s*0.68, s*0.26);
-			CGContextStrokePath(ctx);
-			CGContextFillEllipseInRect(ctx, CGRectMake(s*0.44, s*0.52, s*0.12, s*0.12));
 			break;
 		}
 		case LMIconRadio: {
 			CGContextFillEllipseInRect(ctx, CGRectMake(s*0.42, s*0.42, s*0.16, s*0.16));
 			CGContextAddArc(ctx, s*0.5, s*0.5, s*0.22, -M_PI*0.28, M_PI*0.28, 0);
 			CGContextStrokePath(ctx);
-			CGContextAddArc(ctx, s*0.5, s*0.5, s*0.34, -M_PI*0.28, M_PI*0.28, 0);
-			CGContextStrokePath(ctx);
 			CGContextAddArc(ctx, s*0.5, s*0.5, s*0.22, M_PI*0.72, M_PI*1.28, 0);
-			CGContextStrokePath(ctx);
-			CGContextAddArc(ctx, s*0.5, s*0.5, s*0.34, M_PI*0.72, M_PI*1.28, 0);
 			CGContextStrokePath(ctx);
 			break;
 		}
@@ -192,7 +284,6 @@
 			CGContextMoveToPoint(ctx, s*0.5, s*0.5);
 			CGContextAddLineToPoint(ctx, s*0.78, s*0.3);
 			CGContextStrokePath(ctx);
-			CGContextFillEllipseInRect(ctx, CGRectMake(s*0.45, s*0.45, s*0.1, s*0.1));
 			break;
 		}
 		case LMIconCloud: {
@@ -216,9 +307,8 @@
 			break;
 		}
 		case LMIconSource: {
-			CGContextStrokeRect(ctx, CGRectMake(s*0.2, s*0.2, s*0.24, s*0.24));
-			CGContextStrokeRect(ctx, CGRectMake(s*0.56, s*0.2, s*0.24, s*0.24));
-			CGContextStrokeRect(ctx, CGRectMake(s*0.38, s*0.56, s*0.24, s*0.24));
+			CGContextStrokeRect(ctx, CGRectMake(s*0.2, s*0.2, s*0.6, s*0.24));
+			CGContextStrokeRect(ctx, CGRectMake(s*0.2, s*0.56, s*0.6, s*0.24));
 			break;
 		}
 		case LMIconAlarm: {
@@ -237,17 +327,21 @@
 			CGContextStrokePath(ctx);
 			break;
 		}
-		case LMIconRepeat: {
+		case LMIconRepeat:
+		case LMIconRepeatOne: {
 			CGContextAddArc(ctx, s*0.5, s*0.5, s*0.28, -M_PI*0.8, M_PI*0.6, 0);
 			CGContextStrokePath(ctx);
+			if (icon == LMIconRepeatOne) {
+				CGContextMoveToPoint(ctx, s*0.5, s*0.36);
+				CGContextAddLineToPoint(ctx, s*0.5, s*0.64);
+				CGContextStrokePath(ctx);
+			}
 			break;
 		}
 		case LMIconTrash: {
 			CGContextStrokeRect(ctx, CGRectMake(s*0.28, s*0.3, s*0.44, s*0.5));
 			CGContextMoveToPoint(ctx, s*0.22, s*0.3);
 			CGContextAddLineToPoint(ctx, s*0.78, s*0.3);
-			CGContextMoveToPoint(ctx, s*0.4, s*0.22);
-			CGContextAddLineToPoint(ctx, s*0.6, s*0.22);
 			CGContextStrokePath(ctx);
 			break;
 		}
@@ -259,12 +353,6 @@
 			CGContextMoveToPoint(ctx, b - len, a);
 			CGContextAddLineToPoint(ctx, b, a);
 			CGContextAddLineToPoint(ctx, b, a + len);
-			CGContextMoveToPoint(ctx, a, b - len);
-			CGContextAddLineToPoint(ctx, a, b);
-			CGContextAddLineToPoint(ctx, a + len, b);
-			CGContextMoveToPoint(ctx, b - len, b);
-			CGContextAddLineToPoint(ctx, b, b);
-			CGContextAddLineToPoint(ctx, b, b - len);
 			CGContextStrokePath(ctx);
 			break;
 		}
@@ -276,9 +364,6 @@
 			CGContextMoveToPoint(ctx, s*0.18, s*0.68);
 			CGContextAddLineToPoint(ctx, s*0.82, s*0.68);
 			CGContextStrokePath(ctx);
-			CGContextFillEllipseInRect(ctx, CGRectMake(s*0.36, s*0.27, s*0.1, s*0.1));
-			CGContextFillEllipseInRect(ctx, CGRectMake(s*0.56, s*0.45, s*0.1, s*0.1));
-			CGContextFillEllipseInRect(ctx, CGRectMake(s*0.44, s*0.63, s*0.1, s*0.1));
 			break;
 		}
 		case LMIconStorage: {
@@ -311,6 +396,16 @@
 			CGContextSetLineWidth(ctx, 2.2);
 			CGContextMoveToPoint(ctx, s*0.2, s*0.5);
 			CGContextAddLineToPoint(ctx, s*0.8, s*0.5);
+			CGContextStrokePath(ctx);
+			break;
+		}
+		case LMIconNote: {
+			CGContextFillEllipseInRect(ctx, CGRectMake(s*0.24, s*0.58, s*0.18, s*0.16));
+			CGContextFillEllipseInRect(ctx, CGRectMake(s*0.56, s*0.50, s*0.18, s*0.16));
+			CGContextMoveToPoint(ctx, s*0.4, s*0.64);
+			CGContextAddLineToPoint(ctx, s*0.4, s*0.28);
+			CGContextAddLineToPoint(ctx, s*0.72, s*0.2);
+			CGContextAddLineToPoint(ctx, s*0.72, s*0.56);
 			CGContextStrokePath(ctx);
 			break;
 		}

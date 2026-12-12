@@ -117,6 +117,14 @@
              body:(NSData *)body
           headers:(NSDictionary *)headers
        completion:(LMNetworkRawCompletion)completion {
+	return [self POST:url body:body headers:headers timeout:0.0 completion:completion];
+}
+
+- (LNKTask *)POST:(NSString *)url
+             body:(NSData *)body
+          headers:(NSDictionary *)headers
+          timeout:(NSTimeInterval)timeout
+       completion:(LMNetworkRawCompletion)completion {
 	NSError *credErr = [self credentialErrorForURL:url headers:headers];
 	if (credErr != nil) {
 		if (completion) completion(nil, nil, credErr);
@@ -124,7 +132,7 @@
 	}
 	LNKRequest *req = [LNKRequest requestWithURL:url method:LNKMethodPOST];
 	req.body = body;
-	req.timeout = 30;
+	req.timeout = (timeout > 0.0) ? timeout : 30.0;
 	for (NSString *name in headers) {
 		[req setHeader:headers[name] forName:name];
 	}
@@ -137,6 +145,19 @@
                             onResponse:(void (^)(LNKMediaResponse *))onResponse
                                 onData:(void (^)(NSData *))onData
                             onComplete:(void (^)(NSError *))onComplete {
+	// The media path attaches Cookie/Authorization for the CDN; it must be held
+	// to the same no-cleartext-credentials rule as the control path, so the check
+	// belongs at the entry point of this method too.
+	NSError *credErr = [self credentialErrorForURL:request.url headers:request.headers];
+	if (credErr != nil) {
+		[[LMDiagnostics shared] log:@"media: refused stream to non-HTTPS URL with credentials"];
+		if (onComplete) {
+			dispatch_async(dispatch_get_main_queue(), ^{
+				onComplete(credErr);
+			});
+		}
+		return nil;
+	}
 	return [self.client mediaStreamRequest:request
 							   onResponse:onResponse
 								   onData:onData

@@ -65,12 +65,13 @@ enum {
 	self.searchIcon.opaque = YES;
 	[self.searchContainer addSubview:self.searchIcon];
 
-	self.textField = [[UITextField alloc] initWithFrame:CGRectMake(42, 5, 204, 34)];
+	self.textField = [[UITextField alloc] initWithFrame:CGRectMake(42, 7, 204, 30)];
 	self.textField.tag = LMTagSearchField;
 	self.textField.backgroundColor = LMColorChip();
 	self.textField.opaque = YES;
 	self.textField.font = LMFontBody();
 	self.textField.textColor = LMColorTextPrimary();
+	self.textField.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
 	self.textField.keyboardAppearance = UIKeyboardAppearanceAlert;
 	self.textField.returnKeyType = UIReturnKeySearch;
 	self.textField.autocorrectionType = UITextAutocorrectionTypeNo;
@@ -185,6 +186,21 @@ enum {
 	[self performSearch];
 }
 
+- (void)searchForKeyword:(NSString *)keyword typeIndex:(NSInteger)typeIndex {
+	(void)self.view;
+	NSString *trimmed = [keyword stringByTrimmingCharactersInSet:
+		[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+	if (typeIndex >= 0 && typeIndex <= 3) {
+		self.segmented.selectedIndex = typeIndex;
+	}
+	[self.textField resignFirstResponder];
+	[self setEditingLayout:NO];
+	self.cancelButton.hidden = YES;
+	self.textField.text = trimmed;
+	[self textChanged];
+	[self performSearch];
+}
+
 - (LMSearchType)currentType {
 	switch (self.segmented.selectedIndex) {
 		case 1: return LMSearchTypeArtist;
@@ -282,6 +298,29 @@ enum {
 			[[LMTrackListVC alloc] initWithSource:LMTrackListSourcePlaylist
 				identifier:p.playlistId title:p.name coverPath:p.coverPath]
 			animated:YES];
+	} else if ([item isKindOfClass:[NSDictionary class]]) {
+		NSDictionary *dict = (NSDictionary *)item;
+		id rawId = [dict objectForKey:@"id"];
+		NSString *ident = [rawId respondsToSelector:@selector(longLongValue)]
+			? [NSString stringWithFormat:@"%lld", [rawId longLongValue]] : @"";
+		NSString *title = [dict objectForKey:@"name"];
+		if (![title isKindOfClass:[NSString class]]) title = @"";
+		if ([ident length] > 0) {
+			LMSearchType t = [self currentType];
+			if (t == LMSearchTypeArtist) {
+				[self.navigationController pushViewController:
+					[[LMTrackListVC alloc] initWithSource:LMTrackListSourceArtistHot
+						identifier:ident title:title]
+					animated:YES];
+			} else if (t == LMSearchTypeAlbum) {
+				NSString *pic = [dict objectForKey:@"picUrl"];
+				if (![pic isKindOfClass:[NSString class]]) pic = nil;
+				[self.navigationController pushViewController:
+					[[LMTrackListVC alloc] initWithSource:LMTrackListSourceAlbum
+						identifier:ident title:title coverPath:pic]
+					animated:YES];
+			}
+		}
 	}
 }
 

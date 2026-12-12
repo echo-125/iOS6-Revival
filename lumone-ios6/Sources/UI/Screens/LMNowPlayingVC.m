@@ -12,6 +12,7 @@
 #import "LMImageLoader.h"
 #import "LMLyricService.h"
 #import "LMLocalMusicService.h"
+#import "LMRootTabController.h"
 
 // View tags double as the automation hooks used by LMAutotest's p4 suite.
 enum {
@@ -72,25 +73,40 @@ enum {
 }
 
 - (void)setBadgeText:(NSString *)text dotColor:(UIColor *)color {
-	self.label.text = text ?: @"";
+	NSString *display = text ?: @"";
+	self.label.text = display;
 	self.label.textColor = color ?: LMColorTextSecondary();
 	self.dot.image = LMImageDot(6.0, color ?: LMColorTextSecondary());
-	CGSize size = [text sizeWithFont:LMFontCaption()];
-	CGFloat width = size.width + 30.0;
-	if (width < 76.0) width = 76.0;
+	CGSize size = [display sizeWithFont:LMFontCaption()];
+	CGFloat textW = ceilf(size.width);
+	if (textW > 106.0) textW = 106.0;
+	CGFloat width = textW + 30.0;
+	if (width < 68.0) width = 68.0;
 	if (width > 140.0) width = 140.0;
 	CGRect frame = self.frame;
 	frame.size.width = width;
-	frame.origin.x = (kLMScreenWidth - width) / 2.0;
+	frame.origin.x = floorf((kLMScreenWidth - width) / 2.0);
 	self.frame = frame;
-	self.label.frame = CGRectMake(19.0, 4.0, width - 26.0, 16.0);
+
+	CGFloat contentW = 6.0 + 5.0 + textW;
+	CGFloat startX = floorf((width - contentW) / 2.0);
+	if (startX < 9.0) startX = 9.0;
+	self.dot.frame = CGRectMake(startX, 9.0, 6.0, 6.0);
+	CGFloat labelX = startX + 11.0;
+	CGFloat labelW = textW + 2.0;
+	CGFloat maxLabelW = width - labelX - 8.0;
+	if (labelW > maxLabelW) labelW = maxLabelW;
+	if (labelW < 10.0) labelW = 10.0;
+	self.label.frame = CGRectMake(labelX, 4.0, labelW, 16.0);
 }
 @end
 
-@interface LMNowPlayingVC () <UIActionSheetDelegate>
+@interface LMNowPlayingVC ()
 @property (nonatomic, strong) UIView *viewport;
 @property (nonatomic, strong) UIImageView *coverView;
 @property (nonatomic, strong) LMLyricView *lyricView;
+@property (nonatomic, strong) UIImageView *lyricTopFade;
+@property (nonatomic, strong) UIImageView *lyricBottomFade;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *artistLabel;
 @property (nonatomic, strong) LMBadgePill *badgePill;
@@ -104,11 +120,17 @@ enum {
 @property (nonatomic, strong) UIButton *sleepButton;
 @property (nonatomic, strong) UIButton *lyricsButton;
 @property (nonatomic, strong) UIButton *translationButton;
+@property (nonatomic, strong) UIView *sleepOverlay;
+@property (nonatomic, strong) UIView *sleepCard;
+@property (nonatomic, strong) UILabel *sleepSheetStatusLabel;
 @property (nonatomic, strong) NSTimer *timer;
+@property (nonatomic, strong) LMImageRequest *coverRequest;
 @property (nonatomic, assign) BOOL showingLyrics;
 @property (nonatomic, assign) BOOL translationsOn;
-@property (nonatomic, assign) long long lyricTrackId;
+@property (nonatomic, assign) BOOL lastPlaying;
+@property (nonatomic, copy) NSString *lyricTrackKey;
 @property (nonatomic, copy) NSString *lastTrackKey;
+@property (nonatomic, copy) NSString *lastBadgeSignature;
 @property (nonatomic, assign) BOOL hearted;
 @end
 
@@ -128,8 +150,16 @@ enum {
 	[self buildControls];
 
 	self.lastTrackKey = nil;
-	self.lyricTrackId = 0;
+	self.lyricTrackKey = nil;
+	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(updateHeart)
+		name:kLMLikedTracksDidChangeNotification object:nil];
 	[self refresh];
+}
+
+- (void)dealloc {
+	[[NSNotificationCenter defaultCenter] removeObserver:self];
+	[self.timer invalidate];
+	[self.coverRequest cancel];
 }
 
 #pragma mark - layout
@@ -164,7 +194,7 @@ enum {
 	self.sleepRemainingLabel.tag = LMTagPlayerSleepRemaining;
 	self.sleepRemainingLabel.backgroundColor = LMColorSunken();
 	self.sleepRemainingLabel.opaque = YES;
-	self.sleepRemainingLabel.font = [UIFont fontWithName:@"Menlo-Regular" size:9.0];
+	self.sleepRemainingLabel.font = LMFontMonoSized(9.0);
 	self.sleepRemainingLabel.textColor = LMColorAccent();
 	self.sleepRemainingLabel.textAlignment = NSTextAlignmentLeft;
 	self.sleepRemainingLabel.hidden = YES;
@@ -198,13 +228,27 @@ enum {
 	self.coverView.userInteractionEnabled = YES;
 	[self.viewport addSubview:self.coverView];
 
-	self.lyricView = [[LMLyricView alloc] initWithFrame:CGRectMake(16.0, 0.0, 288.0, 248.0)];
+	self.lyricView = [[LMLyricView alloc] initWithFrame:CGRectMake(0.0, 0.0, kLMScreenWidth, 248.0)];
 	self.lyricView.tag = LMTagPlayerLyrics;
 	self.lyricView.hidden = YES;
 	[self.viewport addSubview:self.lyricView];
 
+	self.lyricTopFade = [[UIImageView alloc] initWithFrame:CGRectMake(0.0, 0.0, kLMScreenWidth, 24.0)];
+	self.lyricTopFade.image = LMImageVerticalFade(24.0, LMColorSunken(), NO);
+	self.lyricTopFade.opaque = NO;
+	self.lyricTopFade.userInteractionEnabled = NO;
+	self.lyricTopFade.hidden = YES;
+	[self.viewport addSubview:self.lyricTopFade];
+
+	self.lyricBottomFade = [[UIImageView alloc] initWithFrame:CGRectMake(0.0, 224.0, kLMScreenWidth, 24.0)];
+	self.lyricBottomFade.image = LMImageVerticalFade(24.0, LMColorSunken(), YES);
+	self.lyricBottomFade.opaque = NO;
+	self.lyricBottomFade.userInteractionEnabled = NO;
+	self.lyricBottomFade.hidden = YES;
+	[self.viewport addSubview:self.lyricBottomFade];
+
 	self.translationButton = [UIButton buttonWithType:UIButtonTypeCustom];
-	self.translationButton.frame = CGRectMake(250.0, 214.0, 34.0, 22.0);
+	self.translationButton.frame = CGRectMake(270.0, 6.0, 36.0, 22.0);
 	self.translationButton.tag = LMTagPlayerTranslation;
 	self.translationButton.backgroundColor = LMColorSunken();
 	self.translationButton.opaque = YES;
@@ -234,13 +278,17 @@ enum {
 	self.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
 	[self.view addSubview:self.titleLabel];
 
-	self.artistLabel = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 344.0, 240.0, 18.0)];
+	self.artistLabel = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 342.0, 240.0, 22.0)];
 	self.artistLabel.tag = LMTagPlayerArtist;
 	self.artistLabel.backgroundColor = LMColorSunken();
 	self.artistLabel.opaque = YES;
 	self.artistLabel.font = LMFontPlayerArtist();
 	self.artistLabel.textColor = LMColorTextSecondary();
 	self.artistLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+	self.artistLabel.userInteractionEnabled = YES;
+	UITapGestureRecognizer *artistTap = [[UITapGestureRecognizer alloc]
+		initWithTarget:self action:@selector(artistTapped)];
+	[self.artistLabel addGestureRecognizer:artistTap];
 	[self.view addSubview:self.artistLabel];
 
 	self.heartButton = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -339,6 +387,11 @@ enum {
 - (void)viewWillAppear:(BOOL)animated {
 	[super viewWillAppear:animated];
 	[self refresh];
+	// Invalidate before creating: a presented player that is re-presented (or
+	// whose appearance is replayed) would otherwise stack a second 0.5 Hz timer
+	// on top of the first and double the AVPlayer polling rate.
+	[self.timer invalidate];
+	self.timer = nil;
 	self.timer = [NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(tick)
 		userInfo:nil repeats:YES];
 }
@@ -355,7 +408,7 @@ enum {
 	LMPlaybackCoordinator *c = [LMPlaybackCoordinator shared];
 	NSString *source = c.currentSource ?: @"netease";
 	BOOL proxied = c.currentIsProxied;
-	if ([source isEqualToString:@"local"]) {
+	if (c.currentTrack.isLocal || c.currentIsLocal || [source isEqualToString:@"local"]) {
 		if (outColor) *outColor = LMColorSuccess();
 		return @"本地曲库";
 	}
@@ -379,16 +432,27 @@ enum {
 	return @"直连";
 }
 
+- (void)updateBadgePill {
+	LMTrack *track = [[LMPlaybackCoordinator shared] currentTrack];
+	UIColor *badgeColor = LMColorTextSecondary();
+	NSString *badgeText = track ? [self badgeTextAndColor:&badgeColor] : @"待机";
+	NSString *sig = [NSString stringWithFormat:@"%@|%@", badgeText, LMColorCacheKey(badgeColor)];
+	if ([sig isEqualToString:self.lastBadgeSignature]) return;
+	self.lastBadgeSignature = sig;
+	[self.badgePill setBadgeText:badgeText dotColor:(track ? badgeColor : LMColorTextMuted())];
+}
+
 - (void)refresh {
 	LMTrack *track = [[LMPlaybackCoordinator shared] currentTrack];
 	self.titleLabel.text = track.name ?: @"未在播放";
 	self.artistLabel.text = track.artist ?: @"";
-	UIColor *badgeColor = LMColorTextSecondary();
-	NSString *badgeText = track ? [self badgeTextAndColor:&badgeColor] : @"待机";
-	[self.badgePill setBadgeText:badgeText dotColor:(track ? badgeColor : LMColorTextMuted())];
+	[self updateBadgePill];
 
 	BOOL playing = [[LMPlaybackCoordinator shared] isPlaying];
-	[self.playButton setImage:LMImagePlayCircle(!playing, 56.0) forState:UIControlStateNormal];
+	self.lastPlaying = playing;
+	[self.playButton setImage:LMImagePlayCircle(playing, 56.0) forState:UIControlStateNormal];
+	[self.lyricsButton setTitleColor:(self.showingLyrics ? LMColorAccent() : LMColorTextSecondary())
+		forState:UIControlStateNormal];
 	[self updateModeButton];
 	[self updateHeart];
 
@@ -396,7 +460,7 @@ enum {
 	BOOL newTrack = !(key == nil ? self.lastTrackKey == nil : [key isEqualToString:(self.lastTrackKey ?: @"")]);
 	if (newTrack) {
 		self.lastTrackKey = key;
-		self.lyricTrackId = 0;
+		self.lyricTrackKey = nil;
 		[self.lyricView setLines:@[]];
 		self.coverView.image = LMImagePlaceholderCoverOnCanvas(248.0, 10.0, LMColorSunken());
 		[self loadCoverForTrack:track];
@@ -412,12 +476,18 @@ enum {
 
 - (void)loadCoverForTrack:(LMTrack *)track {
 	if (track == nil) return;
+	// Anything still in flight belongs to the previous track; without this a
+	// slow 500px cover could land after the next track's cover and stick.
+	[self.coverRequest cancel];
+	self.coverRequest = nil;
+	NSString *key = [track globalKey];
 	if (track.isLocal) {
 		UIImage *art = [[LMLocalMusicService shared] cachedArtworkForTrack:track size:CGSizeMake(248.0, 248.0)];
 		if (art != nil) {
 			self.coverView.image = [[LMImageLoader shared] prebakedArtwork:art
 				cacheKey:[NSString stringWithFormat:@"local:%@:248", track.localPersistentID]
 				side:248.0 radius:10.0 canvas:LMColorSunken()];
+			self.coverView.opaque = YES;
 		} else if (track.localPersistentID != nil) {
 			__weak LMNowPlayingVC *weakSelf = self;
 			dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
@@ -428,20 +498,30 @@ enum {
 					cacheKey:[NSString stringWithFormat:@"local:%@:248", track.localPersistentID]
 					side:248.0 radius:10.0 canvas:LMColorSunken()];
 				dispatch_async(dispatch_get_main_queue(), ^{
-					weakSelf.coverView.image = baked;
+					LMNowPlayingVC *self_ = weakSelf;
+					if (self_ == nil) return;
+					// Dropped the artwork if the queue moved on while MediaPlayer
+					// was extracting the asset.
+					if (key != nil && ![key isEqualToString:(self_.lastTrackKey ?: @"")]) return;
+					self_.coverView.image = baked;
+					self_.coverView.opaque = YES;
 				});
 			});
 		}
 		return;
 	}
 	if ([track.coverPath length] == 0) return;
-	NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:track.coverPath size:400];
+	NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:track.coverPath size:500];
 	if (url == nil) return;
 	__weak LMNowPlayingVC *weakSelf = self;
-	[[LMImageLoader shared] loadImageWithURL:url side:248.0 radius:10.0
+	self.coverRequest = [[LMImageLoader shared] loadImageWithURL:url side:248.0 radius:10.0
 		canvas:LMColorSunken()
 		completion:^(UIImage *image) {
-			if (image != nil) weakSelf.coverView.image = image;
+			LMNowPlayingVC *self_ = weakSelf;
+			if (self_ == nil || image == nil) return;
+			if (key != nil && ![key isEqualToString:(self_.lastTrackKey ?: @"")]) return;
+			self_.coverView.image = image;
+			self_.coverView.opaque = YES;
 		}];
 }
 
@@ -473,10 +553,19 @@ enum {
 	if (!same) {
 		[self refresh];
 	} else {
+		BOOL playing = [[LMPlaybackCoordinator shared] isPlaying];
+		if (playing != self.lastPlaying) {
+			self.lastPlaying = playing;
+			[self.playButton setImage:LMImagePlayCircle(playing, 56.0) forState:UIControlStateNormal];
+		}
 		[self refreshProgress];
+		[self updateBadgePill];
 		[self updateModeButton];
 		if (self.showingLyrics) {
 			[self.lyricView updateToTimeMs:(NSInteger)([[LMMediaEngine shared] currentTime] * 1000.0)];
+		}
+		if (self.sleepOverlay != nil && !self.sleepOverlay.hidden) {
+			[self updateSleepSheetStatus];
 		}
 	}
 }
@@ -494,6 +583,7 @@ enum {
 		icon = LMIconShuffle;
 		color = LMColorAccent();
 	} else if (c.mode == LMPlaybackModeRepeatOne) {
+		icon = LMIconRepeatOne;
 		color = LMColorAccent();
 	}
 	[self.modeButton setImage:[LMIconFactory icon:icon color:color size:22.0]
@@ -503,9 +593,14 @@ enum {
 - (void)updateHeart {
 	LMTrack *track = [[LMPlaybackCoordinator shared] currentTrack];
 	BOOL liked = NO;
-	if (track != nil && [track.trackIdString length] > 0) {
-		liked = [[NSUserDefaults standardUserDefaults] boolForKey:
-			[NSString stringWithFormat:@"lumone.liked.%@", track.trackIdString]];
+	if (track != nil) {
+		if (!track.isLocal && track.trackId > 0) {
+			liked = [[LMNetEaseProvider shared] isTrackLiked:track.trackId];
+			[[LMNetEaseProvider shared] refreshLikedTrackIDsIfNeeded];
+		} else if ([track.trackIdString length] > 0) {
+			liked = [[NSUserDefaults standardUserDefaults] boolForKey:
+				[NSString stringWithFormat:@"lumone.liked.%@", track.trackIdString]];
+		}
 	}
 	self.hearted = liked;
 	[self.heartButton setImage:[LMIconFactory icon:(liked ? LMIconHeartFilled : LMIconHeart)
@@ -517,28 +612,60 @@ enum {
 
 - (void)coverTapped { [self toggleLyrics]; }
 
+- (void)artistTapped {
+	LMTrack *track = [[LMPlaybackCoordinator shared] currentTrack];
+	NSString *artist = [track.artist stringByTrimmingCharactersInSet:
+		[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+	if ([artist length] == 0 || [artist isEqualToString:@"未知歌手"]) return;
+	NSRange sep = [artist rangeOfString:@" / "];
+	if (sep.location != NSNotFound && sep.location > 0) {
+		artist = [artist substringToIndex:sep.location];
+	}
+	NSDictionary *info = @{@"keyword": artist, @"typeIndex": @(0)};
+	[self dismissViewControllerAnimated:YES completion:^{
+		[[NSNotificationCenter defaultCenter] postNotificationName:kLMRequestSearchNotification
+			object:nil userInfo:info];
+	}];
+}
+
 - (void)toggleLyrics {
 	self.showingLyrics = !self.showingLyrics;
+	BOOL target = self.showingLyrics;
 	LMTrack *track = [[LMPlaybackCoordinator shared] currentTrack];
-	[self.lyricsButton setTitleColor:(self.showingLyrics ? LMColorAccent() : LMColorTextSecondary())
+	[self.lyricsButton setTitleColor:(target ? LMColorAccent() : LMColorTextSecondary())
 		forState:UIControlStateNormal];
-	if (self.showingLyrics) {
+	if (target) {
 		[self loadLyricsIfNeeded:track];
 		self.lyricView.alpha = 0.0;
 		self.lyricView.hidden = NO;
+		self.lyricTopFade.hidden = NO;
+		self.lyricBottomFade.hidden = NO;
+		[self.lyricView updateToTimeMs:(NSInteger)([[LMMediaEngine shared] currentTime] * 1000.0)];
 		[UIView animateWithDuration:0.15 animations:^{
 			self.lyricView.alpha = 1.0; self.coverView.alpha = 0.0;
 		} completion:^(BOOL finished) {
-			self.coverView.hidden = YES; self.coverView.alpha = 1.0;
+			(void)finished;
+			// A second tap during the fade already flipped the state back: the
+			// cover must stay visible or the page goes blank behind the lyrics.
+			if (self.showingLyrics) {
+				self.coverView.hidden = YES;
+				self.coverView.alpha = 1.0;
+			}
 		}];
 	} else {
 		self.translationButton.hidden = YES;
+		self.lyricTopFade.hidden = YES;
+		self.lyricBottomFade.hidden = YES;
 		self.coverView.hidden = NO;
 		self.coverView.alpha = 0.0;
 		[UIView animateWithDuration:0.15 animations:^{
 			self.coverView.alpha = 1.0; self.lyricView.alpha = 0.0;
 		} completion:^(BOOL finished) {
-			self.lyricView.hidden = YES; self.lyricView.alpha = 1.0;
+			(void)finished;
+			if (!self.showingLyrics) {
+				self.lyricView.hidden = YES;
+				self.lyricView.alpha = 1.0;
+			}
 		}];
 	}
 }
@@ -552,21 +679,34 @@ enum {
 
 - (void)loadLyricsIfNeeded:(LMTrack *)track {
 	if (track == nil) return;
-	if (track.isLocal) {
-		self.lyricView.lines = [[LMLocalMusicService shared] lyricsForLocalTrack:track];
+	NSString *key = [track globalKey];
+	if ([key length] > 0 && [key isEqualToString:(self.lyricTrackKey ?: @"")]) {
+		[self.lyricView updateToTimeMs:(NSInteger)([[LMMediaEngine shared] currentTime] * 1000.0)];
 		[self updateTranslationAffordance];
 		return;
 	}
-	if (self.lyricTrackId == track.trackId) {
-		[self updateTranslationAffordance];
-		return;
-	}
-	self.lyricTrackId = track.trackId;
+	self.lyricTrackKey = key;
 	__weak LMNowPlayingVC *weakSelf = self;
+	if (track.isLocal) {
+		[[LMLocalMusicService shared] fetchLyricsForLocalTrack:track
+			completion:^(NSArray *lines, BOOL matchedOnline) {
+				(void)matchedOnline;
+				LMNowPlayingVC *self_ = weakSelf;
+				if (self_ == nil) return;
+				if (![key isEqualToString:(self_.lastTrackKey ?: @"")]) return;
+				self_.lyricView.lines = lines;
+				[self_.lyricView updateToTimeMs:(NSInteger)([[LMMediaEngine shared] currentTime] * 1000.0)];
+				[self_ updateTranslationAffordance];
+			}];
+		return;
+	}
 	[[LMLyricService shared] linesForTrackId:track.trackId completion:^(NSArray *lines, NSError *error) {
+		(void)error;
 		LMNowPlayingVC *self_ = weakSelf;
 		if (self_ == nil) return;
+		if (![key isEqualToString:(self_.lastTrackKey ?: @"")]) return;
 		self_.lyricView.lines = lines;
+		[self_.lyricView updateToTimeMs:(NSInteger)([[LMMediaEngine shared] currentTime] * 1000.0)];
 		[self_ updateTranslationAffordance];
 	}];
 }
@@ -593,6 +733,10 @@ enum {
 - (void)cycleMode {
 	LMPlaybackCoordinator *c = [LMPlaybackCoordinator shared];
 	if ([c.queueContext isEqualToString:@"fm"]) {
+		LMTrack *cur = [c currentTrack];
+		if (cur != nil && !cur.isLocal && cur.trackId > 0) {
+			[[LMNetEaseProvider shared] fmTrashTrackId:cur.trackId completion:nil];
+		}
 		[c next];
 		[self refresh];
 		return;
@@ -606,7 +750,14 @@ enum {
 
 - (void)toggleHeart {
 	LMTrack *track = [[LMPlaybackCoordinator shared] currentTrack];
-	if (track == nil || [track.trackIdString length] == 0) return;
+	if (track == nil) return;
+	if (!track.isLocal && track.trackId > 0) {
+		BOOL nextLiked = ![[LMNetEaseProvider shared] isTrackLiked:track.trackId];
+		[[LMNetEaseProvider shared] setTrackId:track.trackId liked:nextLiked completion:nil];
+		[self updateHeart];
+		return;
+	}
+	if ([track.trackIdString length] == 0) return;
 	NSString *key = [NSString stringWithFormat:@"lumone.liked.%@", track.trackIdString];
 	BOOL liked = ![[NSUserDefaults standardUserDefaults] boolForKey:key];
 	[[NSUserDefaults standardUserDefaults] setBool:liked forKey:key];
@@ -620,21 +771,146 @@ enum {
 	[self presentViewController:nav animated:YES completion:nil];
 }
 
-- (void)openSleep {
-	UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"睡眠定时"
-		delegate:self cancelButtonTitle:@"取消" destructiveButtonTitle:nil
-		otherButtonTitles:@"15 分钟倒计时", @"播完本曲停止", @"关闭定时", nil];
-	[sheet showInView:self.view];
+- (void)ensureSleepSheet {
+	if (self.sleepOverlay != nil) return;
+	UIView *overlay = [[UIView alloc] initWithFrame:self.view.bounds];
+	overlay.backgroundColor = [UIColor colorWithRed:0.0 green:0.0 blue:0.0 alpha:0.65];
+	overlay.opaque = NO;
+	overlay.hidden = YES;
+
+	UIButton *backdrop = [UIButton buttonWithType:UIButtonTypeCustom];
+	backdrop.frame = overlay.bounds;
+	[backdrop addTarget:self action:@selector(dismissSleepSheet) forControlEvents:UIControlEventTouchUpInside];
+	[overlay addSubview:backdrop];
+
+	CGFloat cardH = 310.0;
+	UIView *card = [[UIView alloc] initWithFrame:CGRectMake(0.0, overlay.bounds.size.height,
+		kLMScreenWidth, cardH)];
+	card.backgroundColor = LMColorSurface();
+	card.opaque = YES;
+
+	UIView *topBorder = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, kLMScreenWidth, 1.0)];
+	topBorder.backgroundColor = LMColorLineStrong();
+	topBorder.opaque = YES;
+	[card addSubview:topBorder];
+
+	UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 12.0, 160.0, 20.0)];
+	title.backgroundColor = LMColorSurface();
+	title.opaque = YES;
+	title.font = LMFontSection();
+	title.textColor = LMColorTextPrimary();
+	title.text = @"睡眠定时";
+	[card addSubview:title];
+
+	UILabel *status = [[UILabel alloc] initWithFrame:CGRectMake(140.0, 13.0, 164.0, 18.0)];
+	status.backgroundColor = LMColorSurface();
+	status.opaque = YES;
+	status.font = LMFontCaption();
+	status.textColor = LMColorAccent();
+	status.textAlignment = NSTextAlignmentRight;
+	[card addSubview:status];
+	self.sleepSheetStatusLabel = status;
+
+	CGFloat btnW = (kLMScreenWidth - 32.0 - 16.0) / 3.0;
+	NSArray *quickTitles = @[@"15 分钟", @"30 分钟", @"60 分钟"];
+	NSArray *quickTags = @[@15, @30, @60];
+	for (NSUInteger i = 0; i < 3; i++) {
+		UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
+		btn.frame = CGRectMake(16.0 + i * (btnW + 8.0), 44.0, btnW, 40.0);
+		btn.tag = [[quickTags objectAtIndex:i] integerValue];
+		btn.backgroundColor = LMColorSurface();
+		btn.opaque = YES;
+		[btn setBackgroundImage:LMImageCapsuleOnCanvas(LMColorElevated(), LMColorLineStrong(),
+			40.0, LMColorSurface()) forState:UIControlStateNormal];
+		[btn setTitle:[quickTitles objectAtIndex:i] forState:UIControlStateNormal];
+		[btn setTitleColor:LMColorTextPrimary() forState:UIControlStateNormal];
+		btn.titleLabel.font = LMFontSub();
+		[btn addTarget:self action:@selector(sleepOptionTapped:) forControlEvents:UIControlEventTouchUpInside];
+		[card addSubview:btn];
+	}
+
+	NSArray *rowTitles = @[@"播完本曲停止", @"关闭定时", @"取消"];
+	NSArray *rowTags = @[@(-1), @0, @(-2)];
+	for (NSUInteger i = 0; i < 3; i++) {
+		NSInteger tag = [[rowTags objectAtIndex:i] integerValue];
+		UIColor *fill = (tag == -2) ? LMColorBase() : LMColorElevated();
+		UIColor *border = LMColorLineStrong();
+		UIColor *fg = (tag == 0) ? LMColorDanger() : ((tag == -2) ? LMColorTextSecondary() : LMColorTextPrimary());
+		UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
+		btn.frame = CGRectMake(16.0, 96.0 + i * 50.0, kLMScreenWidth - 32.0, 42.0);
+		btn.tag = tag;
+		btn.backgroundColor = LMColorSurface();
+		btn.opaque = YES;
+		[btn setBackgroundImage:LMImageCapsuleOnCanvas(fill, border, 42.0, LMColorSurface())
+			forState:UIControlStateNormal];
+		[btn setTitle:[rowTitles objectAtIndex:i] forState:UIControlStateNormal];
+		[btn setTitleColor:fg forState:UIControlStateNormal];
+		btn.titleLabel.font = LMFontBody();
+		[btn addTarget:self action:@selector(sleepOptionTapped:) forControlEvents:UIControlEventTouchUpInside];
+		[card addSubview:btn];
+	}
+
+	[overlay addSubview:card];
+	[self.view addSubview:overlay];
+	self.sleepOverlay = overlay;
+	self.sleepCard = card;
 }
 
-- (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
-	if (buttonIndex == 0) {
-		[[LMPlaybackCoordinator shared] startSleepTimer:900];
-	} else if (buttonIndex == 1) {
+- (void)updateSleepSheetStatus {
+	LMPlaybackCoordinator *c = [LMPlaybackCoordinator shared];
+	if ([c sleepTimerActive]) {
+		NSInteger secs = (NSInteger)[c sleepRemainingSeconds];
+		if (secs < 0) secs = 0;
+		self.sleepSheetStatusLabel.text = [NSString stringWithFormat:@"剩余 %ld:%02ld",
+			(long)(secs / 60), (long)(secs % 60)];
+	} else if ([c sleepAfterTrack]) {
+		self.sleepSheetStatusLabel.text = @"播完本曲停止";
+	} else {
+		self.sleepSheetStatusLabel.text = @"未开启";
+	}
+}
+
+- (void)openSleep {
+	[self ensureSleepSheet];
+	[self updateSleepSheetStatus];
+	[self.view bringSubviewToFront:self.sleepOverlay];
+	self.sleepOverlay.hidden = NO;
+	self.sleepOverlay.alpha = 0.0;
+	CGRect endFrame = self.sleepCard.frame;
+	endFrame.origin.y = self.sleepOverlay.bounds.size.height - endFrame.size.height;
+	CGRect startFrame = endFrame;
+	startFrame.origin.y = self.sleepOverlay.bounds.size.height;
+	self.sleepCard.frame = startFrame;
+	[UIView animateWithDuration:0.2 animations:^{
+		self.sleepOverlay.alpha = 1.0;
+		self.sleepCard.frame = endFrame;
+	}];
+}
+
+- (void)dismissSleepSheet {
+	if (self.sleepOverlay == nil || self.sleepOverlay.hidden) return;
+	CGRect offFrame = self.sleepCard.frame;
+	offFrame.origin.y = self.sleepOverlay.bounds.size.height;
+	[UIView animateWithDuration:0.18 animations:^{
+		self.sleepOverlay.alpha = 0.0;
+		self.sleepCard.frame = offFrame;
+	} completion:^(BOOL finished) {
+		(void)finished;
+		self.sleepOverlay.hidden = YES;
+		self.sleepOverlay.alpha = 1.0;
+	}];
+}
+
+- (void)sleepOptionTapped:(UIButton *)sender {
+	NSInteger tag = sender.tag;
+	if (tag > 0) {
+		[[LMPlaybackCoordinator shared] startSleepTimer:(NSTimeInterval)(tag * 60)];
+	} else if (tag == -1) {
 		[[LMPlaybackCoordinator shared] startSleepAfterCurrentTrack];
-	} else if (buttonIndex == 2) {
+	} else if (tag == 0) {
 		[[LMPlaybackCoordinator shared] cancelSleepTimer];
 	}
+	[self dismissSleepSheet];
 	[self refreshProgress];
 }
 

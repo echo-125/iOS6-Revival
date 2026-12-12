@@ -14,8 +14,12 @@
 - (void)refresh;
 
 // Three-tier lyric lookup: side-loaded /var/mobile/Media/LumoneLyrics/<pid>.lrc
-// (UTF-8 BOM / UTF-8 / GB18030 / Latin1) -> embedded metadata -> nil.
+// (UTF-8 BOM / UTF-8 / GB18030 / Latin1) -> cached local_lyrics/<pid>.json ->
+// embedded MPMediaItemPropertyLyrics -> online NetEase search + cache.
 - (NSArray *)lyricsForLocalTrack:(LMTrack *)track;
+- (void)fetchLyricsForLocalTrack:(LMTrack *)track
+					  completion:(void (^)(NSArray *lines, BOOL matchedOnline))completion;
+- (void)clearLocalLyricsCache;
 - (UIImage *)artworkForTrack:(LMTrack *)track size:(CGSize)size;
 - (UIImage *)cachedArtworkForTrack:(LMTrack *)track size:(CGSize)size;
 
