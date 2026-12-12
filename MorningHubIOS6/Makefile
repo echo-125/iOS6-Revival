@@ -26,33 +26,39 @@ APPLICATION_NAME = MorningHubIOS6
 # 装到数据分区（/ 只剩 30 MB），postinst 再做 /Applications 软链指向它。
 MorningHubIOS6_INSTALL_PATH = /var/mobile/LegacyApps
 
-MorningHubIOS6_FILES = main.m \
-	AppDelegate.m \
-	RootViewController.m \
-	MHConfig.m \
-	MHAPI.m \
-	MHLog.m \
-	MHAutotest.m \
-	MHModels.m \
-	MHDataStore.m \
-	MHStyle.m \
-	MHToast.m \
-	MHAudioCache.m \
-	MHFeedCache.m \
-	MHAudioPlayer.m \
-	MHPlaylistStore.m \
-	AlarmScheduler.m \
-	BriefingViewController.m \
-	NewsViewController.m \
-	BriefingDetailViewController.m \
-	FeedDetailViewController.m \
-	BroadcastScriptViewController.m \
-	ArchiveViewController.m \
-	AlarmViewController.m \
-	MonitorViewController.m \
-	BedsideViewController.m \
-	SettingsViewController.m \
-	MHQueueEditorViewController.m \
+# 源码按职责分目录（src/App、src/Core、src/Audio、src/Alarm、src/UI、src/Autotest）。
+# Theos 的编译规则支持子目录源文件（规则里自带 mkdir -p $(dir $@)），
+# 所以这里直接写相对路径即可，不需要额外处理 obj 目录层级。
+MH_SRC := src
+
+MorningHubIOS6_FILES = \
+	$(MH_SRC)/App/main.m \
+	$(MH_SRC)/App/AppDelegate.m \
+	$(MH_SRC)/App/RootViewController.m \
+	$(MH_SRC)/Core/MHConfig.m \
+	$(MH_SRC)/Core/MHAPI.m \
+	$(MH_SRC)/Core/MHLog.m \
+	$(MH_SRC)/Core/MHModels.m \
+	$(MH_SRC)/Core/MHDataStore.m \
+	$(MH_SRC)/Audio/MHAudioCache.m \
+	$(MH_SRC)/Audio/MHFeedCache.m \
+	$(MH_SRC)/Audio/MHAudioPlayer.m \
+	$(MH_SRC)/Audio/MHPlaylistStore.m \
+	$(MH_SRC)/Alarm/AlarmScheduler.m \
+	$(MH_SRC)/UI/MHStyle.m \
+	$(MH_SRC)/UI/MHToast.m \
+	$(MH_SRC)/UI/BriefingViewController.m \
+	$(MH_SRC)/UI/NewsViewController.m \
+	$(MH_SRC)/UI/BriefingDetailViewController.m \
+	$(MH_SRC)/UI/FeedDetailViewController.m \
+	$(MH_SRC)/UI/BroadcastScriptViewController.m \
+	$(MH_SRC)/UI/ArchiveViewController.m \
+	$(MH_SRC)/UI/AlarmViewController.m \
+	$(MH_SRC)/UI/MonitorViewController.m \
+	$(MH_SRC)/UI/BedsideViewController.m \
+	$(MH_SRC)/UI/SettingsViewController.m \
+	$(MH_SRC)/UI/MHQueueEditorViewController.m \
+	$(MH_SRC)/Autotest/MHAutotest.m \
 	$(LNK_FILES)
 
 # AVFoundation 与 CoreMedia 必须成对链接：AVFoundation 只前向声明 CMTime，
@@ -60,7 +66,15 @@ MorningHubIOS6_FILES = main.m \
 MorningHubIOS6_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore \
 	AVFoundation CoreMedia MediaPlayer
 
-MorningHubIOS6_CFLAGS = -fobjc-arc $(LNK_CFLAGS)
+# 源码搬到 src/ 子目录后，各文件之间仍用扁平 `#import "MHAPI.h"` 互相引用
+# （53 个文件、上百处 import 全是扁平的，不改成路径形式）。
+# 因此必须把每个源码目录都加进头文件搜索路径，否则编译时找不到头。
+# 用 -I 而不是 -iquote：LegacyNetworkKit 的头也走同一种扁平引用。
+MH_SRC_DIRS = $(MH_SRC)/App $(MH_SRC)/Core $(MH_SRC)/Audio \
+	$(MH_SRC)/Alarm $(MH_SRC)/UI $(MH_SRC)/Autotest
+MH_SRC_IFLAGS = $(addprefix -I,$(MH_SRC_DIRS))
+
+MorningHubIOS6_CFLAGS = -fobjc-arc $(MH_SRC_IFLAGS) $(LNK_CFLAGS)
 MorningHubIOS6_LDFLAGS = $(LNK_LDFLAGS)
 
 # 真机自测代码默认剥离（自测模式只在显式打开时编进去）。

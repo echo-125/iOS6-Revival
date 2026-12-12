@@ -11,7 +11,8 @@ import re, glob, io
 pattern = re.compile(r'selector:\s*([A-Za-z_][A-Za-z0-9_]*)(:)')
 
 changed = []
-for path in glob.glob('*.m'):
+# 源码已按职责分到 src/ 子目录，必须递归找；写死 '*.m' 会静默匹配不到任何文件。
+for path in sorted(glob.glob('src/**/*.m', recursive=True) + glob.glob('cli/*.m')):
     with io.open(path, encoding='utf-8') as fh:
         src = fh.read()
     def repl(m):

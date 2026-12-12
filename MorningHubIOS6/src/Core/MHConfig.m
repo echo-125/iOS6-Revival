@@ -8,7 +8,12 @@ NSString *const MHAudioCacheDirectory = @"/var/mobile/Library/Caches/MorningHub/
 NSString *const MHBriefingCacheDirectory = @"/var/mobile/Library/Caches/MorningHub/briefing";
 NSString *const MHBriefingCachePath = @"/var/mobile/Library/Caches/MorningHub/briefing-latest.json";
 
-NSString *const MHDefaultBaseURL = @"https://example.invalid";
+// 后端地址**不写进源码**：真实值由 scripts/push_config.sh 写入
+// /var/mobile/Library/Application Support/MorningHub/config.plist。
+// 留空是有意的——这样 -isConfigured 会正确返回 NO，界面提示「未配置」，
+// 而不是拿一个占位域名去发请求（那只会得到一堆 DNS 失败）。
+// 本机真实域名见 AGENT.md §19（该文件不入版本库）。
+NSString *const MHDefaultBaseURL = @"";
 
 // v1.0.1：严格 percent-encoding。旧的 stringByAddingPercentEscapesUsingEncoding
 // 不转义 & + = ? # % 等保留字符，城市名/搜索词含这些字符时会拼坏 query。
