@@ -1,0 +1,34 @@
+[1797070130.981] === launch: LumoneIOS6 iPhone on iOS 6.1.3 ===
+[1797070130.983] storage: dirsOK=1 err=(null)
+[1797070130.984] storage: isolation=1
+[1797070130.986] storage: paths
+  /var/mobile/Library/Caches/lumone
+  /var/mobile/Library/Application Support/lumone
+  /var/mobile/Library/Application Support/lumone/lumone_session.json
+  /var/mobile/Library/Caches/lumone/last_queue.json
+  /var/mobile/Library/Caches/lumone/playlists_cache.json
+  /var/mobile/Library/Caches/lumone/cloud_cache.json
+  /var/mobile/Library/Caches/lumone/local_music_cache.json
+  /var/mobile/Library/Caches/lumone/lyrics
+  /var/mobile/Library/Caches/lumone/local_lyrics
+  /var/mobile/lumone_m2.log
+
+[1797070130.987] session: loggedIn=1
+[1797070130.993] ca: using bundle /Applications/LumoneIOS6.app/ca-bundle.crt (override absent)
+[1797070131.022] ca: using bundle /Applications/LumoneIOS6.app/ca-bundle.crt (override absent)
+[1797070131.023] network: control+media clients started
+[1797070131.023] PROXY listening 127.0.0.1:64708
+[1797070131.029] queue: restored 1 tracks idx=0
+[1797070131.035] nowplaying: remote control enabled
+[1797070131.177] cache=hit key=playlists:0:30
+[1797070131.204] ui: root ready rss=15.7 MB
+[1797070131.205] openURL: route=ping url=lmone://ping
+[1797070131.205] route: ping ok
+[1797070131.205] === becameActive ===
+--- session file ---
+-rw------- 1 mobile mobile 1476 Dec 12 18:03 /var/mobile/Library/Application Support/lumone/lumone_session.json
+--- crash files ---
+total 1564
+lrwxr-xr-x 1 root   mobile    45 Dec 11 14:35 LatestCrash-MorningHubIOS6.plist -> MorningHubIOS6_2026-12-11-143548_iPhone.plist
+lrwxr-xr-x 1 root   mobile    45 Dec 11 14:35 LatestCrash.plist -> MorningHubIOS6_2026-12-11-143548_iPhone.plist
+-rw------- 1 mobile mobile 25103 Dec 11 14:35 MorningHubIOS6_2026-12-11-143548_iPhone.plist

@@ -14,4 +14,6 @@ evidence/*
 !evidence/p5/**
 !evidence/p6/
 !evidence/p6/**
+!evidence/ui/
+!evidence/ui/**
 layout/Library/
