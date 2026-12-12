@@ -24,12 +24,22 @@
 - (double)currentTime { return _currentTime; }
 
 - (void)setDuration:(double)duration {
-	_duration = duration > 0.0 ? duration : 0.0;
+	double next = duration > 0.0 ? duration : 0.0;
+	// Called twice a second from the player tick. Repainting an identical track
+	// is pure waste on a 4S, and invalidating the view also re-runs drawRect's
+	// gradient-free but still non-trivial path.
+	if (next == _duration) return;
+	_duration = next;
 	[self setNeedsDisplay];
 }
 
 - (void)setCurrentTime:(double)currentTime {
 	if (_dragging) return;
+	// Sub-pixel changes cannot show: the knob is 12pt wide on a 280pt track.
+	// Skip the redraw unless the value actually moved enough to be visible.
+	double delta = currentTime - _currentTime;
+	if (delta < 0.0) delta = -delta;
+	if (delta < 0.05) return;
 	_currentTime = currentTime;
 	[self setNeedsDisplay];
 }

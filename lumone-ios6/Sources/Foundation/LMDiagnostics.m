@@ -50,22 +50,37 @@ static const unsigned long long kLMMaxLogBytes = 262144ULL; // 256 KB
 	NSTimeInterval ts = [[NSDate date] timeIntervalSince1970];
 	dispatch_async(self.logQueue, ^{
 		@autoreleasepool {
-			NSString *line = [NSString stringWithFormat:@"[%.3f] %@\n", ts, message];
-			NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
-			NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:kLMLogPath error:NULL];
-			unsigned long long existingSize = [[attrs objectForKey:NSFileSize] unsignedLongLongValue];
-			if (existingSize >= kLMMaxLogBytes) {
-				NSString *resetLine = [NSString stringWithFormat:@"[%.3f] [log truncated at 256KB]\n%@", ts, line];
-				[[resetLine dataUsingEncoding:NSUTF8StringEncoding] writeToFile:kLMLogPath atomically:YES];
-				return;
-			}
-			NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:kLMLogPath];
-			if (handle == nil) {
-				[data writeToFile:kLMLogPath atomically:YES];
-			} else {
-				[handle seekToEndOfFile];
-				[handle writeData:data];
-				[handle closeFile];
+			// Logging must never be the reason the app dies. A full data partition
+			// turns -writeData: into an NSException (NSFileHandle raises rather
+			// than returning an error), and this runs on the hot path of every
+			// player and proxy event.
+			@try {
+				NSString *line = [NSString stringWithFormat:@"[%.3f] %@\n", ts, message];
+				NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
+				if (data == nil) return;
+				NSDictionary *attrs = [[NSFileManager defaultManager]
+					attributesOfItemAtPath:kLMLogPath error:NULL];
+				unsigned long long existingSize = [[attrs objectForKey:NSFileSize] unsignedLongLongValue];
+				if (existingSize >= kLMMaxLogBytes) {
+					NSString *resetLine = [NSString stringWithFormat:
+						@"[%.3f] [log truncated at 256KB]\n%@", ts, line];
+					[[resetLine dataUsingEncoding:NSUTF8StringEncoding]
+						writeToFile:kLMLogPath atomically:YES];
+					return;
+				}
+				NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:kLMLogPath];
+				if (handle == nil) {
+					[data writeToFile:kLMLogPath atomically:YES];
+				} else {
+					@try {
+						[handle seekToEndOfFile];
+						[handle writeData:data];
+					} @finally {
+						[handle closeFile];
+					}
+				}
+			} @catch (__unused NSException *e) {
+				// Dropped on purpose: no channel is left to report it.
 			}
 		}
 	});

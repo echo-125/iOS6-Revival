@@ -552,21 +552,35 @@ enum {
 	BOOL same = (key == nil ? self.lastTrackKey == nil : [key isEqualToString:(self.lastTrackKey ?: @"")]);
 	if (!same) {
 		[self refresh];
-	} else {
-		BOOL playing = [[LMPlaybackCoordinator shared] isPlaying];
-		if (playing != self.lastPlaying) {
-			self.lastPlaying = playing;
-			[self.playButton setImage:LMImagePlayCircle(playing, 56.0) forState:UIControlStateNormal];
-		}
-		[self refreshProgress];
-		[self updateBadgePill];
-		[self updateModeButton];
-		if (self.showingLyrics) {
+		return;
+	}
+	BOOL playing = [[LMPlaybackCoordinator shared] isPlaying];
+	if (playing != self.lastPlaying) {
+		self.lastPlaying = playing;
+		[self.playButton setImage:LMImagePlayCircle(playing, 56.0) forState:UIControlStateNormal];
+	}
+	// Paused: nothing advances, so a 2 Hz redraw of the slider, the two time
+	// labels and the lyrics highlight is pure battery burn. The sleep countdown
+	// is the only thing that still moves, and only while it is armed.
+	if (!playing) {
+		BOOL sleepActive = [[LMPlaybackCoordinator shared] sleepTimerActive];
+		if (sleepActive) {
+			[self refreshProgress];
 			[self.lyricView updateToTimeMs:(NSInteger)([[LMMediaEngine shared] currentTime] * 1000.0)];
 		}
 		if (self.sleepOverlay != nil && !self.sleepOverlay.hidden) {
 			[self updateSleepSheetStatus];
 		}
+		return;
+	}
+	[self refreshProgress];
+	[self updateBadgePill];
+	[self updateModeButton];
+	if (self.showingLyrics) {
+		[self.lyricView updateToTimeMs:(NSInteger)([[LMMediaEngine shared] currentTime] * 1000.0)];
+	}
+	if (self.sleepOverlay != nil && !self.sleepOverlay.hidden) {
+		[self updateSleepSheetStatus];
 	}
 }
 

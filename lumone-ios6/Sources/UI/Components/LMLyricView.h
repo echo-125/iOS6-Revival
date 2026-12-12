@@ -1,4 +1,4 @@
-#import "LMLyricView.h"
+#import <UIKit/UIKit.h>
 
 @class LMLyricLine;
 
