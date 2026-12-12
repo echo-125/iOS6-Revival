@@ -1,18 +1,19 @@
 #import "LMQRLoginVC.h"
 #import "LMTheme.h"
 #import "LMNetEaseAuth.h"
-#import "LMNetEaseProvider.h"
 #import "LMSessionStore.h"
-#import "LMLibraryService.h"
-#import "LMPlaybackCoordinator.h"
-#import "LMMediaEngine.h"
-#import "LMTrack.h"
-#import "LMDiagnostics.h"
 #import "LMBackButton.h"
+
+enum {
+	LMTagQRCode = 5701,
+	LMTagQRStatus = 5702,
+	LMTagQRGenerate = 5703,
+};
 
 @interface LMQRLoginVC ()
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UIImageView *qrView;
+@property (nonatomic, strong) UIImageView *qrCard;
 @property (nonatomic, strong) NSTimer *pollTimer;
 @property (nonatomic, copy) NSString *currentKey;
 @property (nonatomic, assign) NSInteger pollTicks;
@@ -23,23 +24,19 @@
 
 - (void)viewDidLoad {
 	[super viewDidLoad];
-	self.title = @"我的";
+	self.title = @"账号登录";
 	self.view.backgroundColor = LMColorBase();
 	self.view.opaque = YES;
 	[LMBackButton installBackOn:self];
 
-	// Content area on a 4s is ~367pt tall (480 - status 20 - nav 44 - tab 49).
-	// Keep every control above y=330 so nothing hides behind the tab bar.
-	UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 6.0, 288.0, 22.0)];
-	title.backgroundColor = LMColorBase();
-	title.opaque = YES;
-	title.textColor = LMColorTextPrimary();
-	title.font = LMFontTitle();
-	title.text = @"账号（P2 临时页）";
-	[self.view addSubview:title];
+	UIImageView *statusCard = [[UIImageView alloc] initWithFrame:CGRectMake(12, 12, 296, 64)];
+	statusCard.image = LMImageCard(10.0);
+	statusCard.opaque = YES;
+	[self.view addSubview:statusCard];
 
-	self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 30.0, 288.0, 34.0)];
-	self.statusLabel.backgroundColor = LMColorBase();
+	self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(28, 21, 264, 46)];
+	self.statusLabel.tag = LMTagQRStatus;
+	self.statusLabel.backgroundColor = LMColorSurface();
 	self.statusLabel.opaque = YES;
 	self.statusLabel.numberOfLines = 2;
 	self.statusLabel.textColor = LMColorTextSecondary();
@@ -47,55 +44,50 @@
 	self.statusLabel.text = @"检查登录状态…";
 	[self.view addSubview:self.statusLabel];
 
-	self.qrView = [[UIImageView alloc] initWithFrame:CGRectMake(90.0, 70.0, 140.0, 140.0)];
+	self.qrCard = [[UIImageView alloc] initWithFrame:CGRectMake(12, 88, 296, 180)];
+	self.qrCard.image = LMImageCardFilled(10.0, LMColorElevated(), LMColorLineStrong());
+	self.qrCard.opaque = YES;
+	[self.view addSubview:self.qrCard];
+
+	self.qrView = [[UIImageView alloc] initWithFrame:CGRectMake(90, 107, 140, 140)];
+	self.qrView.tag = LMTagQRCode;
 	self.qrView.backgroundColor = [UIColor whiteColor];
 	self.qrView.opaque = YES;
 	self.qrView.contentMode = UIViewContentModeScaleToFill;
 	[self.view addSubview:self.qrView];
 
 	UIButton *qrButton = [UIButton buttonWithType:UIButtonTypeCustom];
-	qrButton.frame = CGRectMake(16.0, 218.0, 288.0, 34.0);
-	qrButton.backgroundColor = LMColorRaised();
+	qrButton.frame = CGRectMake(12, 282, 296, 38);
+	qrButton.tag = LMTagQRGenerate;
+	qrButton.backgroundColor = LMColorBase();
 	qrButton.opaque = YES;
+	[qrButton setBackgroundImage:LMImageCapsule(LMColorAccent(), LMColorAccent(), 38.0)
+		forState:UIControlStateNormal];
 	[qrButton setTitle:@"生成登录二维码" forState:UIControlStateNormal];
-	[qrButton setTitleColor:LMColorAccent() forState:UIControlStateNormal];
+	[qrButton setTitleColor:LMColorSunken() forState:UIControlStateNormal];
+	qrButton.titleLabel.font = [UIFont fontWithName:@"HelveticaNeue-Medium" size:15.0];
 	[qrButton addTarget:self action:@selector(onCreateQR) forControlEvents:UIControlEventTouchUpInside];
 	[self.view addSubview:qrButton];
 
-	UIButton *probeButton = [UIButton buttonWithType:UIButtonTypeCustom];
-	probeButton.frame = CGRectMake(16.0, 256.0, 288.0, 34.0);
-	probeButton.backgroundColor = LMColorRaised();
-	probeButton.opaque = YES;
-	[probeButton setTitle:@"拉取样例（歌单/搜索/云盘）" forState:UIControlStateNormal];
-	[probeButton setTitleColor:LMColorAccent() forState:UIControlStateNormal];
-	[probeButton addTarget:self action:@selector(onProbe) forControlEvents:UIControlEventTouchUpInside];
-	[self.view addSubview:probeButton];
-
-	// Minimal P3 playback debug row.
-	NSArray *titles = @[@"播放", @"暂停", @"下一", @"+30s"];
-	for (NSUInteger i = 0; i < [titles count]; i++) {
-		UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-		b.frame = CGRectMake(8.0 + i * 78.0, 298.0, 70.0, 30.0);
-		b.backgroundColor = LMColorRaised();
-		b.opaque = YES;
-		[b setTitle:[titles objectAtIndex:i] forState:UIControlStateNormal];
-		[b setTitleColor:LMColorAccent() forState:UIControlStateNormal];
-		b.tag = (NSInteger)i;
-		[b addTarget:self action:@selector(onPlaybackAction:) forControlEvents:UIControlEventTouchUpInside];
-		[self.view addSubview:b];
-	}
+	UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(16, 332, 288, 36)];
+	hint.backgroundColor = LMColorBase();
+	hint.opaque = YES;
+	hint.numberOfLines = 2;
+	hint.font = LMFontCaption();
+	hint.textColor = LMColorTextMuted();
+	hint.text = @"用网易云音乐 App 扫码，并在手机上确认登录；登录态保存在本机，清理缓存不会丢失。";
+	[self.view addSubview:hint];
 
 	[self refreshStatus];
 	if (![[LMSessionStore shared] loggedIn]) {
 		__weak LMQRLoginVC *weakSelf = self;
-		[[LMNetEaseAuth shared] resolveInitialSessionWithCompletion:^(BOOL loggedIn, BOOL migrated, NSError *error) {
-			LMQRLoginVC *self_ = weakSelf;
-			if (self_ == nil) return;
-			[self_ refreshStatus];
-			if (![self_ isLoggedInNow]) {
-				[self_ onCreateQR];
-			}
-		}];
+		[[LMNetEaseAuth shared] resolveInitialSessionWithCompletion:
+			^(BOOL loggedIn, BOOL migrated, NSError *error) {
+				LMQRLoginVC *self_ = weakSelf;
+				if (self_ == nil) return;
+				[self_ refreshStatus];
+				if (![self_ isLoggedInNow]) [self_ onCreateQR];
+			}];
 	}
 }
 
@@ -107,10 +99,13 @@
 	LMSessionStore *store = [LMSessionStore shared];
 	if ([store loggedIn]) {
 		NSString *nick = [store nickname];
-		self.statusLabel.text = [NSString stringWithFormat:@"已登录 uid=%@ nick=%@",
-			[store uid], ([nick length] > 0 ? nick : @"(未拉取)")];
+		self.statusLabel.text = [NSString stringWithFormat:@"已登录 · %@\nuid=%@",
+			([nick length] > 0 ? nick : @"网易云用户"), [store uid]];
+		self.statusLabel.textColor = LMColorTextPrimary();
+		self.statusLabel.backgroundColor = LMColorSurface();
 	} else {
-		self.statusLabel.text = @"未登录";
+		self.statusLabel.text = @"未登录\n生成二维码后扫码登录";
+		self.statusLabel.textColor = LMColorTextSecondary();
 	}
 }
 
@@ -127,6 +122,7 @@
 		self_.currentKey = key;
 		self_.qrView.image = image;
 		self_.statusLabel.text = @"等待扫码…";
+		self_.statusLabel.textColor = LMColorTextSecondary();
 		[self_ startPolling];
 	}];
 }
@@ -180,7 +176,8 @@
 				case 803: {
 					[self_ stopPolling];
 					NSString *nick = ([nickname length] > 0) ? nickname : @"(已登录)";
-					self_.statusLabel.text = [NSString stringWithFormat:@"登录成功：%@", nick];
+					self_.statusLabel.text = [NSString stringWithFormat:@"登录成功 · %@", nick];
+					self_.statusLabel.textColor = LMColorSuccess();
 					self_.qrView.image = nil;
 					break;
 				}
@@ -189,65 +186,6 @@
 					break;
 			}
 		}];
-}
-
-- (void)onProbe {
-	self.statusLabel.text = @"拉取中…";
-	__weak LMQRLoginVC *weakSelf = self;
-	[[LMLibraryService shared] fetchPlaylistsWithOffset:0 limit:5
-		completion:^(NSArray *playlists, BOOL hasMore, NSError *playlistError) {
-			LMQRLoginVC *self_ = weakSelf;
-			if (self_ == nil) return;
-			NSString *plDesc = playlistError ? @"失败" :
-				[NSString stringWithFormat:@"%lu", (unsigned long)[playlists count]];
-			[[LMLibraryService shared] searchWithKeywords:@"周杰伦" type:LMSearchTypeSong
-				limit:5 offset:0
-				completion:^(NSArray *items, BOOL more, NSError *searchError) {
-					LMQRLoginVC *self2 = weakSelf;
-					if (self2 == nil) return;
-					NSString *searchDesc = searchError ? @"失败" :
-						[NSString stringWithFormat:@"%lu", (unsigned long)[items count]];
-					self2.statusLabel.text = [NSString stringWithFormat:@"歌单=%@ 搜索=%@",
-						plDesc, searchDesc];
-				}];
-		}];
-}
-
-- (void)onPlaybackAction:(UIButton *)sender {
-	LMPlaybackCoordinator *c = [LMPlaybackCoordinator shared];
-	if (sender.tag == 0) {
-		if ([[c queue] count] == 0) {
-			self.statusLabel.text = @"解析可播曲目…";
-			__weak LMQRLoginVC *weakSelf = self;
-			[[LMNetEaseProvider shared] searchWithKeywords:@"周杰伦" type:LMSearchTypeSong
-				limit:5 offset:0
-				completion:^(NSArray *items, BOOL hasMore, NSError *error) {
-					LMQRLoginVC *self_ = weakSelf;
-					if (self_ == nil) return;
-					if ([items count] == 0) {
-						self_.statusLabel.text = @"未找到可播曲目";
-						return;
-					}
-					[c setQueue:items startIndex:0];
-					[c play];
-					self_.statusLabel.text = [NSString stringWithFormat:@"播放：%@",
-						[(LMTrack *)[items objectAtIndex:0] name]];
-				}];
-		} else {
-			[c play];
-			self.statusLabel.text = @"▶ 播放";
-		}
-	} else if (sender.tag == 1) {
-		[c pause];
-		self.statusLabel.text = @"⏸ 暂停";
-	} else if (sender.tag == 2) {
-		[c next];
-		self.statusLabel.text = @"⏭ 下一首";
-	} else {
-		double t = [[LMMediaEngine shared] currentTime] + 30.0;
-		[c seekTo:t];
-		self.statusLabel.text = [NSString stringWithFormat:@"Seek %.0fs", t];
-	}
 }
 
 - (void)viewWillDisappear:(BOOL)animated {

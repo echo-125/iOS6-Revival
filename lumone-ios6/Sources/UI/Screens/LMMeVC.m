@@ -1,6 +1,7 @@
 #import "LMMeVC.h"
 #import "LMTheme.h"
 #import "LMToast.h"
+#import "LMIconFactory.h"
 #import "LMSessionStore.h"
 #import "LMStoragePaths.h"
 #import "LMLibraryService.h"
@@ -13,8 +14,97 @@
 #import "LMSourceManagerVC.h"
 #import "LMAlarmSettingsVC.h"
 
+enum {
+	LMTagMeProfile = 5400,
+	LMTagMeInitial = 5401,
+	LMTagMeName = 5402,
+	LMTagMeStatus = 5403,
+	LMTagMeSectionTitle = 5410,
+};
+
+@interface LMMeCell : UITableViewCell
+@property (nonatomic, strong) UIImageView *cardBackground;
+@property (nonatomic, strong) UIImageView *iconView;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UILabel *detailLabel;
+@property (nonatomic, strong) UIImageView *chevronView;
+@property (nonatomic, strong) UIView *separator;
+- (void)configureTitle:(NSString *)title detail:(NSString *)detail icon:(LMIcon)icon
+	position:(LMGroupCardPosition)position showsChevron:(BOOL)showsChevron;
+@end
+
+@implementation LMMeCell
+
+- (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+	self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+	if (self) {
+		self.backgroundColor = LMColorBase();
+		self.contentView.backgroundColor = LMColorBase();
+		self.contentView.opaque = YES;
+		self.selectionStyle = UITableViewCellSelectionStyleNone;
+		self.accessoryType = UITableViewCellAccessoryNone;
+
+		_cardBackground = [[UIImageView alloc] initWithFrame:CGRectMake(12, 0, 296, 48)];
+		_cardBackground.tag = 11;
+		_cardBackground.opaque = YES;
+		[self.contentView addSubview:_cardBackground];
+
+		_iconView = [[UIImageView alloc] initWithFrame:CGRectMake(28, 15, 18, 18)];
+		_iconView.tag = 12;
+		_iconView.backgroundColor = LMColorSurface();
+		_iconView.opaque = YES;
+		[self.contentView addSubview:_iconView];
+
+		_titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(58, 14, 96, 20)];
+		_titleLabel.backgroundColor = LMColorSurface();
+		_titleLabel.opaque = YES;
+		_titleLabel.font = LMFontBody();
+		_titleLabel.textColor = LMColorTextPrimary();
+		_titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+		[self.contentView addSubview:_titleLabel];
+
+		_detailLabel = [[UILabel alloc] initWithFrame:CGRectMake(132, 16, 144, 18)];
+		_detailLabel.backgroundColor = LMColorSurface();
+		_detailLabel.opaque = YES;
+		_detailLabel.font = LMFontSub();
+		_detailLabel.textColor = LMColorTextMuted();
+		_detailLabel.textAlignment = NSTextAlignmentRight;
+		_detailLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+		[self.contentView addSubview:_detailLabel];
+
+		_chevronView = [[UIImageView alloc] initWithFrame:CGRectMake(288, 17, 12, 14)];
+		_chevronView.tag = 13;
+		_chevronView.image = LMImageChevron(14);
+		_chevronView.backgroundColor = LMColorSurface();
+		_chevronView.opaque = YES;
+		[self.contentView addSubview:_chevronView];
+
+		_separator = LMSeparatorLine(242.0, LMColorLine());
+		_separator.frame = CGRectMake(58, 48.0 - _separator.frame.size.height,
+			242.0, _separator.frame.size.height);
+		[self.contentView addSubview:_separator];
+	}
+	return self;
+}
+
+- (void)configureTitle:(NSString *)title detail:(NSString *)detail icon:(LMIcon)icon
+	position:(LMGroupCardPosition)position showsChevron:(BOOL)showsChevron {
+	_cardBackground.image = LMImageGroupCard(position);
+	_iconView.image = [LMIconFactory icon:icon color:LMColorTextSecondary() size:18];
+	_titleLabel.text = title ?: @"";
+	_detailLabel.text = detail ?: @"";
+	_chevronView.hidden = !showsChevron;
+	_separator.hidden = (position == LMGroupCardBottom);
+}
+
+@end
+
 @interface LMMeVC ()
 @property (nonatomic, strong) NSArray *sections;
+@property (nonatomic, strong) UILabel *profileName;
+@property (nonatomic, strong) UILabel *profileStatus;
+@property (nonatomic, strong) UILabel *profileInitial;
+@property (nonatomic, strong) UIImageView *profileDot;
 @end
 
 @implementation LMMeVC
@@ -23,29 +113,129 @@
 	[super viewDidLoad];
 	self.title = @"我的";
 	self.sections = @[
-		@[@"account"],
 		@[@"source", @"alarm"],
 		@[@"quality", @"cache"],
 		@[@"about", @"diag"],
 	];
+	[self buildProfileHeader];
 }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return [self.sections count]; }
+- (void)buildProfileHeader {
+	UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kLMScreenWidth, 84)];
+	header.backgroundColor = LMColorBase();
+	header.opaque = YES;
+	header.tag = LMTagMeProfile;
+	header.userInteractionEnabled = YES;
+	[header addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
+		action:@selector(openAccount)]];
+
+	UIImageView *card = [[UIImageView alloc] initWithFrame:CGRectMake(12, 12, 296, 68)];
+	card.image = LMImageCard(10.0);
+	card.opaque = YES;
+	[header addSubview:card];
+
+	UIImageView *badge = [[UIImageView alloc] initWithFrame:CGRectMake(26, 24, 44, 44)];
+	badge.image = LMImageCircle(44.0, LMColorAccentSurface(), LMColorAccentTranslation());
+	badge.opaque = YES;
+	[header addSubview:badge];
+
+	self.profileInitial = [[UILabel alloc] initWithFrame:CGRectMake(36, 32, 24, 24)];
+	self.profileInitial.tag = LMTagMeInitial;
+	self.profileInitial.backgroundColor = LMColorAccentSurface();
+	self.profileInitial.opaque = YES;
+	self.profileInitial.font = [UIFont fontWithName:@"HelveticaNeue-Medium" size:19.0];
+	self.profileInitial.textColor = LMColorAccent();
+	self.profileInitial.textAlignment = NSTextAlignmentCenter;
+	self.profileInitial.text = @"L";
+	[header addSubview:self.profileInitial];
+
+	self.profileName = [[UILabel alloc] initWithFrame:CGRectMake(82, 24, 196, 22)];
+	self.profileName.tag = LMTagMeName;
+	self.profileName.backgroundColor = LMColorSurface();
+	self.profileName.opaque = YES;
+	self.profileName.font = [UIFont fontWithName:@"HelveticaNeue-Medium" size:17.0];
+	self.profileName.textColor = LMColorTextPrimary();
+	self.profileName.lineBreakMode = NSLineBreakByTruncatingTail;
+	[header addSubview:self.profileName];
+
+	self.profileDot = [[UIImageView alloc] initWithFrame:CGRectMake(82, 51, 6, 6)];
+	self.profileDot.image = LMImageDot(6.0, LMColorSuccess());
+	[header addSubview:self.profileDot];
+
+	self.profileStatus = [[UILabel alloc] initWithFrame:CGRectMake(92, 45, 186, 16)];
+	self.profileStatus.tag = LMTagMeStatus;
+	self.profileStatus.backgroundColor = LMColorSurface();
+	self.profileStatus.opaque = YES;
+	self.profileStatus.font = LMFontSub();
+	self.profileStatus.textColor = LMColorTextSecondary();
+	[header addSubview:self.profileStatus];
+
+	UIImageView *chevron = [[UIImageView alloc] initWithFrame:CGRectMake(286, 39, 12, 14)];
+	chevron.image = LMImageChevron(14);
+	chevron.backgroundColor = LMColorSurface();
+	chevron.opaque = YES;
+	[header addSubview:chevron];
+
+	self.tableView.tableHeaderView = header;
+	[self refreshProfile];
+}
+
+- (void)refreshProfile {
+	LMSessionStore *store = [LMSessionStore shared];
+	BOOL loggedIn = [store loggedIn];
+	NSString *nick = [store nickname];
+	if ([nick length] == 0) nick = loggedIn ? @"网易云用户" : @"点击扫码登录";
+	self.profileName.text = nick;
+	if ([nick length] > 0) self.profileInitial.text = [nick substringToIndex:1];
+	self.profileStatus.text = loggedIn ? @"已登录 · 网易云" : @"登录态已过期，点击扫码";
+	self.profileStatus.textColor = loggedIn ? LMColorTextSecondary() : LMColorDanger();
+	self.profileDot.image = LMImageDot(6.0,
+		loggedIn ? LMColorSuccess() : LMColorDanger());
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+	[super viewWillAppear:animated];
+	[self refreshProfile];
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+	(void)tableView;
+	return [self.sections count];
+}
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+	(void)tableView;
 	return [[self.sections objectAtIndex:section] count];
 }
 
-- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section { return 22.0; }
-
-- (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
-	UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kLMScreenWidth, 22)];
-	v.backgroundColor = LMColorBase();
-	v.opaque = YES;
-	return v;
+- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
+	(void)tableView;
+	(void)section;
+	return 28.0;
 }
 
-- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath { return 50.0; }
+- (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
+	(void)tableView;
+	NSArray *titles = @[@"曲库与服务", @"播放与存储", @"系统与诊断"];
+	UIView *view = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kLMScreenWidth, 28)];
+	view.backgroundColor = LMColorBase();
+	view.opaque = YES;
+	UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(12, 7, 220, 16)];
+	label.tag = LMTagMeSectionTitle + section;
+	label.backgroundColor = LMColorBase();
+	label.opaque = YES;
+	label.font = [UIFont fontWithName:@"HelveticaNeue-Medium" size:12.0];
+	label.textColor = LMColorTextMuted();
+	label.text = [titles objectAtIndex:section];
+	[view addSubview:label];
+	return view;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+	(void)tableView;
+	(void)indexPath;
+	return 48.0;
+}
 
 - (NSString *)keyForIndex:(NSIndexPath *)indexPath {
 	return [[self.sections objectAtIndex:indexPath.section] objectAtIndex:indexPath.row];
@@ -53,55 +243,63 @@
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
 	static NSString *ident = @"me";
-	UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:ident];
-	if (cell == nil) {
-		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:ident];
-		cell.backgroundColor = LMColorBase();
-		cell.contentView.backgroundColor = LMColorBase();
-		cell.contentView.opaque = YES;
-		cell.selectionStyle = UITableViewCellSelectionStyleNone;
-		cell.textLabel.backgroundColor = LMColorBase();
-		cell.textLabel.textColor = LMColorTextPrimary();
-		cell.textLabel.font = LMFontBody();
-		cell.detailTextLabel.backgroundColor = LMColorBase();
-		cell.detailTextLabel.textColor = LMColorTextSecondary();
-		cell.detailTextLabel.font = LMFontSub();
-	}
+	LMMeCell *cell = [tableView dequeueReusableCellWithIdentifier:ident];
+	if (cell == nil) cell = [[LMMeCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:ident];
+
 	NSString *key = [self keyForIndex:indexPath];
 	NSString *title = @"";
 	NSString *detail = @"";
-	BOOL chevron = NO;
-	if ([key isEqualToString:@"account"]) {
-		LMSessionStore *s = [LMSessionStore shared];
-		title = @"账号";
-		if ([s loggedIn]) detail = ([s.nickname length] > 0 ? s.nickname : [NSString stringWithFormat:@"uid=%@", s.uid]);
-		else detail = @"未登录 · 扫码登录";
-		chevron = YES;
-	} else if ([key isEqualToString:@"source"]) { title = @"音源管理"; detail = @"网易云 / 解锁源"; chevron = YES; }
-	else if ([key isEqualToString:@"alarm"]) { title = @"闹钟设置"; detail = @"每日 / 仅一次"; chevron = YES; }
-	else if ([key isEqualToString:@"quality"]) {
-		BOOL fast = [[NSUserDefaults standardUserDefaults] integerForKey:@"lumone.audioQuality"] == 1;
-		title = @"播放与音质"; detail = fast ? @"极速 64k" : @"标准 128k"; chevron = YES;
-	} else if ([key isEqualToString:@"cache"]) { title = @"存储与缓存"; detail = @"清理缓存（保留登录）"; chevron = YES; }
-	else if ([key isEqualToString:@"about"]) { title = @"关于 Lumone"; detail = LM_VERSION; }
-	else if ([key isEqualToString:@"diag"]) {
+	LMIcon icon = LMIconInfo;
+	BOOL chevron = YES;
+	BOOL fast = [[NSUserDefaults standardUserDefaults] integerForKey:@"lumone.audioQuality"] == 1;
+
+	if ([key isEqualToString:@"source"]) {
+		title = @"音源管理";
+		detail = @"网易云 / 解锁源";
+		icon = LMIconSource;
+	} else if ([key isEqualToString:@"alarm"]) {
+		title = @"闹钟设置";
+		detail = @"每日 / 仅一次";
+		icon = LMIconAlarm;
+	} else if ([key isEqualToString:@"quality"]) {
+		title = @"播放与音质";
+		detail = fast ? @"极速 64k" : @"标准 128k";
+		icon = LMIconQuality;
+	} else if ([key isEqualToString:@"cache"]) {
+		title = @"存储与缓存";
+		detail = @"清理（保留登录）";
+		icon = LMIconStorage;
+	} else if ([key isEqualToString:@"about"]) {
+		title = @"关于 Lumone";
+		detail = LM_VERSION;
+		icon = LMIconInfo;
+		chevron = NO;
+	} else if ([key isEqualToString:@"diag"]) {
 		NSString *ca = [[[LMNetworkClient controlClient] caBundlePath] lastPathComponent];
+		(void)ca;
 		title = @"诊断";
-		detail = [NSString stringWithFormat:@"RSS %.1fMB · 代理 %d:%u · CA %@",
+		detail = [NSString stringWithFormat:@"RSS %.1fMB · :%u",
 			[[LMDiagnostics shared] residentMegabytes],
-			[[LMAudioProxy shared] running] ? 1 : 0, (unsigned int)[[LMAudioProxy shared] port], ca];
+			(unsigned int)[[LMAudioProxy shared] port]];
+		icon = LMIconScan;
+		chevron = NO;
 	}
-	cell.textLabel.text = title;
-	cell.detailTextLabel.text = detail;
-	cell.accessoryType = chevron ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
+
+	NSInteger row = indexPath.row;
+	NSInteger count = [[self.sections objectAtIndex:indexPath.section] count];
+	LMGroupCardPosition position = LMGroupCardMiddle;
+	if (row == 0) position = LMGroupCardTop;
+	if (row == count - 1) position = (row == 0) ? LMGroupCardTop : LMGroupCardBottom;
+	if (count == 1) position = LMGroupCardTop;
+	[cell configureTitle:title detail:detail icon:icon position:position showsChevron:chevron];
 	return cell;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
 	NSString *key = [self keyForIndex:indexPath];
-	if ([key isEqualToString:@"account"]) {
-		[self.navigationController pushViewController:[[LMQRLoginVC alloc] init] animated:YES];
-	} else if ([key isEqualToString:@"source"]) {
+	UITableViewCell *cell = [tableView cellForRowAtIndexPath:indexPath];
+	cell.selected = NO;
+	if ([key isEqualToString:@"source"]) {
 		[self.navigationController pushViewController:[[LMSourceManagerVC alloc] init] animated:YES];
 	} else if ([key isEqualToString:@"alarm"]) {
 		[self.navigationController pushViewController:[[LMAlarmSettingsVC alloc] init] animated:YES];
@@ -115,12 +313,24 @@
 	} else if ([key isEqualToString:@"cache"]) {
 		[[LMLibraryService shared] clearAllCaches];
 		NSFileManager *fm = [NSFileManager defaultManager];
-		[fm removeItemAtPath:[[[LMStoragePaths shared] cachesDirectory] stringByAppendingPathComponent:@"lyrics"] error:NULL];
-		[fm removeItemAtPath:[[[LMStoragePaths shared] cachesDirectory] stringByAppendingPathComponent:@"covers"] error:NULL];
+		[fm removeItemAtPath:[[[LMStoragePaths shared] cachesDirectory]
+			stringByAppendingPathComponent:@"lyrics"] error:NULL];
+		[fm removeItemAtPath:[[[LMStoragePaths shared] cachesDirectory]
+			stringByAppendingPathComponent:@"covers"] error:NULL];
 		BOOL still = [[LMSessionStore shared] loggedIn];
 		[LMToast showMessage:still ? @"缓存已清理，登录已保留" : @"缓存已清理"];
 		[tableView reloadData];
+	} else if ([key isEqualToString:@"diag"]) {
+		NSString *ca = [[[LMNetworkClient controlClient] caBundlePath] lastPathComponent];
+		[LMToast showMessage:[NSString stringWithFormat:@"RSS %.1fMB · 代理 %d:%u · CA %@",
+			[[LMDiagnostics shared] residentMegabytes],
+			[[LMAudioProxy shared] running] ? 1 : 0,
+			(unsigned int)[[LMAudioProxy shared] port], ca]];
 	}
+}
+
+- (void)openAccount {
+	[self.navigationController pushViewController:[[LMQRLoginVC alloc] init] animated:YES];
 }
 
 @end
