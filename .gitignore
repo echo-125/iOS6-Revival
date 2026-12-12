@@ -14,15 +14,19 @@ layout/Library/
 *.deb
 *.ipa
 
-# 半成品项目与本地 Agent 规范，不纳入版本控制
-DailyNews/
+# 本地 Agent 规范，不纳入版本控制
 AGENT.md
 # Kumone 的可行性分析是本地调研材料，不随仓库分发
 kumone-ios6/Kumone-LocalAudioProxy-Feasibility.md
 
-# 本地工作产物与第三方参考资料，不入库
-.scratch/
+# 保留但不入库的本地项目
+#   DailyNews/ —— 半成品，未完成
+#   yozora/    —— 第三方开源浏览器项目，自带独立 .git
+DailyNews/
 yozora/
+
+# 临时工作产物，不入库
+.scratch/
 
 # LegacyNetworkKit：prebuilt/include、prebuilt/lib、resources 都是接入必需品，
 # 全部入库。只有依赖源码树和下载的 tarball 不入库。
