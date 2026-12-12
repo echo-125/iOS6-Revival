@@ -8,6 +8,7 @@
 
 @interface LMNowPlayingCenter ()
 @property (nonatomic, strong) dispatch_queue_t queue;
+@property (nonatomic, copy) NSString *currentTrackKey;
 @end
 
 @implementation LMNowPlayingCenter
@@ -49,6 +50,7 @@
 		[self clear];
 		return;
 	}
+	NSString *trackKey = [track globalKey] ?: (track.name ?: @"");
 	NSMutableDictionary *info = [NSMutableDictionary dictionary];
 	info[MPMediaItemPropertyTitle] = track.name ?: @"";
 	info[MPMediaItemPropertyArtist] = track.artist ?: @"";
@@ -58,14 +60,33 @@
 	}
 	info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @(currentTime);
 	info[MPNowPlayingInfoPropertyPlaybackRate] = @(rate);
+	// Setting nowPlayingInfo replaces the whole dictionary, so every update
+	// (pause, seek, rate change) used to wipe the lock-screen artwork. Carry the
+	// current cover over unless this is a different track.
+	NSDictionary *current = [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo;
+	if ([trackKey isEqualToString:(self.currentTrackKey ?: @"")]) {
+		id artwork = [current objectForKey:MPMediaItemPropertyArtwork];
+		if (artwork != nil) {
+			info[MPMediaItemPropertyArtwork] = artwork;
+		}
+	}
+	self.currentTrackKey = trackKey;
 	[MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = info;
 
 	if (coverURL != nil) {
 		// Lazily attach a 400px cover; never blocks the player.
+		__weak LMNowPlayingCenter *weakSelf = self;
 		[[LMImageLoader shared] loadLargeImageWithURL:coverURL completion:^(UIImage *image) {
-			if (image == nil) return;
+			LMNowPlayingCenter *self_ = weakSelf;
+			if (self_ == nil || image == nil) return;
 			MPMediaItemArtwork *artwork = [[MPMediaItemArtwork alloc] initWithImage:image];
-			dispatch_async(self.queue, ^{
+			dispatch_async(self_.queue, ^{
+				// The track may have changed while the cover decoded: only apply
+				// the artwork if this reply still belongs to the current track,
+				// otherwise a slow cover stomps the newer one (out-of-order).
+				LMNowPlayingCenter *self2 = weakSelf;
+				if (self2 == nil) return;
+				if (![trackKey isEqualToString:(self2.currentTrackKey ?: @"")]) return;
 				NSMutableDictionary *cur = [[MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo mutableCopy];
 				if (cur == nil) cur = [NSMutableDictionary dictionary];
 				cur[MPMediaItemPropertyArtwork] = artwork;
@@ -76,6 +97,7 @@
 }
 
 - (void)clear {
+	self.currentTrackKey = nil;
 	[MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = nil;
 }
 

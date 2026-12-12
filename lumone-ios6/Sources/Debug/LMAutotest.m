@@ -66,8 +66,9 @@ static int gFailures = 0;
 @end
 
 @implementation LMMockSource
-- (void)resolveTrack:(LMTrack *)track completion:(void (^)(LMPlaybackResource *, NSError *))completion {
+- (LNKTask *)resolveTrack:(LMTrack *)track completion:(void (^)(LMPlaybackResource *, NSError *))completion {
 	if (self.handler) self.handler(track, completion);
+	return nil;
 }
 @end
 

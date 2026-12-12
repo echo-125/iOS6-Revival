@@ -1064,7 +1064,13 @@ static BOOL LNKParseContentRange(NSString *cr, long long *start, long long *end,
 			continue;
 		}
 		NSTimeInterval ttl = (t.request.timeout > 0) ? t.request.timeout : _defaultTimeout;
-		if (t.startedAt > 0 && ([NSDate timeIntervalSinceReferenceDate] - t.startedAt) > ttl + 5.0) {
+		// A media stream is a *live* transfer: the socket legitimately stays open
+		// for the whole track, and for as long as the user has it paused. Applying
+		// the 605 s wall-clock cap to it killed playback of any track (or any
+		// pause) longer than ten minutes. Stall detection for media is done by
+		// curl's own low-speed limits plus the transfer's idle heuristics.
+		if (t.mode != LNKModeMediaStream &&
+			t.startedAt > 0 && ([NSDate timeIntervalSinceReferenceDate] - t.startedAt) > ttl + 5.0) {
 			[self lnk_completeTransfer:t curlResult:CURLE_OPERATION_TIMEDOUT];
 			continue;
 		}
@@ -1130,15 +1136,20 @@ static BOOL LNKParseContentRange(NSString *cr, long long *start, long long *end,
 		// timeout guard for the whole batch: per-handle timeouts are low-speed limits,
 		// this is the hard stop. 用「当前活动请求里最大的 req.timeout」而不是全局默认值，
 		// 否则 req.timeout=300 的大文件下载会在默认 60s 就被误杀（真机 prefetch 实测踩到）。
+		// Media streams are excluded: they are intentionally long-lived (see above).
 		NSTimeInterval maxTO = _defaultTimeout;
+		BOOL onlyMedia = YES;
 		for (LNKTransfer *t in _active) {
+			if (t.mode != LNKModeMediaStream) onlyMedia = NO;
 			NSTimeInterval tt = (t.request.timeout > 0) ? t.request.timeout : _defaultTimeout;
 			if (tt > maxTO) maxTO = tt;
 		}
 		NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-		if (now > pumpStart + maxTO + 5.0) {
+		if (!onlyMedia && now > pumpStart + maxTO + 5.0) {
 			NSArray *snapshot = [_active copy];
 			for (LNKTransfer *t in snapshot) {
+				// Never expire a live media stream here; its own idle handling owns it.
+				if (t.mode == LNKModeMediaStream) continue;
 				[self lnk_completeTransfer:t curlResult:CURLE_OPERATION_TIMEDOUT];
 			}
 			break;
@@ -1191,7 +1202,13 @@ static BOOL LNKParseContentRange(NSString *cr, long long *start, long long *end,
 			}
 
 			BOOL cross = ![self lnk_sameOrigin:t.request.url other:next];
-			if (cross)
+			// An HTTPS -> HTTP downgrade is a cross-origin move even when the host
+			// matches: everything that was confidential on the wire is no longer
+			// confidential, so the same scrubbing rules apply.
+			BOOL downgrade = ([t.request.url.lowercaseString hasPrefix:@"https://"] &&
+				[next.lowercaseString hasPrefix:@"http://"]);
+			BOOL scrub = (cross || downgrade);
+			if (scrub)
 				[t.cookieAccumulator removeAllObjects];
 			LNKRequest *r = [[LNKRequest alloc] init];
 			r.url = next;
@@ -1202,8 +1219,8 @@ static BOOL LNKParseContentRange(NSString *cr, long long *start, long long *end,
 			NSMutableDictionary *hdrs = [NSMutableDictionary dictionary];
 			for (NSString *name in t.request.headers) {
 				NSString *lower = [name lowercaseString];
-				// cross-origin hops never carry credentials or a referer
-				if (cross && ([lower isEqualToString:@"authorization"] ||
+				// cross-origin / downgraded hops never carry credentials or a referer
+				if (scrub && ([lower isEqualToString:@"authorization"] ||
 					[lower isEqualToString:@"cookie"] ||
 					[lower isEqualToString:@"origin"] ||
 					[lower isEqualToString:@"referer"]))
@@ -1219,6 +1236,21 @@ static BOOL LNKParseContentRange(NSString *cr, long long *start, long long *end,
 				body = nil;
 				[hdrs removeObjectForKey:@"Content-Type"];
 				[hdrs removeObjectForKey:@"Content-Length"];
+			} else if (scrub && body != nil && [body length] > 0) {
+				// 307/308 preserve the method *and* the body by definition, but
+				// re-sending an encrypted/credentialed payload to an origin we do
+				// not trust hands that payload to whoever redirected us. Refuse
+				// rather than silently replaying it.
+				NSError *rerr = [NSError errorWithDomain:LNKErrorDomain
+					code:LNKErrorCodeRedirectNotAllowed
+					userInfo:@{NSLocalizedDescriptionKey:
+						@"refusing to replay request body across untrusted redirect"}];
+				[self lnk_finishMediaIfNeeded:t error:rerr];
+				[self lnk_teardownHandle:t];
+				[self lnk_finishTransfer:t];
+				if (t.completion)
+					[self lnk_deliver:t.completion response:nil data:nil error:rerr];
+				return;
 			}
 			r.method = method;
 			r.body = body;
@@ -1413,9 +1445,17 @@ static BOOL LNKParseContentRange(NSString *cr, long long *start, long long *end,
 	NSString *origin = [self lnk_originOf:base];
 	if (!origin)
 		return nil;
-	if ([location hasPrefix:@"//"])
-		return [NSString stringWithFormat:@"%@:%@",
-			[[base substringToIndex:5] lowercaseString], location];
+	if ([location hasPrefix:@"//"]) {
+		// Protocol-relative: keep the scheme of the base, not "http:" literally.
+		// The old code sliced the first 5 characters of the base ("https" for an
+		// https base) and appended ":" + "//host/path", producing "https://host"
+		// only by luck of the prefix length; over anything else it emitted
+		// "http:://host/path", which curl rejects.
+		NSString *scheme = [origin rangeOfString:@"://"].location != NSNotFound
+			? [[origin substringToIndex:[origin rangeOfString:@"://"].location] lowercaseString]
+			: @"https";
+		return [NSString stringWithFormat:@"%@:%@", scheme, location];
+	}
 	if ([location hasPrefix:@"/"])
 		return [origin stringByAppendingString:location];
 	// relative path: resolve against the base directory

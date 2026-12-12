@@ -28,12 +28,13 @@
 	[[NSUserDefaults standardUserDefaults] synchronize];
 }
 
-- (void)resolveTrack:(LMTrack *)track completion:(void (^)(LMPlaybackResource *, NSError *))completion {
+- (LNKTask *)resolveTrack:(LMTrack *)track completion:(void (^)(LMPlaybackResource *, NSError *))completion {
 	NSString *kw = [LMCrypto percentEscape:track.name ?: @""];
 	NSString *search = [NSString stringWithFormat:
 		@"http://mobilecdn.kugou.com/api/v3/search/song?keyword=%@&page=1&pagesize=10", kw];
-	[[LMNetworkClient controlClient] GETJSON:search headers:nil
+	return [[LMNetworkClient controlClient] GETJSON:search headers:nil
 		completion:^(id json, NSInteger status, NSError *error) {
+			(void)status;
 			NSDictionary *data = [json isKindOfClass:[NSDictionary class]] ? [json objectForKey:@"data"] : nil;
 			NSArray *info = [data isKindOfClass:[NSDictionary class]] ? [data objectForKey:@"info"] : nil;
 			if (error != nil || ![info isKindOfClass:[NSArray class]]) {
@@ -41,14 +42,26 @@
 				return;
 			}
 			NSString *hash = nil;
-			for (NSDictionary *item in info) {
+			for (id rawItem in info) {
+				if (![rawItem isKindOfClass:[NSDictionary class]]) continue;
+				NSDictionary *item = (NSDictionary *)rawItem;
+				// Every field is provider JSON and can be NSNull: passing NSNull
+				// into -rangeOfString:/-integerValue crashes the resolver.
 				NSString *name = [item objectForKey:@"songname"];
+				if (![name isKindOfClass:[NSString class]]) name = @"";
 				NSString *artist = [item objectForKey:@"singername"];
-				NSInteger dur = [[item objectForKey:@"duration"] integerValue] * 1000;
+				if (![artist isKindOfClass:[NSString class]]) artist = @"";
+				// Kugou reports duration in whole seconds; normalise to ms.
+				id durRaw = [item objectForKey:@"duration"];
+				NSInteger dur = [durRaw respondsToSelector:@selector(integerValue)]
+					? [durRaw integerValue] * 1000 : 0;
 				if ([LMUnblockAggregator isAcceptableCandidate:name artist:artist
 					duration:dur expected:track]) {
-					hash = [item objectForKey:@"hash"];
-					break;
+					id h = [item objectForKey:@"hash"];
+					if ([h isKindOfClass:[NSString class]] && [h length] > 0) {
+						hash = h;
+						break;
+					}
 				}
 			}
 			if ([hash length] == 0) { if (completion) completion(nil, error); return; }
@@ -57,6 +70,7 @@
 				@"http://trackercdn.kugou.com/i/?cmd=4&hash=%@&key=%@&pid=1&behavior=play", hash, key];
 			[[LMNetworkClient controlClient] GETJSON:url headers:nil
 				completion:^(id j2, NSInteger s2, NSError *e2) {
+					(void)s2;
 					NSArray *urls = ([j2 isKindOfClass:[NSDictionary class]]) ? [j2 objectForKey:@"url"] : nil;
 					NSString *stream = ([urls isKindOfClass:[NSArray class]] && [urls count] > 0)
 						? [urls objectAtIndex:0] : nil;

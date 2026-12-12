@@ -28,13 +28,14 @@
 	[[NSUserDefaults standardUserDefaults] synchronize];
 }
 
-- (void)resolveTrack:(LMTrack *)track completion:(void (^)(LMPlaybackResource *, NSError *))completion {
+- (LNKTask *)resolveTrack:(LMTrack *)track completion:(void (^)(LMPlaybackResource *, NSError *))completion {
 	NSString *kw = [LMCrypto percentEscape:track.name ?: @""];
 	NSString *search = [NSString stringWithFormat:
 		@"http://search.kuwo.cn/r.s?all=%@&ft=music&itemset=web_2013&client=kt&pn=0&rn=10&rformat=json&encoding=utf8",
 		kw];
-	[[LMNetworkClient controlClient] GETJSON:search headers:nil
+	return [[LMNetworkClient controlClient] GETJSON:search headers:nil
 		completion:^(id json, NSInteger status, NSError *error) {
+			(void)status;
 			NSArray *list = nil;
 			if ([json isKindOfClass:[NSDictionary class]]) list = [json objectForKey:@"abslist"];
 			if (error != nil || ![list isKindOfClass:[NSArray class]]) {
@@ -42,15 +43,25 @@
 				return;
 			}
 			NSString *rid = nil;
-			for (NSDictionary *item in list) {
+			for (id rawItem in list) {
+				if (![rawItem isKindOfClass:[NSDictionary class]]) continue;
+				NSDictionary *item = (NSDictionary *)rawItem;
+				// Kuwo's JSON is untyped and carries NSNull for unknown fields.
 				NSString *name = [item objectForKey:@"SONGNAME"];
+				if (![name isKindOfClass:[NSString class]]) name = @"";
 				NSString *artist = [item objectForKey:@"ARTIST"];
-				NSInteger dur = [[item objectForKey:@"DURATION"] integerValue] * 1000;
+				if (![artist isKindOfClass:[NSString class]]) artist = @"";
+				id durRaw = [item objectForKey:@"DURATION"];
+				NSInteger dur = [durRaw respondsToSelector:@selector(integerValue)]
+					? [durRaw integerValue] * 1000 : 0;
 				if (dur == 11000) continue; // 11s placeholder
 				if ([LMUnblockAggregator isAcceptableCandidate:name artist:artist
 					duration:dur expected:track]) {
-					rid = [item objectForKey:@"MUSICRID"];
-					break;
+					id r = [item objectForKey:@"MUSICRID"];
+					if ([r isKindOfClass:[NSString class]] && [r length] > 0) {
+						rid = r;
+						break;
+					}
 				}
 			}
 			if ([rid length] == 0) { if (completion) completion(nil, error); return; }
@@ -60,8 +71,11 @@
 				ridNum];
 			[[LMNetworkClient controlClient] GET:url headers:nil
 				completion:^(LNKResponse *resp, NSData *data, NSError *e) {
-					NSString *stream = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-					stream = [stream stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+					(void)resp;
+					NSString *stream = ([data length] > 0)
+						? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+					stream = [stream stringByTrimmingCharactersInSet:
+						[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 					if ([stream length] == 0 || [stream rangeOfString:@"http"].location != 0) {
 						if (completion) completion(nil, e);
 						return;

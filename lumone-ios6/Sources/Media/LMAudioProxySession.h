@@ -1,5 +1,11 @@
 #import <Foundation/Foundation.h>
 
+// Session TTL for a registered loopback resource. AVFoundation holds one local
+// URL per AVPlayerItem, so the session must outlive a real track (and resume
+// after a long pause): the provider's own URLs are valid for ~1200 s, and the
+// re-resolve hook extends this further on every refresh.
+extern const NSTimeInterval kLMAudioProxySessionTTLSeconds;
+
 typedef NS_ENUM(NSInteger, LMAudioProxySessionState) {
 	LMAudioProxySessionStateActive = 0,
 	LMAudioProxySessionStateInvalidated,
@@ -7,8 +13,14 @@ typedef NS_ENUM(NSInteger, LMAudioProxySessionState) {
 };
 
 // Called when the coordinator wants a fresh URL for this resource (R03). The
-// block should refresh originalURL/upstreamHeaders in place and return YES.
+// block should fill in newURL/newHeaders and return YES; the session sanitizes
+// and applies them, and refreshes its own expiry.
 typedef BOOL (^LMAudioProxyReResolveBlock)(NSString **newURL, NSDictionary **newHeaders);
+
+// Filters a provider-supplied header dictionary down to the names the proxy is
+// allowed to forward (user-agent/referer/cookie/authorization), dropping
+// non-string keys instead of crashing on -lowercaseString.
+NSDictionary *LMAudioProxySanitizeHeadersPublic(NSDictionary *headers);
 
 // Resource session: one AVPlayerItem / one registered remote audio URL. It can
 // own many short-lived HTTP connections (one per Range request).
@@ -32,7 +44,8 @@ typedef BOOL (^LMAudioProxyReResolveBlock)(NSString **newURL, NSDictionary **new
 					expiresAt:(NSTimeInterval)expiresAt;
 
 - (BOOL)isExpiredNow;
-// Attempts a re-resolve; returns YES when a new URL was applied.
+// Attempts a re-resolve; returns YES when a new URL was applied (and the TTL was
+// pushed forward). Concurrent callers share one in-flight attempt.
 - (BOOL)performReResolve;
 
 @end

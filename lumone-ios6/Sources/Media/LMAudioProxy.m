@@ -18,7 +18,6 @@
 #import "LMDefines.h"
 
 static const int kLMProxyMaxConnections = 16;
-static const NSTimeInterval kLMProxySessionTTL = 600.0;
 
 static NSString *LMProxyNewToken(void) {
 	unsigned char raw[16];
@@ -38,31 +37,16 @@ static NSString *LMProxyTokenPrefix(NSString *token) {
 	return ([token length] > 6) ? [token substringToIndex:6] : (token ?: @"-");
 }
 
-static NSDictionary *LMProxySanitizeHeaders(NSDictionary *headers) {
-	if (headers == nil) {
-		return @{};
-	}
-	NSSet *allowed = [NSSet setWithObjects:
-		@"user-agent", @"referer", @"cookie", @"authorization", nil];
-	NSMutableDictionary *out = [NSMutableDictionary dictionary];
-	for (NSString *name in headers) {
-		if (![[name lowercaseString] isKindOfClass:[NSString class]]) {
-			continue;
-		}
-		if ([allowed containsObject:[name lowercaseString]]) {
-			id value = headers[name];
-			if ([value isKindOfClass:[NSString class]] && [value length] > 0) {
-				out[[name lowercaseString]] = value;
-			}
-		}
-	}
-	return out;
-}
-
 @interface LMAudioProxy () {
 	int _listenFD;
 	BOOL _running;
 	unsigned short _port;
+	// Port the listener should try to reclaim on restart. Keeps the loopback URL
+	// handed to AVFoundation stable across a suspension/rebuild.
+	unsigned short _preferredPort;
+	// Bumped for every start(). An accept loop from an older generation exits
+	// instead of closing the socket that a newer listener now owns.
+	NSUInteger _listenerGeneration;
 	NSLock *_lock;
 	NSMutableDictionary *_sessions;
 	NSMutableSet *_connections;
@@ -102,8 +86,19 @@ static NSDictionary *LMProxySanitizeHeaders(NSDictionary *headers) {
 	return self;
 }
 
-- (BOOL)running { return _running; }
-- (unsigned short)port { return _port; }
+- (BOOL)running {
+	[_lock lock];
+	BOOL r = _running;
+	[_lock unlock];
+	return r;
+}
+
+- (unsigned short)port {
+	[_lock lock];
+	unsigned short p = _port;
+	[_lock unlock];
+	return p;
+}
 
 - (NSUInteger)resourceSessionCount {
 	[_lock lock];
@@ -128,10 +123,10 @@ static NSDictionary *LMProxySanitizeHeaders(NSDictionary *headers) {
 
 #pragma mark - listener
 
-- (BOOL)start {
-	if (_running) {
-		return YES;
-	}
+// Binds a loopback listener. Tries `requestedPort` first (0 = ephemeral) so a
+// restarted proxy keeps the same URL; falls back to an ephemeral port when the
+// old one is still in TIME_WAIT or was taken by another process.
+- (BOOL)bindListenerOnPort:(unsigned short)requestedPort {
 	int fd = socket(AF_INET, SOCK_STREAM, 0);
 	if (fd < 0) {
 		LMLog(@"PROXY start: socket failed errno=%d", errno);
@@ -143,11 +138,11 @@ static NSDictionary *LMProxySanitizeHeaders(NSDictionary *headers) {
 	memset(&addr, 0, sizeof(addr));
 	addr.sin_len = sizeof(addr);
 	addr.sin_family = AF_INET;
-	addr.sin_port = htons(0);
+	addr.sin_port = htons(requestedPort);
 	addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 	if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
 		listen(fd, 16) != 0) {
-		LMLog(@"PROXY start: bind/listen failed errno=%d", errno);
+		LMLog(@"PROXY start: bind/listen on %u failed errno=%d", (unsigned)requestedPort, errno);
 		close(fd);
 		return NO;
 	}
@@ -156,23 +151,55 @@ static NSDictionary *LMProxySanitizeHeaders(NSDictionary *headers) {
 		close(fd);
 		return NO;
 	}
+	unsigned short actual = ntohs(addr.sin_port);
+	[_lock lock];
 	_listenFD = fd;
-	_port = ntohs(addr.sin_port);
+	_port = actual;
+	_preferredPort = actual;
 	_running = YES;
-	LMLog(@"PROXY listening 127.0.0.1:%u", (unsigned int)_port);
-	[NSThread detachNewThreadSelector:@selector(acceptLoop) toTarget:self withObject:nil];
+	_listenerGeneration += 1;
+	NSUInteger gen = _listenerGeneration;
+	[_lock unlock];
+	LMLog(@"PROXY listening 127.0.0.1:%u (gen=%lu)", (unsigned int)actual, (unsigned long)gen);
+	[self startAcceptLoop:gen];
 	return YES;
+}
+
+- (void)startAcceptLoop:(NSUInteger)generation {
+	NSThread *thread = [[NSThread alloc] initWithTarget:self
+		selector:@selector(acceptLoopWithGeneration:) object:@(generation)];
+	[thread setStackSize:512 * 1024];
+	[thread start];
+}
+
+- (BOOL)start {
+	[_lock lock];
+	BOOL already = _running;
+	unsigned short preferred = _preferredPort;
+	[_lock unlock];
+	if (already) {
+		return YES;
+	}
+	// Reclaim the previous port first: AVFoundation may still hold an AVPlayerItem
+	// pointing at the old loopback URL, and a different port would 404 it.
+	if (preferred != 0 && [self bindListenerOnPort:preferred]) {
+		return YES;
+	}
+	return [self bindListenerOnPort:0];
 }
 
 - (BOOL)ensureRunning {
 	[_lock lock];
-	BOOL alive = _running && (_listenFD >= 0) && (fcntl(_listenFD, F_GETFL) != -1);
+	int fd = _listenFD;
+	BOOL wasRunning = _running;
+	BOOL alive = wasRunning && (fd >= 0) && (fcntl(fd, F_GETFL) != -1);
 	[_lock unlock];
 	if (alive) {
 		return YES;
 	}
-	if (_running) {
+	if (wasRunning) {
 		// Half-dead listener (socket closed by the OS after suspension): rebuild.
+		LMLog(@"PROXY ensureRunning: listener half-dead, rebuilding");
 		[self stop];
 	}
 	return [self start];
@@ -180,12 +207,26 @@ static NSDictionary *LMProxySanitizeHeaders(NSDictionary *headers) {
 
 - (void)acceptLoop {
 	@autoreleasepool {
-		while (_running) {
+		while (YES) {
+			int listenFD = -1;
+			[_lock lock];
+			// A newer listener replaced us: exit without touching its socket.
+			if (!_running || _listenFD < 0) {
+				[_lock unlock];
+				break;
+			}
+			listenFD = _listenFD;
+			[_lock unlock];
+
 			struct sockaddr_in caddr;
 			socklen_t clen = sizeof(caddr);
-			int cfd = accept(_listenFD, (struct sockaddr *)&caddr, &clen);
+			// accept() deliberately outside the lock: it blocks.
+			int cfd = accept(listenFD, (struct sockaddr *)&caddr, &clen);
 			if (cfd < 0) {
-				if (!_running) {
+				[_lock lock];
+				BOOL stillMine = _running;
+				[_lock unlock];
+				if (!stillMine) {
 					break;
 				}
 				if (errno == EINTR) {
@@ -195,11 +236,13 @@ static NSDictionary *LMProxySanitizeHeaders(NSDictionary *headers) {
 				// app was suspended. Stop spinning and let ensureRunning rebuild.
 				if (errno == EBADF || errno == ENOTCONN || errno == EINVAL || errno == ENOTSOCK) {
 					LMLog(@"PROXY listener died errno=%d; will rebuild on next use", errno);
+					int deadFD = -1;
+					[_lock lock];
 					_running = NO;
-					if (_listenFD >= 0) {
-						close(_listenFD);
-						_listenFD = -1;
-					}
+					deadFD = _listenFD;
+					_listenFD = -1;
+					[_lock unlock];
+					if (deadFD >= 0) close(deadFD);
 					break;
 				}
 				LMLog(@"PROXY accept error errno=%d", errno);
@@ -218,17 +261,20 @@ static NSDictionary *LMProxySanitizeHeaders(NSDictionary *headers) {
 			LMAudioProxyConnection *conn = nil;
 			[_lock lock];
 			if ([_connections count] >= (NSUInteger)kLMProxyMaxConnections) {
-				[_lock unlock];
+				conn = nil;
+			} else {
+				_nextConnectionID += 1;
+				conn = [[LMAudioProxyConnection alloc] initWithFD:cfd
+												   connectionID:_nextConnectionID
+														  proxy:self];
+				[_connections addObject:conn];
+			}
+			[_lock unlock];
+			if (conn == nil) {
 				LMLog(@"PROXY reject conn (limit %d)", kLMProxyMaxConnections);
 				close(cfd);
 				continue;
 			}
-			_nextConnectionID += 1;
-			conn = [[LMAudioProxyConnection alloc] initWithFD:cfd
-											   connectionID:_nextConnectionID
-													  proxy:self];
-			[_connections addObject:conn];
-			[_lock unlock];
 			[conn start];
 		}
 		LMLog(@"PROXY accept loop exit");
@@ -236,16 +282,11 @@ static NSDictionary *LMProxySanitizeHeaders(NSDictionary *headers) {
 }
 
 - (void)stop {
-	if (!_running) {
-		return;
-	}
-	_running = NO;
-	if (_listenFD >= 0) {
-		shutdown(_listenFD, SHUT_RDWR);
-		close(_listenFD);
-		_listenFD = -1;
-	}
 	[_lock lock];
+	BOOL wasRunning = _running;
+	int fd = _listenFD;
+	_listenFD = -1;
+	_running = NO;
 	NSArray *conns = [_connections allObjects];
 	NSArray *sessions = [_sessions allValues];
 	for (LMAudioProxySession *s in sessions) {
@@ -254,10 +295,18 @@ static NSDictionary *LMProxySanitizeHeaders(NSDictionary *headers) {
 	[_sessions removeAllObjects];
 	[_connections removeAllObjects];
 	[_lock unlock];
+	// shutdown()/close() outside the lock: accept() may be blocked on this very
+	// descriptor in another thread.
+	if (fd >= 0) {
+		shutdown(fd, SHUT_RDWR);
+		close(fd);
+	}
 	for (LMAudioProxyConnection *c in conns) {
 		[c shutdown];
 	}
-	LMLog(@"PROXY stopped (shut down %lu connections)", (unsigned long)[conns count]);
+	if (wasRunning) {
+		LMLog(@"PROXY stopped (shut down %lu connections)", (unsigned long)[conns count]);
+	}
 }
 
 #pragma mark - registry
@@ -276,31 +325,39 @@ static NSDictionary *LMProxySanitizeHeaders(NSDictionary *headers) {
 	do {
 		token = LMProxyNewToken();
 	} while ([_sessions objectForKey:token] != nil);
-	NSTimeInterval expires = CFAbsoluteTimeGetCurrent() + kLMProxySessionTTL;
+	NSTimeInterval expires = CFAbsoluteTimeGetCurrent() + kLMAudioProxySessionTTLSeconds;
 	LMAudioProxySession *session =
 		[[LMAudioProxySession alloc] initWithToken:token
 												url:url
-											headers:LMProxySanitizeHeaders(headers)
+											headers:LMAudioProxySanitizeHeadersPublic(headers)
 											trackId:trackId
 										contentType:contentType
 										  expiresAt:expires];
 	session.expiresAt = expires;
 	[_sessions setObject:session forKey:token];
+	unsigned short port = _port;
 	[_lock unlock];
 
 	NSString *local = [NSString stringWithFormat:@"http://127.0.0.1:%u/audio/%@",
-		(unsigned int)_port, token];
+		(unsigned int)port, token];
 	LMLog(@"PROXY register track=%@ token=%.6s ttl=%.0fs", trackId ?: @"-",
-		[token UTF8String], kLMProxySessionTTL);
+		[token UTF8String], kLMAudioProxySessionTTLSeconds);
 	return @{@"token": token, @"localURL": local, @"expiresAt": @(expires)};
 }
 
 - (NSString *)localURLForToken:(NSString *)token {
-	if (!_running || [token length] == 0) {
+	if ([token length] == 0) {
+		return nil;
+	}
+	[_lock lock];
+	BOOL running = _running;
+	unsigned short port = _port;
+	[_lock unlock];
+	if (!running) {
 		return nil;
 	}
 	return [NSString stringWithFormat:@"http://127.0.0.1:%u/audio/%@",
-		(unsigned int)_port, token];
+		(unsigned int)port, token];
 }
 
 - (LMAudioProxySession *)sessionForToken:(NSString *)token {
@@ -324,10 +381,14 @@ static NSDictionary *LMProxySanitizeHeaders(NSDictionary *headers) {
 	LMAudioProxySession *s = [_sessions objectForKey:token];
 	if (s != nil) {
 		s.state = LMAudioProxySessionStateInvalidated;
+		// Drop the entry as well: marking it invalid kept the session object (and
+		// its re-resolve block, which closes over the track) alive in the registry
+		// for the whole process lifetime, one per track ever played.
+		[_sessions removeObjectForKey:token];
 	}
 	NSMutableArray *victims = [NSMutableArray array];
 	for (LMAudioProxyConnection *c in _connections) {
-		if ([c.token isEqualToString:token]) {
+		if ([[c token] isEqualToString:token]) {
 			[victims addObject:c];
 		}
 	}

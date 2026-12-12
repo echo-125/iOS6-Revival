@@ -143,6 +143,14 @@ static BOOL LMProxySendAll(int fd, const void *buf, size_t len) {
 
 @interface LMAudioProxyConnection () {
 	int _fd;
+	// The socket is touched by the connection's own `run` thread and by the
+	// LNK consumer thread (header + body writes). Closing it while another
+	// thread is inside send() either fails with EBADF or, if the descriptor
+	// number was recycled, writes the audio bytes of one track into a different
+	// connection. Every send goes through acquireFD/releaseFD and the descriptor
+	// is closed exactly once, by whoever drops the last reference.
+	int _fdUsers;
+	BOOL _fdCloseRequested;
 	NSUInteger _cid;
 	__weak LMAudioProxy *_proxy;
 	dispatch_semaphore_t _sem;
@@ -202,6 +210,55 @@ static BOOL LMProxySendAll(int fd, const void *buf, size_t len) {
 - (NSInteger)upstreamStatus { return _status; }
 - (NSString *)localRange { return _localRange; }
 - (NSString *)contentRange { return _contentRange; }
+
+- (void)dealloc {
+	// If the object was released without a clean finish, the descriptor would
+	// leak for the lifetime of the process. Close it here if nobody else holds
+	// a reference; a concurrent holder keeps it alive and closes it itself.
+	BOOL closeNow = NO;
+	@synchronized (self) {
+		if (_fd >= 0 && _fdUsers == 0) {
+			closeNow = YES;
+			_closed = YES;
+		} else if (_fd >= 0) {
+			_fdCloseRequested = YES;
+		}
+	}
+	if (closeNow) {
+		int fd = _fd;
+		_fd = -1;
+		shutdown(fd, SHUT_RDWR);
+		close(fd);
+	}
+}
+
+#pragma mark - descriptor lifetime
+
+// Take a reference on the socket for the duration of one blocking send/recv.
+// Returns -1 when the descriptor is already closed, in which case the caller
+// must treat the transfer as finished.
+- (int)acquireFD {
+	@synchronized (self) {
+		if (_fd < 0 || _closed) return -1;
+		_fdUsers += 1;
+		return _fd;
+	}
+}
+
+- (void)releaseFD {
+	int fdToClose = -1;
+	@synchronized (self) {
+		if (_fdUsers > 0) _fdUsers -= 1;
+		if (_fdUsers == 0 && _fdCloseRequested && _fd >= 0) {
+			fdToClose = _fd;
+			_fd = -1;
+		}
+	}
+	if (fdToClose >= 0) {
+		shutdown(fdToClose, SHUT_RDWR);
+		close(fdToClose);
+	}
+}
 
 // Locked readers for cross-thread flags (R10).
 - (BOOL)isDone { @synchronized (self) { return _done; } }
@@ -293,7 +350,6 @@ static BOOL LMProxySendAll(int fd, const void *buf, size_t len) {
 			return;
 		}
 		_session = session;
-
 		if (!([_method isEqualToString:@"GET"] || [_method isEqualToString:@"HEAD"])) {
 			[self sendSimpleError:405 reason:@"Method Not Allowed"];
 			[self finishOnce];
@@ -318,13 +374,16 @@ static BOOL LMProxySendAll(int fd, const void *buf, size_t len) {
 		if (_session.upstreamHeaders) {
 			[upHeaders addEntriesFromDictionary:_session.upstreamHeaders];
 		}
+		// HEAD must reach the CDN as HEAD: it is how AVFoundation probes a stream
+		// for length and range support before issuing the GET.
+		req.method = _method;
 		if (range.isRange) {
-			if (range.suffix) {
-				[upHeaders setObject:_localRange forKey:@"Range"];
-			} else {
-				NSUInteger length = (range.end < 0) ? 0 : (NSUInteger)(range.end - range.start + 1);
-				req.byteRange = NSMakeRange((NSUInteger)range.start, length);
-			}
+			// Pass the already-validated 64-bit Range text through verbatim.
+			// `byteRange` is an NSRange (NSUInteger), so a legitimate offset past
+			// 2^31 wrapped to a small/negative value on armv7 and the CDN served
+			// the wrong bytes of the file.
+			[upHeaders setObject:_localRange forKey:@"Range"];
+			_upstreamRange = [_localRange copy];
 			[_proxy noteRangeRequest];
 		}
 		req.headers = upHeaders;
@@ -409,7 +468,13 @@ static BOOL LMProxySendAll(int fd, const void *buf, size_t len) {
 	}
 	// R10: send() is blocking; never hold the lock across it.
 	if (sendBody) {
-		if (!LMProxySendAll(_fd, [chunk bytes], [chunk length])) {
+		int fd = [self acquireFD];
+		BOOL ok = (fd >= 0);
+		if (ok) {
+			ok = LMProxySendAll(fd, [chunk bytes], [chunk length]);
+			[self releaseFD];
+		}
+		if (!ok) {
 			@synchronized (self) {
 				if (_cancelReason == nil) _cancelReason = @"downstream body write failed";
 			}
@@ -431,6 +496,11 @@ static BOOL LMProxySendAll(int fd, const void *buf, size_t len) {
 }
 
 - (void)handleComplete:(NSError *)error {
+	// Decide under the lock, but never send() while holding it: the peer may have
+	// stopped reading, and a blocking write inside @synchronized(self) froze the
+	// cancel path (which needs the same lock) until the socket timeout fired.
+	BOOL sendError = NO;
+	int errorStatus = 0;
 	@synchronized (self) {
 		if (_done) {
 			return;
@@ -440,10 +510,14 @@ static BOOL LMProxySendAll(int fd, const void *buf, size_t len) {
 		_pauseCount = [_stream pauseCount];
 		_resumeCount = [_stream resumeCount];
 		if (!_headersSent && !_closed && _cancelReason == nil) {
-			int status = (error != nil && error.code == LNKErrorCodeTimeout) ? 504 : 502;
-			[self sendSimpleError:status reason:(status == 504 ? @"Gateway Timeout" : @"Bad Gateway")];
+			errorStatus = (error != nil && error.code == LNKErrorCodeTimeout) ? 504 : 502;
+			sendError = YES;
 			_headersSent = YES;
 		}
+	}
+	if (sendError) {
+		[self sendSimpleError:errorStatus
+			reason:(errorStatus == 504 ? @"Gateway Timeout" : @"Bad Gateway")];
 	}
 	dispatch_semaphore_signal(_sem);
 }
@@ -466,10 +540,12 @@ static BOOL LMProxySendAll(int fd, const void *buf, size_t len) {
 		else ct = @"application/octet-stream";
 	}
 	[h appendFormat:@"Content-Type: %@\r\n", ct];
-	if (noBody) {
-		[h appendFormat:@"Content-Length: 0\r\n"];
-	} else if (response.contentLength >= 0) {
+	// A HEAD reply carries no body but MUST echo the entity length the CDN
+	// reported, or AVFoundation concludes the stream has zero bytes.
+	if (response.contentLength >= 0) {
 		[h appendFormat:@"Content-Length: %lld\r\n", response.contentLength];
+	} else if (noBody) {
+		[h appendFormat:@"Content-Length: 0\r\n"];
 	}
 	if ([response.contentRange length] > 0) {
 		[h appendFormat:@"Content-Range: %@\r\n", response.contentRange];
@@ -478,7 +554,12 @@ static BOOL LMProxySendAll(int fd, const void *buf, size_t len) {
 		[h appendFormat:@"Accept-Ranges: bytes\r\n"];
 	}
 	[h appendFormat:@"Connection: close\r\n\r\n"];
-	return LMProxySendAll(_fd, [h UTF8String], [h lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);
+	int fd = [self acquireFD];
+	if (fd < 0) return NO;
+	BOOL ok = LMProxySendAll(fd, [h UTF8String],
+		[h lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);
+	[self releaseFD];
+	return ok;
 }
 
 - (void)sendSimpleError:(int)status reason:(NSString *)reason {
@@ -488,7 +569,10 @@ static BOOL LMProxySendAll(int fd, const void *buf, size_t len) {
 	[h appendFormat:@"Content-Type: text/plain\r\n"];
 	[h appendFormat:@"Content-Length: 0\r\n"];
 	[h appendFormat:@"Connection: close\r\n\r\n"];
-	LMProxySendAll(_fd, [h UTF8String], [h lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);
+	int fd = [self acquireFD];
+	if (fd < 0) return;
+	LMProxySendAll(fd, [h UTF8String], [h lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);
+	[self releaseFD];
 }
 
 #pragma mark - request read / peer detection
@@ -496,12 +580,19 @@ static BOOL LMProxySendAll(int fd, const void *buf, size_t len) {
 - (NSString *)readRequest {
 	char buf[kLMProxyMaxRequest];
 	size_t used = 0;
+	BOOL sawTerminator = NO;
 	while (used < kLMProxyMaxRequest - 1) {
-		ssize_t n = recv(_fd, buf + used, kLMProxyMaxRequest - 1 - used, 0);
+		int fd = [self acquireFD];
+		if (fd < 0) {
+			return nil;
+		}
+		ssize_t n = recv(fd, buf + used, kLMProxyMaxRequest - 1 - used, 0);
+		[self releaseFD];
 		if (n > 0) {
 			used += (size_t)n;
 			buf[used] = '\0';
 			if (strstr(buf, "\r\n\r\n") != NULL) {
+				sawTerminator = YES;
 				break;
 			}
 			continue;
@@ -518,6 +609,14 @@ static BOOL LMProxySendAll(int fd, const void *buf, size_t len) {
 		return nil;
 	}
 	buf[used] = '\0';
+	// A header block that never terminated is a truncated/aborted request. The
+	// old code accepted it and then parsed whatever partial line it got, which
+	// produced nonsense tokens and, worse, a 400 that looked like a server bug.
+	if (!sawTerminator) {
+		LMLog(@"PROXY conn=%lu request missing CRLFCRLF (%lu bytes)", (unsigned long)_cid,
+			(unsigned long)used);
+		return nil;
+	}
 	NSString *text = [NSString stringWithUTF8String:buf];
 	if (text == nil) {
 		text = [[NSString alloc] initWithBytes:buf length:used encoding:NSISOLatin1StringEncoding];
@@ -526,13 +625,13 @@ static BOOL LMProxySendAll(int fd, const void *buf, size_t len) {
 }
 
 - (BOOL)peerClosed {
-	@synchronized (self) {
-		if (_closed || _fd < 0) {
-			return YES;
-		}
+	int fd = [self acquireFD];
+	if (fd < 0) {
+		return YES;
 	}
 	char c = 0;
-	ssize_t n = recv(_fd, &c, 1, MSG_PEEK | MSG_DONTWAIT);
+	ssize_t n = recv(fd, &c, 1, MSG_PEEK | MSG_DONTWAIT);
+	[self releaseFD];
 	if (n == 0) {
 		return YES;
 	}
@@ -564,28 +663,44 @@ static BOOL LMProxySendAll(int fd, const void *buf, size_t len) {
 		_forcedStop = YES;
 	}
 	[self cancelUpstream:@"proxy stop"];
-	shutdown(_fd, SHUT_RDWR);
+	// Wake the reader immediately; the descriptor itself is closed by
+	// closeSocket/finishOnce once the in-flight send has drained.
+	int fd = [self acquireFD];
+	if (fd >= 0) {
+		shutdown(fd, SHUT_RDWR);
+		[self releaseFD];
+	}
 }
 
 - (void)closeSocket {
+	int fdToClose = -1;
 	@synchronized (self) {
 		if (_closed) {
 			return;
 		}
 		_closed = YES;
+		if (_fdUsers == 0 && _fd >= 0) {
+			fdToClose = _fd;
+			_fd = -1;
+		} else {
+			// A consumer callback is mid-send: it owns the last reference and
+			// will close the descriptor when it returns.
+			_fdCloseRequested = YES;
+		}
 	}
-	if (_fd >= 0) {
-		shutdown(_fd, SHUT_RDWR);
-		close(_fd);
-		_fd = -1;
+	if (fdToClose >= 0) {
+		shutdown(fdToClose, SHUT_RDWR);
+		close(fdToClose);
 	}
 }
 
 - (void)finishOnce {
-	if (_finished) {
-		return;
+	@synchronized (self) {
+		if (_finished) {
+			return;
+		}
+		_finished = YES;
 	}
-	_finished = YES;
 	[self closeSocket];
 
 	NSString *host = _session ? ([[NSURL URLWithString:_session.originalURL] host] ?: @"?") : @"-";

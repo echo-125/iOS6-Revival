@@ -20,8 +20,12 @@
 }
 
 + (BOOL)requestCarriesCredentials:(NSDictionary *)headers {
-	for (NSString *name in headers) {
-		NSString *lower = [name lowercaseString];
+	for (id rawName in headers) {
+		// Header dictionaries reach here from provider JSON; a non-string key
+		// would make -lowercaseString an unrecognized selector.
+		if (![rawName isKindOfClass:[NSString class]])
+			continue;
+		NSString *lower = [(NSString *)rawName lowercaseString];
 		if ([lower isEqualToString:@"cookie"] || [lower isEqualToString:@"authorization"])
 			return YES;
 	}
@@ -45,8 +49,13 @@
 	dispatch_once(&once, ^{
 		allow = @[@"http://mobilecdn.kugou.com", @"http://trackercdn.kugou.com"];
 	});
-	for (NSString *prefix in allow) {
-		if ([origin hasPrefix:prefix])
+	// Exact host match (with an optional explicit port). The old hasPrefix: test
+	// accepted any host whose *name* starts with an allow-listed one, so
+	// "http://mobilecdn.kugou.com.attacker.tld/" looked allow-listed.
+	for (NSString *allowed in allow) {
+		if ([origin isEqualToString:allowed])
+			return YES;
+		if ([origin hasPrefix:[allowed stringByAppendingString:@":"]])
 			return YES;
 	}
 	return NO;
