@@ -8,6 +8,19 @@
 	<string>早报</string>
 	<key>CFBundleExecutable</key>
 	<string>MorningHubIOS6</string>
+	<!-- App 图标。iOS 6 的 iPhone 只需这四档：
+	     Icon.png/Icon@2x.png        → 主屏（57/114）
+	     Icon-Small.png/@2x.png      → 聚焦搜索与设置（29/58）
+	     图标必须是不透明直角方形，圆角由 SpringBoard 自己加。 -->
+	<key>CFBundleIconFiles</key>
+	<array>
+		<string>Icon.png</string>
+		<string>Icon@2x.png</string>
+		<string>Icon-Small.png</string>
+		<string>Icon-Small@2x.png</string>
+	</array>
+	<key>CFBundleIconFile</key>
+	<string>Icon.png</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.he2000.morninghub</string>
 	<key>CFBundleInfoDictionaryVersion</key>
