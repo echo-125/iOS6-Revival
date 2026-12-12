@@ -22,7 +22,7 @@ UI (Screens/Components)  ->  LMPlaybackCoordinator  ->  LMMediaEngine (AVPlayer,
 - `Sources/App` 启动/路由；`Sources/Providers` 网易云 + Unblock 三源；`Sources/Media` 引擎/协调器/代理/NowPlaying/封面；`Sources/Library` 曲库/缓存/本地；`Sources/Lyrics`；`Sources/Alarm`；`Sources/UI`；`Sources/Debug` 自测。
 - `tweak/` 独立 `LumoneAlarmHook.dylib`（只拦 `com.lumone.ios6`，其余通知透传）。
 - `scripts/` `build.sh`（先编 tweak 再打包）/ `verify.sh`（硬门禁）/ `autotest.sh`（真机套件）/ `deploy.sh` / `dev.sh` / `gen_icons.py`。
-- `evidence/p4..p6` 脱敏验收证据；`P4/P5/P6-ACCEPTANCE.md`；`FINAL-HANDOFF.md`。
+- `evidence/p4..p6` 脱敏验收证据；`ACCEPTANCE.md`（P4/P5/P6 总验收 + 上线交接）。
 
 ## 构建 / 验证 / 部署（WSL2 + Theos）
 ```bash
@@ -47,7 +47,7 @@ bash scripts/deploy.sh                # dpkg -i + uicache
 
 ## 验收
 - `lmone://p4` 31/31；`p5` 37/37；`suite=all` 97/97；`verify.sh p6` PASSED。
-- 详见 `P4-ACCEPTANCE.md` / `P5-ACCEPTANCE.md` / `P6-ACCEPTANCE.md`。
+- 详见 `ACCEPTANCE.md`。
 
 ## 共存 / 回滚
 - 与 Kumone 各自独立 bundle/scheme/tweak/log，互不覆盖；卸载 Lumone 不触碰 Kumone。
