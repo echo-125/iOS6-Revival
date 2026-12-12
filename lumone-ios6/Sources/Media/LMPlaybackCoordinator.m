@@ -355,6 +355,25 @@ NSString *const kLMPlaybackDidFailNotification = @"kLMPlaybackDidFailNotificatio
 		LMLog(@"R03: re-resolved %@", [track globalKey]);
 		return YES;
 	}
+	// The official channel could not refresh the URL (auth expiry, region lock).
+	// Fall back to the unlock sources so a long-lived session does not die at the
+	// 1500 s TTL boundary: without this the only outcome was a 410 the player
+	// treats as permanently broken.
+	__block LMPlaybackResource *unblocked = nil;
+	dispatch_semaphore_t usem = dispatch_semaphore_create(0);
+	[[LMUnblockAggregator shared] resolveTrack:track
+		completion:^(LMPlaybackResource *resource, NSError *error) {
+			(void)error;
+			unblocked = resource;
+			dispatch_semaphore_signal(usem);
+		}];
+	dispatch_semaphore_wait(usem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * NSEC_PER_SEC)));
+	if (unblocked != nil && [unblocked.urlString length] > 0) {
+		if (newURL) *newURL = unblocked.urlString;
+		if (newHeaders) *newHeaders = unblocked.requiredHeaders;
+		LMLog(@"R03: re-resolved via unblock %@ -> %@", [track globalKey], unblocked.source);
+		return YES;
+	}
 	return NO;
 }
 
