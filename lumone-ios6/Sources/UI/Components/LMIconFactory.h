@@ -33,6 +33,8 @@ typedef NS_ENUM(NSInteger, LMIcon) {
 	LMIconStorage,
 	LMIconInfo,
 	LMIconAccount,
+	LMIconPlus,
+	LMIconMinus,
 };
 
 // One-time CoreGraphics icon rasterisation, cached by (icon, colour, size).

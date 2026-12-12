@@ -1234,6 +1234,53 @@ static BOOL LMViewTreeContainsClass(UIView *root, Class cls) {
 		[NSString stringWithFormat:@"profile=%d groups=%d cells=%d",
 			meProfile, meGroups, meCells]);
 
+	UITableViewCell *meLayoutCell = [meSource tableView:uiMe.tableView
+		cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]];
+	UILabel *meTitle = (UILabel *)LMFindViewWithTag(meLayoutCell.contentView, 14);
+	UILabel *meDetail = (UILabel *)LMFindViewWithTag(meLayoutCell.contentView, 15);
+	UILabel *meInitial = (UILabel *)LMFindViewWithTag(uiMe.view, 5401);
+	unichar initialChar = ([meInitial.text length] > 0)
+		? [meInitial.text characterAtIndex:0] : 0;
+	BOOL initialOK = ([meInitial.text length] == 1
+		&& ![[NSCharacterSet punctuationCharacterSet] characterIsMember:initialChar]
+		&& ![[NSCharacterSet whitespaceAndNewlineCharacterSet] characterIsMember:initialChar]);
+	BOOL meLayout = (meTitle != nil && meDetail != nil
+		&& meTitle.frame.size.width >= 140.0
+		&& (CGRectGetMinX(meDetail.frame) - CGRectGetMaxX(meTitle.frame)) >= 8.0);
+	LMCheck(@"p4_me_layout_initial", (meLayout && initialOK),
+		[NSString stringWithFormat:@"titleW=%.0f gap=%.0f initial=%@",
+			meTitle.frame.size.width,
+			CGRectGetMinX(meDetail.frame) - CGRectGetMaxX(meTitle.frame),
+			meInitial.text ?: @"-"]);
+
+	UIButton *localPlayAll = (UIButton *)LMFindViewWithTag(uiLocal.view, 5301);
+	NSString *localPlayTitle = localPlayAll.titleLabel.text ?: @"";
+	BOOL localVector = (localPlayAll.currentImage != nil
+		&& [localPlayTitle rangeOfString:@"▶"].location == NSNotFound);
+	LMCheck(@"p4_play_all_vector", localVector,
+		[NSString stringWithFormat:@"image=%d title=%@",
+			localPlayAll.currentImage != nil, localPlayTitle]);
+
+	LMAlarmSettingsVC *uiAlarm = [[LMAlarmSettingsVC alloc] init];
+	(void)uiAlarm.view;
+	UIButton *alarmSwitch = (UIButton *)LMFindViewWithTag(uiAlarm.view, 5601);
+	UILabel *alarmHour = (UILabel *)LMFindViewWithTag(uiAlarm.view, 6105);
+	UILabel *alarmMinute = (UILabel *)LMFindViewWithTag(uiAlarm.view, 6106);
+	UILabel *alarmStatus = (UILabel *)LMFindViewWithTag(uiAlarm.view, 5602);
+	UIView *alarmQuick = LMFindViewWithTag(uiAlarm.view, 6110);
+	BOOL alarmNoPicker = !LMViewTreeContainsClass(uiAlarm.view, [UIDatePicker class]);
+	BOOL alarmLayout = (alarmSwitch != nil && alarmNoPicker
+		&& CGRectGetMaxX(alarmSwitch.frame) <= 296.5
+		&& alarmHour != nil && alarmMinute != nil
+		&& CGRectGetMinY(alarmHour.frame) >= 96.0
+		&& CGRectGetMaxY(alarmMinute.frame) <= 264.0
+		&& alarmQuick != nil && alarmStatus != nil
+		&& CGRectGetMaxY(alarmStatus.frame) <= 318.0);
+	LMCheck(@"p4_alarm_dark_clock", alarmLayout,
+		[NSString stringWithFormat:@"switchMaxX=%.0f hourY=%.0f statusMaxY=%.0f picker=%d",
+			CGRectGetMaxX(alarmSwitch.frame), CGRectGetMinY(alarmHour.frame),
+			CGRectGetMaxY(alarmStatus.frame), !alarmNoPicker]);
+
 	LMNowPlayingVC *uiPlayer = [[LMNowPlayingVC alloc] init];
 	(void)uiPlayer.view;
 	BOOL fiveKeys = (LMFindViewWithTag(uiPlayer.view, 4114) != nil

@@ -47,7 +47,7 @@ enum {
 
 - (void)buildHeader {
 	UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kLMScreenWidth, 44.0)];
-	header.backgroundColor = [[UIColor alloc] initWithRed:0x12/255.0 green:0x14/255.0 blue:0x1A/255.0 alpha:1.0];
+	header.backgroundColor = LMColorToolbar();
 	header.opaque = YES;
 	header.tag = LMTagLocalToolbar;
 
@@ -61,9 +61,13 @@ enum {
 	playAll.tag = LMTagLocalPlayAll;
 	playAll.backgroundColor = LMColorBase();
 	playAll.opaque = YES;
-	[playAll setBackgroundImage:LMImageCapsule(LMColorAccent(), LMColorAccent(), 30.0)
+	[playAll setBackgroundImage:LMImageCapsuleOnCanvas(LMColorAccent(), LMColorAccent(),
+		30.0, LMColorToolbar()) forState:UIControlStateNormal];
+	[playAll setImage:[LMIconFactory icon:LMIconPlay color:LMColorSunken() size:11]
 		forState:UIControlStateNormal];
-	[playAll setTitle:@"▶ 播放全部" forState:UIControlStateNormal];
+	playAll.imageEdgeInsets = UIEdgeInsetsMake(0, -3, 0, 3);
+	[playAll setTitle:@"播放全部" forState:UIControlStateNormal];
+	playAll.titleEdgeInsets = UIEdgeInsetsMake(0, 4, 0, -4);
 	[playAll setTitleColor:LMColorSunken() forState:UIControlStateNormal];
 	playAll.titleLabel.font = [UIFont fontWithName:@"HelveticaNeue-Medium" size:12.0];
 	[playAll addTarget:self action:@selector(playAll) forControlEvents:UIControlEventTouchUpInside];
@@ -83,8 +87,8 @@ enum {
 	self.sortButton.tag = LMTagLocalSort;
 	self.sortButton.backgroundColor = header.backgroundColor;
 	self.sortButton.opaque = YES;
-	[self.sortButton setBackgroundImage:LMImageCapsule(LMColorChip(), LMColorLineStrong(), 30.0)
-		forState:UIControlStateNormal];
+	[self.sortButton setBackgroundImage:LMImageCapsuleOnCanvas(LMColorChip(),
+		LMColorLineStrong(), 30.0, LMColorToolbar()) forState:UIControlStateNormal];
 	[self.sortButton setTitleColor:LMColorTextSecondary() forState:UIControlStateNormal];
 	self.sortButton.titleLabel.font = LMFontSub();
 	[self.sortButton addTarget:self action:@selector(cycleSort)

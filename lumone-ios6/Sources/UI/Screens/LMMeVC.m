@@ -55,7 +55,8 @@ enum {
 		_iconView.opaque = YES;
 		[self.contentView addSubview:_iconView];
 
-		_titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(58, 14, 96, 20)];
+		_titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(58, 14, 140, 20)];
+		_titleLabel.tag = 14;
 		_titleLabel.backgroundColor = LMColorSurface();
 		_titleLabel.opaque = YES;
 		_titleLabel.font = LMFontBody();
@@ -63,10 +64,11 @@ enum {
 		_titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
 		[self.contentView addSubview:_titleLabel];
 
-		_detailLabel = [[UILabel alloc] initWithFrame:CGRectMake(132, 16, 144, 18)];
+		_detailLabel = [[UILabel alloc] initWithFrame:CGRectMake(206, 16, 72, 18)];
+		_detailLabel.tag = 15;
 		_detailLabel.backgroundColor = LMColorSurface();
 		_detailLabel.opaque = YES;
-		_detailLabel.font = LMFontSub();
+		_detailLabel.font = LMFontCaption();
 		_detailLabel.textColor = LMColorTextMuted();
 		_detailLabel.textAlignment = NSTextAlignmentRight;
 		_detailLabel.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -107,6 +109,23 @@ enum {
 @property (nonatomic, strong) UIImageView *profileDot;
 @end
 
+static NSString *LMInitialFromNickname(NSString *nickname) {
+	if ([nickname length] == 0) return @"L";
+	for (NSUInteger i = 0; i < [nickname length]; i++) {
+		unichar c = [nickname characterAtIndex:i];
+		NSString *one = [nickname substringWithRange:NSMakeRange(i, 1)];
+		if ([[NSCharacterSet alphanumericCharacterSet] characterIsMember:c]) {
+			return [one uppercaseString];
+		}
+		// CJK / Kana / Hangul: keep the character as-is.
+		if ((c >= 0x3400 && c <= 0x4DBF) || (c >= 0x4E00 && c <= 0x9FFF) ||
+			(c >= 0x3040 && c <= 0x30FF) || (c >= 0xAC00 && c <= 0xD7AF)) {
+			return one;
+		}
+	}
+	return @"L";
+}
+
 @implementation LMMeVC
 
 - (void)viewDidLoad {
@@ -135,7 +154,8 @@ enum {
 	[header addSubview:card];
 
 	UIImageView *badge = [[UIImageView alloc] initWithFrame:CGRectMake(26, 24, 44, 44)];
-	badge.image = LMImageCircle(44.0, LMColorAccentSurface(), LMColorAccentTranslation());
+	badge.image = LMImageCircleOnCanvas(44.0, LMColorAccentSurface(),
+		LMColorAccentTranslation(), LMColorSurface());
 	badge.opaque = YES;
 	[header addSubview:badge];
 
@@ -186,7 +206,14 @@ enum {
 	NSString *nick = [store nickname];
 	if ([nick length] == 0) nick = loggedIn ? @"网易云用户" : @"点击扫码登录";
 	self.profileName.text = nick;
-	if ([nick length] > 0) self.profileInitial.text = [nick substringToIndex:1];
+	NSString *initial = LMInitialFromNickname(nick);
+	self.profileInitial.text = initial;
+	CGSize initialSize = [initial sizeWithFont:self.profileInitial.font];
+	CGFloat initialW = MAX(20.0, initialSize.width + 4.0);
+	if (initialW > 30.0) initialW = 30.0;
+	CGFloat initialH = 24.0;
+	self.profileInitial.frame = CGRectMake(26.0 + (44.0 - initialW) / 2.0,
+		24.0 + (44.0 - initialH) / 2.0, initialW, initialH);
 	self.profileStatus.text = loggedIn ? @"已登录 · 网易云" : @"登录态已过期，点击扫码";
 	self.profileStatus.textColor = loggedIn ? LMColorTextSecondary() : LMColorDanger();
 	self.profileDot.image = LMImageDot(6.0,
@@ -255,7 +282,7 @@ enum {
 
 	if ([key isEqualToString:@"source"]) {
 		title = @"音源管理";
-		detail = @"网易云 / 解锁源";
+		detail = @"网易云 + 解锁";
 		icon = LMIconSource;
 	} else if ([key isEqualToString:@"alarm"]) {
 		title = @"闹钟设置";
@@ -267,7 +294,7 @@ enum {
 		icon = LMIconQuality;
 	} else if ([key isEqualToString:@"cache"]) {
 		title = @"存储与缓存";
-		detail = @"清理（保留登录）";
+		detail = @"清理缓存";
 		icon = LMIconStorage;
 	} else if ([key isEqualToString:@"about"]) {
 		title = @"关于 Lumone";
@@ -275,10 +302,8 @@ enum {
 		icon = LMIconInfo;
 		chevron = NO;
 	} else if ([key isEqualToString:@"diag"]) {
-		NSString *ca = [[[LMNetworkClient controlClient] caBundlePath] lastPathComponent];
-		(void)ca;
 		title = @"诊断";
-		detail = [NSString stringWithFormat:@"RSS %.1fMB · :%u",
+		detail = [NSString stringWithFormat:@"%.1fMB · :%u",
 			[[LMDiagnostics shared] residentMegabytes],
 			(unsigned int)[[LMAudioProxy shared] port]];
 		icon = LMIconScan;

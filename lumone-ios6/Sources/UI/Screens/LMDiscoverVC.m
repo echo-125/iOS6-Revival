@@ -110,7 +110,8 @@ enum {
 	pill.backgroundColor = LMColorChip();
 	pill.opaque = YES;
 	UIImageView *pillBackground = [[UIImageView alloc] initWithFrame:pill.bounds];
-	pillBackground.image = LMImageCapsule(LMColorChip(), LMColorLineStrong(), 24.0);
+	pillBackground.image = LMImageCapsuleOnCanvas(LMColorChip(), LMColorLineStrong(),
+		24.0, LMColorBar());
 	pillBackground.opaque = YES;
 	[pill addSubview:pillBackground];
 	UILabel *pillText = [[UILabel alloc] initWithFrame:CGRectMake(12, 0, 54, 24)];

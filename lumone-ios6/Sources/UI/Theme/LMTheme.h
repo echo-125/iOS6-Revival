@@ -30,6 +30,7 @@ UIColor *LMColorSuccess(void);           // #3CC47C
 UIColor *LMColorBadgeProxy(void);        // #38BDF8
 UIColor *LMColorBar(void);               // #0D0E11
 UIColor *LMColorMiniBar(void);           // #161920
+UIColor *LMColorToolbar(void);           // #12141A
 UIColor *LMColorChip(void);              // #181B22
 UIColor *LMColorTabIdle(void);           // #687082
 UIColor *LMColorLyricIdle(void);         // #5A6275
@@ -64,6 +65,18 @@ UIImage *LMImagePlayCircle(BOOL pause, CGFloat diameter);
 UIImage *LMImageChevron(CGFloat height);
 UIImage *LMImagePlaceholderCover(CGFloat side, CGFloat radius);
 UIImage *LMImageCircle(CGFloat diameter, UIColor *fill, UIColor *border);
+
+// Canvas-aware variants: the bitmap corners are filled with the *destination*
+// background colour, so a capsule on the local toolbar (#12141A) or a badge on
+// the profile card (#15171D) has no black fringe. Cached separately by canvas.
+UIImage *LMImageCapsuleOnCanvas(UIColor *fill, UIColor *border, CGFloat height, UIColor *canvas);
+UIImage *LMImageCircleOnCanvas(CGFloat diameter, UIColor *fill, UIColor *border, UIColor *canvas);
+UIImage *LMImagePlaceholderCoverOnCanvas(CGFloat side, CGFloat radius, UIColor *canvas);
+// Dark amber toggle track with a sliding knob (no UISwitch white chrome).
+UIImage *LMImageToggle(BOOL on, CGSize size, UIColor *canvas);
+
+// Stable cache-key fragment for an opaque canvas colour.
+NSString *LMColorCacheKey(UIColor *color);
 
 // A small solid status dot with transparent corners (used on opaque pills).
 UIImage *LMImageDot(CGFloat diameter, UIColor *color);

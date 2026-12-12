@@ -7,6 +7,7 @@
 #import "LMNowPlayingVC.h"
 #import "LMToast.h"
 #import "LMBackButton.h"
+#import "LMIconFactory.h"
 #import "LMImageLoader.h"
 #import "LMNetEaseProvider.h"
 
@@ -54,25 +55,54 @@
 	header.backgroundColor = LMColorBase();
 	header.opaque = YES;
 
+	BOOL daily = (self.source == LMTrackListSourceDaily);
+	BOOL hasCover = ([self.coverPath length] > 0);
 	UIImageView *cover = [[UIImageView alloc] initWithFrame:CGRectMake(12, 10, 52, 52)];
-	cover.backgroundColor = LMColorElevated();
+	cover.backgroundColor = LMColorBase();
 	cover.opaque = YES;
 	cover.contentMode = UIViewContentModeScaleAspectFill;
-	cover.image = LMImagePlaceholderCover(52.0, 8.0);
 	[header addSubview:cover];
-	if ([self.coverPath length] > 0) {
-		NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:self.coverPath size:104];
-		UIImage *cached = [[LMImageLoader shared] cachedImageForURL:url];
-		if (cached != nil) cover.image = cached;
-		else if (url != nil) {
-			__weak UIImageView *weakCover = cover;
-			[[LMImageLoader shared] loadImageWithURL:url completion:^(UIImage *image) {
-				if (image != nil) weakCover.image = image;
-			}];
+	if (daily) {
+		cover.contentMode = UIViewContentModeScaleToFill;
+		cover.image = LMImageCard(8.0);
+		UIImageView *calendar = [[UIImageView alloc] initWithFrame:CGRectMake(25, 17, 26, 26)];
+		calendar.image = [LMIconFactory icon:LMIconCalendar color:LMColorAccent() size:26];
+		calendar.backgroundColor = LMColorSurface();
+		calendar.opaque = YES;
+		[header addSubview:calendar];
+
+		NSDate *now = [NSDate date];
+		NSCalendar *cal = [NSCalendar currentCalendar];
+		NSInteger month = [[cal components:NSMonthCalendarUnit fromDate:now] month];
+		NSInteger day = [[cal components:NSDayCalendarUnit fromDate:now] day];
+		UILabel *dayLabel = [[UILabel alloc] initWithFrame:CGRectMake(12, 43, 52, 13)];
+		dayLabel.backgroundColor = LMColorSurface();
+		dayLabel.opaque = YES;
+		dayLabel.font = LMFontMono();
+		dayLabel.textColor = LMColorAccent();
+		dayLabel.textAlignment = NSTextAlignmentCenter;
+		dayLabel.text = [NSString stringWithFormat:@"%ld/%ld", (long)month, (long)day];
+		[header addSubview:dayLabel];
+	} else {
+		cover.image = LMImagePlaceholderCover(52.0, 8.0);
+		if (hasCover) {
+			NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:self.coverPath size:52];
+			if (url != nil) {
+				__weak UIImageView *weakCover = cover;
+				[[LMImageLoader shared] loadImageWithURL:url side:52.0 radius:8.0
+					canvas:LMColorBase()
+					completion:^(UIImage *image) {
+						if (image != nil) {
+							weakCover.image = image;
+							weakCover.opaque = YES;
+						}
+					}];
+			}
 		}
 	}
 
-	UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(76, 14, 232, 24)];
+	CGFloat textX = (daily || hasCover) ? 76.0 : 16.0;
+	UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(textX, 14, 288 - textX + 16, 24)];
 	title.backgroundColor = LMColorBase();
 	title.opaque = YES;
 	title.font = LMFontTitle();
@@ -81,7 +111,7 @@
 	title.text = self.screenTitle;
 	[header addSubview:title];
 
-	UILabel *count = [[UILabel alloc] initWithFrame:CGRectMake(76, 39, 232, 16)];
+	UILabel *count = [[UILabel alloc] initWithFrame:CGRectMake(textX, 39, 288 - textX + 16, 16)];
 	count.backgroundColor = LMColorBase();
 	count.opaque = YES;
 	count.font = LMFontSub();
@@ -94,9 +124,13 @@
 	playAll.frame = CGRectMake(12, 72, 118, 30);
 	playAll.backgroundColor = LMColorBase();
 	playAll.opaque = YES;
-	[playAll setBackgroundImage:LMImageCapsule(LMColorAccent(), LMColorAccent(), 30.0)
+	[playAll setBackgroundImage:LMImageCapsuleOnCanvas(LMColorAccent(), LMColorAccent(),
+		30.0, LMColorBase()) forState:UIControlStateNormal];
+	[playAll setImage:[LMIconFactory icon:LMIconPlay color:LMColorSunken() size:11]
 		forState:UIControlStateNormal];
-	[playAll setTitle:@"▶ 播放全部" forState:UIControlStateNormal];
+	playAll.imageEdgeInsets = UIEdgeInsetsMake(0, -3, 0, 3);
+	[playAll setTitle:@"播放全部" forState:UIControlStateNormal];
+	playAll.titleEdgeInsets = UIEdgeInsetsMake(0, 4, 0, -4);
 	[playAll setTitleColor:LMColorSunken() forState:UIControlStateNormal];
 	playAll.titleLabel.font = [UIFont fontWithName:@"HelveticaNeue-Medium" size:12.0];
 	[playAll addTarget:self action:@selector(playAllTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -176,10 +210,19 @@
 	if (cell == nil) {
 		cell = [[LMTrackRow alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:ident];
 	}
-	BOOL current = ([[LMPlaybackCoordinator shared] currentIndex] == (NSInteger)indexPath.row) &&
-		[[LMPlaybackCoordinator shared] currentTrack] != nil;
+	BOOL current = [self isTrackCurrent:[self.tracks objectAtIndex:indexPath.row]];
 	[cell configureWithTrack:[self.tracks objectAtIndex:indexPath.row] isCurrent:current isPlaying:NO];
 	return cell;
+}
+
+- (BOOL)isTrackCurrent:(LMTrack *)track {
+	if (track == nil) return NO;
+	LMTrack *current = [[LMPlaybackCoordinator shared] currentTrack];
+	if (current == nil) return NO;
+	NSString *trackKey = [track globalKey];
+	NSString *currentKey = [current globalKey];
+	if ([trackKey length] == 0 || [currentKey length] == 0) return NO;
+	return [trackKey isEqualToString:currentKey];
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {

@@ -78,14 +78,22 @@ static const CGFloat kLMLargeSide = 400.0;
 		[[LMCrypto md5HexOfString:key] stringByAppendingString:@".png"]];
 }
 
-- (UIImage *)bakeSource:(UIImage *)source side:(CGFloat)side radius:(CGFloat)radius {
+- (NSString *)cacheKeyForURL:(NSString *)urlString side:(CGFloat)side
+	radius:(CGFloat)radius canvas:(UIColor *)canvas {
+	return [NSString stringWithFormat:@"%@|%.1f|%.1f|%@", urlString, side, radius,
+		LMColorCacheKey(canvas ?: LMColorBase())];
+}
+
+- (UIImage *)bakeSource:(UIImage *)source side:(CGFloat)side radius:(CGFloat)radius
+	canvas:(UIColor *)canvas {
 	if (source == nil || side < 2.0) {
 		return nil;
 	}
+	UIColor *canvasColor = canvas ?: LMColorBase();
 	UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), YES, 1.0);
 	CGContextRef ctx = UIGraphicsGetCurrentContext();
 	if (ctx != NULL) {
-		[LMColorBase() setFill];
+		[canvasColor setFill];
 		CGContextFillRect(ctx, CGRectMake(0.0, 0.0, side, side));
 	}
 	UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0.0, 0.0, side, side)
@@ -110,32 +118,6 @@ static const CGFloat kLMLargeSide = 400.0;
 	return result;
 }
 
-- (UIImage *)prebakedImageFromData:(NSData *)data large:(BOOL)large {
-	if ([data length] == 0) {
-		return nil;
-	}
-	UIImage *source = [UIImage imageWithData:data];
-	if (source == nil) {
-		return nil;
-	}
-	return [self bakeSource:source
-		side:(large ? kLMLargeSide : kLMThumbSide)
-		radius:(large ? 10.0 : 6.0)];
-}
-
-- (UIImage *)prebakedArtwork:(UIImage *)source cacheKey:(NSString *)key
-	side:(CGFloat)side radius:(CGFloat)radius {
-	if (source == nil || [key length] == 0) return source;
-	UIImage *cached = [self.thumbCache objectForKey:key];
-	if (cached != nil) return cached;
-	UIImage *baked = [self bakeSource:source side:side radius:radius];
-	if (baked != nil) {
-		NSUInteger cost = (NSUInteger)(side * side * 4.0);
-		[self.thumbCache setObject:baked forKey:key cost:cost];
-	}
-	return baked ?: source;
-}
-
 - (void)storeImage:(UIImage *)image key:(NSString *)key large:(BOOL)large {
 	if (image == nil || [key length] == 0) {
 		return;
@@ -156,35 +138,57 @@ static const CGFloat kLMLargeSide = 400.0;
 	}
 }
 
+- (UIImage *)memoryImageForKey:(NSString *)key large:(BOOL)large {
+	if ([key length] == 0) return nil;
+	if (large) return [self.largeCache objectForKey:key];
+	return [self.thumbCache objectForKey:key];
+}
+
 - (UIImage *)cachedImageForURL:(NSURL *)url {
-	NSString *key = [url absoluteString];
-	if ([key length] == 0) {
+	NSString *urlString = [url absoluteString];
+	if ([urlString length] == 0) {
 		return nil;
 	}
-	UIImage *thumb = [self.thumbCache objectForKey:key];
-	if (thumb != nil) {
-		return thumb;
-	}
-	return [self.largeCache objectForKey:key];
+	NSString *thumbKey = [self cacheKeyForURL:urlString side:kLMThumbSide
+		radius:6.0 canvas:LMColorBase()];
+	UIImage *thumb = [self memoryImageForKey:thumbKey large:NO];
+	if (thumb != nil) return thumb;
+	NSString *largeKey = [self cacheKeyForURL:urlString side:kLMLargeSide
+		radius:10.0 canvas:LMColorBase()];
+	return [self memoryImageForKey:largeKey large:YES];
 }
 
 - (LMImageRequest *)loadImageWithURL:(NSURL *)url completion:(void (^)(UIImage *))completion {
-	return [self loadImageWithURL:url large:NO completion:completion];
+	return [self loadImageWithURL:url side:kLMThumbSide radius:6.0 canvas:LMColorBase()
+		completion:completion];
 }
 
 - (LMImageRequest *)loadLargeImageWithURL:(NSURL *)url completion:(void (^)(UIImage *))completion {
-	return [self loadImageWithURL:url large:YES completion:completion];
+	return [self loadImageWithURL:url side:kLMLargeSide radius:10.0 canvas:LMColorBase()
+		completion:completion];
 }
 
-- (LMImageRequest *)loadImageWithURL:(NSURL *)url
-                               large:(BOOL)large
-                          completion:(void (^)(UIImage *))completion {
-	NSString *key = [url absoluteString];
-	if ([key length] == 0) {
+- (LMImageRequest *)loadImageWithURL:(NSURL *)url large:(BOOL)large
+	completion:(void (^)(UIImage *))completion {
+	if (large) return [self loadLargeImageWithURL:url completion:completion];
+	return [self loadImageWithURL:url completion:completion];
+}
+
+- (LMImageRequest *)loadImageWithURL:(NSURL *)url side:(CGFloat)side
+	radius:(CGFloat)radius canvas:(UIColor *)canvas
+	completion:(void (^)(UIImage *))completion {
+	NSString *urlString = [url absoluteString];
+	if ([urlString length] == 0) {
 		if (completion) completion(nil);
 		return nil;
 	}
-	UIImage *memory = [self cachedImageForURL:url];
+	side = side > 2.0 ? side : kLMThumbSide;
+	radius = radius > 0.0 ? radius : 6.0;
+	UIColor *canvasColor = canvas ?: LMColorBase();
+	BOOL large = (side >= 200.0);
+	NSString *cacheKey = [self cacheKeyForURL:urlString side:side radius:radius
+		canvas:canvasColor];
+	UIImage *memory = [self memoryImageForKey:cacheKey large:large];
 	if (memory != nil) {
 		if (completion) completion(memory);
 		return nil;
@@ -192,11 +196,12 @@ static const CGFloat kLMLargeSide = 400.0;
 
 	LMImageRequest *request = [[LMImageRequest alloc] init];
 	dispatch_async(self.ioQueue, ^{
-		NSData *disk = [NSData dataWithContentsOfFile:[self diskPathForKey:key]];
+		NSData *disk = [NSData dataWithContentsOfFile:[self diskPathForKey:urlString]];
 		if ([disk length] > 0) {
-			UIImage *image = [self prebakedImageFromData:disk large:large];
+			UIImage *source = [UIImage imageWithData:disk];
+			UIImage *image = [self bakeSource:source side:side radius:radius canvas:canvasColor];
 			if (image != nil) {
-				[self storeImage:image key:key large:large];
+				[self storeImage:image key:cacheKey large:large];
 				dispatch_async(dispatch_get_main_queue(), ^{
 					if (!request.cancelled && completion) completion(image);
 				});
@@ -210,17 +215,19 @@ static const CGFloat kLMLargeSide = 400.0;
 			if (request.cancelled) {
 				return;
 			}
-			request.task = [[LMNetworkClient mediaClient] GET:key headers:nil
+			request.task = [[LMNetworkClient mediaClient] GET:urlString headers:nil
 				completion:^(LNKResponse *resp, NSData *data, NSError *error) {
 					if (request.cancelled || [data length] == 0) {
 						if (!request.cancelled && completion) completion(nil);
 						return;
 					}
 					dispatch_async(self.ioQueue, ^{
-						UIImage *image = [self prebakedImageFromData:data large:large];
+						UIImage *source = [UIImage imageWithData:data];
+						UIImage *image = [self bakeSource:source side:side radius:radius
+							canvas:canvasColor];
 						if (image != nil) {
-							[data writeToFile:[self diskPathForKey:key] atomically:YES];
-							[self storeImage:image key:key large:large];
+							[data writeToFile:[self diskPathForKey:urlString] atomically:YES];
+							[self storeImage:image key:cacheKey large:large];
 						}
 						dispatch_async(dispatch_get_main_queue(), ^{
 							if (!request.cancelled && completion) completion(image);
@@ -230,6 +237,26 @@ static const CGFloat kLMLargeSide = 400.0;
 		});
 	});
 	return request;
+}
+
+- (UIImage *)prebakedArtwork:(UIImage *)source cacheKey:(NSString *)key
+	side:(CGFloat)side radius:(CGFloat)radius {
+	return [self prebakedArtwork:source cacheKey:key side:side radius:radius canvas:LMColorBase()];
+}
+
+- (UIImage *)prebakedArtwork:(UIImage *)source cacheKey:(NSString *)key
+	side:(CGFloat)side radius:(CGFloat)radius canvas:(UIColor *)canvas {
+	if (source == nil || [key length] == 0) return source;
+	UIColor *canvasColor = canvas ?: LMColorBase();
+	NSString *fullKey = [NSString stringWithFormat:@"%@|%@", key, LMColorCacheKey(canvasColor)];
+	UIImage *cached = [self.thumbCache objectForKey:fullKey];
+	if (cached != nil) return cached;
+	UIImage *baked = [self bakeSource:source side:side radius:radius canvas:canvasColor];
+	if (baked != nil) {
+		NSUInteger cost = (NSUInteger)(side * side * 4.0);
+		[self.thumbCache setObject:baked forKey:fullKey cost:cost];
+	}
+	return baked ?: source;
 }
 
 - (void)clearMemoryCache {

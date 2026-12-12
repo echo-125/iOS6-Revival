@@ -157,7 +157,7 @@ enum {
 	NSString *statusText = [self statusTextForID:sid];
 	UIColor *statusColor = [self statusColorForID:sid];
 	dot.tag = LMTagSourceDotBase + indexPath.row;
-	dot.image = LMImageCircle(8.0, statusColor, statusColor);
+	dot.image = LMImageCircleOnCanvas(8.0, statusColor, statusColor, LMColorSurface());
 	name.text = [source objectForKey:@"name"];
 	note.text = [NSString stringWithFormat:@"%@ · %@", statusText, [source objectForKey:@"note"]];
 	note.textColor = LMColorTextMuted();

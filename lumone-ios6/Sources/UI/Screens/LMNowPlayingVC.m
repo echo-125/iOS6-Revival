@@ -52,7 +52,8 @@ enum {
 		self.backgroundColor = LMColorSunken();
 		self.opaque = YES;
 		UIImageView *bg = [[UIImageView alloc] initWithFrame:self.bounds];
-		bg.image = LMImageCapsule(LMColorChip(), LMColorLineStrong(), 24.0);
+		bg.image = LMImageCapsuleOnCanvas(LMColorChip(), LMColorLineStrong(), 24.0,
+			LMColorSunken());
 		bg.opaque = YES;
 		bg.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 		[self addSubview:bg];
@@ -193,7 +194,7 @@ enum {
 	self.coverView.backgroundColor = LMColorElevated();
 	self.coverView.opaque = YES;
 	self.coverView.contentMode = UIViewContentModeScaleAspectFill;
-	self.coverView.image = LMImagePlaceholderCover(248.0, 10.0);
+	self.coverView.image = LMImagePlaceholderCoverOnCanvas(248.0, 10.0, LMColorSunken());
 	self.coverView.userInteractionEnabled = YES;
 	[self.viewport addSubview:self.coverView];
 
@@ -207,7 +208,8 @@ enum {
 	self.translationButton.tag = LMTagPlayerTranslation;
 	self.translationButton.backgroundColor = LMColorSunken();
 	self.translationButton.opaque = YES;
-	[self.translationButton setBackgroundImage:LMImageCapsule(LMColorChip(), LMColorLineStrong(), 22.0)
+	[self.translationButton setBackgroundImage:LMImageCapsuleOnCanvas(LMColorChip(),
+			LMColorLineStrong(), 22.0, LMColorSunken())
 		forState:UIControlStateNormal];
 	[self.translationButton setTitle:@"译" forState:UIControlStateNormal];
 	self.translationButton.titleLabel.font = LMFontCaption();
@@ -396,7 +398,7 @@ enum {
 		self.lastTrackKey = key;
 		self.lyricTrackId = 0;
 		[self.lyricView setLines:@[]];
-		self.coverView.image = LMImagePlaceholderCover(248.0, 10.0);
+		self.coverView.image = LMImagePlaceholderCoverOnCanvas(248.0, 10.0, LMColorSunken());
 		[self loadCoverForTrack:track];
 	}
 	if (track == nil) {
@@ -415,7 +417,7 @@ enum {
 		if (art != nil) {
 			self.coverView.image = [[LMImageLoader shared] prebakedArtwork:art
 				cacheKey:[NSString stringWithFormat:@"local:%@:248", track.localPersistentID]
-				side:248.0 radius:10.0];
+				side:248.0 radius:10.0 canvas:LMColorSunken()];
 		} else if (track.localPersistentID != nil) {
 			__weak LMNowPlayingVC *weakSelf = self;
 			dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
@@ -424,7 +426,7 @@ enum {
 				if (image == nil) return;
 				UIImage *baked = [[LMImageLoader shared] prebakedArtwork:image
 					cacheKey:[NSString stringWithFormat:@"local:%@:248", track.localPersistentID]
-					side:248.0 radius:10.0];
+					side:248.0 radius:10.0 canvas:LMColorSunken()];
 				dispatch_async(dispatch_get_main_queue(), ^{
 					weakSelf.coverView.image = baked;
 				});
@@ -434,17 +436,13 @@ enum {
 	}
 	if ([track.coverPath length] == 0) return;
 	NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:track.coverPath size:400];
-	UIImage *cached = [[LMImageLoader shared] cachedImageForURL:url];
-	if (cached != nil) {
-		self.coverView.image = cached;
-		return;
-	}
-	if (url != nil) {
-		__weak LMNowPlayingVC *weakSelf = self;
-		[[LMImageLoader shared] loadLargeImageWithURL:url completion:^(UIImage *image) {
+	if (url == nil) return;
+	__weak LMNowPlayingVC *weakSelf = self;
+	[[LMImageLoader shared] loadImageWithURL:url side:248.0 radius:10.0
+		canvas:LMColorSunken()
+		completion:^(UIImage *image) {
 			if (image != nil) weakSelf.coverView.image = image;
 		}];
-	}
 }
 
 - (void)refreshProgress {

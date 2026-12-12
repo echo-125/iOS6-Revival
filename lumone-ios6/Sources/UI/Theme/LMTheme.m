@@ -35,6 +35,7 @@ UIColor *LMColorSuccess(void)           { return LMHexColor(0x3CC47C); }
 UIColor *LMColorBadgeProxy(void)        { return LMHexColor(0x38BDF8); }
 UIColor *LMColorBar(void)               { return LMHexColor(0x0D0E11); }
 UIColor *LMColorMiniBar(void)           { return LMHexColor(0x161920); }
+UIColor *LMColorToolbar(void)           { return LMHexColor(0x12141A); }
 UIColor *LMColorChip(void)              { return LMHexColor(0x181B22); }
 UIColor *LMColorTabIdle(void)           { return LMHexColor(0x687082); }
 UIColor *LMColorLyricIdle(void)         { return LMHexColor(0x5A6275); }
@@ -49,6 +50,17 @@ UIColor *LMColorAccentDim(void)     { return LMColorAccentTranslation(); }
 static UIFont *LMFont(NSString *name, CGFloat size) {
 	UIFont *f = [UIFont fontWithName:name size:size];
 	return f ?: [UIFont systemFontOfSize:size];
+}
+
+NSString *LMColorCacheKey(UIColor *color) {
+	if (color == nil) return @"nil";
+	const CGFloat *components = CGColorGetComponents(color.CGColor);
+	size_t count = CGColorGetNumberOfComponents(color.CGColor);
+	if (count >= 4) {
+		return [NSString stringWithFormat:@"%.3f,%.3f,%.3f,%.3f",
+			components[0], components[1], components[2], components[3]];
+	}
+	return [color description] ?: @"nil";
 }
 
 UIFont *LMFontTitle(void)             { return LMFont(@"HelveticaNeue-Medium", 22.0); }
@@ -121,13 +133,19 @@ UIImage *LMImageCard(CGFloat radius) {
 }
 
 UIImage *LMImageCapsule(UIColor *fill, UIColor *border, CGFloat height) {
+	return LMImageCapsuleOnCanvas(fill, border, height, LMColorBase());
+}
+
+UIImage *LMImageCapsuleOnCanvas(UIColor *fill, UIColor *border, CGFloat height, UIColor *canvas) {
 	UIColor *fillColor = fill ?: LMColorChip();
 	UIColor *borderColor = border ?: LMColorLineStrong();
+	UIColor *canvasColor = canvas ?: LMColorBase();
 	CGFloat h = height > 2.0 ? height : 34.0;
-	NSString *key = [NSString stringWithFormat:@"capsule|%@|%@|%.1f", fillColor, borderColor, h];
+	NSString *key = [NSString stringWithFormat:@"capsule|%@|%@|%.1f|%@",
+		fillColor, borderColor, h, LMColorCacheKey(canvasColor)];
 	UIImage *image = LMThemeImage(key, CGSizeMake(h, h), YES,
 		^(CGContextRef ctx, CGSize size) {
-			[LMColorBase() setFill];
+			[canvasColor setFill];
 			CGContextFillRect(ctx, CGRectMake(0, 0, size.width, size.height));
 			CGRect box = CGRectMake(0.5, 0.5, size.width - 1.0, size.height - 1.0);
 			UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:box
@@ -185,12 +203,18 @@ UIImage *LMImageChevron(CGFloat height) {
 }
 
 UIImage *LMImagePlaceholderCover(CGFloat side, CGFloat radius) {
+	return LMImagePlaceholderCoverOnCanvas(side, radius, LMColorBase());
+}
+
+UIImage *LMImagePlaceholderCoverOnCanvas(CGFloat side, CGFloat radius, UIColor *canvas) {
 	CGFloat s = side > 4.0 ? side : 44.0;
 	CGFloat r = radius > 0.0 ? radius : 6.0;
-	NSString *key = [NSString stringWithFormat:@"placeholder|%.1f|%.1f", s, r];
+	UIColor *canvasColor = canvas ?: LMColorBase();
+	NSString *key = [NSString stringWithFormat:@"placeholder|%.1f|%.1f|%@",
+		s, r, LMColorCacheKey(canvasColor)];
 	return LMThemeImage(key, CGSizeMake(s, s), YES,
 		^(CGContextRef ctx, CGSize size) {
-			[LMColorBase() setFill];
+			[canvasColor setFill];
 			CGContextFillRect(ctx, CGRectMake(0, 0, size.width, size.height));
 			CGRect box = CGRectMake(0.5, 0.5, size.width - 1.0, size.height - 1.0);
 			UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:box cornerRadius:r];
@@ -274,13 +298,19 @@ UIImage *LMImageGroupCard(LMGroupCardPosition position) {
 }
 
 UIImage *LMImageCircle(CGFloat diameter, UIColor *fill, UIColor *border) {
+	return LMImageCircleOnCanvas(diameter, fill, border, LMColorBase());
+}
+
+UIImage *LMImageCircleOnCanvas(CGFloat diameter, UIColor *fill, UIColor *border, UIColor *canvas) {
 	CGFloat d = diameter > 4.0 ? diameter : 44.0;
 	UIColor *f = fill ?: LMColorAccentSurface();
 	UIColor *b = border ?: LMColorAccentTranslation();
-	NSString *key = [NSString stringWithFormat:@"circle|%.1f|%@|%@", d, f, b];
+	UIColor *canvasColor = canvas ?: LMColorBase();
+	NSString *key = [NSString stringWithFormat:@"circle|%.1f|%@|%@|%@",
+		d, f, b, LMColorCacheKey(canvasColor)];
 	return LMThemeImage(key, CGSizeMake(d, d), YES,
 		^(CGContextRef ctx, CGSize size) {
-			[LMColorBase() setFill];
+			[canvasColor setFill];
 			CGContextFillRect(ctx, CGRectMake(0, 0, size.width, size.height));
 			CGRect box = CGRectMake(0.5, 0.5, size.width - 1.0, size.height - 1.0);
 			UIBezierPath *path = [UIBezierPath bezierPathWithOvalInRect:box];
@@ -289,6 +319,32 @@ UIImage *LMImageCircle(CGFloat diameter, UIColor *fill, UIColor *border) {
 			[b setStroke];
 			path.lineWidth = 1.0;
 			[path stroke];
+		});
+}
+
+UIImage *LMImageToggle(BOOL on, CGSize size, UIColor *canvas) {
+	CGSize s = size;
+	if (s.width < 20.0 || s.height < 12.0) s = CGSizeMake(51.0, 31.0);
+	UIColor *canvasColor = canvas ?: LMColorBase();
+	NSString *key = [NSString stringWithFormat:@"toggle|%d|%.1f|%.1f|%@",
+		on ? 1 : 0, s.width, s.height, LMColorCacheKey(canvasColor)];
+	return LMThemeImage(key, s, YES,
+		^(CGContextRef ctx, CGSize sz) {
+			[canvasColor setFill];
+			CGContextFillRect(ctx, CGRectMake(0, 0, sz.width, sz.height));
+			CGRect track = CGRectMake(0.5, 0.5, sz.width - 1.0, sz.height - 1.0);
+			UIBezierPath *trackPath = [UIBezierPath bezierPathWithRoundedRect:track
+				cornerRadius:sz.height / 2.0];
+			[(on ? LMColorAccentSurface() : LMColorElevated()) setFill];
+			[trackPath fill];
+			[(on ? LMColorAccent() : LMColorLineStrong()) setStroke];
+			trackPath.lineWidth = 1.0;
+			[trackPath stroke];
+			CGFloat knob = sz.height - 6.0;
+			CGFloat knobX = on ? (sz.width - knob - 3.0) : 3.0;
+			CGRect knobRect = CGRectMake(knobX, 3.0, knob, knob);
+			[(on ? LMColorAccent() : LMColorTextSecondary()) setFill];
+			CGContextFillEllipseInRect(ctx, knobRect);
 		});
 }
 

@@ -43,7 +43,7 @@
 		_cover.backgroundColor = LMColorElevated();
 		_cover.opaque = YES;
 		_cover.contentMode = UIViewContentModeScaleAspectFill;
-		_cover.image = LMImagePlaceholderCover(38.0, 6.0);
+		_cover.image = LMImagePlaceholderCoverOnCanvas(38.0, 6.0, LMColorMiniBar());
 		[self addSubview:_cover];
 
 		_titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(54.0, 7.0, 148.0, 17.0)];
@@ -106,10 +106,16 @@
 	if (!newTrack && _cover.image != nil) {
 		return;
 	}
-	UIImage *cached = nil;
+	self.cover.image = LMImagePlaceholderCoverOnCanvas(38.0, 6.0, LMColorMiniBar());
+	UIColor *canvas = LMColorMiniBar();
 	if (track.isLocal) {
-		cached = [[LMLocalMusicService shared] cachedArtworkForTrack:track size:CGSizeMake(38.0, 38.0)];
-		if (cached == nil && track.localPersistentID != nil) {
+		UIImage *cached = [[LMLocalMusicService shared] cachedArtworkForTrack:track
+			size:CGSizeMake(38.0, 38.0)];
+		if (cached != nil) {
+			self.cover.image = [[LMImageLoader shared] prebakedArtwork:cached
+				cacheKey:[NSString stringWithFormat:@"local:%@:38", track.localPersistentID]
+				side:38.0 radius:6.0 canvas:canvas];
+		} else if (track.localPersistentID != nil) {
 			LMTrack *localTrack = track;
 			__weak LMMiniPlayerBar *weakSelf = self;
 			dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
@@ -118,27 +124,22 @@
 				if (art == nil) return;
 				UIImage *baked = [[LMImageLoader shared] prebakedArtwork:art
 					cacheKey:[NSString stringWithFormat:@"local:%@:38", localTrack.localPersistentID]
-					side:38.0 radius:6.0];
+					side:38.0 radius:6.0 canvas:canvas];
 				dispatch_async(dispatch_get_main_queue(), ^{
 					weakSelf.cover.image = baked;
 				});
 			});
-		} else if (cached != nil) {
-			cached = [[LMImageLoader shared] prebakedArtwork:cached
-				cacheKey:[NSString stringWithFormat:@"local:%@:38", track.localPersistentID]
-				side:38.0 radius:6.0];
 		}
 	} else if ([track.coverPath length] > 0) {
-		NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:track.coverPath size:80];
-		cached = [[LMImageLoader shared] cachedImageForURL:url];
-		if (cached == nil && url != nil) {
+		NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:track.coverPath size:38];
+		if (url != nil) {
 			__weak LMMiniPlayerBar *weakSelf = self;
-			[[LMImageLoader shared] loadImageWithURL:url completion:^(UIImage *image) {
-				if (image != nil) weakSelf.cover.image = image;
-			}];
+			[[LMImageLoader shared] loadImageWithURL:url side:38.0 radius:6.0 canvas:canvas
+				completion:^(UIImage *image) {
+					if (image != nil) weakSelf.cover.image = image;
+				}];
 		}
 	}
-	_cover.image = cached ?: LMImagePlaceholderCover(38.0, 6.0);
 }
 
 - (void)tapPlay { if (self.onPlayPause) self.onPlayPause(); }

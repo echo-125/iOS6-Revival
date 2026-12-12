@@ -73,21 +73,21 @@
 	_countLabel.text = [NSString stringWithFormat:@"%ld 首%@",
 		(long)playlist.trackCount,
 		([playlist.creatorName length] > 0 ? [NSString stringWithFormat:@" · %@", playlist.creatorName] : @"")];
-	UIImage *cached = nil;
+	self.cover.image = LMImagePlaceholderCover(48.0, 6.0);
 	if ([playlist.coverPath length] > 0) {
-		NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:playlist.coverPath size:96];
-		cached = [[LMImageLoader shared] cachedImageForURL:url];
-		if (cached == nil && url != nil) {
+		NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:playlist.coverPath size:48];
+		if (url != nil) {
 			__weak LMPlaylistRow *weakSelf = self;
-			self.imageRequest = [[LMImageLoader shared] loadImageWithURL:url completion:^(UIImage *image) {
-				if (image != nil) {
-					weakSelf.cover.image = image;
-					weakSelf.cover.opaque = YES;
-				}
-			}];
+			self.imageRequest = [[LMImageLoader shared] loadImageWithURL:url
+				side:48.0 radius:6.0 canvas:LMColorBase()
+				completion:^(UIImage *image) {
+					if (image != nil) {
+						weakSelf.cover.image = image;
+						weakSelf.cover.opaque = YES;
+					}
+				}];
 		}
 	}
-	self.cover.image = cached ?: LMImagePlaceholderCover(48.0, 6.0);
 	self.cover.opaque = YES;
 }
 

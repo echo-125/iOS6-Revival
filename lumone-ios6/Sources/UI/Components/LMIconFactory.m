@@ -298,6 +298,22 @@
 			CGContextStrokePath(ctx);
 			break;
 		}
+		case LMIconPlus: {
+			CGContextSetLineWidth(ctx, 2.2);
+			CGContextMoveToPoint(ctx, s*0.2, s*0.5);
+			CGContextAddLineToPoint(ctx, s*0.8, s*0.5);
+			CGContextMoveToPoint(ctx, s*0.5, s*0.2);
+			CGContextAddLineToPoint(ctx, s*0.5, s*0.8);
+			CGContextStrokePath(ctx);
+			break;
+		}
+		case LMIconMinus: {
+			CGContextSetLineWidth(ctx, 2.2);
+			CGContextMoveToPoint(ctx, s*0.2, s*0.5);
+			CGContextAddLineToPoint(ctx, s*0.8, s*0.5);
+			CGContextStrokePath(ctx);
+			break;
+		}
 	}
 	UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
 	UIGraphicsEndImageContext();

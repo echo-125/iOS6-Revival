@@ -25,11 +25,22 @@
 - (LMImageRequest *)loadLargeImageWithURL:(NSURL *)url
                                completion:(void (^)(UIImage *image))completion;
 
+// General canvas-aware variant. The pre-baked bitmap's corners are filled with
+// `canvas` (the destination background), so covers in the mini player (#161920)
+// or the player page (#08090C) carry no black fringe. Cached by URL+size+canvas.
+- (LMImageRequest *)loadImageWithURL:(NSURL *)url
+                                side:(CGFloat)side
+                              radius:(CGFloat)radius
+                              canvas:(UIColor *)canvas
+                          completion:(void (^)(UIImage *image))completion;
+
 // Pre-bake a locally supplied artwork (MPMediaItemArtwork) onto an opaque
 // rounded bitmap with a 1px hairline, cached by key. The UI layer must never
 // round corners with CALayer on a scrolling path.
 - (UIImage *)prebakedArtwork:(UIImage *)source cacheKey:(NSString *)key
 	side:(CGFloat)side radius:(CGFloat)radius;
+- (UIImage *)prebakedArtwork:(UIImage *)source cacheKey:(NSString *)key
+	side:(CGFloat)side radius:(CGFloat)radius canvas:(UIColor *)canvas;
 
 - (void)clearMemoryCache;
 - (NSUInteger)currentCost;

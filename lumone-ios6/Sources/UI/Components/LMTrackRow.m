@@ -100,12 +100,13 @@ static const CGFloat kLMTrackRowHeight = 56.0;
 
 	UIImage *cached = nil;
 	self.currentLocalPid = nil;
+	self.cover.image = LMImagePlaceholderCover(44.0, 6.0);
 	if (track.isLocal) {
 		cached = [[LMLocalMusicService shared] cachedArtworkForTrack:track size:CGSizeMake(44.0, 44.0)];
 		if (cached != nil) {
 			cached = [[LMImageLoader shared] prebakedArtwork:cached
 				cacheKey:[NSString stringWithFormat:@"local:%@:44", track.localPersistentID]
-				side:44.0 radius:6.0];
+				side:44.0 radius:6.0 canvas:LMColorBase()];
 		} else if (track.localPersistentID != nil) {
 			NSNumber *pid = track.localPersistentID;
 			self.currentLocalPid = pid;
@@ -115,7 +116,7 @@ static const CGFloat kLMTrackRowHeight = 56.0;
 				if (art == nil) return;
 				UIImage *baked = [[LMImageLoader shared] prebakedArtwork:art
 					cacheKey:[NSString stringWithFormat:@"local:%@:44", pid]
-					side:44.0 radius:6.0];
+					side:44.0 radius:6.0 canvas:LMColorBase()];
 				dispatch_async(dispatch_get_main_queue(), ^{
 					LMTrackRow *self_ = weakSelf;
 					if (self_ == nil || ![self_.currentLocalPid isEqual:pid]) return;
@@ -125,19 +126,20 @@ static const CGFloat kLMTrackRowHeight = 56.0;
 			});
 		}
 	} else if ([track.coverPath length] > 0) {
-		NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:track.coverPath size:88];
-		cached = [[LMImageLoader shared] cachedImageForURL:url];
-		if (cached == nil && url != nil) {
+		NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:track.coverPath size:44];
+		if (url != nil) {
 			__weak LMTrackRow *weakSelf = self;
-			self.imageRequest = [[LMImageLoader shared] loadImageWithURL:url completion:^(UIImage *image) {
-				if (image != nil) {
-					weakSelf.cover.image = image;
-					weakSelf.cover.opaque = YES;
-				}
-			}];
+			self.imageRequest = [[LMImageLoader shared] loadImageWithURL:url
+				side:44.0 radius:6.0 canvas:LMColorBase()
+				completion:^(UIImage *image) {
+					if (image != nil) {
+						weakSelf.cover.image = image;
+						weakSelf.cover.opaque = YES;
+					}
+				}];
 		}
 	}
-	self.cover.image = cached ?: LMImagePlaceholderCover(44.0, 6.0);
+	self.cover.image = cached ?: self.cover.image;
 	// UIImageView resets the opaque hint when the image changes; restore it so
 	// the scrolling path has zero transparent layers.
 	self.cover.opaque = YES;

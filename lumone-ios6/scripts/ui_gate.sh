@@ -88,8 +88,20 @@ else
 	pass "custom dark search field only"
 fi
 
+echo "--- no iOS 6 emoji play glyph / silver UIDatePicker ---"
+if grep -rIn '▶ 播放全部' "$R/Sources/UI" 2>/dev/null | grep -q .; then
+	die "emoji play glyph still in play-all button"
+else
+	pass "vector play glyph only"
+fi
+if grep -rIn 'UIDatePicker' "$R/Sources/UI" 2>/dev/null | grep -q .; then
+	die "system UIDatePicker still present"
+else
+	pass "custom dark clock card only"
+fi
+
 echo "--- palette / chrome markers present ---"
-for marker in 0x0B0C0F 0xF2B43B 0x15171D 0x38BDF8 SelectionIndicatorImage LMApplyFlatNavBar; do
+for marker in 0x0B0C0F 0xF2B43B 0x15171D 0x12141A 0x38BDF8 SelectionIndicatorImage LMApplyFlatNavBar LMImageToggle; do
 	grep -rIq "$marker" "$R/Sources/UI" && pass "$marker" || die "missing $marker"
 done
 
