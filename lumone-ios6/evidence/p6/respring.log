@@ -1,8 +1,0 @@
-Lumone P6 controlled respring + coexistence (device, 2026-12-12)
-respring: killall -9 SpringBoard sent
-springboard: sb_alive after 25s
-new springboard crash: none
-dylibs: KumoneAlarmHook present + LumoneAlarmHook present
-uiopen lmone://ping rc=0; uiopen kumone://ping rc=0
-session MUSIC_U preserved=1; /tmp backup removed
-lumone crash: none

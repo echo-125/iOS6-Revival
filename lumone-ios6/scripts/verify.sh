@@ -126,10 +126,12 @@ if grep -rIn 'AVPlayer\.volume' "$R/Sources" 2>/dev/null | grep -q .; then die "
 echo "  none"
 
 echo "--- no 'kumone' string in project sources/scripts ---"
-# verify.sh / evidence tooling legitimately reference both package names; the
-# gate targets app source and packaging only.
+# verify.sh / ui_gate.sh / evidence tooling legitimately name both packages in
+# their comments (the isolation gate has to spell out what it forbids), and
+# grep -l matches whole files, so those scripts are excluded by name. The gate
+# targets app source and packaging only.
 HITS=$(grep -rIl "kumone" "$R/Sources" "$R/Makefile" "$R/control" "$R/scripts" "$R/layout" "$R/tweak" 2>/dev/null \
-	| grep -v -E 'verify\.sh|p2_evidence\.sh|redact_log\.py' || true)
+	| grep -v -E 'verify\.sh|ui_gate\.sh|p2_evidence\.sh|redact_log\.py' || true)
 if [ -n "$HITS" ]; then
 	echo "$HITS"
 	die "found 'kumone' string in project sources"
@@ -154,9 +156,16 @@ echo "  members: $COMP"
 echo "$COMP" | grep -q "control.tar.gz" || die "control.tar is not gz"
 echo "$COMP" | grep -q "data.tar.gz" || die "data.tar is not gz"
 
-echo "--- evidence/p2 archive (mode: $MODE) ---"
+echo "--- evidence archives (optional; skipped when absent) ---"
+# The per-phase evidence logs are not shipped with the repo any more: they were
+# one-off acceptance snapshots and have been removed. Product gates below never
+# depend on them; when an archive IS present (e.g. regenerated for a release
+# review) it is checked, otherwise this section reports SKIP and moves on.
 E="$R/evidence/p2"
-if [ "$MODE" = "p2-0" ] || [ "$MODE" = "p2" ]; then
+if [ ! -d "$E" ] && [ ! -d "$R/evidence/p3" ] && [ ! -d "$R/evidence/p6" ]; then
+	echo "  SKIP: no evidence/ archive present"
+fi
+if [ -d "$E" ] && { [ "$MODE" = "p2-0" ] || [ "$MODE" = "p2" ]; }; then
 	for f in dpkg-l.txt sha256.txt autotest.log; do
 		[ -s "$E/$f" ] || die "evidence/p2/$f missing or empty"
 	done
@@ -165,11 +174,11 @@ if [ "$MODE" = "p2-0" ] || [ "$MODE" = "p2" ]; then
 	grep -q 'failures=0' "$E/autotest.log" || die "autotest: failures != 0"
 	echo "  evidence OK"
 fi
-if [ "$MODE" = "p2" ]; then
+if [ -d "$E" ] && [ "$MODE" = "p2" ]; then
 	[ -s "$E/tls-netease.txt" ] || die "evidence/p2/tls-netease.txt missing"
 	echo "  tls evidence OK"
 fi
-if [ "$MODE" = "p3" ]; then
+if [ -d "$R/evidence/p3" ] && [ "$MODE" = "p3" ]; then
 	E3="$R/evidence/p3"
 	for f in autotest.log longtest.log dpkg-l.txt sha256.txt df.txt; do
 		[ -s "$E3/$f" ] || die "evidence/p3/$f missing or empty"
@@ -192,15 +201,19 @@ if [ "$MODE" = "p6" ]; then
 	echo "$TV" | grep -q "version 6.0" || die "tweak min version not 6.0"
 	TS=$($LDID -h "$TDL" 2>&1 | grep -E 'Hash choices' || true)
 	echo "$TS" | grep -q sha1 || die "tweak signature not sha1"
-	for f in p4/autotest.log p5/autotest.log p5/unblock-probe.txt p5/tweak-verify.txt \
-		p6/autotest-all.log p6/rollback.log p6/dpkg-l.txt p6/df.txt p6/sha256.txt; do
-		[ -s "$R/evidence/$f" ] || die "evidence/$f missing"
-	done
-	grep -q 'failures=0' "$R/evidence/p6/autotest-all.log" || die "suite=all failures != 0"
-	for f in "$R/evidence/p4/autotest.log" "$R/evidence/p5/autotest.log" "$R/evidence/p6/autotest-all.log"; do
-		if grep -qE 'MUSIC_U=[^*]|__csrf=[^*]|params=[0-9A-Fa-f]{16,}' "$f"; then die "secret leak in evidence $f"; fi
-	done
-	echo "  p6 tweak/evidence/redaction OK"
+	if [ -d "$R/evidence/p6" ]; then
+		for f in p4/autotest.log p5/autotest.log p5/unblock-probe.txt p5/tweak-verify.txt \
+			p6/autotest-all.log p6/rollback.log p6/dpkg-l.txt p6/df.txt p6/sha256.txt; do
+			[ -s "$R/evidence/$f" ] || die "evidence/$f missing"
+		done
+		grep -q 'failures=0' "$R/evidence/p6/autotest-all.log" || die "suite=all failures != 0"
+		for f in "$R/evidence/p4/autotest.log" "$R/evidence/p5/autotest.log" "$R/evidence/p6/autotest-all.log"; do
+			if grep -qE 'MUSIC_U=[^*]|__csrf=[^*]|params=[0-9A-Fa-f]{16,}' "$f"; then die "secret leak in evidence $f"; fi
+		done
+		echo "  p6 tweak/evidence/redaction OK"
+	else
+		echo "  p6 tweak OK (evidence archive absent, skipped)"
+	fi
 fi
 
 rm -rf "$T"

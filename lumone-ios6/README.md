@@ -22,11 +22,12 @@ UI (Screens/Components)  ->  LMPlaybackCoordinator  ->  LMMediaEngine (AVPlayer,
 - `tweak/` 独立 `LumoneAlarmHook.dylib`（只拦 `com.lumone.ios6`，其余通知透传）。
 - `scripts/`
   - `build.sh` 正式打包（先编 tweak 再 `make package` → `.deb` + `.ipa`）
-  - `verify.sh` 发布级硬门禁 · `ui_gate.sh` UI/二进制轻量门禁 · `autotest.sh` 真机套件
+  - `verify.sh` 发布级硬门禁（`release`/`p2`/`p3`/`p6` 模式）· `ui_gate.sh` UI/二进制轻量门禁 · `autotest.sh` 真机套件
+  - `gate_payload.sh` 直接门禁 `.deb` 里真正发布的那个二进制（不是构建树）
   - `make_app_icon.py` App 图标生成（2048 原件 → 四档尺寸，处理圆角与透明边）
   - `verify_app_icon.py` 图标遮罩安全验证 · `render_icon_preview.py` 遮罩预览出图
-  - `dev.sh` / `deploy.sh` 热推
-- `evidence/p4..p6` 脱敏验收证据；`evidence/ui` UI 门禁、自测日志与图标预览；`ACCEPTANCE.md` 总验收与上线交接。
+  - `device_state.sh` 真机装机状态核查 · `dev.sh` / `deploy.sh` 热推
+- 各阶段验收日志（`evidence/`）已随封版清理删除，仅保留在 git 历史中；当前验收口径以本文的硬门禁表为准。
 
 ## 构建 / 验证 / 部署（WSL2 + Theos）
 ```bash
@@ -79,7 +80,7 @@ python scripts/render_icon_preview.py # 出 114/57/29 遮罩预览图
 ## 验收
 - 真机 `lmone://autotest?suite=all`：**checks=140 failures=0**（含 21 条本轮 P0 回归断言）。
 - `bash scripts/ui_gate.sh <app>`：**PASS**。`tweak/` 编译 0 error 0 warning。
-- 详见 `ACCEPTANCE.md`、`UI-REFACTOR.md`、`UI-ISSUES-ANALYSIS.md`。
+- 历史阶段的详细验收记录（P2–P6）在 git 历史中（见 `git log -- evidence/` 与已删除的 `ACCEPTANCE.md` 版本）。
 
 ## 共存 / 回滚
 - 与 Kumone 各自独立 bundle/scheme/tweak/log，互不覆盖；卸载 Lumone 不触碰 Kumone。

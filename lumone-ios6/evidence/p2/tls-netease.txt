@@ -1,8 +1,0 @@
-[1797026923.549] TLSPROBE transport=lnk label=web url=https://music.163.com/ status=200 tls=0.631 errCode=0 http=HTTP/1.1
-[1797026924.063] TLSPROBE transport=system label=web url=https://music.163.com/ status=200 err=none
-[1797026924.262] TLSPROBE transport=lnk label=eapi_url url=https://interface.music.163.com/eapi/song/enhance/player/url status=200 tls=0.098 errCode=0 http=HTTP/1.1
-[1797026924.490] TLSPROBE transport=system label=eapi_url url=https://interface.music.163.com/eapi/song/enhance/player/url status=200 err=none
-subject= /C=CN/ST=Zhejiang/L=Hangzhou/O=NetEase (Hangzhou) Network Co., Ltd/CN=*.music.163.com
-issuer= /C=US/O=DigiCert, Inc./CN=GeoTrust G2 TLS CN RSA4096 SHA256 2022 CA1
-notBefore=Jan  4 00:00:00 2026 GMT
-notAfter=Feb  2 23:59:59 2027 GMT

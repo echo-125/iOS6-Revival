@@ -89,7 +89,7 @@ def main() -> int:
 
     # Write a human-viewable preview of the 114px icon under the mask.
     preview = masked(Image.open(ROOT / "Resources" / "Icon@2x.png"), scale=6)
-    out = ROOT / "evidence" / "ui" / "app-icon-masked-preview.png"
+    out = ROOT / ".theos" / "icon-preview" / "app-icon-masked-preview.png"
     out.parent.mkdir(parents=True, exist_ok=True)
     preview.save(out)
     print(f"\npreview written: {out.relative_to(ROOT)} ({preview.width}x{preview.height})")

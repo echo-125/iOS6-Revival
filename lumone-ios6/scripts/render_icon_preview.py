@@ -1,7 +1,9 @@
 """Render the icon as SpringBoard will show it, plus edge-case diagnostics.
 
-Produces evidence/ui/app-icon-preview.png: the masked icon at 3 zoom levels on a
-home-screen-like background, so the corners and edges can be judged directly.
+Produces .theos/icon-preview/app-icon-preview.png (gitignored build scratch): the
+masked icon at 3 zoom levels on a home-screen-like background, so the corners and
+edges can be judged directly. The evidence/ archive is no longer shipped, so
+previews land in .theos/ like every other build artefact.
 """
 from pathlib import Path
 
@@ -10,7 +12,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[1]
 RES = ROOT / "Resources"
-OUT = ROOT / "evidence" / "ui" / "app-icon-preview.png"
+OUT = ROOT / ".theos" / "icon-preview" / "app-icon-preview.png"
 
 MASK_RADIUS_FRAC = 0.175
 WALLPAPER = (94, 108, 124)   # muted slate, so red edges must read cleanly
