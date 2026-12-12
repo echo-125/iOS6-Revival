@@ -89,7 +89,7 @@ static void lm_TriggerAlarmLaunch(void) {
 
 static void (*lm_orig_SBApp_fireNotification)(__unsafe_unretained id, SEL, __unsafe_unretained id);
 static void lm_hook_SBApp_fireNotification(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id notif) {
-	// ALL notifications (including com.kumone.ios6) are delivered untouched.
+	// ALL notifications (including other apps') are delivered untouched.
 	lm_orig_SBApp_fireNotification(self, _cmd, notif);
 	@autoreleasepool {
 		NSString *bid = [self respondsToSelector:@selector(bundleIdentifier)]

@@ -22,7 +22,7 @@ typedef NS_ENUM(NSInteger, LMIcon) {
 };
 
 // One-time CoreGraphics icon rasterisation, cached by (icon, colour, size).
-// No layer.cornerRadius / shadow anywhere.
+// Icons are drawn paths; no rounded-corner/shadow layer effects are used.
 @interface LMIconFactory : NSObject
 + (UIImage *)icon:(LMIcon)icon color:(UIColor *)color size:(CGFloat)size;
 @end

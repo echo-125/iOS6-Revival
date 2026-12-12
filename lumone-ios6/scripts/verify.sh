@@ -78,10 +78,16 @@ for lib in libcurl libssl libcrypto; do
 	fi
 done
 echo "  none"
+echo "$DL" | grep -q "Security.framework" || die "Security.framework not linked"
 
 echo "--- ca-bundle present in app ---"
 [ -f "$APP/ca-bundle.crt" ] || die "ca-bundle.crt missing from .app"
 [ -s "$APP/ca-bundle.crt" ] || die "ca-bundle.crt is empty"
+
+echo "--- P5 resources (alarm + icons) ---"
+[ -s "$APP/alarm_fallback.caf" ] || die "alarm_fallback.caf missing from .app"
+[ -s "$APP/Icon.png" ] || die "Icon.png missing from .app"
+[ -s "$APP/Icon@2x.png" ] || die "Icon@2x.png missing from .app"
 
 echo "--- Info.plist identity ---"
 ID=$(grep -A1 '<key>CFBundleIdentifier</key>' "$PLIST" | grep -o 'com\.lumone\.ios6' | head -1)
@@ -110,10 +116,19 @@ else
 	echo "  none"
 fi
 
+echo "--- scroll UI redlines (cornerRadius/shadow/masksToBounds) ---"
+BADUI=$(grep -rIn -E 'layer\.cornerRadius|shadowOpacity|masksToBounds' "$R/Sources/UI" 2>/dev/null || true)
+if [ -n "$BADUI" ]; then echo "$BADUI" >&2; die "forbidden scroll-path layer usage"; fi
+echo "  none"
+
+echo "--- AVPlayer.volume never used ---"
+if grep -rIn 'AVPlayer\.volume' "$R/Sources" 2>/dev/null | grep -q .; then die "AVPlayer.volume used"; fi
+echo "  none"
+
 echo "--- no 'kumone' string in project sources/scripts ---"
 # verify.sh / evidence tooling legitimately reference both package names; the
 # gate targets app source and packaging only.
-HITS=$(grep -rIl "kumone" "$R/Sources" "$R/Makefile" "$R/control" "$R/scripts" "$R/layout" 2>/dev/null \
+HITS=$(grep -rIl "kumone" "$R/Sources" "$R/Makefile" "$R/control" "$R/scripts" "$R/layout" "$R/tweak" 2>/dev/null \
 	| grep -v -E 'verify\.sh|p2_evidence\.sh|redact_log\.py' || true)
 if [ -n "$HITS" ]; then
 	echo "$HITS"
@@ -123,9 +138,15 @@ else
 fi
 
 echo "--- release test symbols stripped (expect 0) ---"
-CNT=$($OTOOL -oV "$BIN" 2>/dev/null | grep -c "LMAutotest" || true)
-printf '  LMAutotest symbols: %s\n' "$CNT"
-[ "$CNT" -eq 0 ] || die "LMAutotest not stripped in release build"
+for sym in LMAutotest LMTestSuite debugForceDailyFailure; do
+	CNT=$($OTOOL -oV "$BIN" 2>/dev/null | grep -c "$sym" || true)
+	printf '  %-24s %s\n' "$sym" "$CNT"
+	[ "$CNT" -eq 0 ] || die "$sym not stripped in release build"
+done
+
+echo "--- control metadata ---"
+grep -q '^Version: 2.0.0' "$R/control" || die "control version is not 2.0.0"
+grep -q '^Depends: firmware (>= 6.0)' "$R/control" || die "control Depends missing"
 
 echo "--- deb compression (expect control.tar.gz + data.tar.gz) ---"
 COMP=$(ar t "$DEB" 2>/dev/null | tr '\n' ' ' || true)
@@ -158,6 +179,28 @@ if [ "$MODE" = "p3" ]; then
 	$STRINGS -a "$BIN" 2>/dev/null | grep -q 'LMAudioProxy' || die "LMAudioProxy not present in binary"
 	$STRINGS -a "$BIN" 2>/dev/null | grep -q 'LMMediaEngine' || die "LMMediaEngine not present in binary"
 	echo "  p3 evidence/symbols OK"
+fi
+if [ "$MODE" = "p6" ]; then
+	TDL="$T/Library/MobileSubstrate/DynamicLibraries/LumoneAlarmHook.dylib"
+	TPL="$T/Library/MobileSubstrate/DynamicLibraries/LumoneAlarmHook.plist"
+	[ -s "$TDL" ] || die "LumoneAlarmHook.dylib missing from deb"
+	[ -s "$TPL" ] || die "LumoneAlarmHook.plist missing from deb"
+	TH=$($OTOOL -hv "$TDL" | tail -1)
+	echo "$TH" | grep -qE "ARM +V7" || die "tweak not ARM V7"
+	echo "$TH" | grep -q "DYLIB" || die "tweak not a dylib"
+	TV=$($OTOOL -l "$TDL" | grep -A4 LC_VERSION_MIN | grep version | head -1)
+	echo "$TV" | grep -q "version 6.0" || die "tweak min version not 6.0"
+	TS=$($LDID -h "$TDL" 2>&1 | grep -E 'Hash choices' || true)
+	echo "$TS" | grep -q sha1 || die "tweak signature not sha1"
+	for f in p4/autotest.log p5/autotest.log p5/unblock-probe.txt p5/tweak-verify.txt \
+		p6/autotest-all.log p6/rollback.log p6/dpkg-l.txt p6/df.txt p6/sha256.txt; do
+		[ -s "$R/evidence/$f" ] || die "evidence/$f missing"
+	done
+	grep -q 'failures=0' "$R/evidence/p6/autotest-all.log" || die "suite=all failures != 0"
+	for f in "$R/evidence/p4/autotest.log" "$R/evidence/p5/autotest.log" "$R/evidence/p6/autotest-all.log"; do
+		if grep -qE 'MUSIC_U=[^*]|__csrf=[^*]|params=[0-9A-Fa-f]{16,}' "$f"; then die "secret leak in evidence $f"; fi
+	done
+	echo "  p6 tweak/evidence/redaction OK"
 fi
 
 rm -rf "$T"
