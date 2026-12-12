@@ -3,6 +3,7 @@
 #import "LMRouter.h"
 #import "LMStoragePaths.h"
 #import "LMDiagnostics.h"
+#import "LMSessionStore.h"
 #import "LMNetworkClient.h"
 #import "LMProviderRegistry.h"
 #import "LMNetEaseProvider.h"
@@ -41,6 +42,7 @@
 	LMLog(@"storage: dirsOK=%d err=%@", dirsOK, dirError);
 	LMLog(@"storage: isolation=%d", [[LMStoragePaths shared] verifyIsolation]);
 	LMLog(@"storage: paths\n%@", [[LMStoragePaths shared] isolationReport]);
+	LMLog(@"session: loggedIn=%d", [[LMSessionStore shared] loggedIn] ? 1 : 0);
 
 	[[LMProviderRegistry shared] registerProvider:[LMNetEaseProvider shared]];
 	// Unlock sources (P5): enabled/priority read from NSUserDefaults.
@@ -75,6 +77,7 @@
 	self.window.rootViewController = self.rootController;
 	[self.window makeKeyAndVisible];
 	[[UIApplication sharedApplication] setStatusBarStyle:UIStatusBarStyleBlackOpaque];
+	LMLog(@"ui: root ready rss=%.1f MB", [[LMDiagnostics shared] residentMegabytes]);
 
 	[self maybeStartAutotestWithOptions:launchOptions];
 	return YES;
