@@ -1,0 +1,7 @@
+Lumone P6 rollback drill (device, 2026-12-12)
+backup: /tmp/lumone_session.bak MUSIC_U=1
+final deb sha256: 111f43347877a39726aac395167b6eee3302b486df4fc36eb4f1973623c976c4
+step1 install final 2.0.0 -> dpkg_rc=0, symlink /Applications/LumoneIOS6.app -> /var/mobile/LegacyApps/LumoneIOS6.app, session MUSIC_U=1
+step2 install older lumone-release-fixed.deb (P3-era) -> dpkg_rc=0, session MUSIC_U=1
+step3 reinstall final 2.0.0 -> dpkg_rc=0, session MUSIC_U=1, symlink correct
+result: PASS (session preserved, no uninstall/wipe)

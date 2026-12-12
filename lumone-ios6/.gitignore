@@ -12,3 +12,6 @@ evidence/*
 !evidence/p4/**
 !evidence/p5/
 !evidence/p5/**
+!evidence/p6/
+!evidence/p6/**
+layout/Library/
