@@ -10,11 +10,11 @@
 
 | KumoneIOS6 — Playlists & 3×2 Grid / 歌单首页与宫格 | KumoneIOS6 — Now Playing / 正在播放与私人 FM |
 | :-- | :-- |
-| ![KumoneIOS6 Playlists](docs/screenshots/IMG_0153.PNG) | ![KumoneIOS6 Now Playing](docs/screenshots/IMG_0154.PNG) |
+| ![KumoneIOS6 Playlists](docs/IMG_0153.PNG) | ![KumoneIOS6 Now Playing](docs/IMG_0154.PNG) |
 
 | KumoneIOS6 — Bilingual Lyrics / 双语滚动歌词 | MyWeather — Live Weather & 24h Curve / 实时天气与 24 小时曲线 |
 | :-- | :-- |
-| ![KumoneIOS6 Lyrics](docs/screenshots/IMG_0155.PNG) | ![MyWeather Live](docs/screenshots/IMG_0156.PNG) |
+| ![KumoneIOS6 Lyrics](docs/IMG_0155.PNG) | ![MyWeather Live](docs/IMG_0156.PNG) |
 
 ---
 
@@ -22,7 +22,7 @@
 
 ## 中文版
 
-仓库包含**两个已上真机验证的完整原生应用**、一个可复用的脚手架模板，以及在经典 iOS 6 设备上做原生开发的完整方法学文档。
+仓库包含**四个已上真机验证的完整原生应用**（Lumone / Kumone / MyWeather / MorningHub）、一个可复用的脚手架模板，以及在经典 iOS 6 设备上做原生开发的完整方法学文档。
 
 > iOS 6 上不存在 Swift / SwiftUI / Flutter / React Native 运行时；本项目全部采用 Objective-C / C / C++。
 > 设备内置命令行 OpenSSL 为 `0.9.8zg`（不支持 TLS 1.2，现代 Cloudflare 等严格 HTTPS 站点易握手失败），因此 [WeatherIOS6](WeatherIOS6/) 采用纯 HTTP 数据源以保证最大兼容性；而 [kumone-ios6](kumone-ios6/) 通过系统 `NSURLConnection`（CFNetwork / SecureTransport）实测可直接直连 `interface.music.163.com` HTTPS 接口。
@@ -49,7 +49,7 @@
 > `/mnt/d` —— DrvFS 的 0777 权限会让 OpenSSL 的打包流程失败。只把 `.a` 和头文件
 > 拷回工作区。详见 [LegacyNetworkKit/README.md](LegacyNetworkKit/README.md)。
 
-从零搭建工具链与真机测试方法的权威步骤见 [skill-ios6-jailbreak-app.md](skill-ios6-jailbreak-app.md)（876 行 / 11 节）。
+从零搭建工具链与真机测试方法的权威步骤见 [skill-ios6-jailbreak-app.md](docs/skill-ios6-jailbreak-app.md)（876 行 / 11 节）。
 
 ### 快速开始
 
@@ -111,7 +111,7 @@ iOS 6.1.3 真机无法运行 XCUITest / instruments，项目采用「App 内置�
 ```text
 .
 ├── README.md                       ← 本文件（中英双语）
-├── skill-ios6-jailbreak-app.md     ← 从零到真机的开发方法学权威文档（876 行）
+├── docs/                           ← 方法学文档与 README 展示截图
 ├── scripts/new-project.sh          ← 新项目脚手架生成器
 ├── templates/project/              ← 新项目模板骨架
 ├── LegacyNetworkKit/               ← 现代 HTTPS 网络库（给 iOS 6 用）
@@ -127,7 +127,6 @@ iOS 6.1.3 真机无法运行 XCUITest / instruments，项目采用「App 内置�
 │   └── README.md                   ← 数据源表、自测模式、迁移要点
 ├── lumone-ios6/                    ← 网易云音乐客户端（v2.0.0 封版）+ 熄屏闹钟插件
 │   ├── README.md                   ← 架构、硬门禁实测、图标管线、构建与部署
-│   ├── ACCEPTANCE.md               ← 总验收与上线交接（P4/P5/P6 + 封版轮）
 │   ├── Sources/                    ← App / Providers / Media / Library / Lyrics / Alarm / UI
 │   ├── Resources/                  ← 四档 App 图标 + UI 矢量图标 + CA 证书 + 闹铃
 │   ├── tweak/                      ← LumoneAlarmHook.dylib（SpringBoard 插件）
@@ -136,18 +135,16 @@ iOS 6.1.3 真机无法运行 XCUITest / instruments，项目采用「App 内置�
 │   ├── README.md                   ← kumone-ios6 专项架构、构建与部署说明
 │   ├── Sources/                    ← Models / Core / UI / Debug
 │   └── tweak/                      ← KumoneAlarmHook.dylib（SpringBoard 插件）
-├── docs/screenshots/               ← README 展示用真机截图
 └── .gitignore                      ← 忽略构建缓存、安装包与本地运行日志
 ```
 
 ### 文档与组件说明
 
-- [skill-ios6-jailbreak-app.md](skill-ios6-jailbreak-app.md) — 工具链搭建、iOS 6 ABI/UI 限制与真机自动化自测方法学
+- [skill-ios6-jailbreak-app.md](docs/skill-ios6-jailbreak-app.md) — 工具链搭建、iOS 6 ABI/UI 限制与真机自动化自测方法学
 - [LegacyNetworkKit/README.md](LegacyNetworkKit/README.md) — 现代 HTTPS 库的接口、TLS 校验策略与依赖构建的四个坑
 - [LegacyNetworkKit/REPORT.md](LegacyNetworkKit/REPORT.md) — P0–P4 实施报告：体积数据、真机验收、已知局限
 - [WeatherIOS6/README.md](WeatherIOS6/README.md) — 6 个数据源对照表、`net:<idx>` 自测模式、NSURLConnection 迁移要点
 - [lumone-ios6/README.md](lumone-ios6/README.md) — 音频代理架构、硬门禁实测值、图标生成管线、构建与部署
-- [lumone-ios6/ACCEPTANCE.md](lumone-ios6/ACCEPTANCE.md) — 封版验收：装机状态、P0 回归断言表、遗留局限、提交清单
 - [kumone-ios6/README.md](kumone-ios6/README.md) — 网易云音乐客户端直连、双 `AVPlayer` 预载与 RTC 音乐闹钟详情
 - **第三方组件**：天气图标 [meteocons](https://github.com/basmilius/meteocons)（Bas Milius，MIT）仅用于本地预览缓存目录 `WeatherIOS6/evidence/`（已被 `.gitignore` 排除，不随源码仓库分发）；LegacyNetworkKit 内含 OpenSSL(Apache-2.0) / curl(MIT 类) / zlib / Mozilla CA bundle(MPL-2.0)，详见其 `THIRD_PARTY_NOTICES.txt`；其余代码均为原创。
 - **开源许可**：待定 —— 具体开源许可证由维护者后续确定。
@@ -191,7 +188,7 @@ Builds run inside **Windows + WSL2 (`Ubuntu-26.04-LTS`)**:
 
 > **LegacyNetworkKit's dependencies must be built on native ext4** (e.g. `~/lnk-build`), never under `/mnt/d` — DrvFS reports 0777 permissions, which breaks OpenSSL's packaging step. Only the `.a` files and headers are copied back into the workspace. See [LegacyNetworkKit/README.md](LegacyNetworkKit/README.md).
 
-See [skill-ios6-jailbreak-app.md](skill-ios6-jailbreak-app.md) for the complete toolchain setup and verification methodology.
+See [skill-ios6-jailbreak-app.md](docs/skill-ios6-jailbreak-app.md) for the complete toolchain setup and verification methodology.
 
 ### Quick Start
 
@@ -253,7 +250,7 @@ Because XCUITest and modern `instruments` do not run on iOS 6.1.3, each app embe
 ```text
 .
 ├── README.md                       ← Bilingual overview (this file)
-├── skill-ios6-jailbreak-app.md     ← End-to-end iOS 6 toolchain & testing guide
+├── docs/                           ← Methodology guide & README screenshots
 ├── scripts/new-project.sh          ← New project generator
 ├── templates/project/              ← Reusable iOS 6 project template
 ├── LegacyNetworkKit/               ← Modern HTTPS library for iOS 6
@@ -269,7 +266,6 @@ Because XCUITest and modern `instruments` do not run on iOS 6.1.3, each app embe
 │   └── README.md                   ← Source table, test modes, migration notes
 ├── lumone-ios6/                    ← NetEase Cloud Music client (v2.0.0, sealed) + alarm tweak
 │   ├── README.md                   ← Architecture, gate numbers, icon pipeline, build & deploy
-│   ├── ACCEPTANCE.md               ← Release acceptance: install state, P0 assertions, limits
 │   ├── Sources/                    ← App / Providers / Media / Library / Lyrics / Alarm / UI
 │   ├── Resources/                  ← 4 icon sizes + UI vector icons + CA bundle + alarm sound
 │   ├── tweak/                      ← LumoneAlarmHook.dylib (SpringBoard hook)
@@ -278,18 +274,16 @@ Because XCUITest and modern `instruments` do not run on iOS 6.1.3, each app embe
 │   ├── README.md                   ← kumone-ios6 architecture, build & deploy guide
 │   ├── Sources/                    ← Models / Core / UI / Debug
 │   └── tweak/                      ← KumoneAlarmHook.dylib (SpringBoard hook)
-├── docs/screenshots/               ← Real-device screenshots
 └── .gitignore                      ← Excludes build caches, packages, and local logs
 ```
 
 ### Docs & Licensing
 
-- [skill-ios6-jailbreak-app.md](skill-ios6-jailbreak-app.md) — Toolchain setup, iOS 6 API/UI constraints, and on-device testing methodology
+- [skill-ios6-jailbreak-app.md](docs/skill-ios6-jailbreak-app.md) — Toolchain setup, iOS 6 API/UI constraints, and on-device testing methodology
 - [LegacyNetworkKit/README.md](LegacyNetworkKit/README.md) — API, TLS verification policy, and the four dependency-build pitfalls
 - [LegacyNetworkKit/REPORT.md](LegacyNetworkKit/REPORT.md) — Sizes, device acceptance results, known limits
 - [WeatherIOS6/README.md](WeatherIOS6/README.md) — Six-source comparison, `net:<idx>` test mode, NSURLConnection migration notes
 - [lumone-ios6/README.md](lumone-ios6/README.md) — Audio-proxy architecture, measured gate numbers, icon pipeline, build & deploy
-- [lumone-ios6/ACCEPTANCE.md](lumone-ios6/ACCEPTANCE.md) — Release acceptance: install state, P0 regression table, known limits, commit log
 - [kumone-ios6/README.md](kumone-ios6/README.md) — Direct-connect engine, dual-`AVPlayer` preloading, and RTC Music Alarm details
 - **Third-Party Assets**: Weather icons by [meteocons](https://github.com/basmilius/meteocons) (Bas Milius, MIT) were only used in local preview/evidence folders (`WeatherIOS6/evidence/`), which are excluded by `.gitignore`. All remaining code is original.
 - **License**: TBD — to be selected by the maintainer.
