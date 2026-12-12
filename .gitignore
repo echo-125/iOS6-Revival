@@ -23,7 +23,6 @@ kumone-ios6/Kumone-LocalAudioProxy-Feasibility.md
 # 本地工作产物与第三方参考资料，不入库
 .scratch/
 yozora/
-briefing-feed-poc/
 
 # LegacyNetworkKit：prebuilt/include、prebuilt/lib、resources 都是接入必需品，
 # 全部入库。只有依赖源码树和下载的 tarball 不入库。
