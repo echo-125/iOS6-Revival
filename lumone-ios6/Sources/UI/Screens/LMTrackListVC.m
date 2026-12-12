@@ -50,36 +50,38 @@
 }
 
 - (void)buildHeader {
-	UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kLMScreenWidth, 104.0)];
+	UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kLMScreenWidth, 112.0)];
 	header.backgroundColor = LMColorBase();
 	header.opaque = YES;
 
+	UIImageView *cover = [[UIImageView alloc] initWithFrame:CGRectMake(12, 10, 52, 52)];
+	cover.backgroundColor = LMColorElevated();
+	cover.opaque = YES;
+	cover.contentMode = UIViewContentModeScaleAspectFill;
+	cover.image = LMImagePlaceholderCover(52.0, 8.0);
+	[header addSubview:cover];
 	if ([self.coverPath length] > 0) {
-		UIImageView *cover = [[UIImageView alloc] initWithFrame:CGRectMake(12, 10, 52, 52)];
-		cover.backgroundColor = LMColorRaised();
-		cover.opaque = YES;
-		cover.contentMode = UIViewContentModeScaleAspectFill;
-		[header addSubview:cover];
 		NSURL *url = [[LMNetEaseProvider shared] coverURLForPath:self.coverPath size:104];
 		UIImage *cached = [[LMImageLoader shared] cachedImageForURL:url];
 		if (cached != nil) cover.image = cached;
 		else if (url != nil) {
+			__weak UIImageView *weakCover = cover;
 			[[LMImageLoader shared] loadImageWithURL:url completion:^(UIImage *image) {
-				if (image != nil) cover.image = image;
+				if (image != nil) weakCover.image = image;
 			}];
 		}
 	}
 
-	CGFloat textX = ([self.coverPath length] > 0) ? 76.0 : 16.0;
-	UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(textX, 10, 288 - textX + 16, 24)];
+	UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(76, 14, 232, 24)];
 	title.backgroundColor = LMColorBase();
 	title.opaque = YES;
 	title.font = LMFontTitle();
 	title.textColor = LMColorTextPrimary();
+	title.lineBreakMode = NSLineBreakByTruncatingTail;
 	title.text = self.screenTitle;
 	[header addSubview:title];
 
-	UILabel *count = [[UILabel alloc] initWithFrame:CGRectMake(textX, 34, 288 - textX + 16, 16)];
+	UILabel *count = [[UILabel alloc] initWithFrame:CGRectMake(76, 39, 232, 16)];
 	count.backgroundColor = LMColorBase();
 	count.opaque = YES;
 	count.font = LMFontSub();
@@ -89,12 +91,14 @@
 	[header addSubview:count];
 
 	UIButton *playAll = [UIButton buttonWithType:UIButtonTypeCustom];
-	playAll.frame = CGRectMake(16, 66, 120, 32);
-	playAll.backgroundColor = LMColorAccent();
+	playAll.frame = CGRectMake(12, 72, 118, 30);
+	playAll.backgroundColor = LMColorBase();
 	playAll.opaque = YES;
-	[playAll setTitle:@"播放全部" forState:UIControlStateNormal];
+	[playAll setBackgroundImage:LMImageCapsule(LMColorAccent(), LMColorAccent(), 30.0)
+		forState:UIControlStateNormal];
+	[playAll setTitle:@"▶ 播放全部" forState:UIControlStateNormal];
 	[playAll setTitleColor:LMColorSunken() forState:UIControlStateNormal];
-	playAll.titleLabel.font = LMFontSection();
+	playAll.titleLabel.font = [UIFont fontWithName:@"HelveticaNeue-Medium" size:12.0];
 	[playAll addTarget:self action:@selector(playAllTapped) forControlEvents:UIControlEventTouchUpInside];
 	[header addSubview:playAll];
 
@@ -140,8 +144,14 @@
 	}
 }
 
+- (void)applyQueueContext {
+	[LMPlaybackCoordinator shared].queueContext =
+		(self.source == LMTrackListSourcePersonalFM) ? @"fm" : nil;
+}
+
 - (void)playAllTapped {
 	if ([self.tracks count] == 0) return;
+	[self applyQueueContext];
 	[[LMPlaybackCoordinator shared] setQueue:self.tracks startIndex:0];
 	[[LMPlaybackCoordinator shared] play];
 	LMNowPlayingVC *vc = [[LMNowPlayingVC alloc] init];
@@ -149,10 +159,14 @@
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+	(void)tableView;
+	(void)section;
 	return [self.tracks count];
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+	(void)tableView;
+	(void)indexPath;
 	return 56.0;
 }
 
@@ -169,6 +183,8 @@
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+	(void)tableView;
+	[self applyQueueContext];
 	[[LMPlaybackCoordinator shared] setQueue:self.tracks startIndex:indexPath.row];
 	[[LMPlaybackCoordinator shared] play];
 	LMNowPlayingVC *vc = [[LMNowPlayingVC alloc] init];
