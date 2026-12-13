@@ -2,7 +2,7 @@
 # 真机自测驱动：需先用 ENABLE_AUTOTEST=1 编译并安装后运行。
 # 用法：
 #   export DEVICE_IP=192.168.1.x
-#   export DEVICE_PW=alpine
+#   export DEVICE_PW=<root密码>
 #   wsl -d Ubuntu-26.04-LTS -- bash "/mnt/d/workspace/agent/ios6/kumone-ios6/scripts/autotest.sh" v131
 set -u
 R=$(cd "$(dirname "$0")/.." && pwd)

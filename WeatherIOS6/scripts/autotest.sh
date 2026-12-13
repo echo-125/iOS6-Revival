@@ -3,7 +3,7 @@
 # 设备上没有 XCUITest / instruments，唯一可行的做法是让 App 自己当测试跑者（AGENT.md §6）。
 #
 #   export DEVICE_IP=192.168.x.x
-#   export DEVICE_PW=alpine
+#   export DEVICE_PW=<root密码>
 #   注意：需先 AUTOTEST=1 bash scripts/dev.sh 部署带自测代码的二进制，
 #   否则默认包里自测触发器被编译器剔除，本脚本会一直等不到 DONE。
 #   wsl -d Ubuntu-26.04-LTS -- bash "/mnt/d/workspace/agent/ios6/<项目>/scripts/autotest.sh" ui

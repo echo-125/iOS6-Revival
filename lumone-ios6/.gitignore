@@ -17,3 +17,6 @@ evidence/*
 !evidence/ui/
 !evidence/ui/**
 layout/Library/
+
+# 本地设备凭据（域名/密码），绝不入库
+.mh_secrets

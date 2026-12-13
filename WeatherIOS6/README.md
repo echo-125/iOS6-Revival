@@ -61,7 +61,7 @@ make clean package FINALPACKAGE=1 WIOS6_AUTOTEST=1
 
 ```bash
 export DEVICE_IP=192.168.1.x
-export DEVICE_PW=alpine
+export DEVICE_PW=<root密码>
 bash scripts/deploy_lnk.sh
 ```
 

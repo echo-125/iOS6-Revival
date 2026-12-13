@@ -2,7 +2,7 @@
 # 秒级迭代：增量编译 + 只覆盖可执行文件，跳过 dpkg 和 .deb。
 # 设备地址从环境变量取，不写死：
 #   export DEVICE_IP=192.168.x.x
-#   export DEVICE_PW=alpine
+#   export DEVICE_PW=<root密码>
 #   wsl -d Ubuntu-26.04-LTS -- bash "/mnt/d/workspace/agent/ios6/<项目>/scripts/dev.sh"
 #
 # 重要：热替换只换可执行文件。改了 Resources/Info.plist、图标或新增资源文件，

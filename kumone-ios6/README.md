@@ -77,7 +77,7 @@ bash scripts/verify.sh
 
 ```bash
 export DEVICE_IP=192.168.1.x   # 替换为设备局域网 IP
-export DEVICE_PW=alpine        # 替换为设备 root 密码
+export DEVICE_PW=<root密码>      # 替换为设备 root 密码
 bash scripts/deploy.sh
 ```
 
@@ -88,7 +88,7 @@ bash scripts/deploy.sh
 ```bash
 ENABLE_AUTOTEST=1 bash scripts/build.sh
 export DEVICE_IP=192.168.1.x
-export DEVICE_PW=alpine
+export DEVICE_PW=<root密码>
 bash scripts/deploy.sh
 bash scripts/autotest.sh v131   # 支持 v131 / v130 / v120 / ui101 / v110 / scroll / coldrestore
 ```

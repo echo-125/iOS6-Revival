@@ -2,7 +2,7 @@
 # Deploy KumoneIOS6 .deb (App + KumoneAlarmHook.dylib) to a jailbroken iPhone 4s via SSH.
 # Usage:
 #   export DEVICE_IP=192.168.1.x
-#   export DEVICE_PW=alpine
+#   export DEVICE_PW=<root密码>
 #   wsl -d Ubuntu-26.04-LTS -- bash "/mnt/d/workspace/agent/ios6/kumone-ios6/scripts/deploy.sh"
 set -u
 R=$(cd "$(dirname "$0")/.." && pwd)

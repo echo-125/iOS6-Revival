@@ -23,3 +23,6 @@ Thumbs.db
 # Staged compiled tweak dylib (rebuilt by scripts/build.sh)
 layout/Library/
 *.dylib
+
+# 本地设备凭据（域名/密码），绝不入库
+.mh_secrets

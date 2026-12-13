@@ -1,0 +1,15 @@
+# Preserve Unix LF line endings required by WSL bash, Theos, and iOS dpkg.
+*.sh text eol=lf
+postinst text eol=lf
+prerm text eol=lf
+Makefile text eol=lf
+control text eol=lf
+*.m text eol=lf
+*.h text eol=lf
+*.md text eol=lf
+*.plist text eol=lf
+*.py text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+.mh_secrets.example text eol=lf
+.mh_secrets text eol=lf
