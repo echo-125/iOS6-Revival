@@ -3014,6 +3014,9 @@ static void test_p6_watchpaths(void)
 	// 做法是先把 MHConfig 的内存值同步成我们要测的 07:30，
 	// 这样即使 App 重写，写出来的也是同一份内容。
 	MHConfig *cfg = [MHConfig shared];
+	// v1.2 测试卫生：本用例会改 config.plist 里的 alarmConfig 并落盘，
+	// 跑完必须还原，否则设备上的用户闹钟会被改成 07:30 工作日。
+	MHAlarmConfig *origWatchCfg = [cfg.alarmConfig copy];
 	cfg.alarmConfig.enabled = YES;
 	cfg.alarmConfig.hour = 7;
 	cfg.alarmConfig.minute = 30;
@@ -3224,6 +3227,13 @@ static void test_p6_watchpaths(void)
 		goneAlarm ? @"已删除" : @"仍存在");
 	check(@"P6 WatchPaths：关闭闹钟后 3 秒内自动删除 prefetch 定时", gonePre,
 		gonePre ? @"已删除" : @"仍存在");
+	// v1.2：还原用户真实的 alarmConfig（含落盘），避免污染设备。
+	if (origWatchCfg != nil) {
+		cfg.alarmConfig = origWatchCfg;
+		[cfg save];
+		MHLog(@"P6 WatchPaths：alarmConfig 已还原（enabled=%d %02ld:%02ld）",
+			(int)origWatchCfg.enabled, (long)origWatchCfg.hour, (long)origWatchCfg.minute);
+	}
 }
 
 #pragma mark P6-2 prefetch 实测
@@ -4504,12 +4514,41 @@ static void test_v11_fire_self_resolve(void)
 
 static void test_p6_full(void)
 {
+	// v1.2 测试卫生：p6/p7 的多个子用例会改写 config.plist 的 alarmConfig、
+	// alarm.plist、两个 LaunchDaemon 与预解析队列，但并非每个都会自己还原。
+	// 之前实测跑完 p7 后设备闹钟被留成「00:05 仅周一、enabled=false」。
+	// 这里在整轮开始前完整备份，结束后（无论成败）统一恢复并重建守护配置。
+	MHConfig *cfg = [MHConfig shared];
+	MHAlarmConfig *savedCfg = [cfg.alarmConfig copy];
+	NSData *savedAlarmData = [NSData dataWithContentsOfFile:kP6AlarmPlist];
+	NSData *savedResolved = [NSData dataWithContentsOfFile:
+		@"/var/mobile/Library/Application Support/MorningHub/alarm_resolved_queue.plist"];
+
 	test_p6_watchpaths();
 	test_p6_prefetch();
 	test_p6_fire_stop();
 	test_p6_double_fire_guard();
 	test_p6_offline_fallback();
 	test_v11_fire_self_resolve();
+
+	// ---- 统一恢复现场 ----
+	if (savedCfg != nil) {
+		cfg.alarmConfig = savedCfg;
+		[cfg save];
+	}
+	if (savedAlarmData != nil)
+		[savedAlarmData writeToFile:kP6AlarmPlist atomically:YES];
+	if (savedResolved != nil)
+		[savedResolved writeToFile:
+			@"/var/mobile/Library/Application Support/MorningHub/alarm_resolved_queue.plist"
+			atomically:YES];
+	// 重跑 mh_sync 让两个定时 daemon 回到用户配置（子用例里可能删掉/改写过它们）
+	MHRunCLI(@"/var/mobile/LegacyApps/MorningHubIOS6.app/mh_sync", @[@"--sync"], 15.0);
+	// 重建预解析队列（子用例删过它）
+	MHRunCLI(@"/var/mobile/LegacyApps/MorningHubIOS6.app/mh_alarmd", @[@"--prefetch"], 60.0);
+	MHLog(@"P6/P7 全量：现场已统一恢复（alarmConfig=%02ld:%02ld enabled=%d）",
+		(long)cfg.alarmConfig.hour, (long)cfg.alarmConfig.minute,
+		(int)cfg.alarmConfig.enabled);
 }
 
 #endif /* MH_AUTOTEST_ACTIVE */
