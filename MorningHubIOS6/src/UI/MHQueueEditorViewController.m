@@ -18,6 +18,7 @@
 	if (self) {
 		_alarmMode = alarmMode;
 		self.title = alarmMode ? @"闹钟播报清单" : @"播报队列";
+		self.hidesBottomBarWhenPushed = YES;
 	}
 	return self;
 }

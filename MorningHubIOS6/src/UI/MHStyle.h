@@ -47,13 +47,24 @@ UIColor *MHColorHexAlpha(NSUInteger rgb, CGFloat alpha);
 // 文字层级（系统黑 / 深灰 / 灰）
 #define MHColorTextTitle     MHColorHex(0x1C1C1E)   // 主标题（近黑）
 #define MHColorTextBody      MHColorHex(0x3A3A3C)   // 正文
-#define MHColorTextMuted     MHColorHex(0x8E8E93)   // 次要文字 / 摘要
+#define MHColorTextMuted     MHColorHex(0x666E78)   // 次要文字 / 摘要（白底对比度 5.2:1，>= 4.5）
 
 // 导航栏（iOS 6 原生「蓝灰」渐变，与系统「设置」一致）
 #define MHColorNavTop        MHColorHex(0x6D84A2)
 #define MHColorNavBottom     MHColorHex(0x455B7B)
 #define MHColorAccent        MHColorHex(0x007AFF)   // 系统蓝 tint
 #define MHColorSectionDark   MHColorHex(0xEFEFF4)   // 分组区头底（系统浅灰）
+// iOS 6 原生分组表头 / 表尾文字：#4C566C（系统「设置」同款深蓝灰），
+// 15pt Bold + (0,1) 白色微投影，白底对比度约 7.3:1。
+#define MHColorSectionHeader MHColorHex(0x4C566C)
+// 设置页 Value1 右侧值：iOS 6 原生蓝灰 #385487（系统「设置」里版本号/值那列）。
+#define MHColorValueBlue     MHColorHex(0x385487)
+// TabBar 选中态：系统蓝（仅用于 selectedImageTintColor，绝不设 tabBar.tintColor）。
+#define MHColorTabSelected   MHColorHex(0x2890FF)
+// 星期胶囊未选中态：浅灰白底 + 1px 浅灰边框 + 深灰字；选中：系统蓝底 + 白字。
+#define MHColorChipOffFill   MHColorHex(0xF2F4F7)
+#define MHColorChipOffEdge   MHColorHex(0xC5CBD3)
+#define MHColorChipOffText   MHColorHex(0x4A5568)
 
 #define MHColorHeroTop       MHColorHex(0xFFFFFF)
 #define MHColorHeroBottom    MHColorHex(0xF7F7F9)
@@ -204,6 +215,44 @@ UIFont *MHFontMonoBold(CGFloat size);
 
 // 监控 level → 颜色。
 + (UIColor *)levelColorForLevelName:(NSString *)level;
+
+// ---- v1.2 原生打磨新增图元 ----
+
+// 双三角「上一首 / 下一首」图标（iOS 6 音乐 App 同款：两个实心三角并排）。
+// next=YES 指向右，next=NO 指向左（不要再用 transform 翻转，避免 1px 锯齿）。
++ (UIImage *)skipIconWithSize:(CGSize)size next:(BOOL)next color:(UIColor *)color;
+
+// 高光立体圆钮（播放/暂停主钮）：顶部高光 + 主体蓝渐变 + 底部暗边，
+// 一次性烘焙成静态图，零离屏渲染。
++ (UIImage *)glossyCircleButtonImageWithSize:(CGFloat)diameter;
+
+// 小组件边框图（星期胶囊、倍速按钮、分类标签）：
+// 1px 描边 + 可选微渐变填充，返回可拉伸的静态图。
++ (UIImage *)chipImageWithSize:(CGSize)size
+                        radius:(CGFloat)radius
+                       topFill:(UIColor *)topFill
+                    bottomFill:(UIColor *)bottomFill
+                         edge:(UIColor *)edge;
+
+// iOS 6 蚀刻/微渐变分类标签（详情页顶部，如「AI/大模型」）：
+// 浅色半透明底 + 彩色 1px 边 + 彩色文字（颜色由 categoryColor 提供）。
++ (UIImage *)categoryTagImageWithSize:(CGSize)size color:(UIColor *)color;
+
+// 资讯源切换栏的浅蓝灰底（36pt，系统分组栏观感）+ 底部 1px 暗线。
++ (UIImage *)segmentedBarBackground;
+
+// 横滑源切换条右边缘的 12pt 渐隐提示（静态图，提示可横滑）。
++ (UIImage *)scrollFadeImageWithSize:(CGSize)size;
+
+// 统一分组表 Section Header / Footer 样式（iOS 6 原生）：
+//   表头 = 15pt Bold #4C566C + (0,1) 白色微投影；
+//   表尾 = 13pt Regular #666E78 + (0,1) 白色微投影；
+//   背景保持透明，让分组表的系统竖条纹透出来（不再刷平色块）。
++ (void)styleGroupedHeaderView:(UIView *)view;
++ (void)styleGroupedFooterView:(UIView *)view;
+
+// 从后端 ISO 时间串（如 2026-12-15T05:02:03+08:00）取 "HH:mm"；解析失败返回 nil。
++ (NSString *)clockHMFromISOString:(NSString *)iso;
 
 // 清空烘焙缓存（内存告警或语言切换时用）。
 + (void)purgeImageCache;

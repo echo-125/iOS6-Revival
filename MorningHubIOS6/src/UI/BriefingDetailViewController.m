@@ -32,6 +32,8 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 	if (self) {
 		_item = item;
 		_date = [date copy];
+		// 二级阅读页：推入后隐藏底部 TabBar，把 49pt 屏高让给正文。
+		self.hidesBottomBarWhenPushed = YES;
 	}
 	return self;
 }

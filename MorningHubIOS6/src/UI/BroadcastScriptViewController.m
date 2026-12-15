@@ -213,6 +213,9 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 {
 	[super viewDidLoad];
 
+	// 二级阅读页：推入后隐藏底部 TabBar（49pt 全给正文 + 迷你播放条）。
+	self.hidesBottomBarWhenPushed = YES;
+
 	MHBriefing *briefing = [MHDataStore shared].briefing;
 	self.title = [briefing.date length] > 0 ?
 		[NSString stringWithFormat:@"%@ 播报稿", briefing.date] : @"播报稿";

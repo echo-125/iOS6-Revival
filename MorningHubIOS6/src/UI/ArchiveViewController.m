@@ -22,6 +22,7 @@
 	[super viewDidLoad];
 
 	self.title = @"往期早报";
+	self.hidesBottomBarWhenPushed = YES;
 	self.view.opaque = YES;
 	self.view.backgroundColor = MHColorPageDark;
 

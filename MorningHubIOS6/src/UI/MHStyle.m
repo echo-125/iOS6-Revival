@@ -489,7 +489,7 @@ static UIImage *MHTabIconInternal(NSString *key, BOOL selected,
 + (UIImage *)tabIconBriefingSelected:(BOOL)selected
 {
 	// 报纸：外框 + 三行横线 + 左上小标题块
-	UIColor *tint = selected ? MHColorAccent : MHColorHex(0x999999);
+	UIColor *tint = selected ? MHColorTabSelected : MHColorHex(0x9A9A9A);
 	return MHTabIconInternal(@"briefing", selected, tint, ^(CGContextRef ctx, CGRect box, UIColor *t) {
 		CGContextSetStrokeColorWithColor(ctx, [t CGColor]);
 		CGContextSetLineWidth(ctx, 1.6);
@@ -511,7 +511,7 @@ static UIImage *MHTabIconInternal(NSString *key, BOOL selected,
 + (UIImage *)tabIconNewsSelected:(BOOL)selected
 {
 	// 资讯列表：一叠文档（两张错开的纸 + 左侧分类竖条 + 三行正文）
-	UIColor *tint = selected ? MHColorAccent : MHColorHex(0x999999);
+	UIColor *tint = selected ? MHColorTabSelected : MHColorHex(0x9A9A9A);
 	return MHTabIconInternal(@"news", selected, tint, ^(CGContextRef ctx, CGRect box, UIColor *t) {
 		CGContextSetStrokeColorWithColor(ctx, [t CGColor]);
 		CGContextSetLineWidth(ctx, 1.6);
@@ -544,7 +544,7 @@ static UIImage *MHTabIconInternal(NSString *key, BOOL selected,
 + (UIImage *)tabIconAlarmSelected:(BOOL)selected
 {
 	// 闹钟表盘：圆 + 两根指针 + 顶部双铃
-	UIColor *tint = selected ? MHColorAccent : MHColorHex(0x999999);
+	UIColor *tint = selected ? MHColorTabSelected : MHColorHex(0x9A9A9A);
 	return MHTabIconInternal(@"alarm", selected, tint, ^(CGContextRef ctx, CGRect box, UIColor *t) {
 		CGFloat cx = CGRectGetMidX(box);
 		CGContextSetStrokeColorWithColor(ctx, [t CGColor]);
@@ -575,7 +575,7 @@ static UIImage *MHTabIconInternal(NSString *key, BOOL selected,
 + (UIImage *)tabIconMonitorSelected:(BOOL)selected
 {
 	// 脉搏仪表：折线心电图 + 右侧刻度点
-	UIColor *tint = selected ? MHColorAccent : MHColorHex(0x999999);
+	UIColor *tint = selected ? MHColorTabSelected : MHColorHex(0x9A9A9A);
 	return MHTabIconInternal(@"monitor", selected, tint, ^(CGContextRef ctx, CGRect box, UIColor *t) {
 		CGContextSetStrokeColorWithColor(ctx, [t CGColor]);
 		CGContextSetLineWidth(ctx, 1.8);
@@ -724,7 +724,7 @@ static UIImage *MHTabIconInternal(NSString *key, BOOL selected,
 		[c rangeOfString:@"融资"].location != NSNotFound)
 		return MHColorCatIndustry;
 
-	return MHColorHex(0x8E8E93);
+	return MHColorHex(0x666E78);
 }
 
 + (UIColor *)levelColorForPercent:(double)percent
@@ -744,7 +744,311 @@ static UIImage *MHTabIconInternal(NSString *key, BOOL selected,
 		return MHColorOrange;
 	if ([level isEqualToString:@"ok"])
 		return MHColorGreen;
-	return MHColorHex(0x8E8E93);
+	return MHColorHex(0x666E78);
+}
+
+
+#pragma mark - v1.2 原生打磨图元
+
+// 双三角「上一首 / 下一首」。iOS 6 音乐 App 是「◀◀ / ▶▶」两个实心三角并排。
+// 不用 transform 翻转：翻转后的抗锯齿边缘在 A5 上会发虚，直接按方向画。
++ (UIImage *)skipIconWithSize:(CGSize)size next:(BOOL)next color:(UIColor *)color
+{
+	if (size.width <= 0 || size.height <= 0)
+		return nil;
+
+	NSString *key = [NSString stringWithFormat:@"skip_%.1fx%.1f_%d_%@",
+		size.width, size.height, (int)next, [color description]];
+
+	return [self cachedImageForKey:key build:^UIImage *{
+		UIGraphicsBeginImageContextWithOptions(size, NO, 0);
+		CGContextRef ctx = UIGraphicsGetCurrentContext();
+		[(color ?: MHColorTextBody) setFill];
+
+		CGFloat w = size.width, h = size.height;
+		CGFloat triW = w * 0.42;
+		CGFloat gap = w * 0.04;
+		CGFloat total = triW * 2 + gap;
+		CGFloat x0 = (w - total) / 2.0;
+		CGFloat top = h * 0.12, bot = h * 0.88, mid = h * 0.50;
+
+		for (int i = 0; i < 2; i++) {
+			CGFloat x = x0 + i * (triW + gap);
+			if (next) {
+				CGContextMoveToPoint(ctx, x, top);
+				CGContextAddLineToPoint(ctx, x + triW, mid);
+				CGContextAddLineToPoint(ctx, x, bot);
+			} else {
+				CGContextMoveToPoint(ctx, x + triW, top);
+				CGContextAddLineToPoint(ctx, x, mid);
+				CGContextAddLineToPoint(ctx, x + triW, bot);
+			}
+			CGContextClosePath(ctx);
+			CGContextFillPath(ctx);
+		}
+
+		UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+		UIGraphicsEndImageContext();
+		return image;
+	}];
+}
+
+// 高光立体圆钮（播放 / 暂停主钮）。iOS 6 音乐 App 的播放钮：
+// 外圈暗描边 → 蓝渐变主体 → 上半部一层半透明白色椭圆高光。全部烘焙成静态图。
++ (UIImage *)glossyCircleButtonImageWithSize:(CGFloat)diameter
+{
+	if (diameter <= 0)
+		return nil;
+
+	NSString *key = [NSString stringWithFormat:@"glossy_%.1f", diameter];
+	return [self cachedImageForKey:key build:^UIImage *{
+		CGSize size = CGSizeMake(diameter, diameter);
+		UIGraphicsBeginImageContextWithOptions(size, NO, 0);
+		CGContextRef ctx = UIGraphicsGetCurrentContext();
+
+		CGRect rect = CGRectMake(0.5, 0.5, diameter - 1.0, diameter - 1.0);
+		UIBezierPath *oval = [UIBezierPath bezierPathWithOvalInRect:rect];
+		[oval addClip];
+
+		// 主体渐变：上亮下深的系统蓝
+		CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+		NSArray *colors = @[(id)[MHColorHex(0x6FB6FF) CGColor],
+			(id)[MHColorHex(0x2E8BFF) CGColor],
+			(id)[MHColorHex(0x0A66E0) CGColor]];
+		CGFloat locs[3] = { 0.0, 0.52, 1.0 };
+		CGGradientRef gradient = CGGradientCreateWithColors(space,
+			(__bridge CFArrayRef)colors, locs);
+		CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0, 0),
+			CGPointMake(0, diameter), 0);
+		CGGradientRelease(gradient);
+
+		// 上半部高光：白色椭圆，上实下透
+		CGContextSaveGState(ctx);
+		UIBezierPath *gloss = [UIBezierPath bezierPathWithOvalInRect:
+			CGRectMake(diameter * 0.12, diameter * 0.06,
+				diameter * 0.76, diameter * 0.46)];
+		[gloss addClip];
+		NSArray *gcolors = @[(id)[MHColorHexAlpha(0xFFFFFF, 0.55) CGColor],
+			(id)[MHColorHexAlpha(0xFFFFFF, 0.02) CGColor]];
+		CGGradientRef gg = CGGradientCreateWithColors(space,
+			(__bridge CFArrayRef)gcolors, NULL);
+		CGContextDrawLinearGradient(ctx, gg, CGPointMake(0, 0),
+			CGPointMake(0, diameter * 0.52), 0);
+		CGGradientRelease(gg);
+		CGContextRestoreGState(ctx);
+		CGColorSpaceRelease(space);
+
+		// 外圈 1px 深蓝描边
+		[oval setLineWidth:1.0];
+		[[MHColorHex(0x0A4FB8) colorWithAlphaComponent:0.9] setStroke];
+		[oval stroke];
+
+		UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+		UIGraphicsEndImageContext();
+		return image;
+	}];
+}
+
+// 小组件边框图：1px 描边 + 可选上下微渐变。用于星期胶囊 / 倍速按钮。
++ (UIImage *)chipImageWithSize:(CGSize)size
+                        radius:(CGFloat)radius
+                       topFill:(UIColor *)topFill
+                    bottomFill:(UIColor *)bottomFill
+                         edge:(UIColor *)edge
+{
+	if (size.width <= 0 || size.height <= 0)
+		return nil;
+
+	NSString *key = [NSString stringWithFormat:@"chip_%.0fx%.0f_r%.0f_%@_%@_%@",
+		size.width, size.height, radius,
+		[topFill description], [bottomFill description], [edge description]];
+
+	return [self cachedImageForKey:key build:^UIImage *{
+		UIGraphicsBeginImageContextWithOptions(size, NO, 0);
+		CGContextRef ctx = UIGraphicsGetCurrentContext();
+		CGRect rect = CGRectMake(0, 0, size.width, size.height);
+		UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:
+			CGRectInset(rect, 0.5, 0.5) cornerRadius:radius];
+		[path addClip];
+
+		if (topFill != nil && bottomFill != nil && ![topFill isEqual:bottomFill]) {
+			CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+			NSArray *colors = @[(id)[topFill CGColor], (id)[bottomFill CGColor]];
+			CGGradientRef g = CGGradientCreateWithColors(space,
+				(__bridge CFArrayRef)colors, NULL);
+			CGContextDrawLinearGradient(ctx, g, CGPointMake(0, 0),
+				CGPointMake(0, size.height), 0);
+			CGGradientRelease(g);
+			CGColorSpaceRelease(space);
+		} else {
+			UIColor *solid = topFill ?: bottomFill;
+			if (solid != nil) {
+				[solid setFill];
+				UIRectFill(rect);
+			}
+		}
+
+		if (edge != nil) {
+			UIBezierPath *stroke = [UIBezierPath bezierPathWithRoundedRect:
+				CGRectInset(rect, 0.5, 0.5) cornerRadius:radius];
+			stroke.lineWidth = 1.0;
+			[edge setStroke];
+			[stroke stroke];
+		}
+
+		UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+		UIGraphicsEndImageContext();
+		return image;
+	}];
+}
+
+// iOS 6 分类标签：浅色半透明底 + 彩色 1px 边（不再用纯平实色胶囊）。
++ (UIImage *)categoryTagImageWithSize:(CGSize)size color:(UIColor *)color
+{
+	if (size.width <= 0 || size.height <= 0)
+		return nil;
+	UIColor *c = color ?: MHColorAccent;
+
+	NSString *key = [NSString stringWithFormat:@"cattag_%.0fx%.0f_%@",
+		size.width, size.height, [c description]];
+	return [self cachedImageForKey:key build:^UIImage *{
+		UIGraphicsBeginImageContextWithOptions(size, NO, 0);
+		CGRect rect = CGRectMake(0, 0, size.width, size.height);
+		UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:
+			CGRectInset(rect, 0.5, 0.5) cornerRadius:size.height / 2.0];
+		[path addClip];
+
+		// 浅底：类别色 12% 叠在白上（opaque 烘焙，不依赖运行时透明度合成）
+		CGFloat r = 0, g = 0, b = 0, a = 0;
+		if (![c getRed:&r green:&g blue:&b alpha:&a]) { r = 0; g = 0.48; b = 1; }
+		UIColor *tint = [UIColor colorWithRed:(r * 0.12 + 0.88)
+			green:(g * 0.12 + 0.88) blue:(b * 0.12 + 0.88) alpha:1.0];
+		[tint setFill];
+		UIRectFill(rect);
+
+		// 顶部 1px 白色高光（蚀刻感）
+		[[UIColor colorWithWhite:1.0 alpha:0.55] setFill];
+		UIRectFill(CGRectMake(0, 0, size.width, 1));
+
+		// 彩色 1px 边
+		UIBezierPath *stroke = [UIBezierPath bezierPathWithRoundedRect:
+			CGRectInset(rect, 0.5, 0.5) cornerRadius:size.height / 2.0];
+		stroke.lineWidth = 1.0;
+		[c setStroke];
+		[stroke stroke];
+
+		UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+		UIGraphicsEndImageContext();
+		return image;
+	}];
+}
+
+// 源切换栏底：浅蓝灰（#D6DCE5 → #C9D2DE）+ 底部 1px 暗线，像 iOS 6 分组栏。
++ (UIImage *)segmentedBarBackground
+{
+	return [self cachedImageForKey:@"segbg" build:^UIImage *{
+		CGSize size = CGSizeMake(1, 37);
+		UIGraphicsBeginImageContextWithOptions(size, YES, 0);
+		CGContextRef ctx = UIGraphicsGetCurrentContext();
+		CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+		NSArray *colors = @[(id)[MHColorHex(0xE4E9F0) CGColor],
+			(id)[MHColorHex(0xCDD5E0) CGColor]];
+		CGGradientRef g = CGGradientCreateWithColors(space,
+			(__bridge CFArrayRef)colors, NULL);
+		CGContextDrawLinearGradient(ctx, g, CGPointMake(0, 0),
+			CGPointMake(0, 36), 0);
+		CGGradientRelease(g);
+		CGColorSpaceRelease(space);
+
+		// 顶部 1px 亮线 + 底部 1px 暗线
+		CGContextSetFillColorWithColor(ctx, [MHColorHexAlpha(0xFFFFFF, 0.65) CGColor]);
+		CGContextFillRect(ctx, CGRectMake(0, 0, 1, 1));
+		CGContextSetFillColorWithColor(ctx, [MHColorHex(0x8C96A6) CGColor]);
+		CGContextFillRect(ctx, CGRectMake(0, 36, 1, 1));
+
+		UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+		UIGraphicsEndImageContext();
+		return image;
+	}];
+}
+
+// 横滑源切换条右边缘 12pt 渐隐（透明 → 白），提示可横滑。
++ (UIImage *)scrollFadeImageWithSize:(CGSize)size
+{
+	if (size.width <= 0 || size.height <= 0)
+		return nil;
+	NSString *key = [NSString stringWithFormat:@"fade_%.0fx%.0f", size.width, size.height];
+	return [self cachedImageForKey:key build:^UIImage *{
+		UIGraphicsBeginImageContextWithOptions(size, NO, 0);
+		CGContextRef ctx = UIGraphicsGetCurrentContext();
+		CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+		NSArray *colors = @[(id)[MHColorHexAlpha(0xFFFFFF, 0.0) CGColor],
+			(id)[MHColorHexAlpha(0xFFFFFF, 0.96) CGColor]];
+		CGGradientRef g = CGGradientCreateWithColors(space,
+			(__bridge CFArrayRef)colors, NULL);
+		CGContextDrawLinearGradient(ctx, g, CGPointMake(0, 0),
+			CGPointMake(size.width, 0), 0);
+		CGGradientRelease(g);
+		CGColorSpaceRelease(space);
+		UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+		UIGraphicsEndImageContext();
+		return image;
+	}];
+}
+
+
+#pragma mark - 统一分组表头 / 表尾（iOS 6 原生）
+
++ (void)styleGroupedHeaderView:(UIView *)view
+{
+	if (![view isKindOfClass:[UITableViewHeaderFooterView class]])
+		return;
+	UITableViewHeaderFooterView *h = (UITableViewHeaderFooterView *)view;
+	// 背景透明：让 grouped 表的系统竖条纹透出来，不再出现「平贴直角色块」。
+	h.contentView.backgroundColor = [UIColor clearColor];
+	h.contentView.opaque = NO;
+	h.backgroundView = nil;
+	h.textLabel.backgroundColor = [UIColor clearColor];
+	h.textLabel.opaque = NO;
+	h.textLabel.font = MHFontBold(15.0);
+	h.textLabel.textColor = MHColorSectionHeader;
+	h.textLabel.shadowColor = MHColorHexAlpha(0xFFFFFF, 0.9);
+	h.textLabel.shadowOffset = CGSizeMake(0, 1);
+}
+
++ (void)styleGroupedFooterView:(UIView *)view
+{
+	if (![view isKindOfClass:[UITableViewHeaderFooterView class]])
+		return;
+	UITableViewHeaderFooterView *f = (UITableViewHeaderFooterView *)view;
+	f.contentView.backgroundColor = [UIColor clearColor];
+	f.contentView.opaque = NO;
+	f.backgroundView = nil;
+	f.textLabel.backgroundColor = [UIColor clearColor];
+	f.textLabel.opaque = NO;
+	f.textLabel.font = MHFontRegular(13.0);
+	f.textLabel.textColor = MHColorTextMuted;
+	f.textLabel.shadowColor = MHColorHexAlpha(0xFFFFFF, 0.9);
+	f.textLabel.shadowOffset = CGSizeMake(0, 1);
+}
+
++ (NSString *)clockHMFromISOString:(NSString *)iso
+{
+	if (![iso isKindOfClass:[NSString class]] || [iso length] < 16)
+		return nil;
+	NSRange tr = [iso rangeOfString:@"T"];
+	if (tr.location == NSNotFound || tr.location + 6 > [iso length])
+		return nil;
+	NSString *hm = [iso substringWithRange:NSMakeRange(tr.location + 1, 5)];
+	// 必须是 "HH:mm" 形态（数字 + 冒号 + 数字）
+	if ([hm length] != 5 || [hm characterAtIndex:2] != ':')
+		return nil;
+	for (NSUInteger i = 0; i < 5; i++) {
+		if (i == 2) continue;
+		unichar c = [hm characterAtIndex:i];
+		if (c < '0' || c > '9') return nil;
+	}
+	return hm;
 }
 
 @end

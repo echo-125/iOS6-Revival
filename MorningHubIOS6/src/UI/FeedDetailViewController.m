@@ -26,6 +26,7 @@ static const CGFloat kPad = 14.0;
 	if (self) {
 		_episode = episode;
 		self.title = episode.sourceName.length > 0 ? episode.sourceName : @"单集详情";
+		self.hidesBottomBarWhenPushed = YES;
 	}
 	return self;
 }
