@@ -274,6 +274,8 @@ static NSMutableDictionary *gImageCache = nil;
 {
 	return [self cachedImageForKey:@"navbar" build:^UIImage *{
 		// 高度固定 44pt + 1pt 底线，宽度用 1pt 让系统横向平铺（不会拉伸变形）。
+		// iOS 6 原生导航栏：顶部亮蓝灰 → 底部深蓝灰的细渐变 + 1px 深色底线，
+		// 与系统「设置 / 时钟 / 邮件」的观感一致。
 		CGSize size = CGSizeMake(1, 45);
 		UIGraphicsBeginImageContextWithOptions(size, YES, 0);
 		CGContextRef ctx = UIGraphicsGetCurrentContext();
@@ -287,8 +289,12 @@ static NSMutableDictionary *gImageCache = nil;
 		CGGradientRelease(gradient);
 		CGColorSpaceRelease(space);
 
+		// 顶部 1px 高光（原生 nav bar 的玻璃反光感）
+		CGContextSetFillColorWithColor(ctx,
+			[MHColorHexAlpha(0xFFFFFF, 0.18) CGColor]);
+		CGContextFillRect(ctx, CGRectMake(0, 0, 1, 1));
 		// 底部 1px 暗线
-		CGContextSetFillColorWithColor(ctx, [MHColorHex(0x0B0E13) CGColor]);
+		CGContextSetFillColorWithColor(ctx, [MHColorHex(0x2E3F57) CGColor]);
 		CGContextFillRect(ctx, CGRectMake(0, 44, 1, 1));
 
 		UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
@@ -317,21 +323,21 @@ static NSMutableDictionary *gImageCache = nil;
                               border:(UIColor *)border
 {
 	return [self cardImageWithSize:size radius:radius
-		topColor:MHColorCardDark bottomColor:MHColorHex(0x171D26)
+		topColor:MHColorCardDark bottomColor:MHColorHex(0xF7F7F9)
 		border:(border ?: MHColorBorderStrong) borderWidth:1];
 }
 
 + (UIImage *)blueButtonImageWithSize:(CGSize)size radius:(CGFloat)radius
 {
 	return [self cardImageWithSize:size radius:radius
-		topColor:MHColorBlue bottomColor:MHColorBlueDark
-		border:nil borderWidth:0];
+		topColor:MHColorHex(0x4DA2FF) bottomColor:MHColorHex(0x0072EC)
+		border:MHColorHex(0x0055CC) borderWidth:1];
 }
 
 + (UIImage *)panelButtonImageWithSize:(CGSize)size radius:(CGFloat)radius
 {
 	return [self cardImageWithSize:size radius:radius
-		topColor:MHColorBluePanel bottomColor:MHColorHex(0x18304F)
+		topColor:MHColorHex(0xF0F6FE) bottomColor:MHColorHex(0xE3EEFC)
 		border:MHColorBluePanelEdge borderWidth:1];
 }
 
@@ -340,21 +346,14 @@ static NSMutableDictionary *gImageCache = nil;
 	if (tableView == nil)
 		return;
 
+	// 原生浅色：分组表直接交给 UIKit 画（浅灰底 + 系统分隔线 + 分组条纹），
+	// 不换 backgroundView、不改 separatorStyle —— 这是「最像系统 App」的做法，
+	// 也省掉了自定义分割线在 A5 上的绘制开销。
 	tableView.opaque = YES;
-	tableView.backgroundColor = MHColorPageDark;
-	tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
-	tableView.indicatorStyle = UIScrollViewIndicatorStyleWhite;
-
-	// iOS 6 的分组表在分组之间会画一条浅灰条纹（默认是接近白的分隔带），
-	// 只有把 backgroundView 换成深色块才能彻底压掉，否则整页会露出白条。
-	if (grouped) {
-		UIView *bg = [[UIView alloc] initWithFrame:tableView.bounds];
-		bg.opaque = YES;
-		bg.backgroundColor = MHColorPageDark;
-		bg.autoresizingMask = UIViewAutoresizingFlexibleWidth |
-			UIViewAutoresizingFlexibleHeight;
-		tableView.backgroundView = bg;
-	}
+	tableView.backgroundColor = grouped ? MHColorPageDark : MHColorCardDark;
+	tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
+	tableView.separatorColor = MHColorBorderDark;
+	tableView.indicatorStyle = UIScrollViewIndicatorStyleBlack;
 }
 
 + (void)applyDarkThemeToCell:(UITableViewCell *)cell
@@ -362,15 +361,13 @@ static NSMutableDictionary *gImageCache = nil;
 	if (cell == nil)
 		return;
 
+	// 原生 iOS 6 列表行：纯白底 + 系统黑字/灰副标 + 系统选中高亮。
+	// 不再覆盖 selectedBackgroundView，也不自定义分割线 —— 全部交给 UIKit。
 	cell.opaque = YES;
 	cell.backgroundColor = MHColorCardDark;
 	cell.contentView.opaque = YES;
 	cell.contentView.backgroundColor = MHColorCardDark;
 
-	// **关键**：textLabel / detailTextLabel 在 iOS 6 上默认 opaque = YES 但背景色是
-	// 系统给的近黑色，不是 clearColor。只改 cell 底色不改它俩，文字背后就会浮出
-	// 一块比 cell 更深的矩形（往期早报页真机截图上的那种「暗色文字块」）。
-	// 必须显式把它们的底色也刷成与 cell 完全一致的 #1B212C。
 	cell.textLabel.opaque = YES;
 	cell.textLabel.backgroundColor = MHColorCardDark;
 	cell.textLabel.textColor = MHColorTextTitle;
@@ -378,16 +375,6 @@ static NSMutableDictionary *gImageCache = nil;
 	cell.detailTextLabel.opaque = YES;
 	cell.detailTextLabel.backgroundColor = MHColorCardDark;
 	cell.detailTextLabel.textColor = MHColorTextMuted;
-
-	// 选中态：深一档的 #242D3C，不是系统默认的蓝。
-	// frame 给一个名义尺寸 + 双向 flexible：cell.bounds 在 init 阶段还是零，
-	// 直接用 bounds 会建出一个 0x0 的选中层，点下去看不出高亮。
-	UIView *sel = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 44)];
-	sel.opaque = YES;
-	sel.backgroundColor = MHColorCardSelected;
-	sel.autoresizingMask = UIViewAutoresizingFlexibleWidth |
-		UIViewAutoresizingFlexibleHeight;
-	cell.selectedBackgroundView = sel;
 }
 
 #pragma mark - 列表右箭头（替代系统默认的黑箭头）
@@ -403,7 +390,7 @@ static NSMutableDictionary *gImageCache = nil;
 	return [self cachedImageForKey:key build:^UIImage *{
 		UIGraphicsBeginImageContextWithOptions(size, NO, 0);
 		CGContextRef ctx = UIGraphicsGetCurrentContext();
-		UIColor *t = color ?: MHColorHex(0x64748B);
+		UIColor *t = color ?: MHColorHex(0xC0C3CB);
 
 		// 一个「>」形状：两段等长线段，圆头圆角。
 		// 系统默认的 UIAccessoryDisclosureIndicator 在深色 cell 上是近黑色，
@@ -438,14 +425,14 @@ static NSMutableDictionary *gImageCache = nil;
 		size.width, size.height, (int)pressed];
 
 	return [self cachedImageForKey:key build:^UIImage *{
-		// 深岩灰：上浅下深一档，按压再压暗，保证在深色导航栏上能看出层次，
-		// 又不像系统默认 tint 那样是刺眼的亮天蓝。
-		UIColor *top = pressed ? MHColorHex(0x1D2634) : MHColorNavButtonEdge;
-		UIColor *bottom = pressed ? MHColorHex(0x151C26) : MHColorNavButton;
+		// iOS 6 原生 UIBarButtonItem 观感：上亮下暗的蓝灰渐变 + 深色细边，
+		// 按压态整体压暗一档。
+		UIColor *top = pressed ? MHColorHex(0x3A4E6B) : MHColorNavButtonEdge;
+		UIColor *bottom = pressed ? MHColorHex(0x2C3D55) : MHColorNavButton;
 
-		return [MHStyle cardImageWithSize:size radius:7
+		return [MHStyle cardImageWithSize:size radius:5
 			topColor:top bottomColor:bottom
-			border:MHColorHex(0x3D4A5C) borderWidth:1];
+			border:MHColorHex(0x2E3F57) borderWidth:1];
 	}];
 }
 
@@ -454,20 +441,21 @@ static NSMutableDictionary *gImageCache = nil;
 	if (bar == nil)
 		return;
 
-	bar.barStyle = UIBarStyleBlack;
+	// iOS 6 原生蓝灰导航栏：barStyle=Default（黑字状态栏，浅色页面标配）。
+	bar.barStyle = UIBarStyleDefault;
+	bar.tintColor = MHColorNavButton;
 
 	// iOS 5+ 才有 setBackgroundImage:forBarMetrics:
 	if ([bar respondsToSelector:@selector(setBackgroundImage:forBarMetrics:)])
 		[bar setBackgroundImage:[self navigationBarBackground]
 			forBarMetrics:UIBarMetricsDefault];
 
-	bar.tintColor = MHColorNavButton;
-
-	// 标题字色：iOS 6 用 setTitleTextAttributes:
+	// 标题：白色粗体 + 轻微下投影（与系统 App 完全一致）。
 	if ([bar respondsToSelector:@selector(setTitleTextAttributes:)]) {
 		[bar setTitleTextAttributes:@{
-			UITextAttributeTextColor: MHColorTextPrimaryDark,
-			UITextAttributeTextShadowColor: [UIColor clearColor],
+			UITextAttributeTextColor: [UIColor whiteColor],
+			UITextAttributeTextShadowColor: MHColorHexAlpha(0x000000, 0.55),
+			UITextAttributeTextShadowOffset: [NSValue valueWithCGSize:CGSizeMake(0, -1)],
 			UITextAttributeFont: MHFontBold(17.0)
 		}];
 	}
@@ -501,7 +489,7 @@ static UIImage *MHTabIconInternal(NSString *key, BOOL selected,
 + (UIImage *)tabIconBriefingSelected:(BOOL)selected
 {
 	// 报纸：外框 + 三行横线 + 左上小标题块
-	UIColor *tint = selected ? MHColorAccent : MHColorHex(0x7C8798);
+	UIColor *tint = selected ? MHColorAccent : MHColorHex(0x999999);
 	return MHTabIconInternal(@"briefing", selected, tint, ^(CGContextRef ctx, CGRect box, UIColor *t) {
 		CGContextSetStrokeColorWithColor(ctx, [t CGColor]);
 		CGContextSetLineWidth(ctx, 1.6);
@@ -523,7 +511,7 @@ static UIImage *MHTabIconInternal(NSString *key, BOOL selected,
 + (UIImage *)tabIconNewsSelected:(BOOL)selected
 {
 	// 资讯列表：一叠文档（两张错开的纸 + 左侧分类竖条 + 三行正文）
-	UIColor *tint = selected ? MHColorAccent : MHColorHex(0x7C8798);
+	UIColor *tint = selected ? MHColorAccent : MHColorHex(0x999999);
 	return MHTabIconInternal(@"news", selected, tint, ^(CGContextRef ctx, CGRect box, UIColor *t) {
 		CGContextSetStrokeColorWithColor(ctx, [t CGColor]);
 		CGContextSetLineWidth(ctx, 1.6);
@@ -556,7 +544,7 @@ static UIImage *MHTabIconInternal(NSString *key, BOOL selected,
 + (UIImage *)tabIconAlarmSelected:(BOOL)selected
 {
 	// 闹钟表盘：圆 + 两根指针 + 顶部双铃
-	UIColor *tint = selected ? MHColorAccent : MHColorHex(0x7C8798);
+	UIColor *tint = selected ? MHColorAccent : MHColorHex(0x999999);
 	return MHTabIconInternal(@"alarm", selected, tint, ^(CGContextRef ctx, CGRect box, UIColor *t) {
 		CGFloat cx = CGRectGetMidX(box);
 		CGContextSetStrokeColorWithColor(ctx, [t CGColor]);
@@ -587,7 +575,7 @@ static UIImage *MHTabIconInternal(NSString *key, BOOL selected,
 + (UIImage *)tabIconMonitorSelected:(BOOL)selected
 {
 	// 脉搏仪表：折线心电图 + 右侧刻度点
-	UIColor *tint = selected ? MHColorAccent : MHColorHex(0x7C8798);
+	UIColor *tint = selected ? MHColorAccent : MHColorHex(0x999999);
 	return MHTabIconInternal(@"monitor", selected, tint, ^(CGContextRef ctx, CGRect box, UIColor *t) {
 		CGContextSetStrokeColorWithColor(ctx, [t CGColor]);
 		CGContextSetLineWidth(ctx, 1.8);
@@ -736,7 +724,7 @@ static UIImage *MHTabIconInternal(NSString *key, BOOL selected,
 		[c rangeOfString:@"融资"].location != NSNotFound)
 		return MHColorCatIndustry;
 
-	return MHColorHex(0x64748B);
+	return MHColorHex(0x8E8E93);
 }
 
 + (UIColor *)levelColorForPercent:(double)percent
@@ -756,7 +744,7 @@ static UIImage *MHTabIconInternal(NSString *key, BOOL selected,
 		return MHColorOrange;
 	if ([level isEqualToString:@"ok"])
 		return MHColorGreen;
-	return MHColorHex(0x64748B);
+	return MHColorHex(0x8E8E93);
 }
 
 @end

@@ -11,185 +11,23 @@
 #import "MHStyle.h"
 #import "MHToast.h"
 
-static const CGFloat kSourceBarHeight = 38.0;
-static const CGFloat kNewsRowHeight = 108.0;
-static const CGFloat kCategoryBarWidth = 3.0;
+// Tab 2｜资讯（v1.1 原生 iOS 6 重构）
+//
+// 结构：
+//   顶部一条原生风格的源切换栏（UIScrollView + 纯文本按钮，选中蓝字 + 下划线）；
+//   下方是系统原生 UITableView（Plain，系统分隔线），行全部用
+//   UITableViewCellStyleSubtitle —— 不再自建 cell、不再画分类竖条/自定义 rule。
 
-#pragma mark - 早报报纸 Cell
+static const CGFloat kSourceBarHeight = 40.0;
 
-@interface MHNewsCell : UITableViewCell
-@property (nonatomic, strong) UIView *categoryBar;
-@property (nonatomic, strong) UILabel *metaLabel;
-@property (nonatomic, strong) UILabel *titleLabel;
-@property (nonatomic, strong) UILabel *summaryLabel;
-@property (nonatomic, strong) UIView *rule;
-@end
-
-@implementation MHNewsCell
-
-- (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier
-{
-	self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
-	if (self) {
-		self.opaque = YES;
-		self.backgroundColor = MHColorCardDark;
-		self.contentView.opaque = YES;
-		self.contentView.backgroundColor = MHColorCardDark;
-
-		UIView *sel = [[UIView alloc] initWithFrame:self.bounds];
-		sel.opaque = YES;
-		sel.backgroundColor = MHColorCardSelected;
-		sel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-		self.selectedBackgroundView = sel;
-
-		CGFloat w = 320.0;
-		_categoryBar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kCategoryBarWidth, kNewsRowHeight)];
-		_categoryBar.opaque = YES;
-		[self.contentView addSubview:_categoryBar];
-
-		_metaLabel = [[UILabel alloc] initWithFrame:CGRectMake(13, 10, w - 23, 15)];
-		_metaLabel.font = MHFontRegular(12.0);
-		_metaLabel.backgroundColor = MHColorCardDark;
-		_metaLabel.opaque = YES;
-		[self.contentView addSubview:_metaLabel];
-
-		_titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(13, 28, w - 25, 42)];
-		_titleLabel.font = MHFontBold(16.0);
-		_titleLabel.numberOfLines = 2;
-		_titleLabel.textColor = MHColorTextTitle;
-		_titleLabel.backgroundColor = MHColorCardDark;
-		_titleLabel.opaque = YES;
-		_titleLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-		[self.contentView addSubview:_titleLabel];
-
-		_summaryLabel = [[UILabel alloc] initWithFrame:CGRectMake(13, 72, w - 25, 26)];
-		_summaryLabel.font = MHFontRegular(13.5);
-		_summaryLabel.numberOfLines = 2;
-		_summaryLabel.textColor = MHColorTextMuted;
-		_summaryLabel.backgroundColor = MHColorCardDark;
-		_summaryLabel.opaque = YES;
-		_summaryLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-		[self.contentView addSubview:_summaryLabel];
-
-		_rule = [[UIView alloc] initWithFrame:CGRectMake(13, kNewsRowHeight - 1, w - 13, 1)];
-		_rule.backgroundColor = MHColorBorderDark;
-		_rule.opaque = YES;
-		_rule.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-		[self.contentView addSubview:_rule];
-	}
-	return self;
-}
-
-- (void)configureWithItem:(MHBriefingItem *)item
-{
-	UIColor *catColor = [MHStyle categoryColor:item.category];
-	_categoryBar.backgroundColor = catColor;
-	NSString *source = [item sourceHost];
-	_metaLabel.text = [source length] > 0 ?
-		[NSString stringWithFormat:@"%@ · %@", item.category, source] : item.category;
-	_metaLabel.textColor = catColor;
-	_titleLabel.text = item.title;
-	NSString *summary = item.summary;
-	if ([summary length] == 0)
-		summary = [item bodyText];
-	if ([summary length] > 60)
-		summary = [[summary substringToIndex:60] stringByAppendingString:@"…"];
-	_summaryLabel.text = summary;
-}
-
-@end
-
-#pragma mark - 订阅单集 Cell
-
-@interface MHFeedCell : UITableViewCell
-@property (nonatomic, strong) UIView *bar;
-@property (nonatomic, strong) UILabel *metaLabel;
-@property (nonatomic, strong) UILabel *titleLabel;
-@property (nonatomic, strong) UILabel *summaryLabel;
-@property (nonatomic, strong) UIView *rule;
-@end
-
-@implementation MHFeedCell
-
-- (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier
-{
-	self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
-	if (self) {
-		self.opaque = YES;
-		self.backgroundColor = MHColorCardDark;
-		self.contentView.opaque = YES;
-		self.contentView.backgroundColor = MHColorCardDark;
-		UIView *sel = [[UIView alloc] initWithFrame:self.bounds];
-		sel.opaque = YES;
-		sel.backgroundColor = MHColorCardSelected;
-		sel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-		self.selectedBackgroundView = sel;
-
-		CGFloat w = 320.0;
-		_bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kCategoryBarWidth, kNewsRowHeight)];
-		_bar.backgroundColor = MHColorAccent;
-		_bar.opaque = YES;
-		[self.contentView addSubview:_bar];
-
-		_metaLabel = [[UILabel alloc] initWithFrame:CGRectMake(13, 8, w - 23, 16)];
-		_metaLabel.font = MHFontRegular(12.0);
-		_metaLabel.textColor = MHColorTextMuted;
-		_metaLabel.backgroundColor = MHColorCardDark;
-		_metaLabel.opaque = YES;
-		[self.contentView addSubview:_metaLabel];
-
-		_titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(13, 26, w - 25, 42)];
-		_titleLabel.font = MHFontBold(16.0);
-		_titleLabel.numberOfLines = 2;
-		_titleLabel.textColor = MHColorTextTitle;
-		_titleLabel.backgroundColor = MHColorCardDark;
-		_titleLabel.opaque = YES;
-		_titleLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-		[self.contentView addSubview:_titleLabel];
-
-		_summaryLabel = [[UILabel alloc] initWithFrame:CGRectMake(13, 70, w - 25, 28)];
-		_summaryLabel.font = MHFontRegular(13.5);
-		_summaryLabel.numberOfLines = 2;
-		_summaryLabel.textColor = MHColorTextMuted;
-		_summaryLabel.backgroundColor = MHColorCardDark;
-		_summaryLabel.opaque = YES;
-		_summaryLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-		[self.contentView addSubview:_summaryLabel];
-
-		_rule = [[UIView alloc] initWithFrame:CGRectMake(13, kNewsRowHeight - 1, w - 13, 1)];
-		_rule.backgroundColor = MHColorBorderDark;
-		_rule.opaque = YES;
-		_rule.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-		[self.contentView addSubview:_rule];
-	}
-	return self;
-}
-
-- (void)configureWithEpisode:(MHFeedEpisode *)ep
-{
-	_bar.backgroundColor = [MHStyle categoryColor:ep.sourceName];
-	_metaLabel.text = [NSString stringWithFormat:@"%@ · %@ · %@ · %@",
-		ep.sourceName ?: @"", ep.publishedDay ?: @"", ep.durationLine ?: @"", ep.transcriptBadge ?: @""];
-	_titleLabel.text = ep.title;
-	NSString *summary = ep.summary;
-	if ([summary length] > 60)
-		summary = [[summary substringToIndex:60] stringByAppendingString:@"…"];
-	_summaryLabel.text = summary;
-	_rule.backgroundColor = MHColorBorderDark;
-}
-
-@end
-
-#pragma mark - 主控制器
-
-@interface NewsViewController () <UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate,
-	UIScrollViewDelegate>
+@interface NewsViewController () <UITableViewDataSource, UITableViewDelegate,
+	UIAlertViewDelegate, UIScrollViewDelegate>
 @property (nonatomic, strong) UIScrollView *sourceBar;
 @property (nonatomic, strong) NSMutableArray *sourceButtons;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UILabel *emptyLabel;
 
-@property (nonatomic, assign) BOOL showingBriefing;     // YES=今日早报
+@property (nonatomic, assign) BOOL showingBriefing;      // YES=今日早报
 @property (nonatomic, copy) NSString *selectedSourceId;  // nil=全部订阅
 @property (nonatomic, strong) NSArray *feedSources;      // MHFeedSource
 @property (nonatomic, strong) NSArray *displayEpisodes;  // MHFeedEpisode
@@ -203,42 +41,44 @@ static const CGFloat kCategoryBarWidth = 3.0;
 	[super viewDidLoad];
 	self.title = @"资讯";
 	self.view.opaque = YES;
-	self.view.backgroundColor = MHColorPageDark;
+	self.view.backgroundColor = MHColorCardDark;
+
+	_showingBriefing = YES;
+	_sourceButtons = [NSMutableArray array];
 
 	CGRect bounds = self.view.bounds;
 	CGFloat w = bounds.size.width;
 	CGFloat h = bounds.size.height;
 
-	_showingBriefing = YES;
-	_sourceButtons = [NSMutableArray array];
-
+	// 顶部源切换栏：纯文本按钮 + 选中下划线，全部用系统色。
 	_sourceBar = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, w, kSourceBarHeight)];
 	_sourceBar.showsHorizontalScrollIndicator = NO;
 	_sourceBar.backgroundColor = MHColorCardDark;
 	_sourceBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
 	_sourceBar.delegate = self;
 	[self.view addSubview:_sourceBar];
+
 	UIView *barRule = [[UIView alloc] initWithFrame:CGRectMake(0, kSourceBarHeight - 1, w, 1)];
 	barRule.backgroundColor = MHColorBorderDark;
 	barRule.opaque = YES;
 	barRule.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[_sourceBar addSubview:barRule];
+	[self.view addSubview:barRule];
 
 	_tableView = [[UITableView alloc] initWithFrame:
 		CGRectMake(0, kSourceBarHeight, w, h - kSourceBarHeight) style:UITableViewStylePlain];
 	_tableView.dataSource = self;
 	_tableView.delegate = self;
-	_tableView.rowHeight = kNewsRowHeight;
+	_tableView.rowHeight = 64.0;
 	[MHStyle applyDarkThemeToTableView:_tableView grouped:NO];
 	_tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 	[self.view addSubview:_tableView];
 
 	_emptyLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, kSourceBarHeight + 60, w - 40, 60)];
-	_emptyLabel.font = MHFontRegular(13.5);
+	_emptyLabel.font = MHFontRegular(15.0);
 	_emptyLabel.textColor = MHColorTextMuted;
 	_emptyLabel.textAlignment = NSTextAlignmentCenter;
 	_emptyLabel.numberOfLines = 0;
-	_emptyLabel.backgroundColor = MHColorPageDark;
+	_emptyLabel.backgroundColor = MHColorCardDark;
 	_emptyLabel.opaque = YES;
 	_emptyLabel.hidden = YES;
 	[self.view addSubview:_emptyLabel];
@@ -281,26 +121,28 @@ static const CGFloat kCategoryBarWidth = 3.0;
 {
 	_feedSources = [MHDataStore shared].feedSources ?: @[];
 
-	for (UIButton *b in _sourceButtons)
-		[b removeFromSuperview];
+	for (UIView *v in [_sourceBar subviews]) {
+		if ([v isKindOfClass:[UIButton class]] || v.tag == 91)
+			[v removeFromSuperview];
+	}
 	[_sourceButtons removeAllObjects];
 
 	NSMutableArray *names = [NSMutableArray arrayWithObjects:@"今日早报", @"全部订阅", nil];
 	for (MHFeedSource *s in _feedSources)
 		[names addObject:s.name ?: s.sourceId];
 
-	CGFloat x = 8, gap = 6, chipH = 26, chipY = (kSourceBarHeight - 1 - chipH) / 2.0;
+	CGFloat x = 12, gap = 4, chipH = kSourceBarHeight - 1, chipY = 0;
 	for (NSInteger i = 0; i < (NSInteger)[names count]; i++) {
 		NSString *title = names[i];
-		UIFont *f = MHFontMedium(12.5);
+		UIFont *f = MHFontBold(13.5);
 		CGSize sz = [title sizeWithFont:f];
-		CGFloat cw = MAX(52, sz.width + 22);
+		CGFloat cw = sz.width + 18;
 		UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
 		b.frame = CGRectMake(x, chipY, cw, chipH);
 		[b setTitle:title forState:UIControlStateNormal];
 		b.titleLabel.font = f;
-		// tag: 0=今日早报, 1=全部订阅, >=2=第 (tag-2) 个源
-		b.tag = i;
+		[b setTitleColor:MHColorTextBody forState:UIControlStateNormal];
+		b.tag = i;   // 0=今日早报, 1=全部订阅, >=2=第 (tag-2) 个源
 		[b addTarget:self action:@selector(sourceTapped:) forControlEvents:UIControlEventTouchUpInside];
 		[_sourceBar addSubview:b];
 		[_sourceButtons addObject:b];
@@ -326,16 +168,25 @@ static const CGFloat kCategoryBarWidth = 3.0;
 			}
 		}
 	}
+
+	// 先清掉旧下划线
+	for (UIView *v in [_sourceBar subviews])
+		if (v.tag == 91)
+			[v removeFromSuperview];
+
 	for (NSInteger i = 0; i < (NSInteger)[_sourceButtons count]; i++) {
 		UIButton *b = _sourceButtons[i];
 		BOOL on = (i == selectedTag);
-		[b setTitleColor:(on ? MHColorHex(0x0F172A) : MHColorHex(0xB6C0CE))
-			forState:UIControlStateNormal];
-		[b setBackgroundImage:[MHStyle roundedImageWithSize:b.bounds.size
-			radius:b.bounds.size.height / 2.0
-			fill:(on ? MHColorAccent : MHColorHex(0x27303D))
-			border:(on ? nil : MHColorBorderDark) borderWidth:(on ? 0 : 1)]
-			forState:UIControlStateNormal];
+		[b setTitleColor:(on ? MHColorAccent : MHColorTextBody) forState:UIControlStateNormal];
+		if (on) {
+			UIView *line = [[UIView alloc] initWithFrame:
+				CGRectMake(b.frame.origin.x + 4, kSourceBarHeight - 4,
+					b.frame.size.width - 8, 3)];
+			line.backgroundColor = MHColorAccent;
+			line.opaque = YES;
+			line.tag = 91;
+			[_sourceBar addSubview:line];
+		}
 	}
 }
 
@@ -459,7 +310,6 @@ static const CGFloat kCategoryBarWidth = 3.0;
 		_displayEpisodes = eps;
 	}
 
-	// 只改 navigationItem.title，底栏标签恒为「资讯」。
 	NSInteger count = _showingBriefing ? (NSInteger)[_displayBriefingItems count]
 		: (NSInteger)[_displayEpisodes count];
 	self.navigationItem.title = [NSString stringWithFormat:@"资讯 · %ld 条", (long)count];
@@ -477,7 +327,7 @@ static const CGFloat kCategoryBarWidth = 3.0;
 	}
 }
 
-#pragma mark - 表格
+#pragma mark - 表格（全部系统原生 Subtitle cell）
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
@@ -487,21 +337,39 @@ static const CGFloat kCategoryBarWidth = 3.0;
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
 {
-	if (_showingBriefing) {
-		static NSString *cid = @"MHNewsCell";
-		MHNewsCell *cell = (MHNewsCell *)[tableView dequeueReusableCellWithIdentifier:cid];
-		if (cell == nil)
-			cell = [[MHNewsCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:cid];
-		if (indexPath.row < (NSInteger)[_displayBriefingItems count])
-			[cell configureWithItem:_displayBriefingItems[indexPath.row]];
-		return cell;
+	static NSString *cid = @"MHNewsRow";
+	UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:cid];
+	if (cell == nil) {
+		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
+			reuseIdentifier:cid];
+		[MHStyle applyDarkThemeToCell:cell];
+		cell.textLabel.font = MHFontBold(15.5);
+		cell.textLabel.numberOfLines = 2;
+		cell.textLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+		cell.detailTextLabel.font = MHFontRegular(13.0);
+		cell.detailTextLabel.numberOfLines = 1;
+		cell.accessoryType = UITableViewCellAccessoryNone;
 	}
-	static NSString *fid = @"MHFeedCell";
-	MHFeedCell *cell = (MHFeedCell *)[tableView dequeueReusableCellWithIdentifier:fid];
-	if (cell == nil)
-		cell = [[MHFeedCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:fid];
-	if (indexPath.row < (NSInteger)[_displayEpisodes count])
-		[cell configureWithEpisode:_displayEpisodes[indexPath.row]];
+
+	if (_showingBriefing) {
+		if (indexPath.row >= (NSInteger)[_displayBriefingItems count])
+			return cell;
+		MHBriefingItem *item = _displayBriefingItems[indexPath.row];
+		cell.textLabel.text = item.title;
+		NSString *summary = item.summary;
+		if ([summary length] == 0)
+			summary = [item bodyText];
+		NSString *host = [item sourceHost];
+		cell.detailTextLabel.text = [host length] > 0 ?
+			[NSString stringWithFormat:@"%@ · %@", item.category ?: @"", host] : (item.category ?: @"");
+	} else {
+		if (indexPath.row >= (NSInteger)[_displayEpisodes count])
+			return cell;
+		MHFeedEpisode *ep = _displayEpisodes[indexPath.row];
+		cell.textLabel.text = ep.title;
+		cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@ · %@",
+			ep.sourceName ?: @"", ep.publishedDay ?: @"", ep.durationLine ?: @""];
+	}
 	return cell;
 }
 

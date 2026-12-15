@@ -117,7 +117,7 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 		_rateButton.titleLabel.font = MHFontBold(11.0);
 		[_rateButton setBackgroundImage:
 			[MHStyle roundedImageWithSize:CGSizeMake(rateW, rateH) radius:rateH / 2.0
-				fill:MHColorHex(0x1E2A3A) border:MHColorHex(0x2F4257) borderWidth:1]
+				fill:MHColorHex(0xE5E5EA) border:MHColorHex(0xC8C7CC) borderWidth:1]
 			forState:UIControlStateNormal];
 		_rateButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
 		[self addSubview:_rateButton];
@@ -129,7 +129,7 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 			CGRectMake(timeX, kProgressBarHeight,
 				timeW, h - kProgressBarHeight)];
 		_timeLabel.font = MHFontMonoBold(12.0);
-		_timeLabel.textColor = MHColorHex(0xC7D2E0);
+		_timeLabel.textColor = MHColorTextMuted;
 		_timeLabel.textAlignment = NSTextAlignmentCenter;
 		_timeLabel.text = @"0:00 / —:—";
 		_timeLabel.backgroundColor = [UIColor clearColor];
@@ -236,7 +236,7 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 	_scrollView.backgroundColor = MHColorPageDark;
 	_scrollView.opaque = YES;
 	_scrollView.alwaysBounceVertical = YES;
-	_scrollView.indicatorStyle = UIScrollViewIndicatorStyleWhite;
+	_scrollView.indicatorStyle = UIScrollViewIndicatorStyleBlack;
 	_scrollView.autoresizingMask = UIViewAutoresizingFlexibleWidth |
 		UIViewAutoresizingFlexibleHeight;
 	[self.view addSubview:_scrollView];

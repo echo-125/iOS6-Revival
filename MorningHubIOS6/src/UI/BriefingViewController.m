@@ -11,31 +11,114 @@
 #import "MHQueueEditorViewController.h"
 #import "MHLog.h"
 
-// Tab 1｜播报：多源连续播报中心。
-// 结构（320x480，可用高度 367）：
-//   天气条 y=8 h=42
-//   C 位播放器卡 y=58 h=132
-//   多源连播列表 y=198 → 底栏（rowHeight 56）
-@interface BriefingViewController () <UITableViewDataSource, UITableViewDelegate>
+// Tab 1｜播报（v1.1 原生 iOS 6 重构）
+//
+// 设计目标：轻量、响应迅速、像系统自带 App。
+//   * 整页只有一个原生 UITableView（Grouped）+ 一个原生 UISlider；
+//   * 天气 / 连播清单都是系统原生 cell（Subtitle / Value1），不拼 label；
+//   * 播放器卡仍是一个 cell，但内部全部使用系统控件（UISlider / UIButton）；
+//   * 不再烘焙任何卡片底图、不再画自定义分割线。
 
-@property (nonatomic, strong) UILabel *weatherLeft;
-@property (nonatomic, strong) UILabel *weatherRight;
+static const CGFloat kPlayerRowHeight = 118.0;
 
-@property (nonatomic, strong) UILabel *trackTitle;
-@property (nonatomic, strong) UILabel *trackIndex;
+#pragma mark - 播放器 cell（原生控件组合）
+
+@interface MHPlayerCell : UITableViewCell
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UILabel *indexLabel;
 @property (nonatomic, strong) UIButton *prevButton;
 @property (nonatomic, strong) UIButton *playButton;
 @property (nonatomic, strong) UIButton *nextButton;
 @property (nonatomic, strong) UISlider *progress;
 @property (nonatomic, strong) UILabel *timeLabel;
-@property (nonatomic, strong) UILabel *offlineLabel;
+@end
 
+@implementation MHPlayerCell
+
+- (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier
+{
+	self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+	if (self) {
+		self.selectionStyle = UITableViewCellSelectionStyleNone;
+		self.backgroundColor = MHColorCardDark;
+		self.contentView.backgroundColor = MHColorCardDark;
+
+		CGFloat w = 320.0;
+
+		_titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(15, 10, w - 110, 22)];
+		_titleLabel.font = MHFontBold(16.0);
+		_titleLabel.adjustsFontSizeToFitWidth = YES;
+		_titleLabel.minimumScaleFactor = 0.8;
+		_titleLabel.textColor = MHColorTextTitle;
+		_titleLabel.backgroundColor = MHColorCardDark;
+		_titleLabel.opaque = YES;
+		_titleLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+		[self.contentView addSubview:_titleLabel];
+
+		_indexLabel = [[UILabel alloc] initWithFrame:CGRectMake(w - 90, 10, 76, 22)];
+		_indexLabel.font = MHFontRegular(13.0);
+		_indexLabel.textColor = MHColorTextMuted;
+		_indexLabel.textAlignment = NSTextAlignmentRight;
+		_indexLabel.backgroundColor = MHColorCardDark;
+		_indexLabel.opaque = YES;
+		_indexLabel.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+		[self.contentView addSubview:_indexLabel];
+
+		// 上一首 / 播放 / 下一首：系统按钮 + CoreGraphics 缓存的播放三角
+		_prevButton = [UIButton buttonWithType:UIButtonTypeCustom];
+		_prevButton.frame = CGRectMake(12, 42, 40, 40);
+		[_prevButton setImage:[MHStyle playIconWithSize:CGSizeMake(16, 16) color:MHColorTextBody]
+			forState:UIControlStateNormal];
+		_prevButton.transform = CGAffineTransformMakeScale(-1, 1);
+		[self.contentView addSubview:_prevButton];
+
+		_playButton = [UIButton buttonWithType:UIButtonTypeCustom];
+		_playButton.frame = CGRectMake(56, 36, 52, 52);
+		[_playButton setBackgroundImage:[MHStyle circleButtonImageWithSize:52
+			topColor:MHColorHex(0x4DA2FF) bottomColor:MHColorHex(0x0072EC)]
+			forState:UIControlStateNormal];
+		[_playButton setImage:[MHStyle playIconWithSize:CGSizeMake(20, 20)
+			color:[UIColor whiteColor]] forState:UIControlStateNormal];
+		[self.contentView addSubview:_playButton];
+
+		_nextButton = [UIButton buttonWithType:UIButtonTypeCustom];
+		_nextButton.frame = CGRectMake(112, 42, 40, 40);
+		[_nextButton setImage:[MHStyle playIconWithSize:CGSizeMake(16, 16) color:MHColorTextBody]
+			forState:UIControlStateNormal];
+		[self.contentView addSubview:_nextButton];
+
+		// 原生 UISlider
+		_progress = [[UISlider alloc] initWithFrame:CGRectMake(160, 46, w - 160 - 14, 22)];
+		_progress.minimumValue = 0;
+		_progress.maximumValue = 1;
+		_progress.value = 0;
+		_progress.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+		[self.contentView addSubview:_progress];
+
+		_timeLabel = [[UILabel alloc] initWithFrame:CGRectMake(w - 150, 72, 136, 18)];
+		_timeLabel.font = MHFontRegular(12.0);
+		_timeLabel.textColor = MHColorTextMuted;
+		_timeLabel.textAlignment = NSTextAlignmentRight;
+		_timeLabel.backgroundColor = MHColorCardDark;
+		_timeLabel.opaque = YES;
+		_timeLabel.text = @"0:00 / 0:00";
+		_timeLabel.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+		[self.contentView addSubview:_timeLabel];
+	}
+	return self;
+}
+
+@end
+
+#pragma mark - 主控制器
+
+@interface BriefingViewController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *tableView;
-@property (nonatomic, strong) NSArray *items;     // MHQueueItem（已启用）
-@property (nonatomic, strong) NSArray *resolvedTracks;  // MHAudioTrack（已解析时长/本地路径）
+@property (nonatomic, strong) MHPlayerCell *playerCell;
+@property (nonatomic, strong) NSArray *items;            // MHQueueItem（已启用）
+@property (nonatomic, strong) NSArray *resolvedTracks;   // MHAudioTrack
 @property (nonatomic, strong) NSTimer *ticker;
 @property (nonatomic, assign) BOOL refreshing;
-
 @end
 
 @implementation BriefingViewController
@@ -44,12 +127,21 @@
 {
 	[super viewDidLoad];
 	self.title = @"播报";
+	self.view.opaque = YES;
 	self.view.backgroundColor = MHColorPageDark;
-	[self buildHeader];
-	[self buildPlayerCard];
-	[self buildTable];
 
-	self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"顺序"
+	_tableView = [[UITableView alloc] initWithFrame:self.view.bounds
+		style:UITableViewStyleGrouped];
+	_tableView.dataSource = self;
+	_tableView.delegate = self;
+	_tableView.rowHeight = 46.0;
+	_tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth |
+		UIViewAutoresizingFlexibleHeight;
+	[MHStyle applyDarkThemeToTableView:_tableView grouped:YES];
+	[self.view addSubview:_tableView];
+
+	// 原生导航栏按钮（系统蓝灰胶囊）
+	self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"队列"
 		style:UIBarButtonItemStyleBordered target:self action:@selector(openQueueEditor)];
 	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"刷新"
 		style:UIBarButtonItemStyleBordered target:self action:@selector(refreshAll)];
@@ -64,244 +156,27 @@
 		name:MHAudioPlayerStateChangedNotification object:nil];
 }
 
-- (UIBarButtonItem *)navButton:(NSString *)title action:(SEL)action
-{
-	UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-	b.frame = CGRectMake(0, 0, 52, 30);
-	[b setTitle:title forState:UIControlStateNormal];
-	[b setTitleColor:MHColorNavButtonText forState:UIControlStateNormal];
-	b.titleLabel.font = MHFontBold(13.0);
-	[b setBackgroundImage:[MHStyle navButtonImageWithSize:b.bounds.size pressed:NO]
-		forState:UIControlStateNormal];
-	[b setBackgroundImage:[MHStyle navButtonImageWithSize:b.bounds.size pressed:YES]
-		forState:UIControlStateHighlighted];
-	[b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-	return [[UIBarButtonItem alloc] initWithCustomView:b];
-}
-
-#pragma mark - Header
-
-- (void)buildHeader
-{
-	CGFloat w = self.view.bounds.size.width;
-	UIView *strip = [[UIView alloc] initWithFrame:CGRectMake(0, 8, w, 42)];
-	strip.backgroundColor = MHColorCardDark;
-	strip.opaque = YES;
-	strip.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[self.view addSubview:strip];
-
-	self.weatherLeft = [[UILabel alloc] initWithFrame:CGRectMake(14, 0, w - 152, 42)];
-	self.weatherLeft.font = MHFontMedium(14.0);
-	self.weatherLeft.textColor = MHColorTextTitle;
-	self.weatherLeft.backgroundColor = MHColorCardDark;
-	self.weatherLeft.opaque = YES;
-	self.weatherLeft.text = @"深圳 · --° 加载中";
-	[strip addSubview:self.weatherLeft];
-
-	self.weatherRight = [[UILabel alloc] initWithFrame:CGRectMake(w - 134, 0, 124, 42)];
-	self.weatherRight.font = MHFontRegular(12.0);
-	self.weatherRight.textColor = MHColorTextMuted;
-	self.weatherRight.backgroundColor = MHColorCardDark;
-	self.weatherRight.opaque = YES;
-	self.weatherRight.textAlignment = NSTextAlignmentRight;
-	self.weatherRight.text = @"--~--° · 降水 --%";
-	[strip addSubview:self.weatherRight];
-}
-
-#pragma mark - Player card
-
-- (void)buildPlayerCard
-{
-	CGFloat w = self.view.bounds.size.width;
-	UIView *card = [[UIView alloc] initWithFrame:CGRectMake(0, 58, w, 132)];
-	card.backgroundColor = MHColorCardDark;
-	card.opaque = YES;
-	card.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[self.view addSubview:card];
-
-	self.trackTitle = [[UILabel alloc] initWithFrame:CGRectMake(14, 10, w - 110, 22)];
-	self.trackTitle.font = MHFontBold(16.5);
-	self.trackTitle.textColor = MHColorTextTitle;
-	self.trackTitle.backgroundColor = MHColorCardDark;
-	self.trackTitle.opaque = YES;
-	self.trackTitle.text = @"每日科技早报";
-	[card addSubview:self.trackTitle];
-
-	self.trackIndex = [[UILabel alloc] initWithFrame:CGRectMake(w - 92, 10, 78, 22)];
-	self.trackIndex.font = MHFontRegular(12.0);
-	self.trackIndex.textColor = MHColorTextMuted;
-	self.trackIndex.backgroundColor = MHColorCardDark;
-	self.trackIndex.opaque = YES;
-	self.trackIndex.textAlignment = NSTextAlignmentRight;
-	self.trackIndex.text = @"0/0 · 1.0x";
-	[card addSubview:self.trackIndex];
-
-	// 控制行：上一首 / 播放 / 下一首
-	self.prevButton = [UIButton buttonWithType:UIButtonTypeCustom];
-	self.prevButton.frame = CGRectMake(18, 44, 40, 40);
-	[self.prevButton setImage:[MHStyle playIconWithSize:CGSizeMake(18, 18) color:MHColorTextBody]
-		forState:UIControlStateNormal];
-	self.prevButton.transform = CGAffineTransformMakeScale(-1, 1); // 复用播放三角做「上一首」
-	[self.prevButton addTarget:self action:@selector(onPrev) forControlEvents:UIControlEventTouchUpInside];
-	[card addSubview:self.prevButton];
-
-	self.playButton = [UIButton buttonWithType:UIButtonTypeCustom];
-	self.playButton.frame = CGRectMake(64, 38, 50, 50);
-	[self.playButton setBackgroundImage:[MHStyle circleButtonImageWithSize:50
-		topColor:MHColorBlueLight bottomColor:MHColorBlueDark] forState:UIControlStateNormal];
-	[self.playButton setImage:[MHStyle playIconWithSize:CGSizeMake(20, 20)
-		color:[UIColor whiteColor]] forState:UIControlStateNormal];
-	[self.playButton addTarget:self action:@selector(onPlayPause) forControlEvents:UIControlEventTouchUpInside];
-	[card addSubview:self.playButton];
-
-	self.nextButton = [UIButton buttonWithType:UIButtonTypeCustom];
-	self.nextButton.frame = CGRectMake(120, 44, 40, 40);
-	[self.nextButton setImage:[MHStyle playIconWithSize:CGSizeMake(18, 18) color:MHColorTextBody]
-		forState:UIControlStateNormal];
-	[self.nextButton addTarget:self action:@selector(onNext) forControlEvents:UIControlEventTouchUpInside];
-	[card addSubview:self.nextButton];
-
-	self.progress = [[UISlider alloc] initWithFrame:CGRectMake(168, 44, w - 168 - 14, 20)];
-	self.progress.minimumValue = 0;
-	self.progress.maximumValue = 1;
-	self.progress.value = 0;
-	self.progress.maximumTrackTintColor = MHColorBorderStrong;
-	self.progress.minimumTrackTintColor = MHColorAccent;
-	[self.progress addTarget:self action:@selector(onSeek) forControlEvents:UIControlEventTouchUpInside];
-	[card addSubview:self.progress];
-
-	self.timeLabel = [[UILabel alloc] initWithFrame:CGRectMake(w - 148, 68, 134, 18)];
-	self.timeLabel.font = MHFontMonoBold(11.5);
-	self.timeLabel.textColor = MHColorTextMuted;
-	self.timeLabel.backgroundColor = MHColorCardDark;
-	self.timeLabel.opaque = YES;
-	self.timeLabel.textAlignment = NSTextAlignmentRight;
-	self.timeLabel.text = @"0:00 / 0:00";
-	[card addSubview:self.timeLabel];
-
-	self.offlineLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 104, w - 28, 18)];
-	self.offlineLabel.font = MHFontRegular(11.5);
-	self.offlineLabel.textColor = MHColorGreenLight;
-	self.offlineLabel.backgroundColor = MHColorCardDark;
-	self.offlineLabel.opaque = YES;
-	self.offlineLabel.text = @"● 就绪";
-	[card addSubview:self.offlineLabel];
-}
-
-#pragma mark - List
-
-- (void)buildTable
-{
-	CGFloat w = self.view.bounds.size.width;
-	CGFloat top = 198;
-	// 注意：VC 的 view 已经不含 TabBar（UITabBarController 会把内容区截到 TabBar 之上），
-	// 这里**不能再减 49**，否则列表底边会离 TabBar 多出一条黑带。
-	CGFloat h = self.view.bounds.size.height - top;
-	self.tableView = [[UITableView alloc] initWithFrame:CGRectMake(0, top, w, h)
-		style:UITableViewStylePlain];
-	self.tableView.dataSource = self;
-	self.tableView.delegate = self;
-	self.tableView.rowHeight = 56;
-	self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
-	self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-	[MHStyle applyDarkThemeToTableView:self.tableView grouped:NO];
-	[self.view addSubview:self.tableView];
-}
-
-// 转屏/尺寸变化后用真实 bounds 重排：列表撑满 y=198 到 view 底边。
-- (void)viewDidLayoutSubviews
-{
-	[super viewDidLayoutSubviews];
-	CGRect b = self.view.bounds;
-	self.tableView.frame = CGRectMake(0, 198, b.size.width, b.size.height - 198);
-}
-
 - (void)viewWillAppear:(BOOL)animated
 {
 	[super viewWillAppear:animated];
 	[self onStoreUpdate];
 }
 
+- (void)dealloc
+{
+	[[NSNotificationCenter defaultCenter] removeObserver:self];
+	[_ticker invalidate];
+}
+
+#pragma mark - 数据
+
 - (void)onStoreUpdate
 {
 	MHDataStore *store = [MHDataStore shared];
-
-	// 天气条
-	MHBriefing *b = store.briefing;
-	if (b) {
-		self.weatherLeft.text = [NSString stringWithFormat:@"%@ · %.1f° %@",
-			b.weatherCity.length ? b.weatherCity : @"深圳", b.temperatureC,
-			b.weatherText.length ? b.weatherText : @""];
-		self.weatherRight.text = [NSString stringWithFormat:@"%.0f~%.0f° · 降水 %ld%%",
-			b.temperatureMinC, b.temperatureMaxC, (long)b.precipitationProbability];
-	}
-
 	self.items = [[MHPlaylistStore shared] enabledItemsAlarm:NO];
-	// 统一解析：把「已启用源」解析成带真实时长的轨道列表，供区头总时长 / 轨次 / 起播复用。
 	self.resolvedTracks = [store buildAudioQueueAlarm:NO];
 	[self.tableView reloadData];
 	[self refreshPlayerLabels];
-}
-
-- (void)refreshPlayerLabels
-{
-	MHAudioPlayer *p = [MHAudioPlayer shared];
-	NSInteger total = (NSInteger)[p queue].count;
-	NSInteger idx = p.currentIndex;
-	if (p.queueActive && total > 0) {
-		self.trackTitle.text = [p currentTrack].title ?: @"播报";
-		self.trackIndex.text = [NSString stringWithFormat:@"%ld/%ld · %@",
-			(long)(idx + 1), (long)total, [p rateLabel]];
-	} else {
-		MHBriefing *b = [MHDataStore shared].briefing;
-		self.trackTitle.text = (b && [b.date length] > 0) ?
-			[NSString stringWithFormat:@"每日科技早报 · %@", b.date] : @"每日科技早报";
-		NSInteger total = (NSInteger)[_resolvedTracks count];
-		if (total <= 0) total = (NSInteger)[_items count];
-		if (total <= 0) total = 1;
-		self.trackIndex.text = [NSString stringWithFormat:@"1/%ld · %@", (long)total, [p rateLabel]];
-	}
-	if (p.duration > 0) {
-		NSInteger cur = (NSInteger)p.currentTime;
-		NSInteger dur = (NSInteger)p.duration;
-		self.timeLabel.text = [NSString stringWithFormat:@"%ld:%02ld / %ld:%02ld",
-			(long)(cur / 60), (long)(cur % 60), (long)(dur / 60), (long)(dur % 60)];
-		self.progress.value = (float)(p.currentTime / p.duration);
-	} else {
-		self.progress.value = 0;
-		// 未播放时用早报元信息里的总时长填上，避免显示 0:00 / 0:00。
-		MHBriefing *b = [MHDataStore shared].briefing;
-		NSInteger dur = (NSInteger)(b.audio ? b.audio.durationSec : 0);
-		if (dur > 0)
-			self.timeLabel.text = [NSString stringWithFormat:@"0:00 / %ld:%02ld",
-				(long)(dur / 60), (long)(dur % 60)];
-		else
-			self.timeLabel.text = @"0:00 / 0:00";
-	}
-	// 更新真实离线状态，避免永远停在静态「● 就绪」。
-	NSInteger readyCount = 0;
-	for (MHAudioTrack *t in _resolvedTracks) {
-		if ([t.localPath length] > 0)
-			readyCount++;
-	}
-	NSInteger trackTotal = (NSInteger)[_resolvedTracks count];
-	if (trackTotal == 0) {
-		self.offlineLabel.text = @"● 暂无可播报内容";
-		self.offlineLabel.textColor = MHColorTextMuted;
-	} else if (readyCount == trackTotal) {
-		self.offlineLabel.text = [NSString stringWithFormat:@"● %ld/%ld 项音频已离线",
-			(long)readyCount, (long)trackTotal];
-		self.offlineLabel.textColor = MHColorGreenLight;
-	} else {
-		self.offlineLabel.text = [NSString stringWithFormat:@"● %ld/%ld 项已离线（点播放自动缓存）",
-			(long)readyCount, (long)trackTotal];
-		self.offlineLabel.textColor = MHColorTextMuted;
-	}
-	BOOL playing = (p.state == MHAudioPlayerStatePlaying);
-	[self.playButton setImage:(playing
-		? [MHStyle pauseIconWithSize:CGSizeMake(20, 20) color:[UIColor whiteColor]]
-		: [MHStyle playIconWithSize:CGSizeMake(20, 20) color:[UIColor whiteColor]])
-		forState:UIControlStateNormal];
 }
 
 - (void)onPlayerUpdate
@@ -322,7 +197,231 @@
 	}
 }
 
-#pragma mark - Actions
+- (void)refreshPlayerLabels
+{
+	if (self.playerCell == nil)
+		return;
+	MHAudioPlayer *p = [MHAudioPlayer shared];
+	MHPlayerCell *cell = self.playerCell;
+	NSInteger total = (NSInteger)[p queue].count;
+	NSInteger idx = p.currentIndex;
+
+	if (p.queueActive && total > 0) {
+		cell.titleLabel.text = [p currentTrack].title ?: @"播报";
+		cell.indexLabel.text = [NSString stringWithFormat:@"%ld/%ld · %@",
+			(long)(idx + 1), (long)total, [p rateLabel]];
+	} else {
+		MHBriefing *b = [MHDataStore shared].briefing;
+		cell.titleLabel.text = (b && [b.date length] > 0) ?
+			[NSString stringWithFormat:@"每日科技早报 · %@", b.date] : @"每日科技早报";
+		NSInteger n = (NSInteger)[_resolvedTracks count];
+		if (n <= 0) n = (NSInteger)[_items count];
+		if (n <= 0) n = 1;
+		cell.indexLabel.text = [NSString stringWithFormat:@"1/%ld · %@", (long)n, [p rateLabel]];
+	}
+
+	if (p.duration > 0) {
+		NSInteger cur = (NSInteger)p.currentTime;
+		NSInteger dur = (NSInteger)p.duration;
+		cell.timeLabel.text = [NSString stringWithFormat:@"%ld:%02ld / %ld:%02ld",
+			(long)(cur / 60), (long)(cur % 60), (long)(dur / 60), (long)(dur % 60)];
+		cell.progress.value = (float)(p.currentTime / p.duration);
+	} else {
+		cell.progress.value = 0;
+		MHBriefing *b = [MHDataStore shared].briefing;
+		NSInteger dur = (NSInteger)(b.audio ? b.audio.durationSec : 0);
+		cell.timeLabel.text = dur > 0 ?
+			[NSString stringWithFormat:@"0:00 / %ld:%02ld", (long)(dur / 60), (long)(dur % 60)]
+			: @"0:00 / 0:00";
+	}
+
+	BOOL playing = (p.state == MHAudioPlayerStatePlaying);
+	[cell.playButton setImage:(playing
+		? [MHStyle pauseIconWithSize:CGSizeMake(20, 20) color:[UIColor whiteColor]]
+		: [MHStyle playIconWithSize:CGSizeMake(20, 20) color:[UIColor whiteColor]])
+		forState:UIControlStateNormal];
+}
+
+- (NSString *)offlineSummary
+{
+	NSInteger readyCount = 0;
+	for (MHAudioTrack *t in _resolvedTracks)
+		if ([t.localPath length] > 0)
+			readyCount++;
+	NSInteger total = (NSInteger)[_resolvedTracks count];
+	if (total == 0)
+		return @"暂无可播报内容";
+	if (readyCount == total)
+		return [NSString stringWithFormat:@"● %ld/%ld 项音频已离线", (long)readyCount, (long)total];
+	return [NSString stringWithFormat:@"● %ld/%ld 项已离线（点播放自动缓存）",
+		(long)readyCount, (long)total];
+}
+
+#pragma mark - UITableView
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView
+{
+	return 3;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
+{
+	if (section == 0) return 1;   // 天气
+	if (section == 1) return 1;   // 播放器
+	return (NSInteger)[_items count];
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section
+{
+	if (section == 1)
+		return @"正在播放";
+	if (section == 2) {
+		NSInteger totalDur = 0;
+		for (MHAudioTrack *t in _resolvedTracks)
+			totalDur += t.durationSec;
+		NSInteger count = (NSInteger)[_resolvedTracks count];
+		if (count <= 0) count = (NSInteger)[_items count];
+		return [NSString stringWithFormat:@"连播清单 · 已启用 %ld 项 · 预计 %ld:%02ld",
+			(long)count, (long)(totalDur / 60), (long)(totalDur % 60)];
+	}
+	return nil;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
+{
+	if (section == 0)
+		return [[MHDataStore shared].briefing precipitationLine];
+	if (section == 1)
+		return [self offlineSummary];
+	return nil;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+	if (indexPath.section == 1)
+		return kPlayerRowHeight;
+	return 46.0;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+	if (indexPath.section == 0) {
+		static NSString *cid = @"MHWeatherRow";
+		UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:cid];
+		if (cell == nil) {
+			cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
+				reuseIdentifier:cid];
+			[MHStyle applyDarkThemeToCell:cell];
+			cell.selectionStyle = UITableViewCellSelectionStyleNone;
+			cell.textLabel.font = MHFontBold(15.0);
+			cell.detailTextLabel.font = MHFontRegular(12.5);
+			cell.detailTextLabel.numberOfLines = 2;
+		}
+		MHBriefing *b = [MHDataStore shared].briefing;
+		if (b != nil) {
+			cell.textLabel.text = [NSString stringWithFormat:@"%@ · %.1f° %@",
+				b.weatherCity.length ? b.weatherCity : @"深圳", b.temperatureC,
+				b.weatherText.length ? b.weatherText : @""];
+			// 降水概率放在 section footer（precipitationLine），这里只放温度区间 + 穿衣建议，
+			// 避免两行都重复「降水」。
+			cell.detailTextLabel.text = b.weatherAdvice.length > 0
+				? [NSString stringWithFormat:@"%.0f~%.0f°C · %@",
+					b.temperatureMinC, b.temperatureMaxC, b.weatherAdvice]
+				: [NSString stringWithFormat:@"%.0f~%.0f°C",
+					b.temperatureMinC, b.temperatureMaxC];
+		} else {
+			cell.textLabel.text = @"天气加载中…";
+			cell.detailTextLabel.text = @"";
+		}
+		return cell;
+	}
+
+	if (indexPath.section == 1) {
+		static NSString *pid = @"MHPlayerRow";
+		MHPlayerCell *cell = (MHPlayerCell *)[tableView dequeueReusableCellWithIdentifier:pid];
+		if (cell == nil) {
+			cell = [[MHPlayerCell alloc] initWithStyle:UITableViewCellStyleDefault
+				reuseIdentifier:pid];
+			[cell.prevButton addTarget:self action:@selector(onPrev)
+				forControlEvents:UIControlEventTouchUpInside];
+			[cell.playButton addTarget:self action:@selector(onPlayPause)
+				forControlEvents:UIControlEventTouchUpInside];
+			[cell.nextButton addTarget:self action:@selector(onNext)
+				forControlEvents:UIControlEventTouchUpInside];
+			[cell.progress addTarget:self action:@selector(onSeek)
+				forControlEvents:UIControlEventTouchUpInside];
+		}
+		self.playerCell = cell;
+		[self refreshPlayerLabels];
+		return cell;
+	}
+
+	static NSString *cid = @"MHQueueRow";
+	UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:cid];
+	if (cell == nil) {
+		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
+			reuseIdentifier:cid];
+		[MHStyle applyDarkThemeToCell:cell];
+		cell.textLabel.font = MHFontBold(15.5);
+		cell.detailTextLabel.font = MHFontRegular(12.5);
+		cell.accessoryType = UITableViewCellAccessoryNone;
+	}
+	if (indexPath.row < 0 || indexPath.row >= (NSInteger)[_items count])
+		return cell;
+
+	MHQueueItem *it = _items[indexPath.row];
+	cell.textLabel.text = it.title;
+
+	MHDataStore *store = [MHDataStore shared];
+	NSString *subText = it.latestTitle;
+	NSInteger durSec = it.durationSec;
+	if (![it isBriefing]) {
+		NSString *sid = [it.sourceId hasPrefix:@"feed:"] ? [it.sourceId substringFromIndex:5] : it.sourceId;
+		MHFeedEpisode *ep = [store latestEpisodeForSourceId:sid];
+		if (ep) {
+			subText = ep.title;
+			durSec = (NSInteger)ep.durationSec;
+		}
+	}
+	cell.detailTextLabel.text = subText ?: @"";
+	cell.detailTextLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+
+	// 右侧时长：原生 accessoryView（灰字）
+	UILabel *dur = (UILabel *)[cell.accessoryView viewWithTag:77];
+	if (dur == nil) {
+		dur = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 52, 18)];
+		dur.tag = 77;
+		dur.font = MHFontRegular(13.0);
+		dur.textColor = MHColorTextMuted;
+		dur.backgroundColor = [UIColor clearColor];
+		dur.textAlignment = NSTextAlignmentRight;
+		cell.accessoryView = dur;
+	}
+	dur.text = (durSec > 0) ? [NSString stringWithFormat:@"%ld:%02ld",
+		(long)(durSec / 60), (long)(durSec % 60)] : @"--:--";
+
+	BOOL isCurrent = ([[MHAudioPlayer shared] queueActive] &&
+		[[MHAudioPlayer shared] currentIndex] == (NSInteger)indexPath.row);
+	cell.textLabel.textColor = isCurrent ? MHColorAccent : MHColorTextTitle;
+	return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
+{
+	[tableView deselectRowAtIndexPath:indexPath animated:YES];
+	if (indexPath.section != 2)
+		return;
+	NSArray *tracks = [_resolvedTracks count] > 0 ? _resolvedTracks
+		: [[MHDataStore shared] buildAudioQueueAlarm:NO];
+	if (indexPath.row >= (NSInteger)[tracks count]) {
+		[MHToast show:@"该源暂无最新一期"];
+		return;
+	}
+	[[MHAudioPlayer shared] playQueue:tracks startIndex:indexPath.row fadeIn:NO];
+	[self onPlayerUpdate];
+}
+
+#pragma mark - 动作
 
 - (void)openQueueEditor
 {
@@ -335,9 +434,8 @@
 	if (_refreshing)
 		return;
 	_refreshing = YES;
-	// 右上角换成转圈指示器，结束后恢复。
 	UIActivityIndicatorView *sp = [[UIActivityIndicatorView alloc]
-		initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhite];
+		initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleGray];
 	[sp startAnimating];
 	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:sp];
 
@@ -371,7 +469,6 @@
 {
 	MHAudioPlayer *p = [MHAudioPlayer shared];
 	if (!p.queueActive || [p queue].count == 0) {
-		// 从第一项起播整条队列（优先用已解析的完整队列）。
 		NSArray *tracks = [_resolvedTracks count] > 0 ? _resolvedTracks
 			: [[MHDataStore shared] buildAudioQueueAlarm:NO];
 		if ([tracks count] == 0) {
@@ -396,143 +493,7 @@
 {
 	MHAudioPlayer *p = [MHAudioPlayer shared];
 	if (p.duration > 0)
-		[p seekToTime:self.progress.value * p.duration];
-}
-
-#pragma mark - UITableView
-
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
-{
-	return [_items count];
-}
-
-- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section
-{
-	return 30;
-}
-
-- (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section
-{
-	CGFloat w = tableView.bounds.size.width;
-	UIView *h = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 30)];
-	h.backgroundColor = MHColorPageDark;
-	h.opaque = YES;
-	UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(14, 6, w - 28, 18)];
-	NSInteger totalDur = 0;
-	for (MHAudioTrack *t in _resolvedTracks)
-		totalDur += t.durationSec;
-	NSInteger count = (NSInteger)[_resolvedTracks count];
-	if (count <= 0) count = (NSInteger)[_items count];
-	l.text = [NSString stringWithFormat:@"连播清单 · 已启用 %ld 项 · 预计 %ld:%02ld",
-		(long)count, (long)(totalDur / 60), (long)(totalDur % 60)];
-	l.font = MHFontBold(12.0);
-	l.textColor = MHColorTextMuted;
-	l.backgroundColor = MHColorPageDark;
-	l.opaque = YES;
-	[h addSubview:l];
-	return h;
-}
-
-static NSString *MHDurationLine(NSInteger sec)
-{
-	if (sec <= 0)
-		return @"--:--";
-	return [NSString stringWithFormat:@"%ld:%02ld", (long)(sec / 60), (long)(sec % 60)];
-}
-
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
-{
-	static NSString *cid = @"MHQueueRow";
-	UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:cid];
-	if (cell == nil) {
-		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:cid];
-		[MHStyle applyDarkThemeToCell:cell];
-
-		UILabel *num = [[UILabel alloc] initWithFrame:CGRectMake(12, 19, 20, 18)];
-		num.tag = 10;
-		num.font = MHFontMonoBold(12.0);
-		num.textColor = MHColorTextMuted;
-		num.backgroundColor = MHColorCardDark;
-		num.opaque = YES;
-		[cell.contentView addSubview:num];
-
-		UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(36, 9, 180, 20)];
-		name.tag = 11;
-		name.font = MHFontBold(15.5);
-		name.textColor = MHColorTextTitle;
-		name.backgroundColor = MHColorCardDark;
-		name.opaque = YES;
-		[cell.contentView addSubview:name];
-
-		UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(36, 30, 210, 18)];
-		sub.tag = 12;
-		sub.font = MHFontRegular(12.5);
-		sub.textColor = MHColorTextMuted;
-		sub.backgroundColor = MHColorCardDark;
-		sub.opaque = YES;
-		[cell.contentView addSubview:sub];
-
-		UILabel *dur = [[UILabel alloc] initWithFrame:CGRectMake(tableView.bounds.size.width - 74, 19, 62, 18)];
-		dur.tag = 13;
-		dur.font = MHFontMonoBold(11.5);
-		dur.textColor = MHColorTextMuted;
-		dur.backgroundColor = MHColorCardDark;
-		dur.opaque = YES;
-		dur.textAlignment = NSTextAlignmentRight;
-		dur.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-		[cell.contentView addSubview:dur];
-	}
-
-	if (indexPath.row < 0 || indexPath.row >= (NSInteger)[_items count])
-		return cell;
-	MHQueueItem *it = _items[indexPath.row];
-	UILabel *num = (UILabel *)[cell.contentView viewWithTag:10];
-	UILabel *name = (UILabel *)[cell.contentView viewWithTag:11];
-	UILabel *sub = (UILabel *)[cell.contentView viewWithTag:12];
-	UILabel *dur = (UILabel *)[cell.contentView viewWithTag:13];
-
-	num.text = [NSString stringWithFormat:@"%ld", (long)(indexPath.row + 1)];
-	name.text = it.title;
-
-	MHDataStore *store = [MHDataStore shared];
-	NSString *subText = it.latestTitle;
-	NSInteger durSec = it.durationSec;
-	if (![it isBriefing]) {
-		NSString *sid = [it.sourceId hasPrefix:@"feed:"] ? [it.sourceId substringFromIndex:5] : it.sourceId;
-		MHFeedEpisode *ep = [store latestEpisodeForSourceId:sid];
-		if (ep) {
-			subText = ep.title;
-			durSec = (NSInteger)ep.durationSec;
-		}
-	}
-	sub.text = subText ?: @"";
-	dur.text = MHDurationLine(durSec);
-
-	BOOL isCurrent = ([[MHAudioPlayer shared] queueActive] &&
-		[[MHAudioPlayer shared] currentIndex] == (NSInteger)indexPath.row);
-	num.textColor = isCurrent ? MHColorAccent : MHColorTextMuted;
-	name.textColor = isCurrent ? MHColorAccent : MHColorTextTitle;
-
-	return cell;
-}
-
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
-{
-	[tableView deselectRowAtIndexPath:indexPath animated:NO];
-	NSArray *tracks = [_resolvedTracks count] > 0 ? _resolvedTracks
-		: [[MHDataStore shared] buildAudioQueueAlarm:NO];
-	if (indexPath.row >= (NSInteger)[tracks count]) {
-		[MHToast show:@"该源暂无最新一期"];
-		return;
-	}
-	[[MHAudioPlayer shared] playQueue:tracks startIndex:indexPath.row fadeIn:NO];
-	[self onPlayerUpdate];
-}
-
-- (void)dealloc
-{
-	[[NSNotificationCenter defaultCenter] removeObserver:self];
-	[_ticker invalidate];
+		[p seekToTime:self.playerCell.progress.value * p.duration];
 }
 
 @end

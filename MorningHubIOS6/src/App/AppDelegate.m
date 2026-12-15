@@ -150,7 +150,7 @@ didFinishLaunchingWithOptions:(NSDictionary *)launchOptions
 		CGRectMake(20, bounds.size.height * 0.22, bounds.size.width - 40, 30)];
 	title.font = MHFontBold(20.0);
 	title.textAlignment = NSTextAlignmentCenter;
-	title.textColor = MHColorTextPrimaryDark;
+	title.textColor = [UIColor whiteColor];
 	title.backgroundColor = [UIColor clearColor];
 	title.opaque = NO;
 	title.text = @"早报闹钟播报中";
@@ -161,7 +161,7 @@ didFinishLaunchingWithOptions:(NSDictionary *)launchOptions
 		CGRectMake(20, bounds.size.height * 0.22 + 34, bounds.size.width - 40, 20)];
 	sub.font = MHFontRegular(13.5);
 	sub.textAlignment = NSTextAlignmentCenter;
-	sub.textColor = MHColorTextMuted;
+	sub.textColor = MHColorHex(0xC7C7CC);
 	sub.backgroundColor = [UIColor clearColor];
 	sub.opaque = NO;
 	sub.text = @"正在锁屏播放今日早报";
@@ -187,7 +187,7 @@ didFinishLaunchingWithOptions:(NSDictionary *)launchOptions
 	UIButton *stopAndReadBtn = [UIButton buttonWithType:UIButtonTypeCustom];
 	stopAndReadBtn.frame = CGRectMake(margin, by + bh + gap, bw, bh);
 	[stopAndReadBtn setTitle:@"停止并看文字版" forState:UIControlStateNormal];
-	[stopAndReadBtn setTitleColor:MHColorTextTitle forState:UIControlStateNormal];
+	[stopAndReadBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
 	stopAndReadBtn.titleLabel.font = MHFontRegular(15.0);
 	[stopAndReadBtn setBackgroundImage:[MHStyle darkButtonImageWithSize:
 		CGSizeMake(bw, bh) radius:10 border:MHColorBorderStrong]

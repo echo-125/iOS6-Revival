@@ -103,7 +103,7 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 	_scrollView.backgroundColor = MHColorPageDark;
 	_scrollView.opaque = YES;
 	_scrollView.alwaysBounceVertical = YES;
-	_scrollView.indicatorStyle = UIScrollViewIndicatorStyleWhite;
+	_scrollView.indicatorStyle = UIScrollViewIndicatorStyleBlack;
 	_scrollView.autoresizingMask = UIViewAutoresizingFlexibleWidth |
 		UIViewAutoresizingFlexibleHeight;
 	[self.view addSubview:_scrollView];

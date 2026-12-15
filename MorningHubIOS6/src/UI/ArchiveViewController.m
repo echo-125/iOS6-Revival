@@ -133,7 +133,7 @@
 		// 换成 CoreGraphics 绘制的浅灰箭头。
 		UIImageView *arrow = [[UIImageView alloc] initWithImage:
 			[MHStyle disclosureArrowImageWithSize:CGSizeMake(12, 18)
-				color:MHColorHex(0x64748B)]];
+				color:MHColorHex(0xC0C3CB)]];
 		arrow.opaque = NO;
 		arrow.backgroundColor = [UIColor clearColor];
 		cell.accessoryView = arrow;

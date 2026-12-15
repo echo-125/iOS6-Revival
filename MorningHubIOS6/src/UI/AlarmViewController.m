@@ -17,56 +17,19 @@
 
 NSString *const MHAlarmConfigDidChangeNotification = @"MHAlarmConfigDidChange";
 
-static const CGFloat kCardX = 12.0;
+// Tab 3｜闹钟（v1.1 原生 iOS 6 重构）
+//
+// 全部用系统原生控件拼装：
+//   * 外层：UITableViewStyleGrouped（系统浅灰底 + 分组条纹 + 系统分割线）
+//   * 时间：大号系统字体 label（48pt） + UISwitch 作为 accessoryView
+//   * 重复：7 颗原生 UIButton 圆角胶囊（系统蓝选中 / 浅灰未选）
+//   * 选时：原生 UIDatePicker 贴底弹层（保留）
+//   * 播报清单：系统 cell（Subtitle + 右侧预缓存按钮）
+// 不再烘焙任何卡片底图。
 
-#pragma mark - 圆角卡片容器（自带烘焙底图）
+static const CGFloat kTimeRowHeight = 92.0;
 
-@interface MHCardView : UIView
-@property (nonatomic, strong) UIImageView *bgView;
-@property (nonatomic, strong) UIView *divider;
-@end
-
-@implementation MHCardView
-
-- (id)initWithFrame:(CGRect)frame
-{
-	self = [super initWithFrame:frame];
-	if (self) {
-		self.opaque = YES;
-		self.backgroundColor = MHColorCardDark;
-
-		_bgView = [[UIImageView alloc] initWithFrame:self.bounds];
-		_bgView.opaque = YES;
-		_bgView.autoresizingMask = UIViewAutoresizingFlexibleWidth |
-			UIViewAutoresizingFlexibleHeight;
-		[self addSubview:_bgView];
-	}
-	return self;
-}
-
-- (void)layoutSubviews
-{
-	[super layoutSubviews];
-	// 只在尺寸变化时重烘焙一次，滚动/旋转各一次，不在每帧做。
-	if (CGSizeEqualToSize(_bgView.image.size, self.bounds.size))
-		return;
-	_bgView.image = [MHStyle cardImageWithSize:self.bounds.size radius:10
-		topColor:MHColorCardDark bottomColor:MHColorCardDark
-		border:MHColorBorderDark borderWidth:1];
-}
-
-@end
-
-#pragma mark - 星期按钮
-
-@interface MHWeekdayChip : UIButton
-@property (nonatomic, assign) NSInteger weekdayIndex;
-@end
-
-@implementation MHWeekdayChip
-@end
-
-#pragma mark - 选时弹层
+#pragma mark - 选时弹层（原生 UIDatePicker）
 
 @interface MHTimePickerSheet : UIView
 @property (nonatomic, strong) UIView *panel;
@@ -83,60 +46,56 @@ static const CGFloat kCardX = 12.0;
 {
 	self = [super initWithFrame:frame];
 	if (self) {
-		self.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
+		self.backgroundColor = [UIColor colorWithWhite:0 alpha:0.45];
 		self.opaque = NO;
 
 		CGFloat h = 260.0;
 		_panel = [[UIView alloc] initWithFrame:
 			CGRectMake(0, frame.size.height, frame.size.width, h)];
-		_panel.backgroundColor = MHColorCardDark;
+		_panel.backgroundColor = MHColorPageDark;
 		_panel.opaque = YES;
 		_panel.autoresizingMask = UIViewAutoresizingFlexibleTopMargin |
 			UIViewAutoresizingFlexibleWidth;
 		[self addSubview:_panel];
 
-		UIImageView *bg = [[UIImageView alloc] initWithFrame:_panel.bounds];
-		bg.image = [MHStyle cardImageWithSize:CGSizeMake(frame.size.width, h) radius:0
-			topColor:MHColorCardDark bottomColor:MHColorHeroBottom
-			border:nil borderWidth:0];
-		bg.opaque = YES;
-		bg.autoresizingMask = UIViewAutoresizingFlexibleWidth |
-			UIViewAutoresizingFlexibleHeight;
-		[_panel insertSubview:bg atIndex:0];
+		// 顶部工具栏（与系统键盘工具栏一致：浅灰底 + 蓝字按钮）
+		UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, frame.size.width, 44)];
+		bar.backgroundColor = MHColorPageDark;
+		bar.opaque = YES;
+		bar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+		[_panel addSubview:bar];
 
-		// 顶部工具栏：取消 / 标题 / 确定
 		_cancelButton = [UIButton buttonWithType:UIButtonTypeCustom];
-		_cancelButton.frame = CGRectMake(8, 6, 60, 34);
+		_cancelButton.frame = CGRectMake(8, 4, 64, 36);
 		[_cancelButton setTitle:@"取消" forState:UIControlStateNormal];
-		[_cancelButton setTitleColor:MHColorTextSecondaryDark forState:UIControlStateNormal];
-		_cancelButton.titleLabel.font = MHFontRegular(14.0);
-		[_panel addSubview:_cancelButton];
+		[_cancelButton setTitleColor:MHColorAccent forState:UIControlStateNormal];
+		_cancelButton.titleLabel.font = MHFontRegular(16.0);
+		[bar addSubview:_cancelButton];
 
 		UILabel *title = [[UILabel alloc] initWithFrame:
-			CGRectMake(72, 6, frame.size.width - 144, 34)];
+			CGRectMake(80, 4, frame.size.width - 160, 36)];
 		title.text = @"设定闹钟时间";
 		title.textAlignment = NSTextAlignmentCenter;
-		title.font = MHFontBold(15.0);
-		title.textColor = MHColorTextPrimaryDark;
-		title.backgroundColor = MHColorCardDark;
+		title.font = MHFontBold(16.0);
+		title.textColor = MHColorTextTitle;
+		title.backgroundColor = MHColorPageDark;
 		title.opaque = YES;
 		title.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-		[_panel addSubview:title];
+		[bar addSubview:title];
 
 		_doneButton = [UIButton buttonWithType:UIButtonTypeCustom];
-		_doneButton.frame = CGRectMake(frame.size.width - 68, 6, 60, 34);
-		[_doneButton setTitle:@"确定" forState:UIControlStateNormal];
+		_doneButton.frame = CGRectMake(frame.size.width - 72, 4, 64, 36);
+		[_doneButton setTitle:@"完成" forState:UIControlStateNormal];
 		[_doneButton setTitleColor:MHColorAccent forState:UIControlStateNormal];
-		_doneButton.titleLabel.font = MHFontBold(14.0);
+		_doneButton.titleLabel.font = MHFontBold(16.0);
 		_doneButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-		[_panel addSubview:_doneButton];
+		[bar addSubview:_doneButton];
 
-		UIView *rule = [[UIView alloc] initWithFrame:
-			CGRectMake(0, 44, frame.size.width, 1)];
+		UIView *rule = [[UIView alloc] initWithFrame:CGRectMake(0, 43, frame.size.width, 1)];
 		rule.backgroundColor = MHColorBorderDark;
 		rule.opaque = YES;
 		rule.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-		[_panel addSubview:rule];
+		[bar addSubview:rule];
 
 		// 原生 216pt UIDatePicker
 		_picker = [[UIDatePicker alloc] initWithFrame:
@@ -173,7 +132,6 @@ static const CGFloat kCardX = 12.0;
 	}];
 }
 
-// 点遮罩空白处关闭
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event
 {
 	UITouch *touch = [touches anyObject];
@@ -184,38 +142,36 @@ static const CGFloat kCardX = 12.0;
 
 @end
 
+#pragma mark - 星期按钮
+
+@interface MHWeekdayChip : UIButton
+@property (nonatomic, assign) NSInteger weekdayIndex;
+@end
+
+@implementation MHWeekdayChip
+@end
+
 #pragma mark - 主控制器
 
-@interface AlarmViewController () <UIActionSheetDelegate>
+@interface AlarmViewController () <UITableViewDataSource, UITableViewDelegate,
+	UIActionSheetDelegate, UIAlertViewDelegate>
 
-@property (nonatomic, strong) MHCardView *heroCard;
+@property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UILabel *timeLabel;
 @property (nonatomic, strong) UILabel *subtitleLabel;
 @property (nonatomic, strong) UISwitch *enableSwitch;
-@property (nonatomic, strong) UIButton *timeTapButton;
-
-@property (nonatomic, strong) MHCardView *repeatCard;
-@property (nonatomic, strong) UIButton *presetButton;
 @property (nonatomic, strong) NSMutableArray *weekdayChips;
+@property (nonatomic, strong) UIButton *presetButton;
 @property (nonatomic, strong) UISwitch *fadeSwitch;
 
-@property (nonatomic, strong) MHCardView *audioCard;
-@property (nonatomic, strong) UIView *statusDot;
-@property (nonatomic, strong) UILabel *audioStatusLabel;
-@property (nonatomic, strong) UIButton *audioActionButton;
-// 「闹钟播报清单」双行卡
 @property (nonatomic, strong) UILabel *audioSummaryLabel;
 @property (nonatomic, strong) UILabel *audioReadyLabel;
-@property (nonatomic, strong) UIButton *queueTapButton;
-
-@property (nonatomic, strong) UIButton *bedsideButton;
+@property (nonatomic, strong) UIButton *audioActionButton;
 @property (nonatomic, strong) MHTimePickerSheet *pickerSheet;
 
 @end
 
 @implementation AlarmViewController
-
-#pragma mark - lifecycle
 
 - (void)viewDidLoad
 {
@@ -225,20 +181,20 @@ static const CGFloat kCardX = 12.0;
 	self.view.opaque = YES;
 	self.view.backgroundColor = MHColorPageDark;
 
-	UIBarButtonItem *gear = [[UIBarButtonItem alloc] initWithTitle:@"设置"
+	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"设置"
 		style:UIBarButtonItemStyleBordered target:self action:@selector(showSettings:)];
-	self.navigationItem.rightBarButtonItem = gear;
 
-	CGRect bounds = self.view.bounds;
-	CGFloat w = bounds.size.width;
-	CGFloat cardW = w - kCardX * 2;
+	_weekdayChips = [NSMutableArray array];
 
-	// 可视区 367pt（480 - 44 导航 - 49 TabBar - 20 状态栏 ≈ 367）
-	// 布局：hero y=10 h=104 / repeat y=124 h=116 / audio y=250 h=46 / button y=306 h=46
-	[self buildHeroCard:CGRectMake(kCardX, 10, cardW, 104)];
-	[self buildRepeatCard:CGRectMake(kCardX, 124, cardW, 116)];
-	[self buildAudioCard:CGRectMake(kCardX, 250, cardW, 56)];
-	[self buildBedsideButton:CGRectMake(kCardX, 314, cardW, 46)];
+	_tableView = [[UITableView alloc] initWithFrame:self.view.bounds
+		style:UITableViewStyleGrouped];
+	_tableView.dataSource = self;
+	_tableView.delegate = self;
+	_tableView.rowHeight = 46.0;
+	_tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth |
+		UIViewAutoresizingFlexibleHeight;
+	[MHStyle applyDarkThemeToTableView:_tableView grouped:YES];
+	[self.view addSubview:_tableView];
 
 	[[NSNotificationCenter defaultCenter] addObserver:self
 		selector:@selector(configDidChange:)
@@ -262,222 +218,259 @@ static const CGFloat kCardX = 12.0;
 	[[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
-#pragma mark - 卡片构建
+#pragma mark - 表格结构
 
-- (void)buildHeroCard:(CGRect)frame
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView
 {
-	_heroCard = [[MHCardView alloc] initWithFrame:frame];
-	_heroCard.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[self.view addSubview:_heroCard];
-
-	CGFloat w = frame.size.width;
-
-	// 左：50pt 粗体数字
-	_timeLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 18, 170, 56)];
-	_timeLabel.font = MHFontMonoBold(50.0);
-	_timeLabel.textColor = MHColorTextPrimaryDark;
-	_timeLabel.backgroundColor = MHColorCardDark;
-	_timeLabel.opaque = YES;
-	_timeLabel.text = @"07:30";
-	[_heroCard addSubview:_timeLabel];
-
-	// 副标在 UISwitch 下方，宽度给满 cardW - 28，避免「点击调时间」被省略号截断。
-	_subtitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 76, w - 28, 16)];
-	_subtitleLabel.font = MHFontRegular(12.0);
-	_subtitleLabel.textColor = MHColorTextSecondaryDark;
-	_subtitleLabel.backgroundColor = MHColorCardDark;
-	_subtitleLabel.opaque = YES;
-	_subtitleLabel.text = @"明天 07:30 响铃 · 点击调时间";
-	[_heroCard addSubview:_subtitleLabel];
-
-	// 右：原生 UISwitch —— 必须先 sizeToFit 取 iOS 6 实际宽度（79pt）
-	_enableSwitch = [[UISwitch alloc] init];
-	[_enableSwitch sizeToFit];
-	CGFloat swW = _enableSwitch.bounds.size.width;
-	CGFloat swH = _enableSwitch.bounds.size.height;
-	// 按 cardW - 14 - swW 定位，保证右侧留 14pt，绝不截断
-	_enableSwitch.frame = CGRectMake(w - 14 - swW, (104 - swH) / 2.0, swW, swH);
-	_enableSwitch.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-	[_enableSwitch addTarget:self action:@selector(toggleEnabled:)
-		forControlEvents:UIControlEventValueChanged];
-	[_heroCard addSubview:_enableSwitch];
-
-	// 点时间区域弹选时层（覆盖左侧时间+副标，避开右侧开关）
-	// 注意层级：背景图属于 MHCardView，label 与按钮都是它的兄弟子视图，
-	// 所以这里只在本卡片内部调整顺序即可，不要跨视图操作 bgView。
-	_timeTapButton = [UIButton buttonWithType:UIButtonTypeCustom];
-	_timeTapButton.frame = CGRectMake(0, 0, w - 14 - swW - 8, 104);
-	_timeTapButton.backgroundColor = [UIColor clearColor];
-	[_timeTapButton addTarget:self action:@selector(showTimePicker:)
-		forControlEvents:UIControlEventTouchUpInside];
-	[_heroCard addSubview:_timeTapButton];
-	// 透明按钮必须沉到最底，否则会吃掉 timeLabel 的显示与后续命中
-	[_heroCard sendSubviewToBack:_timeTapButton];
+	return 4;
 }
 
-- (void)buildRepeatCard:(CGRect)frame
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
-	_repeatCard = [[MHCardView alloc] initWithFrame:frame];
-	_repeatCard.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[self.view addSubview:_repeatCard];
+	if (section == 0) return 1;   // 时间
+	if (section == 1) return 2;   // 重复 / 渐强
+	if (section == 2) return 1;   // 播报清单
+	return 1;                     // 床头模式
+}
 
-	CGFloat w = frame.size.width;
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section
+{
+	if (section == 0) return @"闹钟时间";
+	if (section == 1) return @"重复与音量";
+	if (section == 2) return @"闹钟播报清单";
+	return nil;
+}
 
-	UILabel *repeatTitle = [[UILabel alloc] initWithFrame:CGRectMake(14, 10, 60, 18)];
-	repeatTitle.text = @"重复";
-	repeatTitle.font = MHFontBold(13.5);
-	repeatTitle.textColor = MHColorTextPrimaryDark;
-	repeatTitle.backgroundColor = MHColorCardDark;
-	repeatTitle.opaque = YES;
-	[_repeatCard addSubview:repeatTitle];
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
+{
+	if (section == 2)
+		return @"锁屏/后台到点由系统守护进程按此清单顺序连播；此处显示离线就绪度。";
+	if (section == 3)
+		return @"床头模式：横屏常亮大时钟，可上下滑调亮度、点时钟切配色。";
+	return nil;
+}
 
-	// 右：快捷切换胶囊
-	CGFloat pillW = 96, pillH = 24;
-	_presetButton = [UIButton buttonWithType:UIButtonTypeCustom];
-	_presetButton.frame = CGRectMake(w - 14 - pillW, 7, pillW, pillH);
-	[_presetButton setTitle:@"工作日" forState:UIControlStateNormal];
-	[_presetButton setTitleColor:MHColorAccent forState:UIControlStateNormal];
-	_presetButton.titleLabel.font = MHFontBold(11.5);
-	[_presetButton setBackgroundImage:[MHStyle roundedImageWithSize:CGSizeMake(pillW, pillH)
-		radius:pillH / 2.0 fill:MHColorHex(0x1E2A3A)
-		border:MHColorHex(0x2F4257) borderWidth:1] forState:UIControlStateNormal];
-	_presetButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-	[_presetButton addTarget:self action:@selector(showPresetMenu:)
-		forControlEvents:UIControlEventTouchUpInside];
-	[_repeatCard addSubview:_presetButton];
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+	if (indexPath.section == 0) return kTimeRowHeight;
+	if (indexPath.section == 1 && indexPath.row == 0) return 78.0;
+	return 46.0;
+}
 
-	// 7 颗等距圆角按钮
-	_weekdayChips = [NSMutableArray array];
-	NSArray *names = @[@"日", @"一", @"二", @"三", @"四", @"五", @"六"];
-	CGFloat chipH = 30;
-	CGFloat chipY = 38;
-	CGFloat sideMargin = 14;
-	CGFloat gap = 6;
-	CGFloat chipW = (w - sideMargin * 2 - gap * 6) / 7.0;
+#pragma mark - 单元格
 
-	for (NSInteger i = 0; i < 7; i++) {
-		MHWeekdayChip *chip = [MHWeekdayChip buttonWithType:UIButtonTypeCustom];
-		chip.weekdayIndex = i;
-		chip.frame = CGRectMake(sideMargin + i * (chipW + gap), chipY, chipW, chipH);
-		[chip setTitle:names[i] forState:UIControlStateNormal];
-		chip.titleLabel.font = MHFontBold(12.5);
-		[chip addTarget:self action:@selector(weekdayTapped:)
-			forControlEvents:UIControlEventTouchUpInside];
-		[_repeatCard addSubview:chip];
-		[_weekdayChips addObject:chip];
+- (UITableViewCell *)timeCell
+{
+	static NSString *cid = @"MHTimeCell";
+	UITableViewCell *cell = [self.tableView dequeueReusableCellWithIdentifier:cid];
+	if (cell == nil) {
+		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
+			reuseIdentifier:cid];
+		cell.selectionStyle = UITableViewCellSelectionStyleNone;
+		cell.backgroundColor = MHColorCardDark;
+		cell.contentView.backgroundColor = MHColorCardDark;
+
+		_timeLabel = [[UILabel alloc] initWithFrame:CGRectMake(15, 10, 180, 54)];
+		_timeLabel.font = MHFontBold(48.0);
+		_timeLabel.textColor = MHColorTextTitle;
+		_timeLabel.backgroundColor = MHColorCardDark;
+		_timeLabel.opaque = YES;
+		_timeLabel.text = @"07:30";
+		[cell.contentView addSubview:_timeLabel];
+
+		// 副标要能完整放下「12月16日 08:30 响铃 · 点击调时间」而不截断。
+		// **坑**：accessoryView 是 UISwitch 时，UIKit 会把 contentView 从 320 压到 211；
+		// 用 FlexibleWidth 时右侧边距保持不变，所以初始宽度必须按「320 - 左边距 15 - 右边距 6」设，
+		// 压窄后正好得到 190pt（文本 11.5pt 需要约 153pt）。
+		_subtitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(15, 64, 320 - 15 - 6, 18)];
+		_subtitleLabel.font = MHFontRegular(11.5);
+		_subtitleLabel.adjustsFontSizeToFitWidth = YES;
+		_subtitleLabel.minimumScaleFactor = 0.82;
+		_subtitleLabel.textColor = MHColorTextMuted;
+		_subtitleLabel.backgroundColor = MHColorCardDark;
+		_subtitleLabel.opaque = YES;
+		_subtitleLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+		_subtitleLabel.text = @"明天 07:30 响铃 · 点击调时间";
+		[cell.contentView addSubview:_subtitleLabel];
+
+		_enableSwitch = [[UISwitch alloc] init];
+		[_enableSwitch sizeToFit];
+		_enableSwitch.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+		_enableSwitch.center = CGPointMake(320 - 15 - _enableSwitch.bounds.size.width / 2.0,
+			kTimeRowHeight / 2.0);
+		[_enableSwitch addTarget:self action:@selector(toggleEnabled:)
+			forControlEvents:UIControlEventValueChanged];
+		cell.accessoryView = _enableSwitch;
 	}
-
-	// 中间 1px 分割线
-	UIView *divider = [[UIView alloc] initWithFrame:CGRectMake(14, 76, w - 28, 1)];
-	divider.backgroundColor = MHColorBorderDark;
-	divider.opaque = YES;
-	divider.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[_repeatCard addSubview:divider];
-
-	// 下半：渐强音量
-	UILabel *fadeTitle = [[UILabel alloc] initWithFrame:CGRectMake(14, 87, 180, 18)];
-	fadeTitle.text = @"渐强音量（20 秒）";
-	fadeTitle.font = MHFontRegular(13.0);
-	fadeTitle.textColor = MHColorTextTertiaryDark;
-	fadeTitle.backgroundColor = MHColorCardDark;
-	fadeTitle.opaque = YES;
-	[_repeatCard addSubview:fadeTitle];
-
-	_fadeSwitch = [[UISwitch alloc] init];
-	[_fadeSwitch sizeToFit];
-	CGFloat fsW = _fadeSwitch.bounds.size.width;
-	CGFloat fsH = _fadeSwitch.bounds.size.height;
-	_fadeSwitch.frame = CGRectMake(w - 14 - fsW, 82, fsW, fsH);
-	_fadeSwitch.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-	[_fadeSwitch addTarget:self action:@selector(toggleFade:)
-		forControlEvents:UIControlEventValueChanged];
-	[_repeatCard addSubview:_fadeSwitch];
+	return cell;
 }
 
-- (void)buildAudioCard:(CGRect)frame
+- (UITableViewCell *)weekdayCell
 {
-	_audioCard = [[MHCardView alloc] initWithFrame:frame];
-	_audioCard.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[self.view addSubview:_audioCard];
+	static NSString *cid = @"MHWeekdayCell";
+	UITableViewCell *cell = [self.tableView dequeueReusableCellWithIdentifier:cid];
+	if (cell == nil) {
+		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
+			reuseIdentifier:cid];
+		cell.selectionStyle = UITableViewCellSelectionStyleNone;
+		cell.backgroundColor = MHColorCardDark;
+		cell.contentView.backgroundColor = MHColorCardDark;
 
-	CGFloat w = frame.size.width;
+		NSArray *names = @[@"日", @"一", @"二", @"三", @"四", @"五", @"六"];
+		CGFloat side = 12, gap = 5;
+		CGFloat chipW = (320 - side * 2 - gap * 6) / 7.0;
+		for (NSInteger i = 0; i < 7; i++) {
+			MHWeekdayChip *chip = [MHWeekdayChip buttonWithType:UIButtonTypeCustom];
+			chip.weekdayIndex = i;
+			chip.frame = CGRectMake(side + i * (chipW + gap), 10, chipW, 34);
+			[chip setTitle:names[i] forState:UIControlStateNormal];
+			chip.titleLabel.font = MHFontBold(13.0);
+			[chip addTarget:self action:@selector(weekdayTapped:)
+				forControlEvents:UIControlEventTouchUpInside];
+			[cell.contentView addSubview:chip];
+			[_weekdayChips addObject:chip];
+		}
+		// 关键：cell 是懒加载的，viewDidLoad 里 loadFromConfig 时 _weekdayChips 还是空的。
+		// 这里补一次样式，否则星期胶囊永远停在未着色状态。
+		MHAlarmConfig *cur = [MHConfig shared].alarmConfig;
+		for (MHWeekdayChip *chip in _weekdayChips) {
+			BOOL on = [cur.weekdays containsObject:@(chip.weekdayIndex)];
+			[self styleChip:chip selected:on];
+		}
 
-	// 顶行：已选摘要（点击进入队列编辑页）
-	_audioSummaryLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 9, w - 60, 20)];
-	_audioSummaryLabel.font = MHFontBold(13.5);
-	_audioSummaryLabel.textColor = MHColorTextPrimaryDark;
-	_audioSummaryLabel.backgroundColor = MHColorCardDark;
-	_audioSummaryLabel.opaque = YES;
-	_audioSummaryLabel.text = @"闹钟播报清单";
-	[_audioCard addSubview:_audioSummaryLabel];
+		_presetButton = [UIButton buttonWithType:UIButtonTypeCustom];
+		_presetButton.frame = CGRectMake(side, 48, 96, 24);
+		[_presetButton setTitle:@"工作日" forState:UIControlStateNormal];
+		[_presetButton setTitleColor:MHColorAccent forState:UIControlStateNormal];
+		_presetButton.titleLabel.font = MHFontBold(12.5);
+		_presetButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+		[_presetButton addTarget:self action:@selector(showPresetMenu:)
+			forControlEvents:UIControlEventTouchUpInside];
+		[cell.contentView addSubview:_presetButton];
 
-	UILabel *arrow = [[UILabel alloc] initWithFrame:CGRectMake(w - 40, 9, 28, 20)];
-	arrow.text = @"›";
-	arrow.font = MHFontBold(18.0);
-	arrow.textColor = MHColorTextMuted;
-	arrow.textAlignment = NSTextAlignmentRight;
-	arrow.backgroundColor = MHColorCardDark;
-	arrow.opaque = YES;
-	arrow.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-	[_audioCard addSubview:arrow];
-
-	// 底行：整体离线就绪度 + 一键预缓存
-	_statusDot = [[UIView alloc] initWithFrame:CGRectMake(14, 40, 8, 8)];
-	_statusDot.backgroundColor = MHColorOrange;
-	_statusDot.opaque = YES;
-	[_audioCard addSubview:_statusDot];
-
-	_audioReadyLabel = [[UILabel alloc] initWithFrame:CGRectMake(28, 32, w - 28 - 78, 18)];
-	_audioReadyLabel.font = MHFontRegular(12.0);
-	_audioReadyLabel.textColor = MHColorTextSecondaryDark;
-	_audioReadyLabel.backgroundColor = MHColorCardDark;
-	_audioReadyLabel.opaque = YES;
-	_audioReadyLabel.text = @"检查中…";
-	[_audioCard addSubview:_audioReadyLabel];
-
-	// 复用旧的按钮引用名，作为「预缓存」按钮
-	_audioActionButton = [UIButton buttonWithType:UIButtonTypeCustom];
-	_audioActionButton.frame = CGRectMake(w - 14 - 66, 30, 66, 22);
-	[_audioActionButton setTitle:@"预缓存" forState:UIControlStateNormal];
-	[_audioActionButton setTitleColor:MHColorAccent forState:UIControlStateNormal];
-	_audioActionButton.titleLabel.font = MHFontBold(11.0);
-	[_audioActionButton setBackgroundImage:[MHStyle roundedImageWithSize:_audioActionButton.bounds.size
-		radius:11 fill:MHColorHex(0x1E2A3A) border:MHColorHex(0x2F4257) borderWidth:1]
-		forState:UIControlStateNormal];
-	_audioActionButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-	[_audioActionButton addTarget:self action:@selector(audioActionTapped:)
-		forControlEvents:UIControlEventTouchUpInside];
-	[_audioCard addSubview:_audioActionButton];
-
-	// 整卡上半区点击 → 队列编辑页
-	_queueTapButton = [UIButton buttonWithType:UIButtonTypeCustom];
-	_queueTapButton.frame = CGRectMake(0, 0, w, 30);
-	_queueTapButton.backgroundColor = [UIColor clearColor];
-	[_queueTapButton addTarget:self action:@selector(openQueueEditor:)
-		forControlEvents:UIControlEventTouchUpInside];
-	[_audioCard addSubview:_queueTapButton];
+		UILabel *hint = [[UILabel alloc] initWithFrame:
+			CGRectMake(110, 48, 320 - 110 - 12, 24)];
+		hint.text = @"点击切换重复方式";
+		hint.font = MHFontRegular(12.0);
+		hint.textColor = MHColorTextMuted;
+		hint.textAlignment = NSTextAlignmentRight;
+		hint.backgroundColor = MHColorCardDark;
+		hint.opaque = YES;
+		hint.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+		[cell.contentView addSubview:hint];
+	}
+	return cell;
 }
 
-- (void)openQueueEditor:(id)sender
+- (UITableViewCell *)fadeCell
 {
-	MHQueueEditorViewController *vc = [[MHQueueEditorViewController alloc] initWithAlarmMode:YES];
-	[self.navigationController pushViewController:vc animated:YES];
+	static NSString *cid = @"MHFadeCell";
+	UITableViewCell *cell = [self.tableView dequeueReusableCellWithIdentifier:cid];
+	if (cell == nil) {
+		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
+			reuseIdentifier:cid];
+		cell.selectionStyle = UITableViewCellSelectionStyleNone;
+		cell.backgroundColor = MHColorCardDark;
+		cell.contentView.backgroundColor = MHColorCardDark;
+		cell.textLabel.font = MHFontRegular(16.0);
+		cell.textLabel.textColor = MHColorTextTitle;
+		cell.textLabel.backgroundColor = MHColorCardDark;
+		cell.textLabel.opaque = YES;
+		cell.textLabel.text = @"渐强音量（20 秒）";
+
+		_fadeSwitch = [[UISwitch alloc] init];
+		[_fadeSwitch sizeToFit];
+		[_fadeSwitch addTarget:self action:@selector(toggleFade:)
+			forControlEvents:UIControlEventValueChanged];
+		cell.accessoryView = _fadeSwitch;
+	}
+	return cell;
 }
 
-- (void)buildBedsideButton:(CGRect)frame
+- (UITableViewCell *)audioCell
 {
-	_bedsideButton = [UIButton buttonWithType:UIButtonTypeCustom];
-	_bedsideButton.frame = frame;
-	[_bedsideButton setTitle:@"进入床头桌面模式" forState:UIControlStateNormal];
-	[_bedsideButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-	_bedsideButton.titleLabel.font = MHFontBold(15.5);
-	[_bedsideButton setBackgroundImage:[MHStyle cardImageWithSize:frame.size radius:10
-		topColor:MHColorBlue bottomColor:MHColorBlueDark border:nil borderWidth:0]
-		forState:UIControlStateNormal];
-	_bedsideButton.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[_bedsideButton addTarget:self action:@selector(enterBedside:)
-		forControlEvents:UIControlEventTouchUpInside];
-	[self.view addSubview:_bedsideButton];
+	static NSString *cid = @"MHAudioCell";
+	UITableViewCell *cell = [self.tableView dequeueReusableCellWithIdentifier:cid];
+	if (cell == nil) {
+		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
+			reuseIdentifier:cid];
+		cell.selectionStyle = UITableViewCellSelectionStyleNone;
+		cell.backgroundColor = MHColorCardDark;
+		cell.contentView.backgroundColor = MHColorCardDark;
+		cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+
+		_audioSummaryLabel = cell.textLabel;
+		_audioSummaryLabel.font = MHFontRegular(16.0);
+		_audioSummaryLabel.textColor = MHColorTextTitle;
+		_audioSummaryLabel.backgroundColor = MHColorCardDark;
+		_audioSummaryLabel.opaque = YES;
+		_audioSummaryLabel.text = @"闹钟播报清单";
+
+		_audioReadyLabel = cell.detailTextLabel;
+		_audioReadyLabel.font = MHFontRegular(12.5);
+		_audioReadyLabel.textColor = MHColorTextMuted;
+		_audioReadyLabel.backgroundColor = MHColorCardDark;
+		_audioReadyLabel.opaque = YES;
+		_audioReadyLabel.text = @"检查中…";
+
+		_audioActionButton = [UIButton buttonWithType:UIButtonTypeCustom];
+		_audioActionButton.frame = CGRectMake(0, 0, 62, 30);
+		[_audioActionButton setTitle:@"预缓存" forState:UIControlStateNormal];
+		[_audioActionButton setTitleColor:MHColorAccent forState:UIControlStateNormal];
+		_audioActionButton.titleLabel.font = MHFontBold(13.0);
+		[_audioActionButton addTarget:self action:@selector(audioActionTapped:)
+			forControlEvents:UIControlEventTouchUpInside];
+	}
+	// 用 accessoryView 放「预缓存」按钮会顶掉箭头，这里把按钮放在右侧并保留箭头不可行；
+	// 采用系统 accessor：有缺口时显示「预缓存」按钮，全部就绪时显示箭头。
+	NSInteger ready = 0, total = 0;
+	[self audioCountsReady:&ready total:&total];
+	if (total > 0 && ready < total)
+		cell.accessoryView = _audioActionButton;
+	else
+		cell.accessoryView = nil;
+	return cell;
+}
+
+- (UITableViewCell *)bedsideCell
+{
+	static NSString *cid = @"MHBedsideCell";
+	UITableViewCell *cell = [self.tableView dequeueReusableCellWithIdentifier:cid];
+	if (cell == nil) {
+		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
+			reuseIdentifier:cid];
+		cell.textLabel.text = @"进入床头桌面模式";
+		cell.textLabel.font = MHFontRegular(16.0);
+		cell.textLabel.textColor = MHColorAccent;
+		cell.textLabel.textAlignment = NSTextAlignmentCenter;
+		cell.textLabel.backgroundColor = MHColorCardDark;
+		cell.textLabel.opaque = YES;
+		cell.accessoryType = UITableViewCellAccessoryNone;
+	}
+	return cell;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+	if (indexPath.section == 0)
+		return [self timeCell];
+	if (indexPath.section == 1)
+		return indexPath.row == 0 ? [self weekdayCell] : [self fadeCell];
+	if (indexPath.section == 2)
+		return [self audioCell];
+	return [self bedsideCell];
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
+{
+	[tableView deselectRowAtIndexPath:indexPath animated:YES];
+	if (indexPath.section == 0) {
+		[self showTimePicker:nil];
+	} else if (indexPath.section == 2) {
+		[self openQueueEditor:nil];
+	} else if (indexPath.section == 3) {
+		[self enterBedside:nil];
+	}
 }
 
 #pragma mark - 配置
@@ -515,28 +508,27 @@ static const CGFloat kCardX = 12.0;
 
 - (void)styleChip:(MHWeekdayChip *)chip selected:(BOOL)selected
 {
-	UIColor *fill = selected ? MHColorBlue : MHColorHex(0x262E3D);
-	UIColor *text = selected ? [UIColor whiteColor] : MHColorHex(0x8A94A6);
+	UIColor *fill = selected ? MHColorAccent : MHColorHex(0xE5E5EA);
+	UIColor *text = selected ? [UIColor whiteColor] : MHColorTextBody;
 
 	[chip setTitleColor:text forState:UIControlStateNormal];
-	[chip setBackgroundImage:[MHStyle roundedImageWithSize:chip.bounds.size radius:7
-		fill:fill border:(selected ? nil : MHColorHex(0x323C4D)) borderWidth:(selected ? 0 : 1)]
-		forState:UIControlStateNormal];
+	[chip setBackgroundImage:[MHStyle roundedImageWithSize:chip.bounds.size radius:6
+		fill:fill border:nil borderWidth:0] forState:UIControlStateNormal];
 }
 
 - (void)updatePresetTitle
 {
 	MHAlarmConfig *a = [MHConfig shared].alarmConfig;
 	NSArray *weekdays = a.weekdays;
-	NSString *text = @"自定义";
+	NSString *text = @"自定义 ›";
 	if ([weekdays isEqualToArray:@[@1, @2, @3, @4, @5]])
-		text = @"工作日";
+		text = @"工作日 ›";
 	else if ([weekdays count] == 7)
-		text = @"每天";
+		text = @"每天 ›";
 	else if ([weekdays isEqualToArray:@[@0, @6]])
-		text = @"周末";
+		text = @"周末 ›";
 	else if ([weekdays count] == 1)
-		text = @"单次";
+		text = @"单次 ›";
 	[_presetButton setTitle:text forState:UIControlStateNormal];
 }
 
@@ -664,16 +656,14 @@ static const CGFloat kCardX = 12.0;
 	return [[MHAudioCache shared] isCachedForDate:b.date];
 }
 
-- (void)refreshAudioStatus
+- (void)audioCountsReady:(NSInteger *)outReady total:(NSInteger *)outTotal
 {
 	MHDataStore *store = [MHDataStore shared];
 	NSArray *items = [[MHPlaylistStore shared] enabledItemsAlarm:YES];
 	NSInteger total = (NSInteger)[items count];
 	NSInteger ready = 0;
-	NSMutableArray *names = [NSMutableArray array];
 
 	for (MHQueueItem *it in items) {
-		[names addObject:it.title ?: @""];
 		BOOL cached = NO;
 		if ([it isBriefing]) {
 			MHBriefing *b = store.briefing;
@@ -689,6 +679,20 @@ static const CGFloat kCardX = 12.0;
 		if (cached)
 			ready++;
 	}
+	if (outReady) *outReady = ready;
+	if (outTotal) *outTotal = total;
+}
+
+- (void)refreshAudioStatus
+{
+	NSArray *items = [[MHPlaylistStore shared] enabledItemsAlarm:YES];
+	NSInteger total = (NSInteger)[items count];
+	NSInteger ready = 0;
+	[self audioCountsReady:&ready total:&total];
+
+	NSMutableArray *names = [NSMutableArray array];
+	for (MHQueueItem *it in items)
+		[names addObject:it.title ?: @""];
 
 	NSString *summary;
 	if (total == 0) {
@@ -704,14 +708,24 @@ static const CGFloat kCardX = 12.0;
 	BOOL allReady = (total > 0 && ready == total);
 	_audioReadyLabel.text = [NSString stringWithFormat:@"%ld/%ld 音频已离线%s",
 		(long)ready, (long)total, allReady ? "" : "（点预缓存下载缺口）"];
-	_audioReadyLabel.textColor = allReady ? MHColorGreen : MHColorOrange;
-	_statusDot.backgroundColor = allReady ? MHColorGreen : MHColorOrange;
+	_audioReadyLabel.textColor = allReady ? MHColorGreenLight : MHColorOrange;
 	_audioActionButton.hidden = (total == 0 || allReady);
+
+	// 刷新一下当前 cell 的 accessoryView 选择（仅当音频 cell 可见时）
+	NSIndexPath *ip = [NSIndexPath indexPathForRow:0 inSection:2];
+	UITableViewCell *c = [self.tableView cellForRowAtIndexPath:ip];
+	if (c != nil)
+		c.accessoryView = (total > 0 && !allReady) ? _audioActionButton : nil;
+}
+
+- (void)openQueueEditor:(id)sender
+{
+	MHQueueEditorViewController *vc = [[MHQueueEditorViewController alloc] initWithAlarmMode:YES];
+	[self.navigationController pushViewController:vc animated:YES];
 }
 
 - (void)audioActionTapped:(id)sender
 {
-	// 一键预缓存：把闹钟队列里所有缺失音频逐条下载（复用 trackPreparer 的下载逻辑）。
 	NSArray *tracks = [[MHDataStore shared] buildAudioQueueAlarm:YES];
 	if ([tracks count] == 0) {
 		[self alert:@"暂无音频" message:@"闹钟播报清单为空，请先选择播报源。"];
@@ -719,8 +733,6 @@ static const CGFloat kCardX = 12.0;
 	}
 	_audioReadyLabel.text = @"正在预缓存…";
 	_audioReadyLabel.textColor = MHColorAccent;
-	_statusDot.backgroundColor = MHColorAccent;
-	_audioActionButton.hidden = YES;
 
 	__block NSInteger remaining = (NSInteger)[tracks count];
 	__block NSInteger failed = 0;
@@ -795,7 +807,6 @@ static const CGFloat kCardX = 12.0;
 {
 	SettingsViewController *vc = [[SettingsViewController alloc] init];
 	UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
-	nav.navigationBar.barStyle = UIBarStyleBlack;
 	[self presentViewController:nav animated:YES completion:nil];
 }
 

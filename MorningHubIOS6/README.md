@@ -183,41 +183,89 @@ com.he2000.morninghub_defaultRole-Icon.png_Icon@2x.png_Icon-Small.png_Icon-Small
 
 ---
 
-## 全 App 统一暗黑主题
+## v1.1 原生 iOS 6 浅色主题
 
-**一条硬规则：任意角落都不许出现白底或暖白底。** 全部 CoreGraphics 烘焙，
-cell 与所有子 label `opaque = YES` 且底色与父容器一致。
+**目标：像系统自带 App（设置 / 时钟 / 股市）一样——浅灰分组底 + 纯白列表行 + 蓝色导航栏 +
+系统蓝 tint。** 视觉层彻底重做，数据流与业务逻辑一律不动。
 
-| 用途 | 色值 | 宏 |
+| 用途 | 色值 | 宏（旧名保留为兼容别名） |
 | :-- | :-- | :-- |
-| 页面底色 | `#11151B` | `MHColorPageDark` |
-| 卡片 / 列表行 | `#1B212C` | `MHColorCardDark` |
-| 列表行选中 | `#242D3C` | `MHColorCardSelected` |
-| 次级引用（摘录 / 章节块） | `#151B24` | `MHColorQuoteDark` |
-| 边框与分割线 | `#293241` | `MHColorBorderDark` |
-| 主标题 | `#F1F5F9` | `MHColorTextTitle` |
-| 正文 | `#DCE3EC` | `MHColorTextBody` |
-| 次要 / 摘要 | `#94A3B8` | `MHColorTextMuted` |
-| 主题蓝 | `#38BDF8` | `MHColorAccent` |
-| 主按钮渐变 | `#2563EB → #1D4ED8` | `MHColorBlue` → `MHColorBlueDark` |
+| 分组表外底色 | `#F2F2F7` | `MHColorPageDark` |
+| 列表行 / 卡片底色 | `#FFFFFF` | `MHColorCardDark` |
+| 次级引用（摘录 / 章节块） | `#F7F7F9` | `MHColorQuoteDark` |
+| 分割线 | `#C8C7CC` | `MHColorBorderDark` |
+| 主标题 | `#1C1C1E` | `MHColorTextTitle` |
+| 正文 | `#3A3A3C` | `MHColorTextBody` |
+| 次要 / 摘要（系统 secondaryLabel） | `#8E8E93` | `MHColorTextMuted` |
+| 系统蓝 tint | `#007AFF` | `MHColorAccent` |
+| 导航栏渐变 | `#6D84A2 → #455B7B` | `MHColorNavTop` → `MHColorNavBottom` |
+| 状态色（系统绿 / 橙 / 红） | `#34C759` / `#FF9500` / `#FF3B30` | `MHColorGreen` / `MHColorOrange` / `MHColorRed` |
 
-### iOS 6 分组表的浅灰条纹必须用 backgroundView 压
+### 重构要点（轻量 + 响应迅速）
 
-`UITableViewStyleGrouped` 在分组之间会画一条接近白的浅灰条纹。
-**只改 `backgroundColor` 压不掉它**，必须同时换掉 `backgroundView`：
+1. **原生控件优先**：4 个主 Tab 全部改成系统 `UITableView`（播报/闹钟 = Grouped，
+   资讯/监控 = Plain）+ 系统 `UITableViewCell`（Default / Subtitle）+ 系统 `UISwitch` /
+   `UISlider` / `UIProgressView` / `UIDatePicker` / `UIActivityIndicatorView`。
+   不再自建 cell 骨架、不再画自定义分割线。
+2. **不再烘焙装饰底图**：`MHStyle` 不再给卡片/列表行画渐变图；列表行就是 UIColor 纯白。
+   页面内存与首帧成本显著下降。
+3. **主题色板集中在一处**：所有色值只在 `MHStyle.h` 的宏里定义，页面只引用宏，改主题只改一处。
+   宏名沿用旧的 `MHColor*Dark`（值为浅色），避免大规模重命名引入回归。
+4. **原生导航栏 / TabBar**：`UINavigationBar` 用 iOS 6 经典蓝灰渐变 + 白色粗体标题 +
+   下投影；`UITabBar` 用系统默认黑灰底 + 蓝色选中项（`tabBar.tintColor = MHColorAccent`）。
+5. **床头模式仍是黑底**（省电 + 夜间不刺眼），但其文字全部改为白色/橙色；
+   其余全局色板改动不影响它。
 
-```objc
-// MHStyle +applyDarkThemeToTableView:grouped:
-if (grouped) {
-    UIView *bg = [[UIView alloc] initWithFrame:tableView.bounds];
-    bg.opaque = YES;
-    bg.backgroundColor = MHColorPageDark;
-    tableView.backgroundView = bg;
-}
-```
+### 自测（`src/Autotest/MHAutotest.m`）
 
-section header/footer 文字也要在 `willDisplayHeaderView:` / `willDisplayFooterView:`
-里显式刷成 `#94A3B8` —— 系统默认深灰在深底上几乎看不见。
+p3 / p4 / p5 / ui 中针对旧暗黑 UI 的断言已按新设计改写，保留同等覆盖度并新增：
+
+- **P4 原生浅色**：各页根视图浅色、列表行纯白、不透明 label 的文字对比度 ≥ 1.5（防白底白字）。
+- **P4 首页**：系统 Grouped 表格三分组（天气 / 播放器 / 连播清单）、播放器行高 118 且含原生
+  `UISlider`、天气行为系统 Subtitle cell；旧「头版导览 / 今日全部资讯 / 播报稿 / 重生成」仍断言不存在。
+- **P5**：播放器行内可见元素两两不重叠、缓存状态文案完整、闹钟时间行副标不截断。
+- **ui**：`UISwitch` 走 cell `accessoryView` 时按尺寸断言（UIKit 负责贴右对齐），inline 开关仍按父宽判边界。
+
+---
+
+## v1.1 闹钟多点连播修复（`cli/mh_alarmd.m`）
+
+**现象**：设备深睡后闹钟只播了早报，后面 4 个订阅源没播。
+
+**根因**（`/var/mobile/MorningHubAlarmd.log` 实锤）：launchd 在深睡唤醒后把 T-15 的
+`--prefetch` 与 T-0 的 `--fire` **合并补跑**。`--prefetch` 08:29:49 才启动、08:30:02 才写完
+`alarm_resolved_queue.plist`（5 轨）；`--fire` 08:30:00 启动，读到的是**旧队列**
+（昨天/前天的路径，文件已不在）→ 只剩早报轨可播，播完就退出。
+
+**修复**（`--fire` 必须自给自足）：
+
+1. **等 prefetch**：`--prefetch` 启动即写 `alarmd_prefetch.pid`，退出时删。`--fire` 在解析
+   队列前若看到它还活着，先最多等 25 秒（每 0.1s 主 run loop 轮询），prefetch 一结束立刻继续。
+2. **队列有效期**：`alarm_resolved_queue.plist` 增加 `updatedAt` 检查，>2 小时视为过期，
+   不再信任。
+3. **自解析缺失源**：`--fire` 按 `alarmPlaylist` 顺序逐个校验轨道文件：
+   - 有文件直接用；
+   - 文件缺失/队列过期 → **异步**拉 `/feeds/episodes` 找每个源最新单集，已有缓存直接用，
+     没有则并发下载到 `feeds_audio/<episodeId>.mp3`（带 `size_bytes` 校验）；
+   - 全程不阻塞早报起播；播到某轨时若它还在下载，最多再等 12 秒，失败/超时自动跳下一轨。
+4. **永不漏响**：单轨失败跳下一轨；全部不可用仍回落到内置 `alarm_chime.caf`。
+
+**前台/床头模式同步修**：`BedsideViewController -playAlarmAudio` 原来只
+`loadFileAtPath:` 单条早报，现改为 `[[MHAudioPlayer shared] playQueue:[[MHDataStore shared]
+buildAudioQueueAlarm:YES] startIndex:0 fadeIn:fade]`（缺轨由 `trackPreparer` 现场下载）。
+P2 自测新增断言：前台闹钟队列数 == 启用源数且 ≥ 2。
+
+**p7 回归**：新增 `test_v11_fire_self_resolve` —— 构造 alarm.plist（5 源全启用）并**删掉**
+`alarm_resolved_queue.plist`，起 `--fire --no-delay`，断言日志出现「预解析队列不存在」
+→「自解析」→「开始播放 + duration=」。测试结束恢复原 alarm.plist / 队列 / playlists。
+
+**真机实测**（2026-12-15 19:58 / 20:11 两轮）：
+
+- 并发场景：`--fire` 检测到 prefetch 正在运行，等 4 秒直到队列写完 →
+  「预解析队列 有效，待自解析订阅源 0 个」→ 起播；早报播完自动接第 2 轨
+  `bili_BV1fqCRzmE6u.mp3`（140.2s，`fadeIn=0`）。
+- 自解析场景：删掉队列后 `--fire` 秒开播早报（0 等待），后台并发下完 4 个源（约 5–32 秒）→
+  早报 141s 播完自动推进第 2 轨。
 
 ---
 
