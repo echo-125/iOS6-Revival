@@ -42,7 +42,7 @@ MorningHubIOS6/
 ├── Resources/                 进 bundle 的资源（Info.plist、CA bundle、提示音、App 图标）
 ├── layout/                    deb 打包树（DEBIAN 脚本 + LaunchDaemon plist）
 ├── scripts/                   构建 / 装机 / 自测 / 门禁脚本
-├── evidence/                  真机验收证据（报告、日志、截图、API 快照）
+├── evidence/                  真机验收证据（报告、日志、截图；清单见 evidence/README.md）
 ├── packages/                  构建产物（.deb / .ipa，gitignore）
 └── .theos/                    Theos 构建缓存（gitignore）
 ```
@@ -746,5 +746,13 @@ PASS P6 文稿：详情页高度随文稿增长（长文稿可滚动）    conte
 | 闹钟进程 PID | `/var/mobile/Library/Application Support/MorningHub/alarmd.pid` |
 | 自测触发器 | `/var/mobile/morninghub_autotest.trigger` |
 
-验收证据在 `evidence/`：`GOAL_FINAL_REPORT.md`（交付报告）、`SEAL_REVIEW_REPORT.md`（封版审查）、
-`seal_logs/p0–p7+probe2`（各模式完整日志）、`api/`（后端响应快照）、`screenshots/`（真机截图）。
+验收证据在 `evidence/`（完整清单见 `evidence/README.md`）：
+
+| 文件 | 内容 |
+| :-- | :-- |
+| `V11_FINAL_REPORT.md` | v1.1 交付报告（闹钟多点连播修复 + 原生 iOS 6 UI 重构） |
+| `autotest.log` / `autotest_p7_v11.log` | p0–p7 全矩阵日志 / p7 含 v1.1 自解析回归的日志 |
+| `screens_v11/` | 新 UI 真机渲染截图（9 张单页 + `_all_composited.png` 3×3 汇总 + `_review_prompt.md`） |
+| `live/` | 闹钟「只播早报」事故现场（`MorningHubAlarmd.log`、`alarm.plist`、预解析队列等） |
+| `crash-before.txt` / `crash-after.txt` | v1.1 全矩阵跑前/跑后 CrashReporter 清单（证明零新增） |
+| `GOAL_FINAL_REPORT.md` / `SEAL_REVIEW_REPORT.md` / `seal_logs/` | v1.0.1 封版历史记录（原暗黑 UI 时期） |
