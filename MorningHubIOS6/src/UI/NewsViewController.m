@@ -11,20 +11,38 @@
 #import "MHStyle.h"
 #import "MHToast.h"
 
-// Tab 2｜资讯（v1.1 原生 iOS 6 重构）
+// Tab 2｜资讯（v1.2 原生 iOS 6 打磨）
 //
 // 结构：
-//   顶部一条原生风格的源切换栏（UIScrollView + 纯文本按钮，选中蓝字 + 下划线）；
-//   下方是系统原生 UITableView（Plain，系统分隔线），行全部用
-//   UITableViewCellStyleSubtitle —— 不再自建 cell、不再画分类竖条/自定义 rule。
+//   * 顶部 36pt 浅蓝灰分段栏（iOS 6 原生分段控件观感）：
+//     ≤4 个源用 UISegmentedControlStyleBar；>4 个源用水平 UIScrollView + 右缘 12pt 渐隐；
+//   * 下方系统原生 UITableView（Plain）+ UIRefreshControl（「更新于 HH:mm」）；
+//   * Cell 高度在构建列表模型时用 sizeWithFont:constrainedToSize: 预计算并缓存，
+//     heightForRowAtIndexPath: O(1) 返回，消除单行标题底部的大块留白；
+//   * 行尾统一系统 DisclosureIndicator。
 
-static const CGFloat kSourceBarHeight = 40.0;
+static const CGFloat kSourceBarHeight = 36.0;
+static const CGFloat kCellHPadding = 15.0;
+static const CGFloat kCellHMargin = 12.0;
+static const CGFloat kTitleFontSize = 15.5;
+static const CGFloat kMetaFontSize = 12.5;
+
+#pragma mark - 行高缓存条目
+
+@interface MHNewsRowMetrics : NSObject
+@property (nonatomic, assign) CGFloat height;
+@end
+@implementation MHNewsRowMetrics
+@end
 
 @interface NewsViewController () <UITableViewDataSource, UITableViewDelegate,
 	UIAlertViewDelegate, UIScrollViewDelegate>
 @property (nonatomic, strong) UIScrollView *sourceBar;
+@property (nonatomic, strong) UISegmentedControl *segmented;
 @property (nonatomic, strong) NSMutableArray *sourceButtons;
+@property (nonatomic, strong) UIImageView *scrollFade;
 @property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) UIRefreshControl *refreshControl;
 @property (nonatomic, strong) UILabel *emptyLabel;
 
 @property (nonatomic, assign) BOOL showingBriefing;      // YES=今日早报
@@ -32,6 +50,8 @@ static const CGFloat kSourceBarHeight = 40.0;
 @property (nonatomic, strong) NSArray *feedSources;      // MHFeedSource
 @property (nonatomic, strong) NSArray *displayEpisodes;  // MHFeedEpisode
 @property (nonatomic, strong) NSArray *displayBriefingItems;
+@property (nonatomic, strong) NSArray *rowMetrics;       // MHNewsRowMetrics（与当前数据一一对应）
+@property (nonatomic, strong) NSDate *lastRefreshAt;
 @end
 
 @implementation NewsViewController
@@ -50,19 +70,30 @@ static const CGFloat kSourceBarHeight = 40.0;
 	CGFloat w = bounds.size.width;
 	CGFloat h = bounds.size.height;
 
-	// 顶部源切换栏：纯文本按钮 + 选中下划线，全部用系统色。
+	// 顶部 36pt 浅蓝灰栏（静态烘焙底图：上亮下暗 + 底部 1px 暗线）。
+	UIImageView *barBg = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, w, kSourceBarHeight)];
+	barBg.image = [MHStyle segmentedBarBackground];
+	barBg.opaque = YES;
+	barBg.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+	[self.view addSubview:barBg];
+
 	_sourceBar = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, w, kSourceBarHeight)];
 	_sourceBar.showsHorizontalScrollIndicator = NO;
-	_sourceBar.backgroundColor = MHColorCardDark;
+	_sourceBar.backgroundColor = [UIColor clearColor];
+	_sourceBar.opaque = NO;
 	_sourceBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
 	_sourceBar.delegate = self;
 	[self.view addSubview:_sourceBar];
 
-	UIView *barRule = [[UIView alloc] initWithFrame:CGRectMake(0, kSourceBarHeight - 1, w, 1)];
-	barRule.backgroundColor = MHColorBorderDark;
-	barRule.opaque = YES;
-	barRule.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[self.view addSubview:barRule];
+	// 右缘 12pt 渐隐（仅在源多到需要横滑时显示）。
+	_scrollFade = [[UIImageView alloc] initWithFrame:
+		CGRectMake(w - 12, 0, 12, kSourceBarHeight - 1)];
+	_scrollFade.image = [MHStyle scrollFadeImageWithSize:CGSizeMake(12, kSourceBarHeight - 1)];
+	_scrollFade.opaque = NO;
+	_scrollFade.hidden = YES;
+	_scrollFade.userInteractionEnabled = NO;
+	_scrollFade.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+	[self.view addSubview:_scrollFade];
 
 	_tableView = [[UITableView alloc] initWithFrame:
 		CGRectMake(0, kSourceBarHeight, w, h - kSourceBarHeight) style:UITableViewStylePlain];
@@ -72,6 +103,18 @@ static const CGFloat kSourceBarHeight = 40.0;
 	[MHStyle applyDarkThemeToTableView:_tableView grouped:NO];
 	_tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 	[self.view addSubview:_tableView];
+
+	// 原生 UIRefreshControl（iOS 6.0+）。注意 iOS 6 的 UITableView 没有 refreshControl 属性，
+	// 该属性只挂在 UITableViewController 上；这里按 iOS 6 的标准做法直接 addSubview 到表格，
+	// 由 UIKit 负责下拉位移与转圈。attributedTitle 里带「更新于 HH:mm」。
+	_refreshControl = [[UIRefreshControl alloc] init];
+	_refreshControl.tintColor = MHColorAccent;
+	_refreshControl.attributedTitle = [[NSAttributedString alloc] initWithString:@"下拉刷新资讯"
+		attributes:@{ NSFontAttributeName: MHFontRegular(12.5),
+			NSForegroundColorAttributeName: MHColorTextMuted }];
+	[_refreshControl addTarget:self action:@selector(pullToRefresh:)
+		forControlEvents:UIControlEventValueChanged];
+	[_tableView addSubview:_refreshControl];
 
 	_emptyLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, kSourceBarHeight + 60, w - 40, 60)];
 	_emptyLabel.font = MHFontRegular(15.0);
@@ -111,88 +154,177 @@ static const CGFloat kSourceBarHeight = 40.0;
 
 - (void)didUpdate:(NSNotification *)note
 {
+	self.lastRefreshAt = [NSDate date];
 	[self rebuildSourceBar];
 	[self render];
+	[self endRefreshingWithTitle];
 }
 
-#pragma mark - 源切换栏
+#pragma mark - 下拉刷新
+
+- (void)pullToRefresh:(id)sender
+{
+	MHDataStore *store = [MHDataStore shared];
+	__block int pending = 2;
+	__block BOOL failed = NO;
+	__weak NewsViewController *weakSelf = self;
+	void (^done)(void) = ^{
+		pending--;
+		if (pending > 0) return;
+		NewsViewController *ss = weakSelf;
+		if (ss == nil) return;
+		if (!failed) ss.lastRefreshAt = [NSDate date];
+		[ss endRefreshingWithTitle];
+		[ss render];
+	};
+	[store refreshBriefingForce:YES completion:^(MHRefreshOutcome outcome, NSError *e, MHBriefing *b) {
+		if (e != nil) failed = YES;
+		done();
+	}];
+	[store refreshFeedsForce:YES completion:^(NSError *e) {
+		if (e != nil) failed = YES;
+		done();
+	}];
+}
+
+- (NSString *)updatedHM
+{
+	NSDate *d = self.lastRefreshAt;
+	if (d == nil)
+		return nil;
+	NSDateFormatter *df = [[NSDateFormatter alloc] init];
+	[df setDateFormat:@"HH:mm"];
+	return [df stringFromDate:d];
+}
+
+- (void)endRefreshingWithTitle
+{
+	if (_refreshControl == nil)
+		return;
+	NSString *hm = [self updatedHM];
+	NSString *text = [hm length] > 0 ?
+		[NSString stringWithFormat:@"更新于 %@", hm] : @"下拉刷新资讯";
+	_refreshControl.attributedTitle = [[NSAttributedString alloc] initWithString:text
+		attributes:@{ NSFontAttributeName: MHFontRegular(12.5),
+			NSForegroundColorAttributeName: MHColorTextMuted }];
+	if (_refreshControl.refreshing)
+		[_refreshControl endRefreshing];
+}
+
+#pragma mark - 源切换栏（iOS 6 分段栏）
+
+- (void)clearSourceBarControls
+{
+	for (UIView *v in [_sourceBar subviews])
+		[v removeFromSuperview];
+	[_sourceButtons removeAllObjects];
+	_segmented = nil;
+}
 
 - (void)rebuildSourceBar
 {
 	_feedSources = [MHDataStore shared].feedSources ?: @[];
-
-	for (UIView *v in [_sourceBar subviews]) {
-		if ([v isKindOfClass:[UIButton class]] || v.tag == 91)
-			[v removeFromSuperview];
-	}
-	[_sourceButtons removeAllObjects];
+	[self clearSourceBarControls];
 
 	NSMutableArray *names = [NSMutableArray arrayWithObjects:@"今日早报", @"全部订阅", nil];
 	for (MHFeedSource *s in _feedSources)
 		[names addObject:s.name ?: s.sourceId];
 
-	CGFloat x = 12, gap = 4, chipH = kSourceBarHeight - 1, chipY = 0;
-	for (NSInteger i = 0; i < (NSInteger)[names count]; i++) {
-		NSString *title = names[i];
-		UIFont *f = MHFontBold(13.5);
-		CGSize sz = [title sizeWithFont:f];
-		CGFloat cw = sz.width + 18;
-		UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-		b.frame = CGRectMake(x, chipY, cw, chipH);
-		[b setTitle:title forState:UIControlStateNormal];
-		b.titleLabel.font = f;
-		[b setTitleColor:MHColorTextBody forState:UIControlStateNormal];
-		b.tag = i;   // 0=今日早报, 1=全部订阅, >=2=第 (tag-2) 个源
-		[b addTarget:self action:@selector(sourceTapped:) forControlEvents:UIControlEventTouchUpInside];
-		[_sourceBar addSubview:b];
-		[_sourceButtons addObject:b];
-		x += cw + gap;
+	CGFloat w = self.view.bounds.size.width;
+	BOOL fitsSegmented = ([names count] <= 4);
+
+	if (fitsSegmented) {
+		// ≤4 个源：iOS 6 原生分段控件（Bar 样式），直接放在浅蓝灰栏上。
+		_segmented = [[UISegmentedControl alloc] initWithItems:names];
+		_segmented.segmentedControlStyle = UISegmentedControlStyleBar;
+		_segmented.frame = CGRectMake(8, 5, w - 16, kSourceBarHeight - 11);
+		_segmented.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+		_segmented.tintColor = MHColorHex(0x6D84A2);
+		_segmented.momentary = NO;
+		[_segmented addTarget:self action:@selector(segmentChanged:)
+			forControlEvents:UIControlEventValueChanged];
+		[_sourceBar addSubview:_segmented];
+		_sourceBar.contentSize = CGSizeMake(w, kSourceBarHeight);
+		_scrollFade.hidden = YES;
+	} else {
+		// >4 个源：水平 UIScrollView 胶囊按钮 + 右缘 12pt 渐隐提示可横滑。
+		CGFloat x = 8, gap = 5, chipH = kSourceBarHeight - 9, chipY = 4;
+		for (NSInteger i = 0; i < (NSInteger)[names count]; i++) {
+			NSString *title = names[i];
+			UIFont *f = MHFontBold(12.5);
+			CGSize sz = [title sizeWithFont:f];
+			CGFloat cw = sz.width + 20;
+			UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+			b.frame = CGRectMake(x, chipY, cw, chipH);
+			[b setTitle:title forState:UIControlStateNormal];
+			b.titleLabel.font = f;
+			b.tag = i;
+			[b addTarget:self action:@selector(sourceTapped:)
+				forControlEvents:UIControlEventTouchUpInside];
+			[_sourceBar addSubview:b];
+			[_sourceButtons addObject:b];
+			x += cw + gap;
+		}
+		_sourceBar.contentSize = CGSizeMake(x + 8, kSourceBarHeight);
+		_scrollFade.hidden = NO;
 	}
-	_sourceBar.contentSize = CGSizeMake(x + 8, kSourceBarHeight);
 	[self refreshSourceChips];
+}
+
+- (NSInteger)selectedTag
+{
+	if (_showingBriefing)
+		return 0;
+	if (_selectedSourceId == nil)
+		return 1;
+	for (NSInteger i = 0; i < (NSInteger)[_feedSources count]; i++) {
+		MHFeedSource *s = _feedSources[i];
+		if ([s.sourceId isEqualToString:_selectedSourceId])
+			return i + 2;
+	}
+	return 0;
 }
 
 - (void)refreshSourceChips
 {
-	NSInteger selectedTag = 0;
-	if (!_showingBriefing) {
-		if (_selectedSourceId == nil)
-			selectedTag = 1;
-		else {
-			for (NSInteger i = 0; i < (NSInteger)[_feedSources count]; i++) {
-				MHFeedSource *s = _feedSources[i];
-				if ([s.sourceId isEqualToString:_selectedSourceId]) {
-					selectedTag = i + 2;
-					break;
-				}
-			}
-		}
-	}
+	NSInteger sel = [self selectedTag];
 
-	// 先清掉旧下划线
-	for (UIView *v in [_sourceBar subviews])
-		if (v.tag == 91)
-			[v removeFromSuperview];
+	if (_segmented != nil) {
+		if (sel >= 0 && sel < (NSInteger)_segmented.numberOfSegments)
+			_segmented.selectedSegmentIndex = sel;
+		return;
+	}
 
 	for (NSInteger i = 0; i < (NSInteger)[_sourceButtons count]; i++) {
 		UIButton *b = _sourceButtons[i];
-		BOOL on = (i == selectedTag);
-		[b setTitleColor:(on ? MHColorAccent : MHColorTextBody) forState:UIControlStateNormal];
+		BOOL on = (i == sel);
 		if (on) {
-			UIView *line = [[UIView alloc] initWithFrame:
-				CGRectMake(b.frame.origin.x + 4, kSourceBarHeight - 4,
-					b.frame.size.width - 8, 3)];
-			line.backgroundColor = MHColorAccent;
-			line.opaque = YES;
-			line.tag = 91;
-			[_sourceBar addSubview:line];
+			[b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+			[b setBackgroundImage:[MHStyle chipImageWithSize:b.bounds.size radius:6
+				topFill:MHColorHex(0x5A87B8) bottomFill:MHColorHex(0x3F6690)
+				edge:MHColorHex(0x33557A)] forState:UIControlStateNormal];
+		} else {
+			[b setTitleColor:MHColorTextBody forState:UIControlStateNormal];
+			[b setBackgroundImage:[MHStyle chipImageWithSize:b.bounds.size radius:6
+				topFill:MHColorHex(0xF7F9FB) bottomFill:MHColorHex(0xEDF0F4)
+				edge:MHColorHex(0xB8C0CB)] forState:UIControlStateNormal];
 		}
 	}
 }
 
+- (void)segmentChanged:(UISegmentedControl *)seg
+{
+	NSInteger tag = seg.selectedSegmentIndex;
+	[self applySourceTag:tag];
+}
+
 - (void)sourceTapped:(UIButton *)sender
 {
-	NSInteger tag = sender.tag;
+	[self applySourceTag:sender.tag];
+}
+
+- (void)applySourceTag:(NSInteger)tag
+{
 	if (tag == 0) {
 		_showingBriefing = YES;
 		_selectedSourceId = nil;
@@ -210,6 +342,15 @@ static const CGFloat kSourceBarHeight = 40.0;
 	[self refreshSourceChips];
 	[self updateNavItems];
 	[self render];
+}
+
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView
+{
+	if (scrollView != _sourceBar || _scrollFade.hidden)
+		return;
+	CGFloat maxX = MAX(0, _sourceBar.contentSize.width - _sourceBar.bounds.size.width);
+	CGFloat remain = maxX - _sourceBar.contentOffset.x;
+	_scrollFade.alpha = (remain > 8.0) ? 1.0 : 0.0;
 }
 
 #pragma mark - 上下文导航
@@ -292,6 +433,61 @@ static const CGFloat kSourceBarHeight = 40.0;
 	[[MHDataStore shared] refreshFeedsForce:YES completion:nil];
 }
 
+#pragma mark - 行高预计算（O(1) heightForRow）
+
+- (NSString *)primaryTextForRow:(NSInteger)row
+{
+	if (_showingBriefing)
+		return ((MHBriefingItem *)_displayBriefingItems[row]).title;
+	return ((MHFeedEpisode *)_displayEpisodes[row]).title;
+}
+
+- (NSString *)secondaryTextForRow:(NSInteger)row
+{
+	if (_showingBriefing) {
+		MHBriefingItem *item = _displayBriefingItems[row];
+		NSString *summary = item.summary;
+		if ([summary length] == 0)
+			summary = [item bodyText];
+		NSString *host = [item sourceHost];
+		return [host length] > 0 ?
+			[NSString stringWithFormat:@"%@ · %@", item.category ?: @"", host] : (item.category ?: @"");
+	}
+	MHFeedEpisode *ep = _displayEpisodes[row];
+	return [NSString stringWithFormat:@"%@ · %@ · %@",
+		ep.sourceName ?: @"", ep.publishedDay ?: @"", ep.durationLine ?: @""];
+}
+
+// 在模型构建时一次性算好每行高度并缓存：标题 1–2 行 + 副标 1 行 + 上下留白。
+// 单行标题（如 "Meet Skydive"）得到 58pt，两行标题得到 76pt，不再统一 64pt 留大块空白。
+- (void)recomputeRowMetrics
+{
+	NSMutableArray *arr = [NSMutableArray array];
+	UIFont *titleFont = MHFontBold(kTitleFontSize);
+	UIFont *metaFont = MHFontRegular(kMetaFontSize);
+
+	NSInteger count = _showingBriefing ? (NSInteger)[_displayBriefingItems count]
+		: (NSInteger)[_displayEpisodes count];
+	// 行内文本可用宽：屏幕 320 - 左右边距 12*2 - 内边距 15*2 - 右侧箭头/间距 24。
+	CGFloat textW = 320.0 - kCellHMargin * 2 - kCellHPadding * 2 - 24.0;
+
+	for (NSInteger i = 0; i < count; i++) {
+		NSString *title = [self primaryTextForRow:i] ?: @"";
+		CGSize ts = [title sizeWithFont:titleFont
+			constrainedToSize:CGSizeMake(textW, 40.0)
+			lineBreakMode:NSLineBreakByTruncatingTail];
+		CGFloat titleH = ceilf(ts.height);
+		CGFloat metaH = ceilf(metaFont.lineHeight);
+
+		MHNewsRowMetrics *m = [[MHNewsRowMetrics alloc] init];
+		m.height = 9.0 + titleH + 3.0 + metaH + 9.0;
+		if (m.height < 56.0)
+			m.height = 56.0;
+		[arr addObject:m];
+	}
+	_rowMetrics = arr;
+}
+
 #pragma mark - 渲染
 
 - (void)render
@@ -300,6 +496,7 @@ static const CGFloat kSourceBarHeight = 40.0;
 	if (_showingBriefing) {
 		MHBriefing *b = store.briefing;
 		_displayBriefingItems = b.items ?: @[];
+		_displayEpisodes = @[];
 	} else {
 		NSMutableArray *eps = [NSMutableArray array];
 		for (MHFeedEpisode *ep in store.feedEpisodes) {
@@ -308,12 +505,14 @@ static const CGFloat kSourceBarHeight = 40.0;
 				[eps addObject:ep];
 		}
 		_displayEpisodes = eps;
+		_displayBriefingItems = @[];
 	}
 
 	NSInteger count = _showingBriefing ? (NSInteger)[_displayBriefingItems count]
 		: (NSInteger)[_displayEpisodes count];
 	self.navigationItem.title = [NSString stringWithFormat:@"资讯 · %ld 条", (long)count];
 
+	[self recomputeRowMetrics];
 	[self updateNavItems];
 	[_tableView reloadData];
 
@@ -327,12 +526,19 @@ static const CGFloat kSourceBarHeight = 40.0;
 	}
 }
 
-#pragma mark - 表格（全部系统原生 Subtitle cell）
+#pragma mark - 表格
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
-	return _showingBriefing ? (NSInteger)[_displayBriefingItems count]
-		: (NSInteger)[_displayEpisodes count];
+	return (NSInteger)[_rowMetrics count];
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+	// O(1)：直接返回预计算缓存值，不在滚动回调里做文本测量。
+	if (indexPath.row >= 0 && indexPath.row < (NSInteger)[_rowMetrics count])
+		return ((MHNewsRowMetrics *)_rowMetrics[indexPath.row]).height;
+	return 64.0;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
@@ -343,33 +549,21 @@ static const CGFloat kSourceBarHeight = 40.0;
 		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
 			reuseIdentifier:cid];
 		[MHStyle applyDarkThemeToCell:cell];
-		cell.textLabel.font = MHFontBold(15.5);
+		cell.textLabel.font = MHFontBold(kTitleFontSize);
 		cell.textLabel.numberOfLines = 2;
 		cell.textLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-		cell.detailTextLabel.font = MHFontRegular(13.0);
+		cell.detailTextLabel.font = MHFontRegular(kMetaFontSize);
 		cell.detailTextLabel.numberOfLines = 1;
-		cell.accessoryType = UITableViewCellAccessoryNone;
+		cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
 	}
 
-	if (_showingBriefing) {
-		if (indexPath.row >= (NSInteger)[_displayBriefingItems count])
-			return cell;
-		MHBriefingItem *item = _displayBriefingItems[indexPath.row];
-		cell.textLabel.text = item.title;
-		NSString *summary = item.summary;
-		if ([summary length] == 0)
-			summary = [item bodyText];
-		NSString *host = [item sourceHost];
-		cell.detailTextLabel.text = [host length] > 0 ?
-			[NSString stringWithFormat:@"%@ · %@", item.category ?: @"", host] : (item.category ?: @"");
-	} else {
-		if (indexPath.row >= (NSInteger)[_displayEpisodes count])
-			return cell;
-		MHFeedEpisode *ep = _displayEpisodes[indexPath.row];
-		cell.textLabel.text = ep.title;
-		cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@ · %@",
-			ep.sourceName ?: @"", ep.publishedDay ?: @"", ep.durationLine ?: @""];
-	}
+	NSInteger count = _showingBriefing ? (NSInteger)[_displayBriefingItems count]
+		: (NSInteger)[_displayEpisodes count];
+	if (indexPath.row < 0 || indexPath.row >= count)
+		return cell;
+
+	cell.textLabel.text = [self primaryTextForRow:indexPath.row];
+	cell.detailTextLabel.text = [self secondaryTextForRow:indexPath.row];
 	return cell;
 }
 

@@ -473,6 +473,26 @@ static void assert_monitor_no_white_blocks(UIViewController *vc)
 	NSMutableArray *labels = [NSMutableArray array];
 	collect_opaque_labels(vc.view, labels);
 
+	// v1.2：监控页改成单一 Grouped 表格后，状态行 / 2x2 磁贴 / 服务行的 label
+	// 都在 cell 里；无窗口时它们不在 view 树中，需要经 dataSource 取出来再查。
+	for (UIView *sub in vc.view.subviews) {
+		if (![sub isKindOfClass:[UITableView class]]) continue;
+		UITableView *tv = (UITableView *)sub;
+		id<UITableViewDataSource> ds = tv.dataSource;
+		NSInteger nsec = 1;
+		if ([ds respondsToSelector:@selector(numberOfSectionsInTableView:)])
+			nsec = [ds numberOfSectionsInTableView:tv];
+		for (NSInteger sec = 0; sec < nsec; sec++) {
+			NSInteger nrow = [ds tableView:tv numberOfRowsInSection:sec];
+			for (NSInteger r = 0; r < nrow; r++) {
+				UITableViewCell *c = [ds tableView:tv
+					cellForRowAtIndexPath:[NSIndexPath indexPathForRow:r inSection:sec]];
+				if (c == nil) continue;
+				collect_opaque_labels(c, labels);
+			}
+		}
+	}
+
 	BOOL allOK = YES;
 	NSMutableString *detail = [NSMutableString string];
 	NSInteger checked = 0;
@@ -1455,13 +1475,26 @@ static void test_player_initial_duration(void)
 		}
 	}
 
+	// v1.2：播放器双行控制把时长拆成左右两个 label（elapsed / duration），
+	// 兼容旧版 "0:00 / 2:32" 单 label 写法，两种形态都认。
 	NSString *timeText = nil;
+	NSString *durOnly = nil;
+	NSMutableArray *colonTexts = [NSMutableArray array];
 	for (UILabel *l in labels) {
-		if ([l.text rangeOfString:@" / "].location != NSNotFound &&
-			[l.text rangeOfString:@":"].location != NSNotFound) {
+		if ([l.text rangeOfString:@":"].location == NSNotFound)
+			continue;
+		if ([l.text rangeOfString:@" / "].location != NSNotFound) {
 			timeText = l.text;
-			break;
 		}
+		[colonTexts addObject:l.text];
+	}
+	if (timeText == nil) {
+		// 拆分布局：取两个时间 label 里非 0:00 的那个作为总时长证据。
+		for (NSString *s in colonTexts) {
+			if (![s isEqualToString:@"0:00"]) { durOnly = s; break; }
+		}
+		if (durOnly != nil)
+			timeText = [NSString stringWithFormat:@"0:00 / %@", durOnly];
 	}
 
 	BOOL hasTime = ([timeText length] > 0);
@@ -1781,6 +1814,22 @@ static void test_monitor_tiles_no_ellipsis(void)
 
 	NSMutableArray *labels = [NSMutableArray array];
 	collect_all_labels(vc.view, labels);
+
+	// v1.2：2x2 磁贴已扁平化进单个 Grouped cell（section 1 row 0）。
+	// 无窗口时 cell 不在 view 树里，需要经 dataSource 取出它的子 label 再检查。
+	for (UIView *sub in vc.view.subviews) {
+		if (![sub isKindOfClass:[UITableView class]]) continue;
+		UITableView *tv = (UITableView *)sub;
+		NSIndexPath *tilesIP = [NSIndexPath indexPathForRow:0 inSection:1];
+		UITableViewCell *tilesCell = [(id<UITableViewDataSource>)tv.dataSource
+			tableView:tv cellForRowAtIndexPath:tilesIP];
+		if (tilesCell != nil) {
+			tilesCell.frame = CGRectMake(0, 0, 300, 126);
+			[tilesCell setNeedsLayout];
+			[tilesCell layoutIfNeeded];
+			collect_all_labels(tilesCell.contentView, labels);
+		}
+	}
 
 	// 只看磁贴区（y < 200）的可见 label。
 	BOOL noEllipsis = YES;
@@ -2485,13 +2534,25 @@ static void test_home_no_overlap(void)
 		check(@"P5 首页：播放器卡内可见元素两两不重叠", NO, @"未找到播放器 cell");
 	}
 
-	// --- 断言 3：离线/缓存状态在 section footer 里且不截断 ---
+	// --- 断言 3：离线/缓存状态在「连播清单」Section Header 里且不截断 ---
+	// v1.2：离线就绪度从独立 footer 合并进了 section 2 表头（省一行 24pt）。
 	NSString *offlineFooter = nil;
 	for (NSInteger sec = 0; sec < 3; sec++) {
+		NSString *ht = [(id<UITableViewDataSource>)vc tableView:tv titleForHeaderInSection:sec];
 		NSString *ft = [(id<UITableViewDataSource>)vc tableView:tv titleForFooterInSection:sec];
-		if ([ft rangeOfString:@"离线"].location != NSNotFound ||
-			[ft rangeOfString:@"缓存"].location != NSNotFound ||
-			[ft rangeOfString:@"就绪"].location != NSNotFound) {
+		// 注意：对 nil 发 rangeOfString: 会返回全零结构体，location==0 != NSNotFound，
+		// 必须先判类型再查，否则会把 nil 当成命中。
+		if ([ht isKindOfClass:[NSString class]] &&
+			([ht rangeOfString:@"离线"].location != NSNotFound ||
+			 [ht rangeOfString:@"缓存"].location != NSNotFound ||
+			 [ht rangeOfString:@"就绪"].location != NSNotFound)) {
+			offlineFooter = ht;
+			break;
+		}
+		if ([ft isKindOfClass:[NSString class]] &&
+			([ft rangeOfString:@"离线"].location != NSNotFound ||
+			 [ft rangeOfString:@"缓存"].location != NSNotFound ||
+			 [ft rangeOfString:@"就绪"].location != NSNotFound)) {
 			offlineFooter = ft;
 			break;
 		}
@@ -2681,23 +2742,16 @@ static void test_home_detail_fixes(void)
 			(unsigned long)[tracks count], (long)totalDur, (long)bDur]);
 
 	// 3) 播放器未播放时序号显示 1/N（N=队列总数），不是 1/1
+	// v1.2：倍速已从轨次里拆成独立按钮（1x 不再是 label 文本的一部分），
+	// 所以这里直接找形如 "1/N" 的纯轨次 label，并单独确认倍速按钮存在。
 	NSArray *texts = collect_label_texts(vc.view);
 	BOOL hasIndex = NO;
-	NSString *idxDetail = nil;
 	for (NSString *t in texts) {
-		if ([t rangeOfString:@"/"].location != NSNotFound &&
-			[t rangeOfString:@"1x"].location != NSNotFound) {
+		if ([t hasPrefix:@"1/"] && [t length] <= 6) {
 			hasIndex = YES;
-			idxDetail = t;
-			// 形如 "1/5 · 1x"
-			NSInteger shownTotal = 0;
 			NSArray *parts = [t componentsSeparatedByString:@"/"];
-			if ([parts count] >= 2) {
-				NSString *right = parts[1];
-				NSArray *p2 = [right componentsSeparatedByString:@" "];
-				shownTotal = [p2[0] integerValue];
-			}
-			BOOL ok = ([t hasPrefix:@"1/"] && shownTotal == (NSInteger)[tracks count]);
+			NSInteger shownTotal = ([parts count] >= 2) ? [parts[1] integerValue] : 0;
+			BOOL ok = (shownTotal == (NSInteger)[tracks count]);
 			check(@"P5 播报：未播放时序号为 1/N（与队列总数一致）", ok, t);
 			break;
 		}

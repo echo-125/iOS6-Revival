@@ -108,27 +108,18 @@
 		MHLocalCacheRetentionDays, MHLocalCacheRetentionCount];
 }
 
-// iOS 6 的分组表头/表尾是系统画的 UILabel，默认深灰在深底上几乎看不清，
-// 这里用 willDisplayHeaderView / willDisplayFooterView 统一刷成 #94A3B8。
+// 分组表头/表尾：统一走 MHStyle 的 iOS 6 原生样式（15pt Bold #4C566C +
+// (0,1) 白色微投影；透明背景让 grouped 条纹透出来）。
 - (void)tableView:(UITableView *)tableView
 	willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section
 {
-	if ([view isKindOfClass:[UITableViewHeaderFooterView class]]) {
-		UITableViewHeaderFooterView *h = (UITableViewHeaderFooterView *)view;
-		h.contentView.backgroundColor = MHColorPageDark;
-		h.textLabel.textColor = MHColorTextMuted;
-		h.textLabel.font = [UIFont boldSystemFontOfSize:12.5];
-	}
+	[MHStyle styleGroupedHeaderView:view];
 }
 
 - (void)tableView:(UITableView *)tableView
 	willDisplayFooterView:(UIView *)view forSection:(NSInteger)section
 {
-	if ([view isKindOfClass:[UITableViewHeaderFooterView class]]) {
-		UITableViewHeaderFooterView *f = (UITableViewHeaderFooterView *)view;
-		f.contentView.backgroundColor = MHColorPageDark;
-		f.textLabel.textColor = MHColorTextMuted;
-	}
+	[MHStyle styleGroupedFooterView:view];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView
@@ -142,15 +133,13 @@
 		cell.textLabel.font = [UIFont systemFontOfSize:15.5];
 		cell.detailTextLabel.font = [UIFont systemFontOfSize:13.5];
 		[MHStyle applyDarkThemeToCell:cell];
-		// 分组表里每行之间画一条 #293241 细线（系统 separator 已关）。
-		UIView *rule = [[UIView alloc] initWithFrame:CGRectZero];
-		rule.backgroundColor = MHColorBorderDark;
-		rule.opaque = YES;
-		rule.tag = 7001;
-		[cell.contentView addSubview:rule];
+		// iOS 6「设置」的 Value1 右侧值统一是蓝灰 #385487。
+		cell.detailTextLabel.textColor = MHColorValueBlue;
+		// v1.2：删掉自绘分割线（tag 7001）—— 系统 grouped 表的原生 separator 已足够，
 	}
 
 	MHConfig *cfg = [MHConfig shared];
+	cell.detailTextLabel.textColor = MHColorValueBlue;
 
 	if (indexPath.section == 0) {
 		if (indexPath.row == 0) {
@@ -208,15 +197,6 @@
 			cell.detailTextLabel.text = @"服务端异步 · 约 1-2 分钟";
 		}
 	}
-
-	// 分割线：最后一行不画。
-	UIView *rule = [cell.contentView viewWithTag:7001];
-	NSInteger rows = [self tableView:tableView numberOfRowsInSection:indexPath.section];
-	rule.hidden = (indexPath.row == rows - 1);
-	rule.frame = CGRectMake(14, cell.contentView.bounds.size.height - 1,
-		cell.contentView.bounds.size.width - 14, 1);
-	rule.autoresizingMask = UIViewAutoresizingFlexibleWidth |
-		UIViewAutoresizingFlexibleTopMargin;
 
 	return cell;
 }
