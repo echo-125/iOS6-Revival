@@ -18,8 +18,9 @@
 //                   右侧状态文案挂在 cell.accessoryView 上自动垂直居中。
 
 static const CGFloat kRowHeight = 52.0;
-static const CGFloat kTilesCellHeight = 126.0;
-static const CGFloat kSectionHeaderHeight = 32.0;
+static const CGFloat kTilesCellHeight = 112.0;
+static const CGFloat kSectionHeaderHeight = 26.0;
+static const CGFloat kStatusRowHeight = 44.0;
 static const CGFloat kTileNameWidth = 44.0;
 
 #pragma mark - 资源磁贴 cell（2x2 扁平化）
@@ -44,7 +45,7 @@ static const CGFloat kTileNameWidth = 44.0;
 - (NSArray *)makeTileInFrame:(CGRect)tileFrame
 {
 	UILabel *name = [[UILabel alloc] initWithFrame:
-		CGRectMake(CGRectGetMinX(tileFrame) + 10, CGRectGetMinY(tileFrame) + 4,
+		CGRectMake(CGRectGetMinX(tileFrame) + 10, CGRectGetMinY(tileFrame) + 3,
 			kTileNameWidth, 15)];
 	name.font = MHFontRegular(12.0);
 	name.textColor = MHColorTextMuted;
@@ -54,7 +55,7 @@ static const CGFloat kTileNameWidth = 44.0;
 
 	CGFloat subW = tileFrame.size.width - 10.0 - 10.0 - kTileNameWidth - 4.0;
 	UILabel *sub = [[UILabel alloc] initWithFrame:
-		CGRectMake(CGRectGetMaxX(tileFrame) - 10 - subW, CGRectGetMinY(tileFrame) + 4,
+		CGRectMake(CGRectGetMaxX(tileFrame) - 10 - subW, CGRectGetMinY(tileFrame) + 3,
 			subW, 15)];
 	sub.font = MHFontRegular(11.0);
 	sub.textColor = MHColorTextMuted;
@@ -67,7 +68,7 @@ static const CGFloat kTileNameWidth = 44.0;
 	[self.contentView addSubview:sub];
 
 	UILabel *value = [[UILabel alloc] initWithFrame:
-		CGRectMake(CGRectGetMinX(tileFrame) + 10, CGRectGetMinY(tileFrame) + 18,
+		CGRectMake(CGRectGetMinX(tileFrame) + 10, CGRectGetMinY(tileFrame) + 15,
 			tileFrame.size.width - 20, 24)];
 	value.font = MHFontBold(19.0);
 	value.textColor = MHColorTextTitle;
@@ -77,7 +78,7 @@ static const CGFloat kTileNameWidth = 44.0;
 
 	// 原生 UIProgressView（UIProgressViewStyleDefault）
 	UIProgressView *bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-	bar.frame = CGRectMake(CGRectGetMinX(tileFrame) + 10, CGRectGetMinY(tileFrame) + 46,
+	bar.frame = CGRectMake(CGRectGetMinX(tileFrame) + 10, CGRectGetMinY(tileFrame) + 41,
 		tileFrame.size.width - 20, 8);
 	bar.progressTintColor = MHColorBlue;
 	bar.trackTintColor = MHColorHex(0xD1D3D9);
@@ -182,6 +183,55 @@ static const CGFloat kTileNameWidth = 44.0;
 
 @end
 
+#pragma mark - 概览状态行（左状态 + 右计数/时间 同行）
+
+@interface MHStatusCell : UITableViewCell
+@property (nonatomic, strong) UILabel *leftLabel;
+@property (nonatomic, strong) UILabel *rightLabel;
+@end
+
+@implementation MHStatusCell
+
+- (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier
+{
+	self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+	if (self) {
+		self.selectionStyle = UITableViewCellSelectionStyleNone;
+		self.backgroundColor = MHColorCardDark;
+		self.contentView.backgroundColor = MHColorCardDark;
+		self.contentView.opaque = YES;
+
+		_leftLabel = [[UILabel alloc] initWithFrame:CGRectMake(15, 11, 132, 22)];
+		_leftLabel.font = MHFontBold(15.0);
+		_leftLabel.textColor = MHColorTextTitle;
+		_leftLabel.backgroundColor = MHColorCardDark;
+		_leftLabel.opaque = YES;
+		[self.contentView addSubview:_leftLabel];
+
+		_rightLabel = [[UILabel alloc] initWithFrame:CGRectMake(150, 13, 134, 18)];
+		_rightLabel.font = MHFontRegular(11.5);
+		_rightLabel.textColor = MHColorTextMuted;
+		_rightLabel.textAlignment = NSTextAlignmentRight;
+		_rightLabel.backgroundColor = MHColorCardDark;
+		_rightLabel.opaque = YES;
+		_rightLabel.adjustsFontSizeToFitWidth = YES;
+		_rightLabel.minimumScaleFactor = 0.8;
+		[self.contentView addSubview:_rightLabel];
+	}
+	return self;
+}
+
+- (void)layoutSubviews
+{
+	[super layoutSubviews];
+	CGFloat w = self.contentView.bounds.size.width;
+	if (w <= 0) return;
+	_leftLabel.frame = CGRectMake(15, 11, w * 0.44, 22);
+	_rightLabel.frame = CGRectMake(w * 0.44 + 4, 13, w - (w * 0.44 + 4) - 15, 18);
+}
+
+@end
+
 #pragma mark - 状态徽标（挂在 accessoryView 上，自动垂直居中）
 
 @interface MHBadgeView : UILabel
@@ -248,8 +298,6 @@ static const CGFloat kTileNameWidth = 44.0;
 
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) MHMonitorTilesCell *tilesCell;   // 复用的磁贴 cell 引用
-@property (nonatomic, strong) UILabel *statusLabel;            // 概览行主文案
-@property (nonatomic, strong) UILabel *statusRightLabel;       // 概览行右侧计数/时间
 @property (nonatomic, strong) UILabel *alertLabel;             // 可选告警行
 
 @property (nonatomic, strong) NSArray *services;
@@ -334,37 +382,13 @@ static const CGFloat kTileNameWidth = 44.0;
 	MHDataStore *store = [MHDataStore shared];
 	MHMonitorSnapshot *snap = store.monitor;
 
-	// 概览行在 cellForRow 里首次创建；这里保证已存在的 label 就地刷新。
 	if (snap == nil) {
-		BOOL loading = (store.monitorState == MHConnectionStateLoading);
-		BOOL failed = (store.monitorState == MHConnectionStateError);
-		NSString *text = loading ? @"加载中…" :
-			([store.monitorError length] > 0 ? store.monitorError : @"等待数据…");
-		_statusLabel.text = text;
-		_statusLabel.textColor = failed ? MHColorRed : MHColorTextTitle;
-		_statusRightLabel.text = @"";
 		_alertText = nil;
 		[_tableView reloadData];
 		return;
 	}
 
 	UIColor *levelColor = [MHStyle levelColorForLevelName:snap.level];
-
-	NSString *levelText = @"● 运行正常";
-	if ([snap.level isEqualToString:@"warn"])
-		levelText = @"● 有告警";
-	else if ([snap.level isEqualToString:@"critical"])
-		levelText = @"● 严重告警";
-	_statusLabel.text = levelText;
-	_statusLabel.textColor = levelColor;
-
-	NSDateFormatter *df = [[NSDateFormatter alloc] init];
-	[df setDateFormat:@"HH:mm:ss"];
-	NSString *timeText = store.monitorLastUpdate != nil ?
-		[df stringFromDate:store.monitorLastUpdate] :
-		(snap.collectedAt ?: @"");
-	_statusRightLabel.text = [NSString stringWithFormat:@"%ld 服务 · %ld 容器 · %@",
-		(long)[snap.services count], (long)[snap.containers count], timeText];
 
 	NSMutableArray *alertParts = [NSMutableArray array];
 	NSString *alertText = [snap alertSummary];
@@ -385,9 +409,7 @@ static const CGFloat kTileNameWidth = 44.0;
 		_alertLabel.text = _alertText;
 		_alertLabel.textColor = levelColor;
 	}
-	// 告警行的出现/消失会改变行数，此时才 reload；其余轮询走就地刷新。
-	if (hadAlert != (_alertText != nil))
-		[_tableView reloadData];
+	(void)hadAlert;
 
 	// 磁贴：只在 cell 已存在时就地改文字与进度（不重建子视图、不 reloadData）。
 	if (_tilesCell != nil) {
@@ -474,10 +496,15 @@ static const CGFloat kTileNameWidth = 44.0;
 	return kSectionHeaderHeight;
 }
 
+- (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section
+{
+	return (section == 1) ? 24.0 : 4.0;
+}
+
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath
 {
 	if (indexPath.section == 0)
-		return (indexPath.row == 1) ? 46.0 : 54.0;
+		return (indexPath.row == 1) ? 42.0 : kStatusRowHeight;
 	if (indexPath.section == 1)
 		return kTilesCellHeight;
 	return kRowHeight;
@@ -498,37 +525,31 @@ static const CGFloat kTileNameWidth = 44.0;
 - (UITableViewCell *)statusCell
 {
 	static NSString *cid = @"MHStatusRow";
-	UITableViewCell *cell = [self.tableView dequeueReusableCellWithIdentifier:cid];
-	if (cell == nil) {
-		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
-			reuseIdentifier:cid];
-		cell.selectionStyle = UITableViewCellSelectionStyleNone;
-		[MHStyle applyDarkThemeToCell:cell];
-		cell.textLabel.font = MHFontBold(15.0);
-		cell.detailTextLabel.font = MHFontRegular(12.5);
-		cell.detailTextLabel.textAlignment = NSTextAlignmentRight;
-		_statusLabel = cell.textLabel;
-		_statusRightLabel = cell.detailTextLabel;
-	}
+	MHStatusCell *cell = (MHStatusCell *)[self.tableView dequeueReusableCellWithIdentifier:cid];
+	if (cell == nil)
+		cell = [[MHStatusCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:cid];
+
 	MHMonitorSnapshot *snap = [MHDataStore shared].monitor;
 	if (snap == nil) {
-		_statusLabel.text = @"等待数据…";
-		_statusLabel.textColor = MHColorTextTitle;
-		_statusRightLabel.text = @"";
-	} else {
-		NSString *levelText = @"● 运行正常";
-		if ([snap.level isEqualToString:@"warn"]) levelText = @"● 有告警";
-		else if ([snap.level isEqualToString:@"critical"]) levelText = @"● 严重告警";
-		_statusLabel.text = levelText;
-		_statusLabel.textColor = [MHStyle levelColorForLevelName:snap.level];
-		NSDateFormatter *df = [[NSDateFormatter alloc] init];
-		[df setDateFormat:@"HH:mm:ss"];
-		MHDataStore *store = [MHDataStore shared];
-		NSString *timeText = store.monitorLastUpdate != nil ?
-			[df stringFromDate:store.monitorLastUpdate] : (snap.collectedAt ?: @"");
-		_statusRightLabel.text = [NSString stringWithFormat:@"%ld 服务 · %ld 容器 · %@",
-			(long)[snap.services count], (long)[snap.containers count], timeText];
+		cell.leftLabel.text = @"等待数据…";
+		cell.leftLabel.textColor = MHColorTextTitle;
+		cell.rightLabel.text = @"";
+		return cell;
 	}
+
+	NSString *levelText = @"● 运行正常";
+	if ([snap.level isEqualToString:@"warn"]) levelText = @"● 有告警";
+	else if ([snap.level isEqualToString:@"critical"]) levelText = @"● 严重告警";
+	cell.leftLabel.text = levelText;
+	cell.leftLabel.textColor = [MHStyle levelColorForLevelName:snap.level];
+
+	MHDataStore *store = [MHDataStore shared];
+	NSDateFormatter *df = [[NSDateFormatter alloc] init];
+	[df setDateFormat:@"HH:mm:ss"];
+	NSString *timeText = store.monitorLastUpdate != nil ?
+		[df stringFromDate:store.monitorLastUpdate] : (snap.collectedAt ?: @"");
+	cell.rightLabel.text = [NSString stringWithFormat:@"%ld 服务 · %ld 容器 · %@",
+		(long)[snap.services count], (long)[snap.containers count], timeText];
 	return cell;
 }
 

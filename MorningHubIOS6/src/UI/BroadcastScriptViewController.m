@@ -197,6 +197,16 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 
 @implementation BroadcastScriptViewController
 
+- (id)init
+{
+	self = [super init];
+	if (self) {
+		// 必须在 init 里设：UIKit 在 push 那一刻就读取该属性。
+		self.hidesBottomBarWhenPushed = YES;
+	}
+	return self;
+}
+
 - (NSInteger)renderedParagraphCount
 {
 	return _paragraphCount;
@@ -212,9 +222,6 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 - (void)viewDidLoad
 {
 	[super viewDidLoad];
-
-	// 二级阅读页：推入后隐藏底部 TabBar（49pt 全给正文 + 迷你播放条）。
-	self.hidesBottomBarWhenPushed = YES;
 
 	MHBriefing *briefing = [MHDataStore shared].briefing;
 	self.title = [briefing.date length] > 0 ?

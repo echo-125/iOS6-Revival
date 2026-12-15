@@ -21,7 +21,8 @@
 //     省出约 65pt，让连播清单前 2–3 条直接完整露出。
 
 static const CGFloat kPlayerRowHeight = 118.0;
-static const CGFloat kWeatherRowHeight = 64.0;
+static const CGFloat kWeatherRowHeight = 58.0;
+static const CGFloat kSectionHeaderHeight = 28.0;
 
 #pragma mark - 播放器 cell（原生控件组合，双行控制）
 
@@ -367,7 +368,19 @@ static NSString *MHDurationString(NSInteger sec)
 		return kWeatherRowHeight;
 	if (indexPath.section == 1)
 		return kPlayerRowHeight;
-	return 46.0;
+	return 44.0;
+}
+
+// 分组头收到 28pt（系统默认 44pt 在 320×480 上三个表头就吃掉 130pt），
+// 省出的高度让连播清单前 2 条完整落在首屏内。
+- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section
+{
+	return kSectionHeaderHeight;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section
+{
+	return 2.0;
 }
 
 - (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view

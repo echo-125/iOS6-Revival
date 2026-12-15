@@ -27,8 +27,8 @@ NSString *const MHAlarmConfigDidChangeNotification = @"MHAlarmConfigDidChange";
 //   * 播报清单：系统 cell（Subtitle + 右侧预缓存按钮）
 // 不再烘焙任何卡片底图。
 
-static const CGFloat kTimeRowHeight = 84.0;
-static const CGFloat kAlarmHeaderHeight = 36.0;
+static const CGFloat kTimeRowHeight = 78.0;
+static const CGFloat kAlarmHeaderHeight = 28.0;
 
 #pragma mark - 选时弹层（原生 UIDatePicker）
 
@@ -249,7 +249,7 @@ static const CGFloat kAlarmHeaderHeight = 36.0;
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath
 {
 	if (indexPath.section == 0) return kTimeRowHeight;
-	if (indexPath.section == 1 && indexPath.row == 0) return 68.0;
+	if (indexPath.section == 1 && indexPath.row == 0) return 64.0;
 	return 46.0;
 }
 
@@ -287,7 +287,7 @@ static const CGFloat kAlarmHeaderHeight = 36.0;
 		cell.backgroundColor = MHColorCardDark;
 		cell.contentView.backgroundColor = MHColorCardDark;
 
-		_timeLabel = [[UILabel alloc] initWithFrame:CGRectMake(15, 4, 132, 54)];
+		_timeLabel = [[UILabel alloc] initWithFrame:CGRectMake(15, 2, 132, 54)];
 		_timeLabel.font = MHFontBold(48.0);
 		_timeLabel.textColor = MHColorTextTitle;
 		_timeLabel.backgroundColor = MHColorCardDark;
@@ -297,7 +297,7 @@ static const CGFloat kAlarmHeaderHeight = 36.0;
 
 		// 可点击引导（v1.2）：大号时间右侧的交互蓝文字「调整 ›」，
 		// 明确告诉用户这一行点下去是调时间，而不是只能去点那个开关。
-		_adjustLabel = [[UILabel alloc] initWithFrame:CGRectMake(151, 26, 54, 20)];
+		_adjustLabel = [[UILabel alloc] initWithFrame:CGRectMake(151, 24, 54, 20)];
 		_adjustLabel.font = MHFontBold(13.0);
 		_adjustLabel.textColor = MHColorAccent;
 		_adjustLabel.backgroundColor = MHColorCardDark;
@@ -310,7 +310,7 @@ static const CGFloat kAlarmHeaderHeight = 36.0;
 		// **坑**：accessoryView 是 UISwitch 时，UIKit 会把 contentView 从 320 压到 211；
 		// 用 FlexibleWidth 时右侧边距保持不变，所以初始宽度必须按「320 - 左边距 15 - 右边距 6」设，
 		// 压窄后正好得到 190pt（文本 11.5pt 需要约 153pt）。
-		_subtitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(15, 60, 320 - 15 - 6, 16)];
+		_subtitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(15, 57, 320 - 15 - 6, 16)];
 		_subtitleLabel.font = MHFontRegular(11.5);
 		_subtitleLabel.adjustsFontSizeToFitWidth = YES;
 		_subtitleLabel.minimumScaleFactor = 0.82;
@@ -378,6 +378,11 @@ static const CGFloat kAlarmHeaderHeight = 36.0;
 		[_presetButton addTarget:self action:@selector(showPresetMenu:)
 			forControlEvents:UIControlEventTouchUpInside];
 		[cell.contentView addSubview:_presetButton];
+
+		// 关键（v1.2 修复）：cell 是懒加载的，loadFromConfig 时 _presetButton 还是 nil，
+		// 标题会永远停在创建时的默认值「工作日」——设备配了「每天」也显示工作日。
+		// 这里在 cell 建好后补一次同步。
+		[self updatePresetTitle];
 	}
 	return cell;
 }
@@ -549,16 +554,24 @@ static const CGFloat kAlarmHeaderHeight = 36.0;
 - (void)updatePresetTitle
 {
 	MHAlarmConfig *a = [MHConfig shared].alarmConfig;
-	NSArray *weekdays = a.weekdays;
+	// 先按集合语义排序去重再判断：持久化出来的数组顺序不保证（0..6 升序/乱序），
+	// 用 isEqualToArray 直接比会因顺序不同而误判成「自定义」，甚至把「每天」说成「工作日」。
+	NSArray *sorted = [[NSSet setWithArray:(a.weekdays ?: @[])]
+		allObjects];
+	sorted = [sorted sortedArrayUsingComparator:^NSComparisonResult(id x, id y) {
+		return [x compare:y];
+	}];
 	NSString *text = @"自定义 ›";
-	if ([weekdays isEqualToArray:@[@1, @2, @3, @4, @5]])
+	if ([sorted isEqualToArray:@[@1, @2, @3, @4, @5]])
 		text = @"工作日 ›";
-	else if ([weekdays count] == 7)
+	else if ([sorted count] == 7)
 		text = @"每天 ›";
-	else if ([weekdays isEqualToArray:@[@0, @6]])
+	else if ([sorted isEqualToArray:@[@0, @6]])
 		text = @"周末 ›";
-	else if ([weekdays count] == 1)
+	else if ([sorted count] == 1)
 		text = @"单次 ›";
+	else if ([sorted count] == 0)
+		text = @"不重复 ›";
 	[_presetButton setTitle:text forState:UIControlStateNormal];
 }
 

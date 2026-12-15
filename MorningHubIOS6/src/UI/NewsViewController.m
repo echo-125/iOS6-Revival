@@ -60,6 +60,9 @@ static const CGFloat kMetaFontSize = 12.5;
 {
 	[super viewDidLoad];
 	self.title = @"资讯";
+	// 返回按钮用短标题「资讯」，避免把「资讯 · 10 条」带进二级页挤爆标题。
+	self.navigationItem.backBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"资讯"
+		style:UIBarButtonItemStyleBordered target:nil action:nil];
 	self.view.opaque = YES;
 	self.view.backgroundColor = MHColorCardDark;
 
