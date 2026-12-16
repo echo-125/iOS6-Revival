@@ -57,6 +57,9 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     if (suffix.location != NSNotFound) url = [url substringToIndex:suffix.location];
     NSInteger w = width > 0 ? width : 320;
     NSInteger h = height > 0 ? height : 200;
+    if (height <= 0) {
+        return [url stringByAppendingFormat:@"@%ldw.jpg", (long)w];
+    }
     return [url stringByAppendingFormat:@"@%ldw_%ldh_1c.jpg", (long)w, (long)h];
 }
 

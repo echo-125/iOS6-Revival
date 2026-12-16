@@ -1,124 +1,305 @@
 #import "PPDynamicsViewController.h"
-#import "PPAPIConstants.h"
+#import <QuartzCore/QuartzCore.h>
+#import "PPTheme.h"
 #import "PPDynamicAPI.h"
+#import "PPImageView.h"
+#import "PPCookieStore.h"
+#import "PPVideoDetailViewController.h"
+#import "PPImageViewerViewController.h"
+#import "PPAccountManagerViewController.h"
+#import "PPImageCache.h"
 
-@interface PPDynamicsViewController () <UITableViewDataSource, UITableViewDelegate> {
-    UILabel *_statusLabel;
+@interface PPDynamicViewCell : UITableViewCell
+@property (nonatomic, copy) void (^onOpenVideo)(NSString *bvid);
+@property (nonatomic, copy) void (^onOpenImage)(NSInteger index);
+- (void)configureWithItem:(PPDynamicItem *)item;
+@end
+
+@implementation PPDynamicViewCell {
+    PPImageView *_avatar;
+    UILabel *_nameLabel;
+    UILabel *_timeLabel;
+    UILabel *_textLabel;
+    PPImageView *_videoCover;
+    UILabel *_durationLabel;
+    UIButton *_videoButton;
+    PPImageView *_imageViews[3];
+    UIButton *_imageButtons[3];
+    UILabel *_moreLabel;
+    NSArray *_imageURLs;
+}
+
+- (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+    if (self) {
+        self.backgroundColor = [PPTheme pageBackground];
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+        _avatar = [[PPImageView alloc] initWithFrame:CGRectMake(8.0, 8.0, 32.0, 32.0)];
+        _avatar.layer.cornerRadius = 16.0;
+        _avatar.layer.masksToBounds = YES;
+        [self.contentView addSubview:_avatar];
+        _nameLabel = [PPTheme labelWithFrame:CGRectMake(48.0, 6.0, 180.0, 18.0)
+                                        font:[PPTheme boldFontOfSize:13.0]
+                                       color:[PPTheme textColor]];
+        [self.contentView addSubview:_nameLabel];
+        _timeLabel = [PPTheme labelWithFrame:CGRectMake(48.0, 24.0, 180.0, 14.0)
+                                        font:[PPTheme fontOfSize:10.0]
+                                       color:[PPTheme weakTextColor]];
+        [self.contentView addSubview:_timeLabel];
+        _textLabel = [PPTheme labelWithFrame:CGRectMake(8.0, 44.0, 304.0, 34.0)
+                                        font:[PPTheme fontOfSize:13.0]
+                                       color:[PPTheme textColor]];
+        _textLabel.numberOfLines = 2;
+        [self.contentView addSubview:_textLabel];
+        _videoCover = [[PPImageView alloc] initWithFrame:CGRectMake(8.0, 82.0, 304.0, 171.0)];
+        [self.contentView addSubview:_videoCover];
+        _durationLabel = [PPTheme labelWithFrame:CGRectMake(8.0 + 304.0 - 52.0, 82.0 + 171.0 - 18.0, 50.0, 16.0)
+                                           font:[PPTheme fontOfSize:10.5]
+                                          color:[UIColor whiteColor]];
+        _durationLabel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.68];
+        _durationLabel.textAlignment = NSTextAlignmentCenter;
+        [self.contentView addSubview:_durationLabel];
+        _videoButton = [UIButton buttonWithType:UIButtonTypeCustom];
+        _videoButton.frame = _videoCover.frame;
+        _videoButton.backgroundColor = [UIColor clearColor];
+        [_videoButton addTarget:self action:@selector(videoTapped) forControlEvents:UIControlEventTouchUpInside];
+        [self.contentView addSubview:_videoButton];
+
+        for (int i = 0; i < 3; i++) {
+            _imageViews[i] = [[PPImageView alloc] initWithFrame:CGRectMake(8.0 + i * 104.0, 80.0, 96.0, 96.0)];
+            [self.contentView addSubview:_imageViews[i]];
+            UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+            button.frame = _imageViews[i].frame;
+            button.backgroundColor = [UIColor clearColor];
+            button.tag = i;
+            [button addTarget:self action:@selector(imageTapped:) forControlEvents:UIControlEventTouchUpInside];
+            [self.contentView addSubview:button];
+            _imageButtons[i] = button;
+        }
+        _moreLabel = [PPTheme labelWithFrame:CGRectMake(8.0 + 2 * 104.0 + 52.0, 120.0, 44.0, 20.0)
+                                       font:[PPTheme boldFontOfSize:14.0]
+                                      color:[UIColor whiteColor]];
+        _moreLabel.textAlignment = NSTextAlignmentCenter;
+        _moreLabel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.6];
+        [self.contentView addSubview:_moreLabel];
+    }
+    return self;
+}
+
+- (void)configureWithItem:(PPDynamicItem *)item {
+    _nameLabel.text = item.authorName;
+    _timeLabel.text = item.pubTimestamp > 0 ? [PPTheme relativeTimeStringForTimestamp:item.pubTimestamp] : item.pubTimeText;
+    _textLabel.text = item.text;
+    [_avatar setImageURLString:item.authorFace width:96 height:96];
+    _imageURLs = [item.imageURLs copy] ?: @[];
+    BOOL video = (item.kind == 1);
+    BOOL images = (item.kind == 2);
+    _videoCover.hidden = !video;
+    _videoButton.hidden = !video;
+    _durationLabel.hidden = !video;
+    if (video) {
+        _videoCover.frame = CGRectMake(8.0, 82.0, 304.0, 171.0);
+        [_videoCover setImageURLString:item.cover width:320 height:180];
+        _durationLabel.text = [PPTheme durationString:item.duration];
+        _durationLabel.frame = CGRectMake(8.0 + 304.0 - 52.0, 82.0 + 171.0 - 18.0, 50.0, 16.0);
+    }
+    for (int i = 0; i < 3; i++) {
+        BOOL show = images && i < (NSInteger)[_imageURLs count];
+        _imageViews[i].hidden = !show;
+        _imageButtons[i].hidden = !show;
+        if (show) [_imageViews[i] setImageURLString:[_imageURLs objectAtIndex:i] width:320 height:320];
+    }
+    BOOL more = images && [_imageURLs count] > 3;
+    _moreLabel.hidden = !more;
+    if (more) _moreLabel.text = [NSString stringWithFormat:@"+%lu", (unsigned long)([_imageURLs count] - 3)];
+}
+
+- (void)videoTapped {
+    // The item's bvid is stored by the owning controller through the block.
+    if (self.onOpenVideo) self.onOpenVideo(nil);
+}
+
+- (void)imageTapped:(UIButton *)sender {
+    if (self.onOpenImage) self.onOpenImage(sender.tag);
+}
+
+- (void)prepareForReuse {
+    [super prepareForReuse];
+    self.onOpenVideo = nil;
+    self.onOpenImage = nil;
+    [_avatar cancelLoading];
+    for (int i = 0; i < 3; i++) [_imageViews[i] cancelLoading];
+    [_videoCover cancelLoading];
+}
+
+@end
+
+@interface PPDynamicsViewController () <UITableViewDataSource, UITableViewDelegate>
+@end
+
+@implementation PPDynamicsViewController {
     UITableView *_tableView;
-    UIButton *_loadMoreButton;
+    UIView *_promptView;
+    UILabel *_emptyLabel;
     NSMutableArray *_items;
     NSString *_nextOffset;
     BOOL _hasMore;
     BOOL _loading;
-    BOOL _hasLoadedOnce;
+    BOOL _wasLoggedIn;
+    NSUInteger _loadToken;
 }
-- (void)refreshTapped;
-- (void)loadMoreTapped;
-- (void)loadFeedWithOffset:(NSString *)offset replace:(BOOL)replace;
-@end
 
-@implementation PPDynamicsViewController
+- (BOOL)showsLoginPrompt { return !_promptView.hidden; }
+- (NSInteger)visibleItemCount { return (NSInteger)[_items count]; }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"动态";
-    self.view.backgroundColor = [UIColor colorWithRed:0.96 green:0.97 blue:0.98 alpha:1.0];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"刷新" style:UIBarButtonItemStyleBordered target:self action:@selector(refreshTapped)];
+    self.view.backgroundColor = [PPTheme pageBackground];
     CGRect bounds = self.view.bounds;
-    _statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(8.0, 6.0, bounds.size.width - 16.0, 20.0)];
-    _statusLabel.font = [UIFont systemFontOfSize:11.0];
-    _statusLabel.textColor = [UIColor darkGrayColor];
-    _statusLabel.text = @"尚未加载";
-    _statusLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    [self.view addSubview:_statusLabel];
-    _tableView = [[UITableView alloc] initWithFrame:CGRectMake(0.0, 28.0, bounds.size.width, bounds.size.height - 28.0) style:UITableViewStylePlain];
-    _tableView.rowHeight = 82.0;
+    _tableView = [[UITableView alloc] initWithFrame:bounds style:UITableViewStylePlain];
     _tableView.dataSource = self;
     _tableView.delegate = self;
+    _tableView.backgroundColor = [PPTheme pageBackground];
+    _tableView.separatorColor = [PPTheme separatorColor];
     _tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:_tableView];
     _items = [[NSMutableArray alloc] init];
-    _loadMoreButton = [UIButton buttonWithType:UIButtonTypeRoundedRect];
-    _loadMoreButton.frame = CGRectMake(0.0, 0.0, bounds.size.width, 42.0);
-    [_loadMoreButton setTitle:@"加载更多" forState:UIControlStateNormal];
-    [_loadMoreButton addTarget:self action:@selector(loadMoreTapped) forControlEvents:UIControlEventTouchUpInside];
-    _tableView.tableFooterView = _loadMoreButton;
-    _loadMoreButton.hidden = YES;
+    _nextOffset = @"";
+    _emptyLabel = [PPTheme labelWithFrame:CGRectMake(16.0, 70.0, bounds.size.width - 32.0, 44.0)
+                                     font:[PPTheme fontOfSize:13.0]
+                                    color:[PPTheme weakTextColor]];
+    _emptyLabel.textAlignment = NSTextAlignmentCenter;
+    _emptyLabel.numberOfLines = 2;
+    _emptyLabel.hidden = YES;
+    [self.view addSubview:_emptyLabel];
+
+    _promptView = [[UIView alloc] initWithFrame:bounds];
+    _promptView.backgroundColor = [PPTheme pageBackground];
+    _promptView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:_promptView];
+    UILabel *prompt = [PPTheme labelWithFrame:CGRectMake(20.0, 140.0, bounds.size.width - 40.0, 24.0)
+                                          font:[PPTheme fontOfSize:14.0]
+                                         color:[PPTheme secondaryTextColor]];
+    prompt.text = @"登录账号后查看关注动态";
+    prompt.textAlignment = NSTextAlignmentCenter;
+    [_promptView addSubview:prompt];
+    UIButton *loginButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    loginButton.frame = CGRectMake((bounds.size.width - 140.0) / 2.0, 176.0, 140.0, 38.0);
+    loginButton.backgroundColor = [PPTheme pinkColor];
+    loginButton.layer.cornerRadius = 6.0;
+    loginButton.titleLabel.font = [PPTheme fontOfSize:14.0];
+    [loginButton setTitle:@"去登录" forState:UIControlStateNormal];
+    [loginButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [loginButton addTarget:self action:@selector(openLogin) forControlEvents:UIControlEventTouchUpInside];
+    [_promptView addSubview:loginButton];
 }
 
-- (void)viewDidAppear:(BOOL)animated {
-    [super viewDidAppear:animated];
-    if (!_hasLoadedOnce) {
-        _hasLoadedOnce = YES;
-        [self refreshTapped];
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    BOOL loggedIn = [[PPCookieStore sharedStore] isLoggedIn];
+    _wasLoggedIn = loggedIn;
+    if (!loggedIn) {
+        _loadToken += 1;
+        _loading = NO;
+        [_items removeAllObjects];
+        [_tableView reloadData];
+        _promptView.hidden = NO;
+        _tableView.hidden = YES;
+        _emptyLabel.hidden = YES;
+        return;
     }
+    _promptView.hidden = YES;
+    _tableView.hidden = NO;
+    if ([_items count] == 0 && !_loading) [self reloadFeedReplace:YES];
 }
 
-- (void)refreshTapped {
-    [self loadFeedWithOffset:@"" replace:YES];
+- (void)openLogin {
+    [self.navigationController pushViewController:[[PPAccountManagerViewController alloc] init] animated:YES];
 }
 
-- (void)loadMoreTapped {
-    if (!_hasMore || _loading) return;
-    [self loadFeedWithOffset:_nextOffset replace:NO];
-}
-
-- (void)loadFeedWithOffset:(NSString *)offset replace:(BOOL)replace {
-    if (_loading) return;
+- (void)reloadFeedReplace:(BOOL)replace {
+    if (_loading || ![[PPCookieStore sharedStore] isLoggedIn]) return;
     _loading = YES;
-    _statusLabel.text = @"加载动态中...";
+    NSString *offset = replace ? @"" : (_nextOffset ?: @"");
+    NSUInteger token = _loadToken + 1;
+    _loadToken = token;
     __weak PPDynamicsViewController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         @autoreleasepool {
             PPDynamicFeedResult *result = [[PPDynamicAPI sharedAPI] fetchFeedWithOffset:offset error:NULL];
             dispatch_async(dispatch_get_main_queue(), ^{
                 PPDynamicsViewController *strongSelf = weakSelf;
-                if (strongSelf == nil) return;
+                if (strongSelf == nil || token != strongSelf->_loadToken) return;
                 strongSelf->_loading = NO;
                 if (result.apiCode == 0) {
                     if (replace) [strongSelf->_items removeAllObjects];
-                    [strongSelf->_items addObjectsFromArray:result.items];
-                    strongSelf->_nextOffset = [result.offset copy];
+                    [strongSelf->_items addObjectsFromArray:result.items ?: @[]];
+                    strongSelf->_nextOffset = result.offset ?: @"";
                     strongSelf->_hasMore = result.hasMore;
-                    strongSelf->_statusLabel.text = [NSString stringWithFormat:@"code=0 · 本项目 %ld 条 · 更多=%d", (long)[strongSelf->_items count], result.hasMore ? 1 : 0];
                 } else {
                     strongSelf->_hasMore = NO;
-                    strongSelf->_statusLabel.text = [NSString stringWithFormat:@"code=%ld · %@ · %@", (long)result.apiCode, result.message, result.apiCode == -101 ? @"需要登录 Cookie" : @"可点击刷新重试"];
+                    if ([strongSelf->_items count] == 0) {
+                        strongSelf->_emptyLabel.text = [NSString stringWithFormat:@"动态加载失败（%ld）\n%@", (long)result.apiCode, result.message ?: @"请稍后重试"];
+                    }
                 }
-                strongSelf->_loadMoreButton.hidden = !strongSelf->_hasMore;
+                strongSelf->_emptyLabel.hidden = ([strongSelf->_items count] > 0);
+                if ([strongSelf->_items count] == 0 && result.apiCode == 0) {
+                    strongSelf->_emptyLabel.text = @"暂无关注动态";
+                    strongSelf->_emptyLabel.hidden = NO;
+                }
                 [strongSelf->_tableView reloadData];
             });
         }
     });
 }
 
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    if (scrollView != _tableView || _loading || !_hasMore) return;
+    if (scrollView.contentOffset.y + scrollView.bounds.size.height > scrollView.contentSize.height - 240.0) {
+        [self reloadFeedReplace:NO];
+    }
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     return (NSInteger)[_items count];
 }
 
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    static NSString *identifier = @"PPDynamicCell";
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
-    if (cell == nil) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:identifier];
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     PPDynamicItem *item = [_items objectAtIndex:indexPath.row];
-    cell.textLabel.text = item.authorName;
-    cell.textLabel.font = [UIFont boldSystemFontOfSize:13.0];
-    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@\n赞%lld · 评%lld · 转%lld%@",
-        item.text, item.likeCount, item.commentCount, item.forwardCount,
-        [item.bvid length] > 0 ? [@" · 点击打开视频" stringByAppendingString:item.bvid] : @""];
-    cell.detailTextLabel.font = [UIFont systemFontOfSize:10.0];
-    cell.detailTextLabel.numberOfLines = 3;
-    cell.detailTextLabel.textColor = [UIColor grayColor];
+    if (item.kind == 1) return 261.0;
+    if (item.kind == 2) return 188.0;
+    return 84.0;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString *identifier = @"PPDynamicViewCell";
+    PPDynamicViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
+    if (cell == nil) cell = [[PPDynamicViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier];
+    PPDynamicItem *item = [_items objectAtIndex:indexPath.row];
+    [cell configureWithItem:item];
+    NSString *bvid = [item.bvid copy];
+    __weak PPDynamicsViewController *weakSelf = self;
+    cell.onOpenVideo = ^(NSString *ignored) {
+        (void)ignored;
+        PPDynamicsViewController *strongSelf = weakSelf;
+        if (strongSelf != nil && [bvid length] > 0) {
+            [strongSelf.navigationController pushViewController:[[PPVideoDetailViewController alloc] initWithBVID:bvid] animated:YES];
+        }
+    };
+    NSArray *images = [item.imageURLs copy] ?: @[];
+    cell.onOpenImage = ^(NSInteger index) {
+        PPDynamicsViewController *strongSelf = weakSelf;
+        if (strongSelf != nil && [images count] > 0) {
+            [strongSelf.navigationController pushViewController:[[PPImageViewerViewController alloc] initWithImageURLStrings:images startIndex:index] animated:YES];
+        }
+    };
     return cell;
 }
 
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    PPDynamicItem *item = [_items objectAtIndex:indexPath.row];
-    if ([item.bvid length] > 0) {
-        [[NSNotificationCenter defaultCenter] postNotificationName:PPSelectVideoNotification
-                                                            object:nil
-                                                          userInfo:@{PPSelectVideoBVIDKey: item.bvid}];
-    }
+- (void)didReceiveMemoryWarning {
+    [super didReceiveMemoryWarning];
+    [[PPImageCache sharedCache] clearMemoryCache];
 }
+
 @end

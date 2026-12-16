@@ -15,6 +15,12 @@
 @property (nonatomic, assign, readonly) NSInteger httpStatus;
 @property (nonatomic, assign, readonly) NSInteger apiCode;
 @property (nonatomic, copy, readonly) NSString *message;
+@property (nonatomic, copy, readonly) NSString *accessToken;
+@property (nonatomic, copy, readonly) NSString *refreshToken;
+@property (nonatomic, copy, readonly) NSString *mid;
+@property (nonatomic, copy, readonly) NSString *uname;
+@property (nonatomic, copy, readonly) NSString *face;
+@property (nonatomic, copy, readonly) NSArray *cookies;
 @end
 
 @interface PPAuthAPI : NSObject

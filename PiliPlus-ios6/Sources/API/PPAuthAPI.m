@@ -30,6 +30,12 @@ static NSInteger PPAuthInteger(id value) {
 @property (nonatomic, assign, readwrite) NSInteger httpStatus;
 @property (nonatomic, assign, readwrite) NSInteger apiCode;
 @property (nonatomic, copy, readwrite) NSString *message;
+@property (nonatomic, copy, readwrite) NSString *accessToken;
+@property (nonatomic, copy, readwrite) NSString *refreshToken;
+@property (nonatomic, copy, readwrite) NSString *mid;
+@property (nonatomic, copy, readwrite) NSString *uname;
+@property (nonatomic, copy, readwrite) NSString *face;
+@property (nonatomic, copy, readwrite) NSArray *cookies;
 @end
 @implementation PPAuthPollResult
 @end
@@ -91,6 +97,31 @@ static NSInteger PPAuthInteger(id value) {
     NSDictionary *root = json;
     result.apiCode = PPAuthInteger([root objectForKey:@"code"]);
     result.message = PPAuthString([root objectForKey:@"message"]) ?: @"";
+    result.accessToken = @"";
+    result.refreshToken = @"";
+    result.mid = @"";
+    result.uname = @"";
+    result.face = @"";
+    result.cookies = @[];
+    NSDictionary *data = [root objectForKey:@"data"];
+    if ([data isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *tokenInfo = [data objectForKey:@"token_info"];
+        if ([tokenInfo isKindOfClass:[NSDictionary class]]) {
+            result.accessToken = PPAuthString([tokenInfo objectForKey:@"access_token"]) ?: @"";
+            result.refreshToken = PPAuthString([tokenInfo objectForKey:@"refresh_token"]) ?: @"";
+            NSString *tokenMid = PPAuthString([tokenInfo objectForKey:@"mid"]);
+            if ([tokenMid length] > 0) result.mid = tokenMid;
+        }
+        NSString *mid = PPAuthString([data objectForKey:@"mid"]);
+        if ([mid length] > 0) result.mid = mid;
+        result.uname = PPAuthString([data objectForKey:@"uname"]) ?: @"";
+        result.face = PPAuthString([data objectForKey:@"face"]) ?: @"";
+        NSDictionary *cookieInfo = [data objectForKey:@"cookie_info"];
+        if ([cookieInfo isKindOfClass:[NSDictionary class]]) {
+            NSArray *cookies = [cookieInfo objectForKey:@"cookies"];
+            if ([cookies isKindOfClass:[NSArray class]]) result.cookies = cookies;
+        }
+    }
     return result;
 }
 @end

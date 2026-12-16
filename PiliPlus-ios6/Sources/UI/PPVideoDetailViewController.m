@@ -15,6 +15,9 @@
 #import "PPVideoCell.h"
 #import "PPSpaceViewController.h"
 #import "PPReplyThreadViewController.h"
+#import "PPPersonalAPI.h"
+#import "PPHeartbeatManager.h"
+#import "PPCookieStore.h"
 #import <stdarg.h>
 
 #ifdef ENABLE_AUTOTEST
@@ -127,6 +130,7 @@ static NSString *PPSpeedLabel(float rate) {
     BOOL _autoPlayOnReady;
     BOOL _handlingEnd;
     NSTimeInterval _lastProgressSaveTime;
+    NSTimeInterval _lastHeartbeatTime;
     NSTimeInterval _currentTime;
     NSTimeInterval _duration;
     NSUInteger _currentRouteAttempts;
@@ -369,11 +373,18 @@ static NSString *PPSpeedLabel(float rate) {
 - (void)loadInitialVideo {
     _overlayTitleLabel.text = @"正在加载...";
     NSString *bvid = _bvid;
+    BOOL needCloudProgress = (!_hasCloudProgress && [[PPCookieStore sharedStore] isLoggedIn]);
     __weak PPVideoDetailViewController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         @autoreleasepool {
             PPVideoViewInfo *view = [[PPVideoAPI sharedAPI] viewInfoForBVID:bvid error:NULL];
             NSArray *related = view != nil ? [[PPVideoAPI sharedAPI] relatedVideosForBVID:bvid error:NULL] : @[];
+            NSTimeInterval cloud = -1.0;
+            if (needCloudProgress && view != nil) {
+                long long firstCid = view.cid;
+                if ([view.pages count] > 0) firstCid = [(PPVideoPageInfo *)[view.pages objectAtIndex:0] cid];
+                cloud = [[PPPersonalAPI sharedAPI] cloudProgressForBvid:bvid cid:firstCid error:NULL];
+            }
             dispatch_async(dispatch_get_main_queue(), ^{
                 PPVideoDetailViewController *strongSelf = weakSelf;
                 if (strongSelf == nil) return;
@@ -384,6 +395,10 @@ static NSString *PPSpeedLabel(float rate) {
                     return;
                 }
                 strongSelf->_viewInfo = view;
+                if (cloud > 0.0 && cloud > strongSelf->_cloudProgress) {
+                    strongSelf->_cloudProgress = cloud;
+                    strongSelf->_hasCloudProgress = YES;
+                }
                 strongSelf->_related = [related copy] ?: @[];
                 strongSelf->_pages = view.pages ?: @[];
                 strongSelf->_pageIndex = 0;
@@ -588,6 +603,8 @@ static NSString *PPSpeedLabel(float rate) {
     _displayedQualityLabel = PPQualityLabel(_currentRoute.quality);
     [_qualityButton setTitle:_displayedQualityLabel forState:UIControlStateNormal];
     [_player setPlaybackRateValue:_playbackRate];
+    _lastHeartbeatTime = CFAbsoluteTimeGetCurrent();
+    [self reportHeartbeatWithEvent:@"play"];
     NSTimeInterval target = _pendingSeekTime;
     BOOL seekPending = _pendingSeekPending;
     BOOL shouldAutoPlay = _autoPlayOnReady;
@@ -640,6 +657,10 @@ static NSString *PPSpeedLabel(float rate) {
     if (current > 0.0 && now - _lastProgressSaveTime >= 3.0) {
         _lastProgressSaveTime = now;
         [self saveProgress];
+    }
+    if (_player.playing && now - _lastHeartbeatTime >= 15.0) {
+        _lastHeartbeatTime = now;
+        [self reportHeartbeatWithEvent:@"playing"];
     }
 }
 
@@ -715,6 +736,16 @@ static NSString *PPSpeedLabel(float rate) {
     NSTimeInterval duration = _player.duration;
     if (current <= 0.0) return;
     [[PPProgressStore sharedStore] setPosition:current duration:duration bvid:_bvid cid:_currentCid];
+}
+
+- (void)reportHeartbeatWithEvent:(NSString *)event {
+    if (_viewInfo == nil || _currentCid <= 0 || [event length] == 0) return;
+    [[PPHeartbeatManager sharedManager] reportPosition:_player.currentTime
+                                              duration:_player.duration
+                                                   aid:_viewInfo.aid
+                                                   cid:_currentCid
+                                                  bvid:_bvid
+                                                 event:event];
 }
 
 #pragma mark - Player controls + gestures
@@ -808,8 +839,11 @@ static NSString *PPSpeedLabel(float rate) {
     if (_player.playing) {
         [_player pause];
         [self saveProgress];
+        [self reportHeartbeatWithEvent:@"pause"];
     } else {
         [_player play];
+        _lastHeartbeatTime = CFAbsoluteTimeGetCurrent();
+        [self reportHeartbeatWithEvent:@"play"];
     }
     [self updatePlayButton];
 }
@@ -862,6 +896,7 @@ static NSString *PPSpeedLabel(float rate) {
     NSTimeInterval position = _player.currentTime;
     BOOL wasPlaying = _player.playing;
     [self saveProgress];
+    [self reportHeartbeatWithEvent:@"quality_switch"];
     _selectedQN = nextQN;
     _pendingSeekTime = position;
     _pendingSeekPending = (position >= 1.0);
@@ -1072,6 +1107,7 @@ static NSString *PPSpeedLabel(float rate) {
     NSInteger index = sender.tag;
     if (index < 0 || index >= (NSInteger)[_pages count] || index == _pageIndex) return;
     [self saveProgress];
+    [self reportHeartbeatWithEvent:@"page_switch"];
     _pageIndex = index;
     _currentCid = [self currentPageCID];
     _hasCloudProgress = NO;
@@ -1267,6 +1303,7 @@ static NSString *PPSpeedLabel(float rate) {
     [self saveProgress];
     BOOL popping = self.isMovingFromParentViewController ||
                    ![self.navigationController.viewControllers containsObject:self];
+    [self reportHeartbeatWithEvent:popping ? @"exit" : @"pause"];
     _wasPlayingBeforeDisappear = _player.playing;
     if (popping) {
         [_player pause];

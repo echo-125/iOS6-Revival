@@ -318,12 +318,14 @@ static void PPAT1ALog(NSString *format, ...) {
         if (attempt < 2) [NSThread sleepForTimeInterval:(attempt == 0 ? 15.0 : 20.0)];
     }
     [_runner check:@"up_space_video_page" condition:(spacePage.apiCode == 0 && [spacePage.items count] > 0) detail:[NSString stringWithFormat:@"code=%ld count=%lu", (long)spacePage.apiCode, (unsigned long)[spacePage.items count]]];
-    [NSThread sleepForTimeInterval:12.0];
+    // The anonymous space endpoint is aggressively throttled. Leave a full
+    // cooldown window between page 1 and page 2 instead of hammering it.
+    [NSThread sleepForTimeInterval:65.0];
     PPFeedPageResult *spacePage2 = nil;
     for (int attempt = 0; attempt < 2; attempt++) {
         spacePage2 = [[PPFeedAPI sharedAPI] spaceVideosWithMid:view.ownerMid page:2 error:NULL];
         if (spacePage2.apiCode == 0) break;
-        if (attempt == 0) [NSThread sleepForTimeInterval:15.0];
+        if (attempt == 0) [NSThread sleepForTimeInterval:65.0];
     }
     [_runner check:@"up_space_video_paging" condition:(spacePage2.apiCode == 0) detail:[NSString stringWithFormat:@"p2_code=%ld p2_count=%lu", (long)spacePage2.apiCode, (unsigned long)[spacePage2.items count]]];
     __block PPSpaceViewController *spaceVC = nil;

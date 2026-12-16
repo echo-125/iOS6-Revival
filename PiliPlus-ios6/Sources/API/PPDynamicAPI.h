@@ -3,11 +3,18 @@
 @interface PPDynamicItem : NSObject
 @property (nonatomic, copy, readonly) NSString *dynamicID;
 @property (nonatomic, copy, readonly) NSString *authorName;
+@property (nonatomic, copy, readonly) NSString *authorFace;
 @property (nonatomic, copy, readonly) NSString *text;
 @property (nonatomic, assign, readonly) long long likeCount;
 @property (nonatomic, assign, readonly) long long commentCount;
 @property (nonatomic, assign, readonly) long long forwardCount;
 @property (nonatomic, copy, readonly) NSString *bvid;
+@property (nonatomic, copy, readonly) NSString *cover;
+@property (nonatomic, assign, readonly) NSTimeInterval duration;
+@property (nonatomic, copy, readonly) NSString *pubTimeText;
+@property (nonatomic, assign, readonly) long long pubTimestamp;
+@property (nonatomic, copy, readonly) NSArray *imageURLs;
+@property (nonatomic, assign, readonly) NSInteger kind; // 1 = video archive, 2 = image draw, 0 = other
 @end
 
 @interface PPDynamicFeedResult : NSObject

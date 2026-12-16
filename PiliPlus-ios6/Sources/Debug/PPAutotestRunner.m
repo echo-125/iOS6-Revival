@@ -23,6 +23,7 @@
 #import "PPSpaceViewController.h"
 #import "PPAutotestPhase1A.h"
 #import "PPAutotestPhase1B.h"
+#import "PPAutotestPhase2.h"
 #import <stdarg.h>
 
 static NSString * const PPATLogPath = @"/var/mobile/PiliPlusIOS6.log";
@@ -101,6 +102,7 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 - (void)runPlayerCheckWithRegistration:(NSDictionary *)registration result:(PPVideoPlayRouteResult *)result;
 - (void)runPhase1AChecks;
 - (void)runPhase1BChecks;
+- (void)runPhase2Checks;
 
 @end
 
@@ -179,6 +181,8 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
                     [weakSelf runPhase1AChecks];
                 } else if ([mode isEqualToString:@"phase1b"]) {
                     [weakSelf runPhase1BChecks];
+                } else if ([mode isEqualToString:@"phase2"]) {
+                    [weakSelf runPhase2Checks];
                 } else {
                     [weakSelf check:@"known_mode" condition:NO detail:mode];
                 }
@@ -617,6 +621,10 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 
 - (void)runPhase1BChecks {
     [[PPPhase1BTester sharedTester] runWithRunner:self];
+}
+
+- (void)runPhase2Checks {
+    [[PPPhase2Tester sharedTester] runWithRunner:self];
 }
 
 @end

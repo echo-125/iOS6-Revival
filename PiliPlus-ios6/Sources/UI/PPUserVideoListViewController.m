@@ -1,0 +1,188 @@
+#import "PPUserVideoListViewController.h"
+#import "PPTheme.h"
+#import "PPPersonalAPI.h"
+#import "PPCookieStore.h"
+#import "PPVideoCell.h"
+#import "PPVideoDetailViewController.h"
+
+@implementation PPUserVideoListViewController {
+    PPUserVideoListKind _kind;
+    long long _folderID;
+    NSString *_folderTitle;
+    UITableView *_tableView;
+    UIRefreshControl *_refreshControl;
+    UILabel *_emptyLabel;
+    NSMutableArray *_items;
+    NSInteger _page;
+    BOOL _hasMore;
+    BOOL _loading;
+    BOOL _didAppear;
+    NSUInteger _loadToken;
+}
+
+- (instancetype)initWithKind:(PPUserVideoListKind)kind folderID:(long long)folderID folderTitle:(NSString *)folderTitle {
+    self = [super initWithNibName:nil bundle:nil];
+    if (self) {
+        _kind = kind;
+        _folderID = folderID;
+        _folderTitle = [folderTitle copy];
+        self.hidesBottomBarWhenPushed = YES;
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    if (_kind == PPUserVideoListKindHistory) self.title = @"观看历史";
+    else if (_kind == PPUserVideoListKindToView) self.title = @"稍后再看";
+    else self.title = _folderTitle.length > 0 ? _folderTitle : @"收藏夹";
+    self.view.backgroundColor = [PPTheme pageBackground];
+    CGRect bounds = self.view.bounds;
+    _tableView = [[UITableView alloc] initWithFrame:bounds style:UITableViewStylePlain];
+    _tableView.dataSource = self;
+    _tableView.delegate = self;
+    _tableView.rowHeight = 88.0;
+    _tableView.backgroundColor = [PPTheme pageBackground];
+    _tableView.separatorColor = [PPTheme separatorColor];
+    _tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:_tableView];
+    _refreshControl = [[UIRefreshControl alloc] init];
+    _refreshControl.tintColor = [PPTheme pinkColor];
+    [_refreshControl addTarget:self action:@selector(refreshTriggered:) forControlEvents:UIControlEventValueChanged];
+    [_tableView addSubview:_refreshControl];
+    _items = [[NSMutableArray alloc] init];
+    _page = 1;
+    _hasMore = YES;
+    _emptyLabel = [PPTheme labelWithFrame:CGRectMake(16.0, 70.0, bounds.size.width - 32.0, 44.0)
+                                     font:[PPTheme fontOfSize:13.0]
+                                    color:[PPTheme weakTextColor]];
+    _emptyLabel.textAlignment = NSTextAlignmentCenter;
+    _emptyLabel.numberOfLines = 2;
+    _emptyLabel.text = @"正在加载...";
+    [self.view addSubview:_emptyLabel];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (!_didAppear) {
+        _didAppear = YES;
+        [self reloadList];
+    }
+}
+
+- (void)refreshTriggered:(UIRefreshControl *)sender {
+    (void)sender;
+    [self reloadList];
+}
+
+- (void)reloadList {
+    if (_loading) return;
+    _loading = YES;
+    _loadToken += 1;
+    NSUInteger token = _loadToken;
+    _page = 1;
+    _hasMore = NO;
+    BOOL loggedIn = [[PPCookieStore sharedStore] isLoggedIn];
+    if (!loggedIn) {
+        _loading = NO;
+        [_items removeAllObjects];
+        _emptyLabel.text = @"请先登录账号后查看";
+        _emptyLabel.hidden = NO;
+        _refreshControl.hidden = YES;
+        [_refreshControl endRefreshing];
+        [_tableView reloadData];
+        return;
+    }
+    _refreshControl.hidden = NO;
+    if ([_items count] == 0 && ![_refreshControl isRefreshing]) _emptyLabel.hidden = NO;
+    __weak PPUserVideoListViewController *weakSelf = self;
+    PPUserVideoListKind kind = _kind;
+    long long folderID = _folderID;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @autoreleasepool {
+            NSArray *items = @[];
+            BOOL hasMore = NO;
+            NSError *error = nil;
+            if (kind == PPUserVideoListKindHistory) {
+                items = [[PPPersonalAPI sharedAPI] historyItemsWithError:&error];
+            } else if (kind == PPUserVideoListKindToView) {
+                items = [[PPPersonalAPI sharedAPI] toViewItemsWithError:&error];
+            } else {
+                items = [[PPPersonalAPI sharedAPI] favResourcesInFolder:folderID page:1 hasMore:&hasMore error:&error];
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                PPUserVideoListViewController *strongSelf = weakSelf;
+                if (strongSelf == nil || token != strongSelf->_loadToken) return;
+                strongSelf->_loading = NO;
+                [strongSelf->_refreshControl endRefreshing];
+                [strongSelf->_items setArray:items ?: @[]];
+                strongSelf->_hasMore = (kind == PPUserVideoListKindFav && hasMore);
+                strongSelf->_page = 1;
+                strongSelf->_emptyLabel.hidden = ([strongSelf->_items count] > 0);
+                if ([strongSelf->_items count] == 0) {
+                    strongSelf->_emptyLabel.text = error != nil ? @"加载失败，请检查网络后下拉重试" : @"暂无内容";
+                }
+                [strongSelf->_tableView reloadData];
+            });
+        }
+    });
+}
+
+- (void)loadNextPageIfNeeded {
+    if (_loading || !_hasMore || _kind != PPUserVideoListKindFav) return;
+    _loading = YES;
+    NSInteger nextPage = _page + 1;
+    long long folderID = _folderID;
+    NSUInteger token = _loadToken;
+    __weak PPUserVideoListViewController *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @autoreleasepool {
+            BOOL hasMore = NO;
+            NSArray *items = [[PPPersonalAPI sharedAPI] favResourcesInFolder:folderID page:nextPage hasMore:&hasMore error:NULL];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                PPUserVideoListViewController *strongSelf = weakSelf;
+                if (strongSelf == nil || token != strongSelf->_loadToken) return;
+                strongSelf->_loading = NO;
+                if ([items count] > 0) {
+                    [strongSelf->_items addObjectsFromArray:items];
+                    strongSelf->_page = nextPage;
+                }
+                strongSelf->_hasMore = hasMore;
+                [strongSelf->_tableView reloadData];
+            });
+        }
+    });
+}
+
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    if (scrollView != _tableView) return;
+    if (scrollView.contentOffset.y + scrollView.bounds.size.height > scrollView.contentSize.height - 220.0) {
+        [self loadNextPageIfNeeded];
+    }
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return (NSInteger)[_items count];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString *identifier = @"PPUserVideoCell";
+    PPVideoRowCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
+    if (cell == nil) cell = [[PPVideoRowCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier];
+    PPUserVideoItem *item = [_items objectAtIndex:indexPath.row];
+    [cell configureWithUserVideo:item];
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    PPUserVideoItem *item = [_items objectAtIndex:indexPath.row];
+    if ([item.bvid length] == 0) return;
+    PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:item.bvid];
+    if (item.progress >= 3.0 && (item.duration <= 0.0 || item.progress < item.duration - 3.0)) {
+        detail.cloudProgress = item.progress;
+    }
+    [self.navigationController pushViewController:detail animated:YES];
+}
+
+@end
