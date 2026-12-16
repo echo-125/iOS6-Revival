@@ -146,6 +146,58 @@ static const CGFloat kAlarmHeaderHeight = 28.0;
 @implementation MHWeekdayChip
 @end
 
+#pragma mark - 星期 cell（自定义 layoutSubviews：按分组卡实际宽度排布 7 颗胶囊）
+
+// v1.2.2：分组表里 cell 的可视白卡宽度约 300pt（不是 320pt 屏宽）。原先按 320pt 计算
+// 芯片宽度，导致最右的「六」被挤出白卡圆角边界。这里在 -layoutSubviews 用
+// contentView 的真实宽度重排：左右各留 11pt、间距 4pt，chipW = (w-22-24)/7 ≈ 36pt，
+// 使「日」到「六」对称且完全落在卡内。
+@interface MHWeekdayCell : UITableViewCell
+@end
+
+@implementation MHWeekdayCell
+
+- (void)layoutSubviews
+{
+	[super layoutSubviews];
+
+	CGFloat w = CGRectGetWidth(self.contentView.bounds);
+	if (w <= 0)
+		return;
+
+	NSMutableArray *chips = [NSMutableArray array];
+	UIButton *preset = nil;
+	for (UIView *sub in self.contentView.subviews) {
+		if ([sub isKindOfClass:[MHWeekdayChip class]])
+			[chips addObject:sub];
+		else if ([sub isKindOfClass:[UIButton class]] && sub.tag == 2001)
+			preset = (UIButton *)sub;
+	}
+	[chips sortUsingComparator:^NSComparisonResult(MHWeekdayChip *a, MHWeekdayChip *b) {
+		if (a.weekdayIndex < b.weekdayIndex) return NSOrderedAscending;
+		if (a.weekdayIndex > b.weekdayIndex) return NSOrderedDescending;
+		return NSOrderedSame;
+	}];
+
+	CGFloat side = 11.0;
+	CGFloat gap = 4.0;
+	CGFloat chipH = 30.0;
+	CGFloat chipY = 6.0;
+	CGFloat chipW = (w - side * 2.0 - gap * 6.0) / 7.0;
+	if (chipW < 20.0)
+		chipW = 20.0;
+
+	for (NSInteger i = 0; i < (NSInteger)[chips count]; i++) {
+		UIButton *c = chips[i];
+		c.frame = CGRectMake(side + i * (chipW + gap), chipY, chipW, chipH);
+	}
+
+	if (preset != nil)
+		preset.frame = CGRectMake(side, chipY + chipH + 4.0, w - side * 2.0, 24.0);
+}
+
+@end
+
 #pragma mark - 主控制器
 
 @interface AlarmViewController () <UITableViewDataSource, UITableViewDelegate,
@@ -288,7 +340,8 @@ static const CGFloat kAlarmHeaderHeight = 28.0;
 			reuseIdentifier:cid];
 		cell.selectionStyle = UITableViewCellSelectionStyleNone;
 		cell.backgroundColor = MHColorCardDark;
-		cell.contentView.backgroundColor = MHColorCardDark;
+		cell.contentView.backgroundColor = [UIColor clearColor];
+		cell.contentView.opaque = NO;
 
 		_timeLabel = [[UILabel alloc] initWithFrame:CGRectMake(15, 2, 132, 54)];
 		_timeLabel.font = MHFontBold(48.0);
@@ -339,17 +392,19 @@ static const CGFloat kAlarmHeaderHeight = 28.0;
 - (UITableViewCell *)weekdayCell
 {
 	static NSString *cid = @"MHWeekdayCell";
-	UITableViewCell *cell = [self.tableView dequeueReusableCellWithIdentifier:cid];
+	MHWeekdayCell *cell = (MHWeekdayCell *)[self.tableView dequeueReusableCellWithIdentifier:cid];
 	if (cell == nil) {
-		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
+		cell = [[MHWeekdayCell alloc] initWithStyle:UITableViewCellStyleDefault
 			reuseIdentifier:cid];
 		cell.selectionStyle = UITableViewCellSelectionStyleNone;
 		cell.backgroundColor = MHColorCardDark;
-		cell.contentView.backgroundColor = MHColorCardDark;
+		cell.contentView.backgroundColor = [UIColor clearColor];
+		cell.contentView.opaque = NO;
 
 		NSArray *names = @[@"日", @"一", @"二", @"三", @"四", @"五", @"六"];
-		CGFloat side = 10, gap = 4;
-		CGFloat chipW = (320 - side * 2 - gap * 6) / 7.0;
+		// 占位几何：按分组卡约 300pt 计算；最终由 -layoutSubviews 用 contentView 真实宽度精排。
+		CGFloat side = 11, gap = 4;
+		CGFloat chipW = (300 - side * 2 - gap * 6) / 7.0;
 		for (NSInteger i = 0; i < 7; i++) {
 			MHWeekdayChip *chip = [MHWeekdayChip buttonWithType:UIButtonTypeCustom];
 			chip.weekdayIndex = i;
@@ -373,7 +428,8 @@ static const CGFloat kAlarmHeaderHeight = 28.0;
 		// 右侧原来的「点击切换重复方式」纯属重复引导，v1.2 已删除，腾出的纵向空间
 		// 让下方「闹钟播报清单」能在 320×480 首屏完整露出。
 		_presetButton = [UIButton buttonWithType:UIButtonTypeCustom];
-		_presetButton.frame = CGRectMake(side, 38, 120, 24);
+		_presetButton.frame = CGRectMake(side, 40, 280, 24);
+		_presetButton.tag = 2001;   // MHWeekdayCell -layoutSubviews 据此识别并重排
 		[_presetButton setTitle:@"工作日" forState:UIControlStateNormal];
 		[_presetButton setTitleColor:MHColorAccent forState:UIControlStateNormal];
 		_presetButton.titleLabel.font = MHFontBold(13.0);
@@ -399,7 +455,8 @@ static const CGFloat kAlarmHeaderHeight = 28.0;
 			reuseIdentifier:cid];
 		cell.selectionStyle = UITableViewCellSelectionStyleNone;
 		cell.backgroundColor = MHColorCardDark;
-		cell.contentView.backgroundColor = MHColorCardDark;
+		cell.contentView.backgroundColor = [UIColor clearColor];
+		cell.contentView.opaque = NO;
 		cell.textLabel.font = MHFontRegular(16.0);
 		cell.textLabel.textColor = MHColorTextTitle;
 		cell.textLabel.backgroundColor = MHColorCardDark;
@@ -424,7 +481,8 @@ static const CGFloat kAlarmHeaderHeight = 28.0;
 			reuseIdentifier:cid];
 		cell.selectionStyle = UITableViewCellSelectionStyleNone;
 		cell.backgroundColor = MHColorCardDark;
-		cell.contentView.backgroundColor = MHColorCardDark;
+		cell.contentView.backgroundColor = [UIColor clearColor];
+		cell.contentView.opaque = NO;
 		cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
 
 		_audioSummaryLabel = cell.textLabel;

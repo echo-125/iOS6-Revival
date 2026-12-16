@@ -365,8 +365,10 @@ static NSMutableDictionary *gImageCache = nil;
 	// 不再覆盖 selectedBackgroundView，也不自定义分割线 —— 全部交给 UIKit。
 	cell.opaque = YES;
 	cell.backgroundColor = MHColorCardDark;
-	cell.contentView.opaque = YES;
-	cell.contentView.backgroundColor = MHColorCardDark;
+	// v1.2.2：contentView 设为透明，让分组卡背景(backgroundView，纯白)统一透出，
+	// 消除 contentView 纯白与右侧 accessory 区(#F7F7F7)之间可能出现的竖向接缝。
+	cell.contentView.opaque = NO;
+	cell.contentView.backgroundColor = [UIColor clearColor];
 
 	cell.textLabel.opaque = YES;
 	cell.textLabel.backgroundColor = MHColorCardDark;
@@ -898,7 +900,12 @@ static UIImage *MHTabIconInternal(NSString *key, BOOL selected,
 
 		UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
 		UIGraphicsEndImageContext();
-		return image;
+		// v1.2.2：返回可拉伸图。星期胶囊在 -layoutSubviews 里按分组卡实际宽度(约 300pt)
+		// 重排成 ~36pt 宽，原按 320pt 烘焙的图需靠 capInsets 自适应，圆角/描边才不糊。
+		CGFloat cap = MIN(radius, floor(MIN(size.width, size.height) / 2.0) - 1.0);
+		if (cap < 0) cap = 0;
+		return [image resizableImageWithCapInsets:
+			UIEdgeInsetsMake(cap, cap, cap, cap)];
 	}];
 }
 

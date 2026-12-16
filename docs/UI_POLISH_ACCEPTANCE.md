@@ -228,3 +228,37 @@ FINALPACKAGE=1 bash scripts/build.sh
 **改动文件**：`src/UI/AlarmViewController.m`（footer 文案、contentInset、audioCell/refreshAudioStatus 拆分 + updateAudioLabels）、`src/Autotest/MHAutotest.m`（test_shots 图 5 切「全部订阅」）。
 
 **人工复核建议**：闹钟页首屏确认 footer 单行且底部有留白、「闹钟播报清单」副标显示真实「N/N 音频已离线」而非「检查中…」；资讯页切「全部订阅」确认是单集纯列表，与「今日早报」明显不同。
+---
+
+## 附录 B · v1.2.2 极简补丁（2026-12-16 · 分支 `ui/ios6-native-polish`，基线 `b4cdbe1`）
+
+仅修复闹钟页 1:1 截图中的两处细节，纯 UI 调整，未触及业务逻辑 / 网络层 / plist 结构 / `mh_alarmd`。单次原子提交。
+
+### B.1 「六」按钮溢出分组白卡右边界
+
+**根因**：星期按钮 Cell 在创建时按 **320pt 屏宽** 计算芯片宽度（`chipW = (320 - side*2 - gap*6)/7 ≈ 39.4`），而分组表 cell 的**可视白卡约 300pt 宽**（左右各内缩约 10pt），7 颗按 320 排布的芯片整体右移，最右的「六」越过白卡圆角边界。
+
+**修复**：
+- 新增 `MHWeekdayCell : UITableViewCell` 子类，重写 `-layoutSubviews`：以 `CGRectGetWidth(self.contentView.bounds)`（≈300pt）为基准，左右各留 11pt、间距 4pt，`chipW = (可用宽度 - 6×4)/7 ≈ 36pt`，遍历 contentView 内的 `MHWeekdayChip` 按 `weekdayIndex` 排序后排布；「日」到「六」左右对称且完全落在圆角框内。
+- `weekdayCell` 改用 `MHWeekdayCell` 并把预设按钮打 tag=2001，供 `layoutSubviews` 识别重排；创建时仅给占位几何（按 300pt 估算），最终由 `layoutSubviews` 用真实宽度精排。
+- `MHStyle chipImageWithSize:` 改为返回 `resizableImageWithCapInsets:`（cap=圆角半径），使按旧尺寸烘焙的圆角/描边图在 36pt 新宽度下仍清晰、不糊。
+
+### B.2 分组卡片右侧竖向色差接缝
+
+**核查**：闹钟页（及 Briefing / Monitor / Settings 各 Grouped 页）原先 `cell.backgroundColor`、`contentView.backgroundColor` 与内部不透明 `UILabel` 底色都设成纯白 `#FFFFFF`，但 `contentView` 为不透明白，右侧 accessory（UISwitch / `>`）所在的 `backgroundView` 区域若渲染为原生 `#F7F7F7`，两段白会在 accessory 左侧形成一条竖向接缝。
+
+**修复（统一底色方案）**：`applyDarkThemeToCell` 及闹钟 4 个自定义 cell（时间/星期/渐强/播报清单）统一改为：`cell.backgroundColor = #FFFFFF`、`cell.contentView.backgroundColor = [UIColor clearColor]` 且 `contentView.opaque = NO`，让分组卡 `backgroundView` 的纯白统一透出（accessory 区与正文区同源同色），内部 opaque `UILabel` 保持 `#FFFFFF`。逐像素扫描闹钟截图：卡片内部（含 UISwitch / `>` 左侧）已无 `#F7F7F7` 竖条，整体均一纯白；四角圆角与灰底边距保持正常。Briefing / Monitor / Settings 复查同样均一无接缝。
+
+### B.3 验证结果（v1.2.2）
+
+| 项 | 结果 |
+| :-- | :-- |
+| armv7 release 构建 | ✅ 0 error；除 tool.mk/deprecation 外 0 警告（零新增） |
+| `scripts/verify.sh` 门禁 | ✅ 全绿（V7 PIE / 6.0 / SHA-1 / iOS7+ 符号全 0 / gzip / postinst） |
+| 真机全量自测 | ✅ **229 项断言 / 0 失败**：p0=19、p1=17、p2=14、p3=43、p4=38、p5=16、ui=10、p6=35、p7=37、probe2 无异常；CrashReporter 零新增 |
+| release 装机 + 冷启动 | ✅ 装数据分区（`/` 差值 0 KB）；冷启动正常（briefing 2026-12-16 / feeds 4 源 / 队列 5 轨） |
+| 截图 | ✅ 已重拍 `03_alarm.png` 与 `_all_composited.png`：`日`–`六` 七颗胶囊左右对称、`六` 完全落在圆角框内无溢出；卡片均一纯白无竖向接缝 |
+
+**改动文件**：`src/UI/AlarmViewController.m`（新增 `MHWeekdayCell` + `layoutSubviews` 重排、`weekdayCell` 改用子类并 tag 预设按钮、4 个自定义 cell 的 contentView 透明化）、`src/UI/MHStyle.m`（`chipImageWithSize` 返回可拉伸图、`applyDarkThemeToCell` 的 contentView 透明化）。
+
+**人工复核建议**：闹钟页「重复与音量」小节 7 颗星期按钮应左右对称、最右「六」不越界；各分组卡（含 UISwitch / `>` 右侧）整体纯白无竖线接缝。
