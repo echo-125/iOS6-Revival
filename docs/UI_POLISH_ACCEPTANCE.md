@@ -5,14 +5,17 @@
 版本号：保持 1.0.1（本轮只动 UI 层与自测，未动版本号）
 性质：**纯 UI 原生化打磨** —— 未改动业务逻辑、网络层、后端契约、plist 存储结构、`mh_alarmd` 后台闹钟机制。
 
+> **证据说明（2026-12-16 封版后）**：`MorningHubIOS6/evidence/` 下的截图与日志已按要求**全部删除**（目录现为空，仅留说明）。
+> 本文中 `evidence/...` 路径为当时的证据索引，文件已不在工作区；需要时可用 `scripts/autotest.sh shots` / `<mode>` 重新生成。
+
 ---
 
 ## 0. 交付摘要
 
 | 需求 | 状态 | 关键证据 |
 | :-- | :-- | :-- |
-| P0 六项（TabBar / 二级页层级 / 返回键 / 星期胶囊 / 选时弹层 / 对比度） | ✅ 全部完成 | §2 对照表、`evidence/screens_v12/` |
-| P1 六项（分组表统一 / 播报紧凑化 / 资讯分段栏+行高缓存 / 监控磁贴扁平化 / 闹钟引导 / 阅读页统一+原文跳转） | ✅ 全部完成（P1-3「纯列表形态」路由经核查不存在，见 §2） | §2 对照表、`evidence/screens_v12/` |
+| P0 六项（TabBar / 二级页层级 / 返回键 / 星期胶囊 / 选时弹层 / 对比度） | ✅ 全部完成 | §2 对照表（截图已随 `evidence/` 清理删除） |
+| P1 六项（分组表统一 / 播报紧凑化 / 资讯分段栏+行高缓存 / 监控磁贴扁平化 / 闹钟引导 / 阅读页统一+原文跳转） | ✅ 全部完成（P1-3「纯列表形态」路由经核查不存在，见 §2） | §2 对照表（截图已随 `evidence/` 清理删除） |
 | 编译（armv7 release） | ✅ 0 error，43 warning 全部为既有 tool.mk/deprecation（与基线一致，零新增） | §3.1 |
 | 真机全量自测 | ✅ 10 个模式 **229 项断言 / 0 失败**，CrashReporter 零新增 | §3.2 |
 | 静态门禁 `scripts/verify.sh` | ✅ 全绿（ARM V7 PIE / 6.0 / SHA-1 / iOS7+ 符号全 0 / gzip / postinst） | §3.3 |
@@ -83,16 +86,16 @@ FINALPACKAGE=1 bash scripts/build.sh
 
 | 模式 | checks | failures | 日志 |
 | :-- | --: | --: | :-- |
-| p0 基础环境 | 19 | 0 | `evidence/v12_logs/autotest_p0_v12.log` |
-| p1 音频链路 | 17 | 0 | `evidence/v12_logs/autotest_p1_v12.log` |
-| p2 床头 + 前台闹钟 + 内存稳定 | 14 | 0 | `evidence/v12_logs/autotest_p2_v12.log` |
-| p3 视觉验收 | 43 | 0 | `evidence/v12_logs/autotest_p3_v12.log` |
-| p4 主题一致性 + 首页 | 38 | 0 | `evidence/v12_logs/autotest_p4_v12.log` |
-| p5 零重叠 + 入口迁移 | 16 | 0 | `evidence/v12_logs/autotest_p5_v12.log` |
-| ui 页面真实内容 | 10 | 0 | `evidence/v12_logs/autotest_ui_v12.log` |
-| p6 多源 + 网络契约 | 35 | 0 | `evidence/v12_logs/autotest_p6_v12.log` |
-| p7 锁屏链路 + v1.1 自解析 | 37 | 0 | `evidence/v12_logs/autotest_p7_v12.log` |
-| probe2 窗口/层级/渲染探针 | 0 | 0 | `evidence/v12_logs/autotest_probe2_v12.log`（`PROBE2 done`，无 EXC） |
+| p0 基础环境 | 19 | 0 | `（日志已清理）` |
+| p1 音频链路 | 17 | 0 | `（日志已清理）` |
+| p2 床头 + 前台闹钟 + 内存稳定 | 14 | 0 | `（日志已清理）` |
+| p3 视觉验收 | 43 | 0 | `（日志已清理）` |
+| p4 主题一致性 + 首页 | 38 | 0 | `（日志已清理）` |
+| p5 零重叠 + 入口迁移 | 16 | 0 | `（日志已清理）` |
+| ui 页面真实内容 | 10 | 0 | `（日志已清理）` |
+| p6 多源 + 网络契约 | 35 | 0 | `（日志已清理）` |
+| p7 锁屏链路 + v1.1 自解析 | 37 | 0 | `（日志已清理）` |
+| probe2 窗口/层级/渲染探针 | 0 | 0 | `（日志已清理）`（`PROBE2 done`，无 EXC） |
 | **合计** | **229** | **0** | 与 v1.1 基线 229 项持平；CrashReporter 零新增 |
 
 **断言适配说明**（因本轮 UI 结构改动而更新，均保持同等覆盖度）：
@@ -110,7 +113,7 @@ FINALPACKAGE=1 bash scripts/build.sh
 | iOS7+ 符号（NSURLSession / MPRemoteCommandCenter / UIVisualEffectView / NSLayoutConstraint / CIQRCodeGenerator / UIAlertController） | 全 0 | 全 0 | 全 0 |
 | 体积 | 3741.5 KB | 51.7 KB | 3347.8 KB |
 
-其余：Info.plist（`com.he2000.morninghub` / MinimumOSVersion 6.0 / `morninghub` scheme / audio 后台）✓；postinst & prerm CRLF=0、权限 0755、含软链/uicache/LegacyApps ✓；deb 为 gzip ✓；`/Applications` 下无实体目录 ✓。完整输出见 `evidence/v12_logs/verify_release.txt`。
+其余：Info.plist（`com.he2000.morninghub` / MinimumOSVersion 6.0 / `morninghub` scheme / audio 后台）✓；postinst & prerm CRLF=0、权限 0755、含软链/uicache/LegacyApps ✓；deb 为 gzip ✓；`/Applications` 下无实体目录 ✓。完整输出当时见 `evidence/v12_logs/verify_release.txt`（该文件已随 `evidence/` 清理删除）。
 
 ### 3.4 源码静态扫描（本轮新增代码）
 
@@ -146,7 +149,7 @@ FINALPACKAGE=1 bash scripts/build.sh
 - `/Library/LaunchDaemons/`：`com.he2000.morninghub.sync.plist`、`com.he2000.morninghub.alarm.plist`、`com.he2000.morninghub.prefetch.plist` 三个都在，`launchctl list` 均已加载
 - `alarm_resolved_queue.plist`：5 轨（`mh_alarmd --prefetch` 重建，5 个文件校验通过）
 
-### 4.4 新截图（`evidence/screens_v12/`，`shots` 模式在真机 320×480 渲染）
+### 4.4 新截图（`evidence/screens_v12/`，`shots` 模式在真机 320×480 渲染；封版后已删除，可重拍）
 
 `01_briefing.png` · `02_news.png` · `03_alarm.png` · `04_monitor.png` · `05_news_list.png` · `06_detail.png` · `07_script.png` · `08_settings.png` · `09_alarm_picker.png` · `_all_composited.png`（3×3 汇总，2× 放大）。
 
@@ -209,7 +212,7 @@ FINALPACKAGE=1 bash scripts/build.sh
 **核查结论：情况 B（截图脚本拍重）**。逐项确认：
 - 源码中**不存在**任何「纯列表 / listOnly」独立页面或隐藏顶部切换条的模式（`grep listOnly|纯列表|sourceBar.hidden` 无命中）；
 - `AppDelegate openURL:` 只支持 `briefing/news/alarm/monitor/bedside`，无「纯列表」路由；
-- `evidence/screens_v12/02_news.png` 与 `05_news_list.png` 曾**字节完全相同**（MD5 一致），证明脚本把图 2 原地又拍了一遍。
+- `evidence/screens_v12/02_news.png` 与 `05_news_list.png` 曾**字节完全相同**（MD5 一致），证明脚本把图 2 原地又拍了一遍（当时证据，现已随 `evidence/` 清理）。
 - 切换条本身渲染正常（`refreshSourceChips` 已把选中项画成蓝色渐变+白字），无 UI 缺陷；上屏第 4 颗胶囊右缘略有渐隐是「>4 个源可横滑」的正常提示。
 
 **修复（纯截图脚本）**：`test_shots` 中在拍 `05_news_list.png` 前，把资讯页切到「全部订阅」（`UISegmentedControl.selectedSegmentIndex=1` 或 >4 源分支下 tag==1 的胶囊按钮 `sendActionsForControlEvents:UIControlEventTouchUpInside`），使其展示**全部订阅单集的纯列表形态**（导航按钮变「同步/投喂」、内容为各订阅源最新单集，明显区别于图 2 的「今日早报 / 往期·播报稿」）。`MHLog` 记录 `SHOT 05 切到全部订阅 switched=1`。重拍后两图 MD5 已不同。
@@ -316,22 +319,23 @@ FINALPACKAGE=1 bash scripts/build.sh
 
 | 文档 | 更新内容 |
 | :-- | :-- |
-| `MorningHubIOS6/README.md` | 新增「版本历史（封版 tag）」与「v1.2 原生化打磨与 v1.2.2 封版」两节；修正 TabBar 说明（**绝不设 `tabBar.tintColor`**，只设 `selectedImageTintColor`）；二进制体积更新为 v1.2.2（3741.6 / 51.7 / 3347.8 KB）；真机自测表更新为 v1.2.2（p0–p7 + ui + probe2，合计 229/0）；末尾 evidence 表改为 `screens_v12/` + `v12_logs/` |
-| `MorningHubIOS6/evidence/README.md` | 按清理后的实际内容重写（仅 `screens_v12/` + `v12_logs/`），并记录被删除项与原因 |
+| `MorningHubIOS6/README.md` | 新增「版本历史（封版 tag）」与「v1.2 原生化打磨与 v1.2.2 封版」两节；修正 TabBar 说明（**绝不设 `tabBar.tintColor`**，只设 `selectedImageTintColor`）；二进制体积更新为 v1.2.2（3741.6 / 51.7 / 3347.8 KB）；真机自测表更新为 v1.2.2（p0–p7 + ui + probe2，合计 229/0）；末尾 evidence 表更新为「封版后已清空」说明 |
+| `MorningHubIOS6/evidence/README.md` | 重写为「目录已清空 + 重新生成方法」说明，并记录删除项与原因 |
 | 本文档 | 追加附录 A（v1.2.1）、附录 B（v1.2.2）、附录 C（v1.2.2 封版）与本附录 D |
 
 ### D.2 删除的历史截图与临时文件（仅限 `MorningHubIOS6/` 目录内）
 
 | 删除项 | 类别 | 原因 |
 | :-- | :-- | :-- |
+| `MorningHubIOS6/evidence/screens_v12/`、`evidence/v12_logs/` | 截图 / 日志 | 按要求一并删除；`evidence/` 现为空（仅留 README 说明） |
 | `MorningHubIOS6/evidence/screens_v11/` | 历史截图 | v1.1 浅色 UI 截图，已被 v1.2.2 取代 |
 | `evidence/seal_logs/`、`evidence/live/` | 历史日志/现场转储 | v1.0.1 封版日志与闹钟事故转储，结论已并入本文档 |
-| `evidence/V11_FINAL_REPORT.md`、`GOAL_FINAL_REPORT.md`、`SEAL_REVIEW_REPORT.md`、`autotest.log`、`autotest_p7_v11.log`、`crash-*.txt` | 历史报告/日志 | 已被 `screens_v12/` + `v12_logs/` 与本文档取代 |
+| `evidence/V11_FINAL_REPORT.md`、`GOAL_FINAL_REPORT.md`、`SEAL_REVIEW_REPORT.md`、`autotest.log`、`autotest_p7_v11.log`、`crash-*.txt` | 历史报告/日志 | 已被本文档取代 |
 | `evidence/df-*-before/after.txt` | 临时文件 | `install.sh` 的分区测量临时输出 |
 | `MorningHubIOS6/.theos/` | 临时/构建缓存 | 编译中间产物、调试脚本、裁剪图、临时 dump（约 29 MB，可随时重建） |
 | `packages/com.he2000.morninghub_1.0.1_iphoneos-arm.deb` | 旧产物 | 被 1.2.2 封版包取代（保留 `com.he2000.morninghub_1.2.2_iphoneos-arm.deb` 与 `MorningHubIOS6.ipa`） |
 
-> 保留：`evidence/screens_v12/`（v1.2.2 真机截图 9 页 + 3×3 汇总）、`evidence/v12_logs/`（p0–p7 + ui + probe2 全量日志 + 构建/门禁输出）、`packages/com.he2000.morninghub_1.2.2_iphoneos-arm.deb`（封版产物）、`.mh_secrets`（本机配置，gitignore）。
+> 保留：`packages/com.he2000.morninghub_1.2.2_iphoneos-arm.deb`（封版产物）、`.mh_secrets`（本机配置，gitignore）。`evidence/` 已清空，仅留 `README.md` 说明（截图/日志按要求全部删除，可用 `scripts/autotest.sh shots` 重拍、`scripts/autotest.sh <mode>` 重跑）。
 
 > **范围更正（2026-12-16）**：本次清理严格限于 `MorningHubIOS6/` 项目目录内。
 > 仓库根目录的 `README.md` 与 `docs/IMG_0153.PNG`–`IMG_0156.PNG` 曾被误改/误删，

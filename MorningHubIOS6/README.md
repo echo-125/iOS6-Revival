@@ -787,12 +787,11 @@ PASS P6 文稿：详情页高度随文稿增长（长文稿可滚动）    conte
 | 闹钟进程 PID | `/var/mobile/Library/Application Support/MorningHub/alarmd.pid` |
 | 自测触发器 | `/var/mobile/morninghub_autotest.trigger` |
 
-验收证据在 `evidence/`（完整清单见 `evidence/README.md`；v1.2.2 封版后已清理历史截图与临时文件）：
+验收证据：v1.2.2 封版后 `evidence/` 已按要求**清空**（历史截图与临时文件全部删除），
+仅保留说明文件；`evidence/` 为空是预期状态。
 
 | 文件 | 内容 |
 | :-- | :-- |
-| `screens_v12/` | v1.2.2 真机 1:1 渲染截图（9 页 + `_all_composited.png` 3×3 汇总） |
-| `v12_logs/` | v1.2.2 全量自测日志（p0–p7 + ui + probe2）与 release 构建/门禁输出 |
-| `README.md` | evidence 清单与清理记录 |
+| `evidence/README.md` | 清理记录 + 如何用 `scripts/autotest.sh shots` / `<mode>` 重新生成截图与日志 |
 
 > 历史结论（v1.0.1 封版、v1.1 闹钟多点连播修复、v1.2 / v1.2.1 / v1.2.2 UI 打磨与封版）统一保留在仓库 `docs/UI_POLISH_ACCEPTANCE.md`。
