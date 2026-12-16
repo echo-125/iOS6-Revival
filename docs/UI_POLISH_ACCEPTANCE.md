@@ -317,15 +317,13 @@ FINALPACKAGE=1 bash scripts/build.sh
 | 文档 | 更新内容 |
 | :-- | :-- |
 | `MorningHubIOS6/README.md` | 新增「版本历史（封版 tag）」与「v1.2 原生化打磨与 v1.2.2 封版」两节；修正 TabBar 说明（**绝不设 `tabBar.tintColor`**，只设 `selectedImageTintColor`）；二进制体积更新为 v1.2.2（3741.6 / 51.7 / 3347.8 KB）；真机自测表更新为 v1.2.2（p0–p7 + ui + probe2，合计 229/0）；末尾 evidence 表改为 `screens_v12/` + `v12_logs/` |
-| `README.md`（仓库根） | 移除被删除的历史截图章节；「项目一览 / Projects」补入 `MorningHubIOS6`（v1.2.2 已封版、229/229、门禁全绿）；「仓库状态」更新为当前分支 `ui/ios6-native-polish` 与封版 tag；英文简介「two」更正为「four」 |
 | `MorningHubIOS6/evidence/README.md` | 按清理后的实际内容重写（仅 `screens_v12/` + `v12_logs/`），并记录被删除项与原因 |
 | 本文档 | 追加附录 A（v1.2.1）、附录 B（v1.2.2）、附录 C（v1.2.2 封版）与本附录 D |
 
-### D.2 删除的历史截图与临时文件
+### D.2 删除的历史截图与临时文件（仅限 `MorningHubIOS6/` 目录内）
 
 | 删除项 | 类别 | 原因 |
 | :-- | :-- | :-- |
-| `docs/IMG_0153.PNG` – `IMG_0156.PNG` | 历史截图（曾入库） | Kumone / MyWeather 旧截图，已从仓库根 README 移除引用并 `git rm` |
 | `MorningHubIOS6/evidence/screens_v11/` | 历史截图 | v1.1 浅色 UI 截图，已被 v1.2.2 取代 |
 | `evidence/seal_logs/`、`evidence/live/` | 历史日志/现场转储 | v1.0.1 封版日志与闹钟事故转储，结论已并入本文档 |
 | `evidence/V11_FINAL_REPORT.md`、`GOAL_FINAL_REPORT.md`、`SEAL_REVIEW_REPORT.md`、`autotest.log`、`autotest_p7_v11.log`、`crash-*.txt` | 历史报告/日志 | 已被 `screens_v12/` + `v12_logs/` 与本文档取代 |
@@ -334,3 +332,8 @@ FINALPACKAGE=1 bash scripts/build.sh
 | `packages/com.he2000.morninghub_1.0.1_iphoneos-arm.deb` | 旧产物 | 被 1.2.2 封版包取代（保留 `com.he2000.morninghub_1.2.2_iphoneos-arm.deb` 与 `MorningHubIOS6.ipa`） |
 
 > 保留：`evidence/screens_v12/`（v1.2.2 真机截图 9 页 + 3×3 汇总）、`evidence/v12_logs/`（p0–p7 + ui + probe2 全量日志 + 构建/门禁输出）、`packages/com.he2000.morninghub_1.2.2_iphoneos-arm.deb`（封版产物）、`.mh_secrets`（本机配置，gitignore）。
+
+> **范围更正（2026-12-16）**：本次清理严格限于 `MorningHubIOS6/` 项目目录内。
+> 仓库根目录的 `README.md` 与 `docs/IMG_0153.PNG`–`IMG_0156.PNG` 曾被误改/误删，
+> 现已从封版提交 `6236721` 原样恢复（根 README 未保留任何改动）。
+> `docs/UI_POLISH_ACCEPTANCE.md`（本文件）是按早前任务要求产出的 MorningHubIOS6 验收报告，予以保留。

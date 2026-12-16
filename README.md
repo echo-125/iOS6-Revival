@@ -6,6 +6,16 @@
 
 [中文说明](#zh) · [English](#en)
 
+## Screenshots / 真机截图 (640×960)
+
+| KumoneIOS6 — Playlists & 3×2 Grid / 歌单首页与宫格 | KumoneIOS6 — Now Playing / 正在播放与私人 FM |
+| :-- | :-- |
+| ![KumoneIOS6 Playlists](docs/IMG_0153.PNG) | ![KumoneIOS6 Now Playing](docs/IMG_0154.PNG) |
+
+| KumoneIOS6 — Bilingual Lyrics / 双语滚动歌词 | MyWeather — Live Weather & 24h Curve / 实时天气与 24 小时曲线 |
+| :-- | :-- |
+| ![KumoneIOS6 Lyrics](docs/IMG_0155.PNG) | ![MyWeather Live](docs/IMG_0156.PNG) |
+
 ---
 
 <a id="zh"></a>
@@ -25,7 +35,6 @@
 | [lumone-ios6](lumone-ios6/) | `LumoneIOS6` / `com.lumone.ios6` | `lmone://` | **v2.0.0 已封版装机**，`suite=all` 140/140、门禁全绿 | **网易云音乐客户端**。本地回环音频代理（`127.0.0.1`）解决 iOS 6 无法直连现代 TLS CDN；单播放器复用切歌（8.13 ms）；三源解锁 + RTC 音乐闹钟（含 `LumoneAlarmHook.dylib`）。Obsidian Studio 暗夜 UI |
 | [WeatherIOS6](WeatherIOS6/) | `MyWeather` / `com.you.myweather` | `myweather://` | 已上真机，62 项自测全通 | 天气 App。**6 个 HTTPS 数据源**（Open-Meteo / 中国天气网 / MET Norway / wttr.in / NWS）、多城市管理、日出日落弧线、24h / 7 日温度曲线 |
 | [kumone-ios6](kumone-ios6/) | `KumoneIOS6` / `com.kumone.ios6` | `kumone://` | 已上真机，v1.3.1 全量回归 68/68 通过 | 独立直连网易云音乐客户端（`eapi` AES-128-ECB + 二维码扫码登录）。双 `AVPlayer` 待命预加载、个人云盘、本地曲库三层歌词、睡眠定时与熄屏 RTC 音乐闹钟（含 `KumoneAlarmHook.dylib`）。Lumone 的前身，与 Lumone 同机共存 |
-| [MorningHubIOS6](MorningHubIOS6/) | `MorningHubIOS6` / `com.he2000.morninghub` | `morninghub://` | **v1.2.2 已封版装机**，p0–p7 + ui + probe2 共 229/229、门禁全绿 | **科技早报闹钟 + 阅读 + 云主机监控**。多源音频连播、锁屏免解锁自动播报（launchd + `mh_alarmd`）、AI/科技订阅阅读、Docker/服务实时监控、床头常亮副屏。原生 iOS 6 浅色 UI（v1.2 打磨） |
 | [templates/project](templates/project/) | `APPNAME` 占位 | — | 模板 | 新项目脚手架模板，配合 [scripts/new-project.sh](scripts/new-project.sh) 使用 |
 
 ### 环境要求
@@ -142,10 +151,10 @@ iOS 6.1.3 真机无法运行 XCUITest / instruments，项目采用「App 内置�
 
 ### 仓库状态
 
-- 远程：`https://github.com/echo-125/iOS6-Revival.git`
-- 当前开发分支：`ui/ios6-native-polish`（已推送，跟踪 `origin/ui/ios6-native-polish`）
-- 最新封版：`morninghub-ios6-v1.2.2-sealed`（MorningHubIOS6 `1.2.2`）
-- 分支差异：`git log --oneline origin/main..HEAD`
+- 远程：`https://github.com/echo-125/iOS6-Revival.git`（`origin/main`）
+- 本地 `main` 领先远程 **54 个提交**、落后 0，尚未推送。
+- 与远程相比：新增 305 个文件（`lumone-ios6/` 226、`MorningHubIOS6/` 76、`LegacyNetworkKit/` 3）、删除 20（`LNKPoC/`）、修改 10。
+- 查看差异：`python scripts/remote_diff.py`
 
 ---
 
@@ -153,7 +162,7 @@ iOS 6.1.3 真机无法运行 XCUITest / instruments，项目采用「App 内置�
 
 ## English
 
-This repository hosts **four device-verified native iOS 6 applications**, a modern HTTPS networking library, a reusable Theos project scaffold, and practical engineering documentation for developing modern-feeling apps on classic 32-bit hardware.
+This repository hosts **two device-verified native iOS 6 applications**, a modern HTTPS networking library, a reusable Theos project scaffold, and practical engineering documentation for developing modern-feeling apps on classic 32-bit hardware.
 
 > No Swift, SwiftUI, Flutter, or React Native runtime exists on iOS 6; everything here is written in Objective-C / C / C++.
 > The device ships OpenSSL `0.9.8zg` (no TLS 1.2), so modern strict HTTPS endpoints fail handshake — verified: `api.met.no`, `wttr.in`, `api.weather.gov` and `api.open-meteo.com` all answer `tlsv1 alert protocol version` to the system stack.
@@ -167,7 +176,6 @@ This repository hosts **four device-verified native iOS 6 applications**, a mode
 | [lumone-ios6](lumone-ios6/) | `LumoneIOS6` / `com.lumone.ios6` | `lmone://` | **v2.0.0 sealed & installed**, `suite=all` 140/140, all gates green | **NetEase Cloud Music client**. A loopback audio proxy (`127.0.0.1`) bridges iOS 6 to modern-TLS CDNs; single-reused-`AVPlayer` track switching (8.13 ms); 3-source unlock + RTC music alarm (`LumoneAlarmHook.dylib`). Obsidian Studio dark UI |
 | [WeatherIOS6](WeatherIOS6/) | `MyWeather` / `com.you.myweather` | `myweather://` | Verified on device (62/62 checks passed) | Native weather app with **6 HTTPS sources** (Open-Meteo / Weather China / MET Norway / wttr.in / NWS), multi-city management, sunrise/sunset arc, 24h & 7-day temperature curves |
 | [kumone-ios6](kumone-ios6/) | `KumoneIOS6` / `com.kumone.ios6` | `kumone://` | Verified on device (`v1.3.1`, 68/68 checks passed) | Standalone direct-connect NetEase Cloud Music client (`eapi` AES-128-ECB + QR login) with dual-`AVPlayer` standby preloading, Cloud Disk, 3-tier local lyrics, sleep timer, and screen-off RTC Music Alarm (`KumoneAlarmHook.dylib`). Predecessor of Lumone; coexists with it |
-| [MorningHubIOS6](MorningHubIOS6/) | `MorningHubIOS6` / `com.he2000.morninghub` | `morninghub://` | **v1.2.2 sealed & installed**, 229/229 checks (p0–p7 + ui + probe2), all gates green | **Daily tech-briefing alarm + reader + host monitor**. Multi-source audio chain, lock-screen auto-briefing (`launchd` + `mh_alarmd`), AI/tech subscription reading, Docker/service monitoring, bedside always-on display. Native iOS 6 light UI (v1.2 polish) |
 | [templates/project](templates/project/) | `APPNAME` placeholder | — | Template | Project scaffold used by [scripts/new-project.sh](scripts/new-project.sh) |
 
 ### Requirements
