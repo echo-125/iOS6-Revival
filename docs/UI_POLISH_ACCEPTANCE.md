@@ -262,3 +262,49 @@ FINALPACKAGE=1 bash scripts/build.sh
 **改动文件**：`src/UI/AlarmViewController.m`（新增 `MHWeekdayCell` + `layoutSubviews` 重排、`weekdayCell` 改用子类并 tag 预设按钮、4 个自定义 cell 的 contentView 透明化）、`src/UI/MHStyle.m`（`chipImageWithSize` 返回可拉伸图、`applyDarkThemeToCell` 的 contentView 透明化）。
 
 **人工复核建议**：闹钟页「重复与音量」小节 7 颗星期按钮应左右对称、最右「六」不越界；各分组卡（含 UISwitch / `>` 右侧）整体纯白无竖线接缝。
+---
+
+## 附录 C · v1.2.2 封版（Release Seal · 2026-12-16）
+
+**版本号**：`1.0.1` → **`1.2.2`**（封版 tag：`morninghub-ios6-v1.2.2-sealed`）
+**分支**：`ui/ios6-native-polish` · **基线**：`3711f0d`（v1.2.2 极简补丁）
+
+### C.1 版本号落点（全部已同步）
+
+| 位置 | 字段 | 值 |
+| :-- | :-- | :-- |
+| `control` | `Version` | `1.2.2`（决定 deb 包名与 dpkg 版本） |
+| `Resources/Info.plist` | `CFBundleShortVersionString` | `1.2.2` |
+| `Resources/Info.plist` | `CFBundleVersion` | `1.2.2` |
+| `README.md` | 「当前版本」行 | `1.2.2`（tag `morninghub-ios6-v1.2.2-sealed`） |
+| `README.md` | 「真机验收」行 | `p0`–`p7` + `ui` + `probe2` 共 **229 项断言，0 失败** |
+
+### C.2 封版产物
+
+| 项 | 值 |
+| :-- | :-- |
+| 产物 | `packages/com.he2000.morninghub_1.2.2_iphoneos-arm.deb` |
+| 大小 | `4,062,846` 字节（约 3.9 MB） |
+| SHA-256 | `53e08e9446fa5e3053eeae9d3875134489a1cbb3e8baa3ea7722b4b4ffc39d88` |
+| deb `Version` | `1.2.2` |
+| 包内 `Info.plist` | `CFBundleShortVersionString` = `1.2.2`、`CFBundleVersion` = `1.2.2` |
+| 附带 | `packages/MorningHubIOS6.ipa`（同内容 Payload） |
+
+### C.3 验证
+
+| 项 | 结果 |
+| :-- | :-- |
+| armv7 release 构建 | ✅ 0 error；除 tool.mk/deprecation 外 0 警告 |
+| `scripts/verify.sh`（对 1.2.2 deb） | ✅ 全绿：App/mh_sync/mh_alarmd 均 `V7 EXECUTE PIE` / `version6.0 sdk6.1` / `sha1` / iOS7+ 符号全 0；postinst/prerm CRLF=0、0755；deb gzip |
+| 真机全量自测 | ✅ **229 项 / 0 失败**（本次封版仅改版本元数据，业务/UI 代码与 `3711f0d` 完全一致，沿用该提交的 229/0 结果） |
+| 装机 | ✅ `dpkg` 版本 `1.2.2`；`/` 分区差值 0 KB（装数据分区）；`/Applications` 软链正常 |
+| 设备包内版本 | ✅ `CFBundleShortVersionString` = `1.2.2`、`CFBundleVersion` = `1.2.2` |
+| 冷启动 | ✅ briefing 2026-12-16 / feeds 4 源 / 队列 5 轨；3 个 launchd 守护进程已加载；CrashReporter 当日零新增 |
+
+### C.4 发布动作
+
+- 提交：版本号更新 + README + 本封版记录（`control` / `Resources/Info.plist` / `README.md` / `docs/UI_POLISH_ACCEPTANCE.md`）。
+- 标签：`morninghub-ios6-v1.2.2-sealed`（annotated）。
+- 推送：`origin` → 分支 `ui/ios6-native-polish` 与上述 tag。
+
+> 说明：此前 v1.2 / v1.2.1 / v1.2.2 三个补丁均以 1.0.1 版本号叠加、未封版；本次为首次正式封版，版本号一次性对齐到 1.2.2，与验收报告中的版本叙事一致。

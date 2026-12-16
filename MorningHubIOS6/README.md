@@ -8,12 +8,12 @@ iOS 6.1.3 / armv7 / iPhone 4s 越狱设备上的原生 Objective-C 客户端，
 
 | 项 | 值 |
 | :-- | :-- |
-| 当前版本 | **1.0.1**（tag `morninghub-ios6-v1.0.1-sealed`） |
+| 当前版本 | **1.2.2**（tag `morninghub-ios6-v1.2.2-sealed`） |
 | bundle id | `com.he2000.morninghub` |
 | URL scheme | `morninghub://`（`briefing` / `news` / `alarm` / `monitor` / `bedside`） |
 | 目标平台 | `iPhone4,1` / iOS 6.1.3 / armv7 / 512 MB |
 | 安装位置 | `/var/mobile/LegacyApps/MorningHubIOS6.app`（数据分区）+ `/Applications` 软链 |
-| 真机验收 | `p0`–`p7` 共 **202 项断言，0 失败**，CrashReporter 零新增 |
+| 真机验收 | `p0`–`p7` + `ui` + `probe2` 共 **229 项断言，0 失败**，CrashReporter 零新增 |
 
 三个可执行文件：
 
