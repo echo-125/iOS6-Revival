@@ -10,7 +10,7 @@
 #import "MHToast.h"
 
 static const CGFloat kScriptHMargin = 16.0;      // 左右内边距
-static const CGFloat kScriptLineSpacing = 8.0;   // 正文 16.5pt + 8pt 行距
+static const CGFloat kScriptLineSpacing = 6.0;   // 正文 15pt + 6pt 行距（v1.2 与详情页统一）
 static const CGFloat kMiniBarHeight = 48.0;
 static const CGFloat kProgressBarHeight = 2.0;
 
@@ -75,7 +75,7 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 	self = [super initWithFrame:frame];
 	if (self) {
 		self.opaque = YES;
-		self.backgroundColor = MHColorMiniBar;
+		self.backgroundColor = MHColorHex(0xF7F7F9);
 
 		CGFloat w = frame.size.width;
 		CGFloat h = frame.size.height;
@@ -117,7 +117,7 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 		_rateButton.titleLabel.font = MHFontBold(11.0);
 		[_rateButton setBackgroundImage:
 			[MHStyle roundedImageWithSize:CGSizeMake(rateW, rateH) radius:rateH / 2.0
-				fill:MHColorHex(0x1E2A3A) border:MHColorHex(0x2F4257) borderWidth:1]
+				fill:MHColorHex(0xE5E5EA) border:MHColorHex(0xC8C7CC) borderWidth:1]
 			forState:UIControlStateNormal];
 		_rateButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
 		[self addSubview:_rateButton];
@@ -129,7 +129,7 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 			CGRectMake(timeX, kProgressBarHeight,
 				timeW, h - kProgressBarHeight)];
 		_timeLabel.font = MHFontMonoBold(12.0);
-		_timeLabel.textColor = MHColorHex(0xC7D2E0);
+		_timeLabel.textColor = MHColorTextMuted;
 		_timeLabel.textAlignment = NSTextAlignmentCenter;
 		_timeLabel.text = @"0:00 / —:—";
 		_timeLabel.backgroundColor = [UIColor clearColor];
@@ -197,6 +197,16 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 
 @implementation BroadcastScriptViewController
 
+- (id)init
+{
+	self = [super init];
+	if (self) {
+		// 必须在 init 里设：UIKit 在 push 那一刻就读取该属性。
+		self.hidesBottomBarWhenPushed = YES;
+	}
+	return self;
+}
+
 - (NSInteger)renderedParagraphCount
 {
 	return _paragraphCount;
@@ -218,7 +228,7 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 		[NSString stringWithFormat:@"%@ 播报稿", briefing.date] : @"播报稿";
 
 	self.view.opaque = YES;
-	self.view.backgroundColor = MHColorPageDark;
+	self.view.backgroundColor = MHColorCardDark;
 
 	_paragraphCount = 0;
 	_sectionTitles = [NSMutableArray array];
@@ -233,17 +243,17 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 
 	_scrollView = [[UIScrollView alloc] initWithFrame:
 		CGRectMake(0, 0, w, bounds.size.height - barH)];
-	_scrollView.backgroundColor = MHColorPageDark;
+	_scrollView.backgroundColor = MHColorCardDark;
 	_scrollView.opaque = YES;
 	_scrollView.alwaysBounceVertical = YES;
-	_scrollView.indicatorStyle = UIScrollViewIndicatorStyleWhite;
+	_scrollView.indicatorStyle = UIScrollViewIndicatorStyleBlack;
 	_scrollView.autoresizingMask = UIViewAutoresizingFlexibleWidth |
 		UIViewAutoresizingFlexibleHeight;
 	[self.view addSubview:_scrollView];
 
 	CGFloat y = 14.0;
 
-	// ---------- 顶部标题头卡（#1B212C + #293241 描边 + 左侧 3pt 蓝竖条） ----------
+	// ---------- 顶部标题头（干净纸面，无描边卡片、无粗蓝竖条） ----------
 	NSString *script = briefing.broadcastScript;
 	NSUInteger chars = [script length];
 	NSTimeInterval duration = briefing.audio.durationSec;
@@ -256,50 +266,37 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 	if (duration > 0)
 		[headMeta addObject:[NSString stringWithFormat:@"时长 %@", MHFormatDuration(duration)]];
 
-	CGFloat headH = 66.0;
-	UIView *headCard = [[UIView alloc] initWithFrame:
-		CGRectMake(kScriptHMargin, y, contentW, headH)];
-	headCard.opaque = YES;
-	headCard.backgroundColor = MHColorCardDark;
-	headCard.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[_scrollView addSubview:headCard];
-
-	UIImageView *headBg = [[UIImageView alloc] initWithFrame:headCard.bounds];
-	headBg.image = [MHStyle darkCardImageWithSize:CGSizeMake(contentW, headH) radius:11];
-	headBg.opaque = YES;
-	headBg.autoresizingMask = UIViewAutoresizingFlexibleWidth |
-		UIViewAutoresizingFlexibleHeight;
-	[headCard addSubview:headBg];
-
-	// 左侧 3pt 主题蓝竖条
-	UIView *headRule = [[UIView alloc] initWithFrame:CGRectMake(14, 14, 3, headH - 28)];
-	headRule.backgroundColor = MHColorAccent;
-	headRule.opaque = YES;
-	[headCard addSubview:headRule];
-
+	CGFloat headH = 56.0;
 	UILabel *headTitleLabel = [[UILabel alloc] initWithFrame:
-		CGRectMake(26, 13, contentW - 40, 24)];
-	headTitleLabel.font = MHFontBold(17.0);
-	headTitleLabel.textColor = MHColorTextPrimaryDark;
+		CGRectMake(kScriptHMargin, y, contentW, 26)];
+	headTitleLabel.font = MHFontBold(18.0);
+	headTitleLabel.textColor = MHColorTextTitle;
 	headTitleLabel.text = headTitle;
-	headTitleLabel.backgroundColor = [UIColor clearColor];
-	headTitleLabel.opaque = NO;
+	headTitleLabel.backgroundColor = MHColorCardDark;
+	headTitleLabel.opaque = YES;
 	headTitleLabel.adjustsFontSizeToFitWidth = YES;
 	headTitleLabel.minimumScaleFactor = 0.8;
 	headTitleLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[headCard addSubview:headTitleLabel];
+	[_scrollView addSubview:headTitleLabel];
 
 	UILabel *headMetaLabel = [[UILabel alloc] initWithFrame:
-		CGRectMake(26, 39, contentW - 40, 17)];
+		CGRectMake(kScriptHMargin, y + 30, contentW, 17)];
 	headMetaLabel.font = MHFontRegular(13.0);
 	headMetaLabel.textColor = MHColorTextMuted;
 	headMetaLabel.text = [headMeta componentsJoinedByString:@" · "];
-	headMetaLabel.backgroundColor = [UIColor clearColor];
-	headMetaLabel.opaque = NO;
+	headMetaLabel.backgroundColor = MHColorCardDark;
+	headMetaLabel.opaque = YES;
 	headMetaLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[headCard addSubview:headMetaLabel];
+	[_scrollView addSubview:headMetaLabel];
 
-	y += headH + 12.0;
+	UIView *headSep = [[UIView alloc] initWithFrame:
+		CGRectMake(kScriptHMargin, y + headH - 6, contentW, 1.0)];
+	headSep.backgroundColor = MHColorHex(0xD8DBE0);
+	headSep.opaque = YES;
+	[_scrollView addSubview:headSep];
+
+	y += headH + 8.0;
+
 
 	// ---------- 段落 ----------
 	if ([script length] == 0) {
@@ -401,31 +398,24 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 	return out;
 }
 
-// 单段：可选章节眉标 + 正文（16.5pt + 8pt 行距）。返回下一段的 y。
+// 单段：可选小节标题（14pt Bold #385487）+ 1px 浅灰分割线 + 正文（15pt，行距 6pt）。
+// 无卡片外框、无左侧粗蓝竖条 —— 与资讯详情页共用同一套阅读排版层级。
 - (CGFloat)appendParagraph:(NSString *)text
                    section:(NSString *)section
                        atY:(CGFloat)y
                   contentW:(CGFloat)contentW
 {
-	CGFloat cardX = kScriptHMargin;
-	CGFloat innerPad = 15.0;
-	CGFloat textW = contentW - innerPad * 2;
+	CGFloat textW = contentW;
 
-	CGFloat sectionH = 0;
-	if ([section length] > 0)
-		sectionH = 18.0 + 8.0;   // 眉标高度 + 与正文的间距
-
-	// 正文用 NSAttributedString + NSMutableParagraphStyle 设置行距（iOS 6.0 原生属性）。
 	NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
 	style.lineSpacing = kScriptLineSpacing;
 	// iOS 6 必须显式 Left；Natural/Justified 在渲染 NSString 时会抛异常导致闪退。
 	style.alignment = NSTextAlignmentLeft;
 	style.lineBreakMode = NSLineBreakByWordWrapping;
-	style.alignment = NSTextAlignmentLeft;
 
 	NSAttributedString *body = [[NSAttributedString alloc] initWithString:text
 		attributes:@{
-			NSFontAttributeName: MHFontRegular(16.5),
+			NSFontAttributeName: MHFontRegular(15.0),
 			NSForegroundColorAttributeName: MHColorTextBody,
 			NSParagraphStyleAttributeName: style
 		}];
@@ -435,54 +425,35 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 		context:nil];
 	CGFloat bodyH = ceilf(bodyRect.size.height) + 2.0;
 
-	CGFloat cardH = innerPad + sectionH + bodyH + innerPad;
-
-	UIView *card = [[UIView alloc] initWithFrame:
-		CGRectMake(cardX, y, contentW, cardH)];
-	card.opaque = YES;
-	card.backgroundColor = MHColorCardDark;
-	card.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[_scrollView addSubview:card];
-
-	UIImageView *bg = [[UIImageView alloc] initWithFrame:card.bounds];
-	bg.image = [MHStyle darkCardImageWithSize:CGSizeMake(contentW, cardH) radius:11];
-	bg.opaque = YES;
-	bg.autoresizingMask = UIViewAutoresizingFlexibleWidth |
-		UIViewAutoresizingFlexibleHeight;
-	[card addSubview:bg];
-
-	CGFloat textY = innerPad;
-
 	if ([section length] > 0) {
-		// 眉标：13.5pt 粗体 #38BDF8 + 左侧 3pt 主题蓝竖条
-		UIView *tick = [[UIView alloc] initWithFrame:
-			CGRectMake(innerPad, textY + 4, 3, 13)];
-		tick.backgroundColor = MHColorAccent;
-		tick.opaque = YES;
-		[card addSubview:tick];
-
 		UILabel *sectionLabel = [[UILabel alloc] initWithFrame:
-			CGRectMake(innerPad + 9, textY, textW - 9, 18)];
-		sectionLabel.font = MHFontBold(13.5);
-		sectionLabel.textColor = MHColorAccent;
+			CGRectMake(kScriptHMargin, y, textW, 18)];
+		sectionLabel.font = MHFontBold(14.0);
+		sectionLabel.textColor = MHColorValueBlue;
 		sectionLabel.text = section;
-		sectionLabel.backgroundColor = [UIColor clearColor];
-		sectionLabel.opaque = NO;
-		[card addSubview:sectionLabel];
+		sectionLabel.backgroundColor = MHColorCardDark;
+		sectionLabel.opaque = YES;
+		[_scrollView addSubview:sectionLabel];
+		y += 18.0 + 5.0;
 
-		textY += sectionH;
+		UIView *sep = [[UIView alloc] initWithFrame:
+			CGRectMake(kScriptHMargin, y, textW, 1.0)];
+		sep.backgroundColor = MHColorHex(0xD8DBE0);
+		sep.opaque = YES;
+		[_scrollView addSubview:sep];
+		y += 1.0 + 8.0;
 	}
 
 	UILabel *bodyLabel = [[UILabel alloc] initWithFrame:
-		CGRectMake(innerPad, textY, textW, bodyH)];
+		CGRectMake(kScriptHMargin, y, textW, bodyH)];
 	bodyLabel.attributedText = body;
 	bodyLabel.numberOfLines = 0;
-	bodyLabel.backgroundColor = [UIColor clearColor];
-	bodyLabel.opaque = NO;
+	bodyLabel.backgroundColor = MHColorCardDark;
+	bodyLabel.opaque = YES;
 	bodyLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[card addSubview:bodyLabel];
+	[_scrollView addSubview:bodyLabel];
 
-	return y + cardH + 10.0;
+	return y + bodyH + 14.0;
 }
 
 #pragma mark - 迷你播放条

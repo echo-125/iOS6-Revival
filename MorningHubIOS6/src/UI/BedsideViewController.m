@@ -114,7 +114,7 @@ static const CGFloat kDateWeatherWidth = 300.0;
 		CGRectMake(0, (h - clockH) / 2.0, w, clockH)];
 	_clockLabel.font = MHFontMonoBold(kClockFontSize);
 	_clockLabel.textAlignment = NSTextAlignmentCenter;
-	_clockLabel.textColor = MHColorTextPrimaryDark;
+	_clockLabel.textColor = [UIColor whiteColor];
 	_clockLabel.backgroundColor = [UIColor blackColor];
 	_clockLabel.opaque = YES;
 	// 不要 adjustsFontSizeToFitWidth：它会缩字号，反而让「高度够」的断言失去意义。
@@ -366,7 +366,7 @@ static const CGFloat kDateWeatherWidth = 300.0;
 - (void)toggleAmber:(UITapGestureRecognizer *)g
 {
 	_amberMode = !_amberMode;
-	_clockLabel.textColor = _amberMode ? MHColorOrange : MHColorTextPrimaryDark;
+	_clockLabel.textColor = _amberMode ? MHColorOrange : [UIColor whiteColor];
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g
@@ -484,47 +484,29 @@ static const CGFloat kDateWeatherWidth = 300.0;
 
 - (void)playAlarmAudio
 {
-	MHBriefing *b = [MHDataStore shared].briefing;
-	if (b == nil || [b.date length] == 0)
-		return;
-
-	MHAudioCache *cache = [MHAudioCache shared];
+	// v1.1 修复：闹钟在前台/床头模式触发时，也必须按「闹钟播报清单」顺序连播
+	// 全部已启用源（早报 + 订阅源），不能只播早报单文件。
+	// 走 MHAudioPlayer 的队列播放器：首轨缺失时它会通过 trackPreparer 现场下载，
+	// 后续轨依次接播 —— 与后台 mh_alarmd 的行为保持一致。
 	MHAudioPlayer *player = [MHAudioPlayer shared];
 	BOOL fade = [MHConfig shared].alarmConfig.fadeIn;
 
-	if ([cache isCachedForDate:b.date]) {
-		NSError *error = nil;
-		NSString *path = [cache pathForDate:b.date];
-		NSString *title = [NSString stringWithFormat:@"%@ 早报", b.date];
-		if ([player loadFileAtPath:path title:title error:&error]) {
-			[player play];
-			if (fade)
-				[player startFadeInFrom:0.05 duration:20.0];
+	NSArray *queue = [[MHDataStore shared] buildAudioQueueAlarm:YES];
+	if ([queue count] == 0) {
+		// 极端兜底：清单为空时退回早报单文件
+		MHBriefing *b = [MHDataStore shared].briefing;
+		if (b != nil && [b.date length] > 0 &&
+			[[MHAudioCache shared] isCachedForDate:b.date]) {
+			NSString *path = [[MHAudioCache shared] pathForDate:b.date];
+			if ([player loadFileAtPath:path title:b.date error:NULL]) {
+				[player play];
+				if (fade) [player startFadeInFrom:0.05 duration:20.0];
+			}
 		}
 		return;
 	}
 
-	if (b.audio != nil) {
-		__weak BedsideViewController *weakSelf = self;
-		[cache ensureAudioForDate:b.date meta:b.audio progress:nil
-			completion:^(NSString *path, NSError *error) {
-				BedsideViewController *ss = weakSelf;
-				if (ss == nil || !ss.alarmActive)
-					return;
-				if (error != nil) {
-					MHLog(@"闹钟现场下载失败: %@", [MHAPI messageForError:error]);
-					return;
-				}
-				MHAudioPlayer *p = [MHAudioPlayer shared];
-				NSString *title = [NSString stringWithFormat:@"%@ 早报", b.date];
-				NSError *loadError = nil;
-				if ([p loadFileAtPath:path title:title error:&loadError]) {
-					[p play];
-					if (fade)
-						[p startFadeInFrom:0.05 duration:20.0];
-				}
-			}];
-	}
+	[player playQueue:queue startIndex:0 fadeIn:fade];
 }
 
 - (void)showAlarmOverlay

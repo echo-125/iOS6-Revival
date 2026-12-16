@@ -13,7 +13,7 @@ static const CGFloat kTitleLineSpacing = 6.0;
 static const CGFloat kBodyLineSpacing = 7.0;
 static const CGFloat kExcerptLineSpacing = 6.0;
 
-@interface BriefingDetailViewController ()
+@interface BriefingDetailViewController () <UIActionSheetDelegate>
 
 @property (nonatomic, strong) MHBriefingItem *item;
 @property (nonatomic, copy) NSString *date;
@@ -32,6 +32,8 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 	if (self) {
 		_item = item;
 		_date = [date copy];
+		// 二级阅读页：推入后隐藏底部 TabBar，把 49pt 屏高让给正文。
+		self.hidesBottomBarWhenPushed = YES;
 	}
 	return self;
 }
@@ -92,18 +94,25 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 	[super viewDidLoad];
 
 	self.title = @"资讯详情";
+	// 右上角系统 Action 按钮（仅当条目带原文 URL 时显示）：弹出原生 UIActionSheet。
+	if ([_item.url length] > 0) {
+		self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+			initWithBarButtonSystemItem:UIBarButtonSystemItemAction
+			target:self action:@selector(showOriginalActions:)];
+	}
 	self.view.opaque = YES;
-	self.view.backgroundColor = MHColorPageDark;
+	self.view.backgroundColor = MHColorCardDark;
 
 	CGRect bounds = self.view.bounds;
 	CGFloat w = bounds.size.width;
 	CGFloat contentW = w - kDetailHMargin * 2;
 
+	// 阅读画布统一为干净浅色纸面底（纯白），与播报稿页一致。
 	_scrollView = [[UIScrollView alloc] initWithFrame:bounds];
-	_scrollView.backgroundColor = MHColorPageDark;
+	_scrollView.backgroundColor = MHColorCardDark;
 	_scrollView.opaque = YES;
 	_scrollView.alwaysBounceVertical = YES;
-	_scrollView.indicatorStyle = UIScrollViewIndicatorStyleWhite;
+	_scrollView.indicatorStyle = UIScrollViewIndicatorStyleBlack;
 	_scrollView.autoresizingMask = UIViewAutoresizingFlexibleWidth |
 		UIViewAutoresizingFlexibleHeight;
 	[self.view addSubview:_scrollView];
@@ -111,24 +120,25 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 	UIColor *catColor = [MHStyle categoryColor:_item.category];
 	CGFloat y = 14.0;
 
-	// ---------- 顶栏：亮色分类胶囊 + 日期来源 ----------
+	// ---------- 顶栏：iOS 6 蚀刻/微渐变分类标签 + 日期来源 ----------
+	// v1.2：去掉纯平实色紫胶囊，改成浅底 + 彩色 1px 边 + 彩色文字的轻量标签。
 	UIFont *metaFont = MHFontBold(11.5);
 	CGSize catTextSize = [_item.category sizeWithFont:metaFont];
-	CGFloat pillW = catTextSize.width + 18.0;
-	if (pillW < 48)
-		pillW = 48;
-	CGFloat pillH = 20.0;
+	CGFloat pillW = catTextSize.width + 20.0;
+	if (pillW < 52)
+		pillW = 52;
+	CGFloat pillH = 21.0;
 
 	UIImageView *catPill = [[UIImageView alloc] initWithFrame:
 		CGRectMake(kDetailHMargin, y, pillW, pillH)];
-	catPill.image = [MHStyle roundedImageWithSize:CGSizeMake(pillW, pillH)
-		radius:pillH / 2.0 fill:catColor border:nil borderWidth:0];
+	catPill.image = [MHStyle categoryTagImageWithSize:CGSizeMake(pillW, pillH)
+		color:catColor];
 	catPill.opaque = YES;
 	[_scrollView addSubview:catPill];
 
 	UILabel *catLabel = [[UILabel alloc] initWithFrame:catPill.bounds];
 	catLabel.font = metaFont;
-	catLabel.textColor = [UIColor whiteColor];
+	catLabel.textColor = catColor;
 	catLabel.textAlignment = NSTextAlignmentCenter;
 	catLabel.text = _item.category;
 	catLabel.backgroundColor = [UIColor clearColor];
@@ -160,7 +170,7 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 
 	// ---------- 标题：19pt 粗体 #F8FAFC + 6pt 行距 ----------
 	NSAttributedString *titleAttr = [self attributedText:_item.title
-		font:MHFontBold(19.0) color:MHColorTextPrimaryDark
+		font:MHFontBold(18.0) color:MHColorTextPrimaryDark
 		lineSpacing:kTitleLineSpacing];
 	CGFloat titleH = [self heightForAttributed:titleAttr width:contentW];
 
@@ -173,42 +183,34 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 	[_scrollView addSubview:titleLabel];
 	y += titleH + 16.0;
 
-	// ---------- 核心解读卡片（#1B212C 圆角描边） ----------
+	// ---------- 核心解读（干净纸面，无卡片外框；小节标题 14pt Bold #385487） ----------
 	NSString *body = [_item bodyText];
 	if ([body length] == 0)
 		body = @"该条资讯暂无更多内容，可点下方「打开原文」到浏览器查看。";
 	_renderedBody = body;
 
-	y = [self appendSectionCardAtY:y
+	y = [self appendSectionAtY:y
 		contentW:contentW
 		title:@"核心解读"
-		titleColor:MHColorAccent
 		body:body
-		bodyFont:MHFontRegular(15.5)
+		bodyFont:MHFontRegular(15.0)
 		bodyColor:MHColorTextBody
 		lineSpacing:kBodyLineSpacing
-		cardFill:MHColorCardDark
-		cardBorder:MHColorBorderDark
-		accentRule:NO
-		innerPadding:15.0];
+		quoteBlock:NO];
 
-	// ---------- 原信源摘录卡片（#151B24 + 左侧 3pt #38BDF8 竖线） ----------
+	// ---------- 原信源摘录（浅灰引用块，无左侧粗蓝竖条） ----------
 	if ([_item hasSourceContent]) {
 		NSString *excerpt = [self cleanedExcerpt:_item.sourceContent];
 		_renderedExcerpt = excerpt;
 		if ([excerpt length] > 0) {
-			y = [self appendSectionCardAtY:y
+			y = [self appendSectionAtY:y
 				contentW:contentW
 				title:@"原信源摘录"
-				titleColor:MHColorAccent
 				body:excerpt
 				bodyFont:MHFontRegular(14.0)
-				bodyColor:MHColorTextMuted
+				bodyColor:MHColorTextBody
 				lineSpacing:kExcerptLineSpacing
-				cardFill:MHColorQuoteDark
-				cardBorder:nil
-				accentRule:YES
-				innerPadding:14.0];
+				quoteBlock:YES];
 		}
 	}
 
@@ -249,79 +251,72 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 	_scrollView.contentSize = CGSizeMake(w, y);
 }
 
-// 通用「标题 + 正文」暗黑卡片。返回卡片底边的 y。
-// accentRule 为 YES 时在左侧画 3pt 主题蓝竖线（原信源摘录用）。
-- (CGFloat)appendSectionCardAtY:(CGFloat)y
+// 统一阅读小节：小节标题 14pt Bold #385487 + 1px 浅灰分割线 + 正文 15pt。
+// quoteBlock=YES 时给摘录加一层极浅灰引用底（#F4F5F7），不再画圆角描边卡片。
+// 返回本小节底边的 y。
+- (CGFloat)appendSectionAtY:(CGFloat)y
                         contentW:(CGFloat)contentW
                            title:(NSString *)title
-                      titleColor:(UIColor *)titleColor
                             body:(NSString *)body
                         bodyFont:(UIFont *)bodyFont
                        bodyColor:(UIColor *)bodyColor
                      lineSpacing:(CGFloat)lineSpacing
-                        cardFill:(UIColor *)cardFill
-                      cardBorder:(UIColor *)cardBorder
-                      accentRule:(BOOL)accentRule
-                    innerPadding:(CGFloat)innerPadding
+                      quoteBlock:(BOOL)quoteBlock
 {
-	CGFloat cardW = contentW;
-	CGFloat textX = innerPadding + (accentRule ? 12.0 : 0.0);
-	CGFloat textW = cardW - textX - innerPadding;
+	CGFloat pad = 0.0;
+	CGFloat textX = kDetailHMargin + pad;
+	CGFloat textW = contentW - pad * 2;
+
+	// 小节标题：14pt Bold #385487
+	UILabel *titleLabel = [[UILabel alloc] initWithFrame:
+		CGRectMake(textX, y, textW, 18)];
+	titleLabel.font = MHFontBold(14.0);
+	titleLabel.textColor = MHColorValueBlue;
+	titleLabel.text = title;
+	titleLabel.backgroundColor = MHColorCardDark;
+	titleLabel.opaque = YES;
+	[_scrollView addSubview:titleLabel];
+	y += 18.0 + 6.0;
+
+	// 1px 浅灰分割线
+	UIView *rule = [[UIView alloc] initWithFrame:
+		CGRectMake(textX, y, textW, 1.0)];
+	rule.backgroundColor = MHColorHex(0xD8DBE0);
+	rule.opaque = YES;
+	[_scrollView addSubview:rule];
+	y += 1.0 + 10.0;
 
 	NSAttributedString *bodyAttr = [self attributedText:body font:bodyFont
 		color:bodyColor lineSpacing:lineSpacing];
 	CGFloat bodyH = [self heightForAttributed:bodyAttr width:textW];
 
-	CGFloat titleH = 16.0;
-	CGFloat cardH = innerPadding + titleH + 9.0 + bodyH + innerPadding;
-
-	UIView *card = [[UIView alloc] initWithFrame:
-		CGRectMake(kDetailHMargin, y, cardW, cardH)];
-	card.opaque = YES;
-	card.backgroundColor = cardFill;
-	card.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[_scrollView addSubview:card];
-
-	UIImageView *bg = [[UIImageView alloc] initWithFrame:card.bounds];
-	if (cardBorder != nil) {
-		bg.image = [MHStyle darkCardImageWithSize:CGSizeMake(cardW, cardH) radius:11];
+	if (quoteBlock) {
+		// 极浅灰引用底（opaque 纯色，不做透明度叠加）
+		UIView *quoteBg = [[UIView alloc] initWithFrame:
+			CGRectMake(kDetailHMargin, y, contentW, bodyH + 20.0)];
+		quoteBg.backgroundColor = MHColorHex(0xF4F5F7);
+		quoteBg.opaque = YES;
+		[_scrollView addSubview:quoteBg];
+		UILabel *ql = [[UILabel alloc] initWithFrame:
+			CGRectMake(kDetailHMargin + 12.0, y + 10.0, contentW - 24.0, bodyH)];
+		ql.attributedText = bodyAttr;
+		ql.numberOfLines = 0;
+		ql.backgroundColor = MHColorHex(0xF4F5F7);
+		ql.opaque = YES;
+		[_scrollView addSubview:ql];
+		y += bodyH + 20.0;
 	} else {
-		bg.image = [MHStyle darkQuoteImageWithSize:CGSizeMake(cardW, cardH) radius:11];
-	}
-	bg.opaque = YES;
-	bg.autoresizingMask = UIViewAutoresizingFlexibleWidth |
-		UIViewAutoresizingFlexibleHeight;
-	[card addSubview:bg];
-
-	// 左侧 3pt 主题蓝竖线（原信源摘录卡）
-	if (accentRule) {
-		UIView *rule = [[UIView alloc] initWithFrame:
-			CGRectMake(innerPadding, innerPadding + 2, 3.0,
-				cardH - innerPadding * 2 - 4)];
-		rule.backgroundColor = MHColorAccent;
-		rule.opaque = YES;
-		[card addSubview:rule];
+		UILabel *bodyLabel = [[UILabel alloc] initWithFrame:
+			CGRectMake(textX, y, textW, bodyH)];
+		bodyLabel.attributedText = bodyAttr;
+		bodyLabel.numberOfLines = 0;
+		bodyLabel.backgroundColor = MHColorCardDark;
+		bodyLabel.opaque = YES;
+		[_scrollView addSubview:bodyLabel];
+		y += bodyH;
 	}
 
-	UILabel *titleLabel = [[UILabel alloc] initWithFrame:
-		CGRectMake(textX, innerPadding, textW, titleH)];
-	titleLabel.font = MHFontBold(12.5);
-	titleLabel.textColor = titleColor;
-	titleLabel.text = title;
-	titleLabel.backgroundColor = [UIColor clearColor];
-	titleLabel.opaque = NO;
-	[card addSubview:titleLabel];
-
-	UILabel *bodyLabel = [[UILabel alloc] initWithFrame:
-		CGRectMake(textX, innerPadding + titleH + 9.0, textW, bodyH)];
-	bodyLabel.attributedText = bodyAttr;
-	bodyLabel.numberOfLines = 0;
-	bodyLabel.backgroundColor = [UIColor clearColor];
-	bodyLabel.opaque = NO;
-	bodyLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[card addSubview:bodyLabel];
-
-	return y + cardH + 12.0;
+	return y + 16.0;
 }
 
 // 清洗原文摘录：去掉 RSS 里常见的多余空白、重复空行、HTML 残留标签。
@@ -401,6 +396,29 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 		otherButtonTitles:@"打开", nil];
 	alert.tag = 301;
 	[alert show];
+}
+
+- (void)showOriginalActions:(id)sender
+{
+	if ([_item.url length] == 0) {
+		[MHToast show:@"该条资讯没有原文链接"];
+		return;
+	}
+	// iOS 6 原生 UIActionSheet：在 Safari 中打开原文 / 复制链接 / 取消。
+	UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:_item.title
+		delegate:self cancelButtonTitle:@"取消" destructiveButtonTitle:nil
+		otherButtonTitles:@"在 Safari 中打开原文", @"复制链接", nil];
+	[sheet showInView:self.view];
+}
+
+- (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex
+{
+	if (buttonIndex == 0) {
+		[[UIApplication sharedApplication] openURL:[NSURL URLWithString:_item.url]];
+	} else if (buttonIndex == 1) {
+		[[UIPasteboard generalPasteboard] setString:_item.url];
+		[MHToast show:@"已复制原文链接"];
+	}
 }
 
 - (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)buttonIndex

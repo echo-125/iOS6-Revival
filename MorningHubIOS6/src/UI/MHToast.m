@@ -55,7 +55,7 @@ static NSString *gToastMessage = nil;
 	label.font = MHFontMedium(13.0);
 	label.text = message;
 	label.textAlignment = NSTextAlignmentCenter;
-	label.textColor = MHColorTextPrimaryDark;
+	label.textColor = [UIColor whiteColor];
 	label.backgroundColor = [UIColor clearColor];
 	label.opaque = NO;
 

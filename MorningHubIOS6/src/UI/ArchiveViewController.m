@@ -17,6 +17,17 @@
 
 @implementation ArchiveViewController
 
+- (id)init
+{
+	self = [super init];
+	if (self) {
+		// 必须在 init 里设：UIKit 在 push 那一刻就读取该属性，
+		// 放进 viewDidLoad 已经晚了（view 还没加载）。
+		self.hidesBottomBarWhenPushed = YES;
+	}
+	return self;
+}
+
 - (void)viewDidLoad
 {
 	[super viewDidLoad];
@@ -129,14 +140,8 @@
 	if (cell == nil) {
 		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
 			reuseIdentifier:cellId];
-		// 不用系统 DisclosureIndicator（深色 cell 上是近黑色，几乎看不见），
-		// 换成 CoreGraphics 绘制的浅灰箭头。
-		UIImageView *arrow = [[UIImageView alloc] initWithImage:
-			[MHStyle disclosureArrowImageWithSize:CGSizeMake(12, 18)
-				color:MHColorHex(0x64748B)]];
-		arrow.opaque = NO;
-		arrow.backgroundColor = [UIColor clearColor];
-		cell.accessoryView = arrow;
+		// v1.2：浅色原生主题下直接用系统 DisclosureIndicator（不再自绘灰箭头）。
+		cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
 		cell.textLabel.font = [UIFont boldSystemFontOfSize:16.0];
 		cell.detailTextLabel.font = [UIFont systemFontOfSize:12.5];
 		[MHStyle applyDarkThemeToCell:cell];
@@ -173,8 +178,9 @@
 
 	cell.detailTextLabel.text = detail;
 
-	// 无音频的期次不显示箭头（accessoryView 是自定义视图，用 hidden 控制）。
-	cell.accessoryView.hidden = !e.hasAudio;
+	// 无音频的期次不显示箭头。
+	cell.accessoryType = e.hasAudio ? UITableViewCellAccessoryDisclosureIndicator
+		: UITableViewCellAccessoryNone;
 	return cell;
 }
 

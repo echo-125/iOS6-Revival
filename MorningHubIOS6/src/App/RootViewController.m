@@ -91,15 +91,12 @@ typedef NS_ENUM(NSUInteger, MHTabIndex) {
 
 - (void)applyDarkTabBar:(UITabBar *)tabBar
 {
-	tabBar.tintColor = MHColorAccent;
-	tabBar.selectedImageTintColor = MHColorAccent;
-
-	// iOS 6 的 UITabBar 深浅由 barStyle 决定（没有 backgroundColor 生效路径）
-	if ([tabBar respondsToSelector:@selector(setBackgroundImage:)]) {
-		[tabBar setBackgroundImage:[MHStyle cardImageWithSize:CGSizeMake(1, 49) radius:0
-			topColor:MHColorHex(0x1A1F27) bottomColor:MHColorHex(0x0E1218)
-			border:nil borderWidth:0]];
-	}
+	// iOS 6 原生 TabBar（v1.2 修复）：**绝不能设 tabBar.tintColor** ——
+	// iOS 6 下 tintColor 会把整条底栏连同未选中项一起染成亮蓝，四个 Tab 糊成一片。
+	// 保持 nil = 系统默认深炭黑高光渐变底栏，只把选中态图标/文字染成系统蓝 #2890FF。
+	tabBar.tintColor = nil;
+	tabBar.selectedImageTintColor = MHColorTabSelected;
+	tabBar.backgroundImage = nil;
 
 	// 图标用 setFinishedSelectedImage:withFinishedUnselectedImage:（iOS 6 API）
 	// 顺序必须与 viewControllers 一致：早报 / 资讯 / 闹钟 / 监控。

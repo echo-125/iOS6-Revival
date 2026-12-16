@@ -8,20 +8,28 @@ iOS 6.1.3 / armv7 / iPhone 4s 越狱设备上的原生 Objective-C 客户端，
 
 | 项 | 值 |
 | :-- | :-- |
-| 当前版本 | **1.0.1**（tag `morninghub-ios6-v1.0.1-sealed`） |
+| 当前版本 | **1.2.2**（tag `morninghub-ios6-v1.2.2-sealed`） |
 | bundle id | `com.he2000.morninghub` |
 | URL scheme | `morninghub://`（`briefing` / `news` / `alarm` / `monitor` / `bedside`） |
 | 目标平台 | `iPhone4,1` / iOS 6.1.3 / armv7 / 512 MB |
 | 安装位置 | `/var/mobile/LegacyApps/MorningHubIOS6.app`（数据分区）+ `/Applications` 软链 |
-| 真机验收 | `p0`–`p7` 共 **202 项断言，0 失败**，CrashReporter 零新增 |
+| 真机验收 | `p0`–`p7` + `ui` + `probe2` 共 **229 项断言，0 失败**，CrashReporter 零新增 |
+
+### 版本历史（封版 tag）
+
+| 版本 | 说明 | tag |
+| :-- | :-- | :-- |
+| 1.0.0 | 首个封版（暗黑 UI 时期） | `morninghub-ios6-v1.0.0-sealed` |
+| 1.0.1 | 音频/网络契约加固 + App 图标 + 图标缓存 | `morninghub-ios6-v1.0.1-sealed` |
+| 1.2.2 | v1.1 原生浅色 UI + 闹钟多点连播修复 + v1.2 全量原生化打磨（当前） | `morninghub-ios6-v1.2.2-sealed` |
 
 三个可执行文件：
 
 | 文件 | 体积 | 链接 | 作用 |
 | :-- | --: | :-- | :-- |
-| `MorningHubIOS6` | 3740.8 KB | UIKit + AVFoundation + LNK | App 本体 |
+| `MorningHubIOS6` | 3741.6 KB | UIKit + AVFoundation + LNK | App 本体 |
 | `mh_sync` | 51.7 KB | 仅 Foundation | 把 `alarm.plist` 翻译成 launchd 定时配置 |
-| `mh_alarmd` | 3331.4 KB | Foundation + AVFoundation + CoreMedia + LNK | 锁屏预下载 / 连播 / 离线兜底 |
+| `mh_alarmd` | 3347.8 KB | Foundation + AVFoundation + CoreMedia + LNK | 锁屏预下载 / 连播 / 离线兜底 |
 
 ---
 
@@ -42,7 +50,7 @@ MorningHubIOS6/
 ├── Resources/                 进 bundle 的资源（Info.plist、CA bundle、提示音、App 图标）
 ├── layout/                    deb 打包树（DEBIAN 脚本 + LaunchDaemon plist）
 ├── scripts/                   构建 / 装机 / 自测 / 门禁脚本
-├── evidence/                  真机验收证据（报告、日志、截图、API 快照）
+├── evidence/                  真机验收证据（报告、日志、截图；清单见 evidence/README.md）
 ├── packages/                  构建产物（.deb / .ipa，gitignore）
 └── .theos/                    Theos 构建缓存（gitignore）
 ```
@@ -183,41 +191,121 @@ com.he2000.morninghub_defaultRole-Icon.png_Icon@2x.png_Icon-Small.png_Icon-Small
 
 ---
 
-## 全 App 统一暗黑主题
+## v1.1 原生 iOS 6 浅色主题
 
-**一条硬规则：任意角落都不许出现白底或暖白底。** 全部 CoreGraphics 烘焙，
-cell 与所有子 label `opaque = YES` 且底色与父容器一致。
+**目标：像系统自带 App（设置 / 时钟 / 股市）一样——浅灰分组底 + 纯白列表行 + 蓝色导航栏 +
+系统蓝 tint。** 视觉层彻底重做，数据流与业务逻辑一律不动。
 
-| 用途 | 色值 | 宏 |
+| 用途 | 色值 | 宏（旧名保留为兼容别名） |
 | :-- | :-- | :-- |
-| 页面底色 | `#11151B` | `MHColorPageDark` |
-| 卡片 / 列表行 | `#1B212C` | `MHColorCardDark` |
-| 列表行选中 | `#242D3C` | `MHColorCardSelected` |
-| 次级引用（摘录 / 章节块） | `#151B24` | `MHColorQuoteDark` |
-| 边框与分割线 | `#293241` | `MHColorBorderDark` |
-| 主标题 | `#F1F5F9` | `MHColorTextTitle` |
-| 正文 | `#DCE3EC` | `MHColorTextBody` |
-| 次要 / 摘要 | `#94A3B8` | `MHColorTextMuted` |
-| 主题蓝 | `#38BDF8` | `MHColorAccent` |
-| 主按钮渐变 | `#2563EB → #1D4ED8` | `MHColorBlue` → `MHColorBlueDark` |
+| 分组表外底色 | `#F2F2F7` | `MHColorPageDark` |
+| 列表行 / 卡片底色 | `#FFFFFF` | `MHColorCardDark` |
+| 次级引用（摘录 / 章节块） | `#F7F7F9` | `MHColorQuoteDark` |
+| 分割线 | `#C8C7CC` | `MHColorBorderDark` |
+| 主标题 | `#1C1C1E` | `MHColorTextTitle` |
+| 正文 | `#3A3A3C` | `MHColorTextBody` |
+| 次要 / 摘要（系统 secondaryLabel） | `#8E8E93` | `MHColorTextMuted` |
+| 系统蓝 tint | `#007AFF` | `MHColorAccent` |
+| 导航栏渐变 | `#6D84A2 → #455B7B` | `MHColorNavTop` → `MHColorNavBottom` |
+| 状态色（系统绿 / 橙 / 红） | `#34C759` / `#FF9500` / `#FF3B30` | `MHColorGreen` / `MHColorOrange` / `MHColorRed` |
 
-### iOS 6 分组表的浅灰条纹必须用 backgroundView 压
+### 重构要点（轻量 + 响应迅速）
 
-`UITableViewStyleGrouped` 在分组之间会画一条接近白的浅灰条纹。
-**只改 `backgroundColor` 压不掉它**，必须同时换掉 `backgroundView`：
+1. **原生控件优先**：4 个主 Tab 全部改成系统 `UITableView`（播报/闹钟 = Grouped，
+   资讯/监控 = Plain）+ 系统 `UITableViewCell`（Default / Subtitle）+ 系统 `UISwitch` /
+   `UISlider` / `UIProgressView` / `UIDatePicker` / `UIActivityIndicatorView`。
+   不再自建 cell 骨架、不再画自定义分割线。
+2. **不再烘焙装饰底图**：`MHStyle` 不再给卡片/列表行画渐变图；列表行就是 UIColor 纯白。
+   页面内存与首帧成本显著下降。
+3. **主题色板集中在一处**：所有色值只在 `MHStyle.h` 的宏里定义，页面只引用宏，改主题只改一处。
+   宏名沿用旧的 `MHColor*Dark`（值为浅色），避免大规模重命名引入回归。
+4. **原生导航栏 / TabBar**：`UINavigationBar` 用 iOS 6 经典蓝灰渐变 + 白色粗体标题 +
+   下投影；`UITabBar` 用系统默认深炭黑渐变底，**只设 `selectedImageTintColor`（`#2890FF`）**，
+   **绝不设 `tabBar.tintColor`**（否则整条底栏被染蓝、未选中项糊成一片——v1.2 已修）。
+5. **床头模式仍是黑底**（省电 + 夜间不刺眼），但其文字全部改为白色/橙色；
+   其余全局色板改动不影响它。
 
-```objc
-// MHStyle +applyDarkThemeToTableView:grouped:
-if (grouped) {
-    UIView *bg = [[UIView alloc] initWithFrame:tableView.bounds];
-    bg.opaque = YES;
-    bg.backgroundColor = MHColorPageDark;
-    tableView.backgroundView = bg;
-}
-```
+### 自测（`src/Autotest/MHAutotest.m`）
 
-section header/footer 文字也要在 `willDisplayHeaderView:` / `willDisplayFooterView:`
-里显式刷成 `#94A3B8` —— 系统默认深灰在深底上几乎看不见。
+p3 / p4 / p5 / ui 中针对旧暗黑 UI 的断言已按新设计改写，保留同等覆盖度并新增：
+
+- **P4 原生浅色**：各页根视图浅色、列表行纯白、不透明 label 的文字对比度 ≥ 1.5（防白底白字）。
+- **P4 首页**：系统 Grouped 表格三分组（天气 / 播放器 / 连播清单）、播放器行高 118 且含原生
+  `UISlider`、天气行为系统 Subtitle cell；旧「头版导览 / 今日全部资讯 / 播报稿 / 重生成」仍断言不存在。
+- **P5**：播放器行内可见元素两两不重叠、缓存状态文案完整、闹钟时间行副标不截断。
+- **ui**：`UISwitch` 走 cell `accessoryView` 时按尺寸断言（UIKit 负责贴右对齐），inline 开关仍按父宽判边界。
+
+---
+
+## v1.1 闹钟多点连播修复（`cli/mh_alarmd.m`）
+
+**现象**：设备深睡后闹钟只播了早报，后面 4 个订阅源没播。
+
+**根因**（`/var/mobile/MorningHubAlarmd.log` 实锤）：launchd 在深睡唤醒后把 T-15 的
+`--prefetch` 与 T-0 的 `--fire` **合并补跑**。`--prefetch` 08:29:49 才启动、08:30:02 才写完
+`alarm_resolved_queue.plist`（5 轨）；`--fire` 08:30:00 启动，读到的是**旧队列**
+（昨天/前天的路径，文件已不在）→ 只剩早报轨可播，播完就退出。
+
+**修复**（`--fire` 必须自给自足）：
+
+1. **等 prefetch**：`--prefetch` 启动即写 `alarmd_prefetch.pid`，退出时删。`--fire` 在解析
+   队列前若看到它还活着，先最多等 25 秒（每 0.1s 主 run loop 轮询），prefetch 一结束立刻继续。
+2. **队列有效期**：`alarm_resolved_queue.plist` 增加 `updatedAt` 检查，>2 小时视为过期，
+   不再信任。
+3. **自解析缺失源**：`--fire` 按 `alarmPlaylist` 顺序逐个校验轨道文件：
+   - 有文件直接用；
+   - 文件缺失/队列过期 → **异步**拉 `/feeds/episodes` 找每个源最新单集，已有缓存直接用，
+     没有则并发下载到 `feeds_audio/<episodeId>.mp3`（带 `size_bytes` 校验）；
+   - 全程不阻塞早报起播；播到某轨时若它还在下载，最多再等 12 秒，失败/超时自动跳下一轨。
+4. **永不漏响**：单轨失败跳下一轨；全部不可用仍回落到内置 `alarm_chime.caf`。
+
+**前台/床头模式同步修**：`BedsideViewController -playAlarmAudio` 原来只
+`loadFileAtPath:` 单条早报，现改为 `[[MHAudioPlayer shared] playQueue:[[MHDataStore shared]
+buildAudioQueueAlarm:YES] startIndex:0 fadeIn:fade]`（缺轨由 `trackPreparer` 现场下载）。
+P2 自测新增断言：前台闹钟队列数 == 启用源数且 ≥ 2。
+
+**p7 回归**：新增 `test_v11_fire_self_resolve` —— 构造 alarm.plist（5 源全启用）并**删掉**
+`alarm_resolved_queue.plist`，起 `--fire --no-delay`，断言日志出现「预解析队列不存在」
+→「自解析」→「开始播放 + duration=」。测试结束恢复原 alarm.plist / 队列 / playlists。
+
+**真机实测**（2026-12-15 19:58 / 20:11 两轮）：
+
+- 并发场景：`--fire` 检测到 prefetch 正在运行，等 4 秒直到队列写完 →
+  「预解析队列 有效，待自解析订阅源 0 个」→ 起播；早报播完自动接第 2 轨
+  `bili_BV1fqCRzmE6u.mp3`（140.2s，`fadeIn=0`）。
+- 自解析场景：删掉队列后 `--fire` 秒开播早报（0 等待），后台并发下完 4 个源（约 5–32 秒）→
+  早报 141s 播完自动推进第 2 轨。
+
+---
+
+## v1.2 原生化打磨与 v1.2.2 封版（当前版本）
+
+在 v1.1 浅色主题基础上做的一轮「纯 UI 原生化打磨」，业务逻辑 / 网络层 / plist 结构 / `mh_alarmd` 均未改动。
+
+### v1.2 主要改动
+
+- **TabBar 还原**：去掉 `tabBar.tintColor`（整条底栏被染蓝的根因），只保留 `selectedImageTintColor=#2890FF`；系统深炭渐变底栏 + 蓝色选中项。
+- **二级页层级**：详情 / 播报稿 / 往期 / 单集详情 / 队列编辑 `hidesBottomBarWhenPushed=YES`（在 `-init` 设置，push 时即生效）；设置页改为从 tabBarController 模态覆盖；选时弹层挂到 `tabBarController.view` 覆盖 TabBar。
+- **选时弹层**：原生 `UIToolbar`（取消 / 完成 + 蚀刻标题）+ 24 小时制 `UIDatePicker`。
+- **星期胶囊两态**：选中系统蓝渐变 + 白字 / 未选中浅灰白底 + 深灰字；修复「预设标题永远停在默认值」的懒加载时序 Bug。
+- **对比度**：次级文字 `#8E8E93 → #666E78`（白底 ≥4.5:1）；设置页 Value1 值用 `#385487`。
+- **播报页**：降水并入天气首行、离线状态并入清单表头；播放器改双行（满宽滑块 + 居中三键 + 独立倍速钮）、双三角切歌、高光播放钮；首屏完整露出 2 条清单。
+- **资讯页**：下划线切换条改 iOS 6 分段栏；`sizeWithFont:` 预计算行高 O(1) 返回；原生 `UIRefreshControl`（「更新于 HH:mm」）+ `DisclosureIndicator`。
+- **监控页**：2×2 磁贴扁平化进单个 Grouped cell（十字分割线 + 原生 `UIProgressView`），轮询就地更新；统一分组头；首屏露出 2 行服务。
+- **阅读页**：详情 / 播报稿 / 单集详情统一白纸排版（18pt 标题、14pt `#385487` 小节标题、15pt 正文、1px 细线），详情页新增系统 Action 按钮 → `UIActionSheet`（Safari / 复制链接）。
+
+### v1.2.1 / v1.2.2 两个小补丁
+
+- **v1.2.1**：闹钟页底部 footer 精简为单行 + `contentInset.bottom` 留白；修复「闹钟播报清单」副标卡在「检查中…」；资讯「纯列表」截图改为「全部订阅」单集列表（原先是脚本把图 2 重拍了一遍）。
+- **v1.2.2**：星期胶囊改由 `MHWeekdayCell -layoutSubviews` 按 `contentView` 真实宽度（≈300pt）重排，修复「六」溢出分组白卡；分组 cell `contentView` 透明化，消除右侧 accessory 区竖向色差接缝。
+
+### 封版
+
+- 版本号 `1.0.1 → 1.2.2`（`control` / `Info.plist` 同步）。
+- tag：`morninghub-ios6-v1.2.2-sealed`。
+- 产物：`packages/com.he2000.morninghub_1.2.2_iphoneos-arm.deb`（4,062,846 字节，sha256 `53e08e9446fa5e3053eeae9d3875134489a1cbb3e8baa3ea7722b4b4ffc39d88`）。
+- 真机：`dpkg` 1.2.2、`/` 分区增量 0 KB、冷启动正常、3 个守护进程、CrashReporter 零新增。
+- 全量自测 **229 项断言 / 0 失败**（p0–p7 + ui + probe2）。
 
 ---
 
@@ -450,13 +538,13 @@ _THEOS_PLATFORM_DPKG_DEB := ./scripts/deb_pack.sh  # DrvFS 下 0777，dm.pl 会�
 并且从 **control.tar.gz 里读** postinst/prerm 的权限与换行
 （解包到 DrvFS 后每个文件都报 0777，读磁盘只会得到假结果）。
 
-### 门禁实测结果（v1.0.1）
+### 门禁实测结果（v1.2.2 封版）
 
 | 二进制 | mach-o | version | 签名 | iOS7+ 符号 | 体积 |
 | :-- | :-- | :-- | :-- | :-- | --: |
-| `MorningHubIOS6` | `V7 EXECUTE PIE` | `version6.0 sdk6.1` | `Hashchoices=sha1` | 全 0 | 3740.8 KB |
+| `MorningHubIOS6` | `V7 EXECUTE PIE` | `version6.0 sdk6.1` | `Hashchoices=sha1` | 全 0 | 3741.6 KB |
 | `mh_sync` | `V7 EXECUTE PIE` | `version6.0 sdk6.1` | `Hashchoices=sha1` | 全 0 | 51.7 KB |
-| `mh_alarmd` | `V7 EXECUTE PIE` | `version6.0 sdk6.1` | `Hashchoices=sha1` | 全 0 | 3331.4 KB |
+| `mh_alarmd` | `V7 EXECUTE PIE` | `version6.0 sdk6.1` | `Hashchoices=sha1` | 全 0 | 3347.8 KB |
 
 deb 为 `data compression gz`，`postinst`/`prerm` 包内 `-rwxr-xr-x`、CRLF=0。
 
@@ -561,20 +649,21 @@ App 内「设置 → 服务器」可改同一份文件。
 
 判定标准：日志出现 `summary: checks=N failures=0` + `autotest: DONE`，且 CrashReporter 无新增。
 
-### 真机实测结果（v1.0.1 封版）
+### 真机实测结果（v1.2.2 封版）
 
 | 模式 | 覆盖范围 | Checks | Failures |
 | :--- | :--- | --: | --: |
 | `p0` | 冷启动 / 配置 / CA / 数据分区安装 / 基础接口 / 重试与鉴权 | 19 | 0 |
 | `p1` | 音频断点续传 → 校验 → 播放 → 倍速 → seek → 缓存清理 | 17 | 0 |
-| `p2` | 床头时钟 / 前台与本地闹钟 / 30 次监控轮询内存 | 12 | 0 |
+| `p2` | 床头时钟 / 前台闹钟多源队列 / 30 次监控轮询内存 | 14 | 0 |
 | `p3` | 视觉布局 / 刷新 / 4-Tab / 详情回退 / 两日缓存 | 43 | 0 |
-| `p4` | 全暗黑一致性 / 无文本溢出 / TabBar 标题 / 详情数据 | 25 | 0 |
-| `p5` | 首页零重叠 / 不截断 / 入口迁移 / 往期页 | 18 | 0 |
-| `p6` | 双 Key / 401 / 409 / Feeds / 队列 / LRU / 416 恢复 / 加固 | 36 | 0 |
-| `p7` | WatchPaths / 跨午夜 T-15 / prefetch / fire / stop / 防双响 / 兜底 | 32 | 0 |
+| `p4` | 原生浅色一致性 / 无文本溢出 / TabBar 标题 / 详情数据 | 38 | 0 |
+| `p5` | 首页零重叠 / 不截断 / 入口迁移 / 队列与闹钟细节 | 16 | 0 |
+| `p6` | 双 Key / 401 / 409 / Feeds / 队列 / LRU / 416 恢复 / 加固 | 35 | 0 |
+| `p7` | WatchPaths / 跨午夜 T-15 / prefetch / fire / stop / 防双响 / 兜底 / 自解析 | 37 | 0 |
+| `ui` | 页面真实内容（数据先到、视图后建的时序） | 10 | 0 |
 | `probe2` | 4-Tab 与二级页遍历无崩溃探针 | 0 | 0 |
-| **合计** | | **202** | **0** |
+| **合计** | | **229** | **0** |
 
 内存：全量 `p0`–`p7` 峰值 RSS 维持在 **12.7 MB ~ 23.8 MB**；
 `p2` 连续 30 次监控轮询 `before=17936KB after=17936KB delta=0KB`。
@@ -698,5 +787,12 @@ PASS P6 文稿：详情页高度随文稿增长（长文稿可滚动）    conte
 | 闹钟进程 PID | `/var/mobile/Library/Application Support/MorningHub/alarmd.pid` |
 | 自测触发器 | `/var/mobile/morninghub_autotest.trigger` |
 
-验收证据在 `evidence/`：`GOAL_FINAL_REPORT.md`（交付报告）、`SEAL_REVIEW_REPORT.md`（封版审查）、
-`seal_logs/p0–p7+probe2`（各模式完整日志）、`api/`（后端响应快照）、`screenshots/`（真机截图）。
+验收证据在 `evidence/`（完整清单见 `evidence/README.md`；v1.2.2 封版后已清理历史截图与临时文件）：
+
+| 文件 | 内容 |
+| :-- | :-- |
+| `screens_v12/` | v1.2.2 真机 1:1 渲染截图（9 页 + `_all_composited.png` 3×3 汇总） |
+| `v12_logs/` | v1.2.2 全量自测日志（p0–p7 + ui + probe2）与 release 构建/门禁输出 |
+| `README.md` | evidence 清单与清理记录 |
+
+> 历史结论（v1.0.1 封版、v1.1 闹钟多点连播修复、v1.2 / v1.2.1 / v1.2.2 UI 打磨与封版）统一保留在仓库 `docs/UI_POLISH_ACCEPTANCE.md`。

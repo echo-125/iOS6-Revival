@@ -26,6 +26,7 @@ static const CGFloat kPad = 14.0;
 	if (self) {
 		_episode = episode;
 		self.title = episode.sourceName.length > 0 ? episode.sourceName : @"单集详情";
+		self.hidesBottomBarWhenPushed = YES;
 	}
 	return self;
 }
@@ -33,12 +34,12 @@ static const CGFloat kPad = 14.0;
 - (void)viewDidLoad
 {
 	[super viewDidLoad];
-	self.view.backgroundColor = MHColorPageDark;
+	self.view.backgroundColor = MHColorCardDark;
 
 	CGFloat w = self.view.bounds.size.width;
 	CGFloat h = self.view.bounds.size.height;
 	self.scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, w, h)];
-	self.scroll.backgroundColor = MHColorPageDark;
+	self.scroll.backgroundColor = MHColorCardDark;
 	self.scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 	self.scroll.delegate = self;
 	[self.view addSubview:self.scroll];
@@ -150,7 +151,7 @@ static CGFloat MHTextHeight(NSString *text, CGFloat width, UIFont *font, CGFloat
 	CGFloat w = self.scroll.bounds.size.width;
 	CGFloat y = 12;
 	UIView *content = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 10)];
-	content.backgroundColor = MHColorPageDark;
+	content.backgroundColor = MHColorCardDark;
 	content.opaque = YES;
 	self.content = content;
 
@@ -158,7 +159,7 @@ static CGFloat MHTextHeight(NSString *text, CGFloat width, UIFont *font, CGFloat
 	UIFont *titleFont = MHFontBold(18.0);
 	CGFloat titleH = MHTextHeight(_episode.title, w - kPad * 2, titleFont, 4) + 6;
 	UILabel *title = [self labelWithText:_episode.title frame:CGRectMake(kPad, y, w - kPad * 2, titleH)
-		font:titleFont color:MHColorTextTitle lineSpacing:4 bg:MHColorPageDark];
+		font:titleFont color:MHColorTextTitle lineSpacing:4 bg:MHColorCardDark];
 	[content addSubview:title];
 	y += titleH + 6;
 
@@ -166,15 +167,14 @@ static CGFloat MHTextHeight(NSString *text, CGFloat width, UIFont *font, CGFloat
 	NSString *meta = [NSString stringWithFormat:@"%@ · %@ · %@", _episode.sourceName ?: @"",
 		_episode.publishedDay ?: @"", _episode.durationLine ?: @""];
 	UILabel *metaLabel = [self labelWithText:meta frame:CGRectMake(kPad, y, w - kPad * 2, 18)
-		font:MHFontRegular(12.5) color:MHColorTextMuted lineSpacing:0 bg:MHColorPageDark];
+		font:MHFontRegular(12.5) color:MHColorTextMuted lineSpacing:0 bg:MHColorCardDark];
 	[content addSubview:metaLabel];
 	y += 26;
 
 	// 2) 紧凑嵌入式播放条
 	UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(kPad, y, w - kPad * 2, 54)];
-	bar.backgroundColor = MHColorCardDark;
+	bar.backgroundColor = MHColorHex(0xF4F5F7);
 	bar.opaque = YES;
-	bar.layer.contents = (id)[MHStyle darkCardImageWithSize:bar.bounds.size radius:10].CGImage;
 	[content addSubview:bar];
 
 	self.playButton = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -187,12 +187,12 @@ static CGFloat MHTextHeight(NSString *text, CGFloat width, UIFont *font, CGFloat
 	[bar addSubview:self.playButton];
 
 	UILabel *playTitle = [self labelWithText:@"播放本集音频" frame:CGRectMake(52, 8, bar.bounds.size.width - 60, 20)
-		font:MHFontBold(14.0) color:MHColorTextTitle lineSpacing:0 bg:MHColorCardDark];
+		font:MHFontBold(14.0) color:MHColorTextTitle lineSpacing:0 bg:MHColorHex(0xF4F5F7)];
 	playTitle.text = @"播放本集音频";
 	[bar addSubview:playTitle];
 
 	self.playStatus = [self labelWithText:@"" frame:CGRectMake(52, 28, bar.bounds.size.width - 60, 18)
-		font:MHFontRegular(11.5) color:MHColorTextMuted lineSpacing:0 bg:MHColorCardDark];
+		font:MHFontRegular(11.5) color:MHColorTextMuted lineSpacing:0 bg:MHColorHex(0xF4F5F7)];
 	[self refreshPlayStatus];
 	[bar addSubview:self.playStatus];
 	y += 54 + 12;
@@ -209,7 +209,7 @@ static CGFloat MHTextHeight(NSString *text, CGFloat width, UIFont *font, CGFloat
 		[content addSubview:card];
 
 		UILabel *hdr = [self labelWithText:@"核心要点" frame:CGRectMake(innerX, 10, 120, 16)
-			font:MHFontBold(12.5) color:MHColorAccent lineSpacing:0 bg:MHColorCardDark];
+			font:MHFontBold(14.0) color:MHColorValueBlue lineSpacing:0 bg:MHColorHex(0xF4F5F7)];
 		[card addSubview:hdr];
 
 		CGFloat py = 30;
@@ -218,38 +218,36 @@ static CGFloat MHTextHeight(NSString *text, CGFloat width, UIFont *font, CGFloat
 			CGFloat ph = MHTextHeight(line, innerW, MHFontRegular(14.0), 3);
 			UILabel *pl = [self labelWithText:line
 				frame:CGRectMake(innerX, py, innerW, ph)
-				font:MHFontRegular(14.0) color:MHColorTextBody lineSpacing:3 bg:MHColorCardDark];
+				font:MHFontRegular(14.0) color:MHColorTextBody lineSpacing:3 bg:MHColorHex(0xF4F5F7)];
 			[card addSubview:pl];
 			py += ph + 6;
 		}
 		CGFloat cardH = py + 4;
 		card.frame = CGRectMake(kPad, y, cardW, cardH);
-		card.layer.contents = (id)[MHStyle darkCardImageWithSize:card.bounds.size radius:10].CGImage;
+		card.backgroundColor = MHColorHex(0xF4F5F7);
 		y = CGRectGetMaxY(card.frame) + 12;
 	}
 
-	// 4) 完整文稿卡
+	// 4) 完整文稿（干净纸面：小节标题 14pt Bold #385487 + 1px 分割线 + 正文 15pt）
 	NSString *clean = _episode.cleanText;
 	if ([clean length] == 0)
 		clean = @"本集暂无字幕文稿，可先收听音频。";
-	CGFloat textW = w - kPad * 2 - 24;
-	CGFloat textH = MHTextHeight(clean, textW, MHFontRegular(15.5), 7);
-	CGFloat bodyCardH = textH + 44;
-	UIView *body = [[UIView alloc] initWithFrame:CGRectMake(kPad, y, w - kPad * 2, bodyCardH)];
-	body.backgroundColor = MHColorCardDark;
-	body.opaque = YES;
-	body.layer.contents = (id)[MHStyle darkCardImageWithSize:body.bounds.size radius:10].CGImage;
-	[content addSubview:body];
-
-	UILabel *bodyHdr = [self labelWithText:([_episode.cleanText length] > 0 ? @"完整文稿" : @"完整文稿")
-		frame:CGRectMake(12, 10, 200, 16) font:MHFontBold(12.5) color:MHColorAccent
-		lineSpacing:0 bg:MHColorCardDark];
-	[body addSubview:bodyHdr];
-	UILabel *bodyText = [self labelWithText:clean frame:CGRectMake(12, 32, textW, textH)
-		font:MHFontRegular(15.5) color:([_episode.cleanText length] > 0 ? MHColorTextBody : MHColorTextMuted)
-		lineSpacing:7 bg:MHColorCardDark];
-	[body addSubview:bodyText];
-	y += bodyCardH + 14;
+	CGFloat textW = w - kPad * 2;
+	UILabel *bodyHdr = [self labelWithText:@"完整文稿" frame:CGRectMake(kPad, y, 200, 18)
+		font:MHFontBold(14.0) color:MHColorValueBlue lineSpacing:0 bg:MHColorCardDark];
+	[content addSubview:bodyHdr];
+	y += 18 + 5;
+	UIView *rule = [[UIView alloc] initWithFrame:CGRectMake(kPad, y, textW, 1.0)];
+	rule.backgroundColor = MHColorHex(0xD8DBE0);
+	rule.opaque = YES;
+	[content addSubview:rule];
+	y += 1 + 8;
+	CGFloat textH = MHTextHeight(clean, textW, MHFontRegular(15.0), 6);
+	UILabel *bodyText = [self labelWithText:clean frame:CGRectMake(kPad, y, textW, textH)
+		font:MHFontRegular(15.0) color:([_episode.cleanText length] > 0 ? MHColorTextBody : MHColorTextMuted)
+		lineSpacing:6 bg:MHColorCardDark];
+	[content addSubview:bodyText];
+	y += textH + 16;
 
 	// 5) 底部按钮：复制链接 / 缓存或删除音频
 	CGFloat bw = (w - kPad * 2 - 10) / 2.0;

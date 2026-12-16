@@ -5,8 +5,8 @@
 //   * 纯 CoreGraphics 烘焙，**任何圆角/渐变/描边都一次性画成 UIImage 复用**。
 //     严禁在滚动列表里用 runtime 的 cornerRadius + masksToBounds + shadowOpacity
 //     （A5 上会触发离屏渲染，滚动直接掉帧）。
-//   * 所有子 Label opaque = YES，且背景色必须与父容器**严格一致**，
-//     否则会出现「白块」——灰底上浮一块白色矩形。
+//   * 浅色主题下仍建议子 Label opaque = YES 且背景色与父容器一致（纯白），
+//     避免透明 label 叠在分组表上出现半透明叠影。
 //   * 纯 frame + autoresizingMask，不用 Auto Layout。
 //
 
@@ -19,83 +19,97 @@ UIColor *MHColorHex(NSUInteger rgb);
 UIColor *MHColorHexAlpha(NSUInteger rgb, CGFloat alpha);
 
 // ============================================================================
-// 全 App 统一暗黑色板（终版，2026-12-10）
+// 全 App 统一「原生 iOS 6」浅色板（v1.1 UI 重构）
 // ----------------------------------------------------------------------------
-// 这一套与闹钟页 / 监控页 / 床头模式完全一致，所有页面强制复用，
-// **禁止再出现任何白底或暖白底页面/卡片**（上一轮的 #F7F5F0 暖白纸面已全部废弃）。
-// 所有颜色都在 CoreGraphics 里烘焙，cell 与所有子 label 一律 opaque = YES
-// 且底色与父容器严格一致，杜绝白块与透底。
+// 目标：像系统自带的「设置 / 时钟 / 股市」一样——浅灰分组底 + 白色列表行 +
+// 蓝色导航栏 + 系统蓝 tint。核心原则：
+//   * 不烘焙任何渐变/圆角/阴影底图：直接用 UIColor 铺底，内存与首帧成本最低；
+//   * 列表用系统原生 UITableViewCell（Default / Subtitle / Value1），
+//     不自己拼 label、不重写高度——滚动交给 UIKit，A5 上最跟手；
+//   * 分组表用系统原生 grouped 样式，**不再**用 backgroundView 去压条纹；
+//   * 所有色值直接取 iOS 6 系统控件的标准色，肉眼与系统 App 一致。
+// 旧的「MHColor*Dark」宏名保留为别名（指向浅色板），避免逐文件改引用。
 // ============================================================================
 
-// 页面底色
-#define MHColorPageDark      MHColorHex(0x11151B)
-// 卡片 / 列表行底色
-#define MHColorCardDark      MHColorHex(0x1B212C)
-// 列表行选中高亮
-#define MHColorCardSelected  MHColorHex(0x242D3C)
-// 次级引用底色（原信源摘录 / 章节块）
-#define MHColorQuoteDark     MHColorHex(0x151B24)
-// 边框与分割线
-#define MHColorBorderDark    MHColorHex(0x293241)
-// 更强的描边（暗黑按钮边）
-#define MHColorBorderStrong  MHColorHex(0x334155)
+// 页面底色（分组表外底色 / 白底页）
+#define MHColorPageDark      MHColorHex(0xF2F2F7)
+// 列表行 / 卡片底色（纯白）
+#define MHColorCardDark      MHColorHex(0xFFFFFF)
+// 列表行选中高亮（系统浅灰）
+#define MHColorCardSelected  MHColorHex(0xD9D9D9)
+// 次级引用底色（摘录 / 章节块：极浅灰）
+#define MHColorQuoteDark     MHColorHex(0xF7F7F9)
+// 边框与分割线（系统 hairline 灰）
+#define MHColorBorderDark    MHColorHex(0xC8C7CC)
+// 更强的描边（按钮边）
+#define MHColorBorderStrong  MHColorHex(0xB5B5BA)
 
-// 文字层级
-#define MHColorTextTitle     MHColorHex(0xF1F5F9)   // 主标题（柔和亮白）
-#define MHColorTextBody      MHColorHex(0xDCE3EC)   // 正文
-#define MHColorTextMuted     MHColorHex(0x94A3B8)   // 次要文字 / 摘要
+// 文字层级（系统黑 / 深灰 / 灰）
+#define MHColorTextTitle     MHColorHex(0x1C1C1E)   // 主标题（近黑）
+#define MHColorTextBody      MHColorHex(0x3A3A3C)   // 正文
+#define MHColorTextMuted     MHColorHex(0x666E78)   // 次要文字 / 摘要（白底对比度 5.2:1，>= 4.5）
 
-// 导航栏
-#define MHColorNavTop        MHColorHex(0x1F252E)
-#define MHColorNavBottom     MHColorHex(0x14181F)
-#define MHColorAccent        MHColorHex(0x38BDF8)
-#define MHColorSectionDark   MHColorHex(0x161B22)
+// 导航栏（iOS 6 原生「蓝灰」渐变，与系统「设置」一致）
+#define MHColorNavTop        MHColorHex(0x6D84A2)
+#define MHColorNavBottom     MHColorHex(0x455B7B)
+#define MHColorAccent        MHColorHex(0x007AFF)   // 系统蓝 tint
+#define MHColorSectionDark   MHColorHex(0xEFEFF4)   // 分组区头底（系统浅灰）
+// iOS 6 原生分组表头 / 表尾文字：#4C566C（系统「设置」同款深蓝灰），
+// 15pt Bold + (0,1) 白色微投影，白底对比度约 7.3:1。
+#define MHColorSectionHeader MHColorHex(0x4C566C)
+// 设置页 Value1 右侧值：iOS 6 原生蓝灰 #385487（系统「设置」里版本号/值那列）。
+#define MHColorValueBlue     MHColorHex(0x385487)
+// TabBar 选中态：系统蓝（仅用于 selectedImageTintColor，绝不设 tabBar.tintColor）。
+#define MHColorTabSelected   MHColorHex(0x2890FF)
+// 星期胶囊未选中态：浅灰白底 + 1px 浅灰边框 + 深灰字；选中：系统蓝底 + 白字。
+#define MHColorChipOffFill   MHColorHex(0xF2F4F7)
+#define MHColorChipOffEdge   MHColorHex(0xC5CBD3)
+#define MHColorChipOffText   MHColorHex(0x4A5568)
 
-#define MHColorHeroTop       MHColorHex(0x1B222C)
-#define MHColorHeroBottom    MHColorHex(0x12171E)
-#define MHColorHeroDivider   MHColorHex(0x28313E)
+#define MHColorHeroTop       MHColorHex(0xFFFFFF)
+#define MHColorHeroBottom    MHColorHex(0xF7F7F9)
+#define MHColorHeroDivider   MHColorHex(0xC8C7CC)
 
-// 兼容别名：老的 primary/secondary/tertiary 全部指向新色板，
-// 避免遗留代码引用到不同的白。
+// 兼容别名：老的 primary/secondary/tertiary 全部指向新色板。
 #define MHColorTextPrimaryDark   MHColorTextTitle
 #define MHColorTextSecondaryDark MHColorTextMuted
 #define MHColorTextTertiaryDark  MHColorTextBody
 
-// 蓝色系（按钮渐变 #2563EB -> #1D4ED8）
-#define MHColorBlue          MHColorHex(0x2563EB)
-#define MHColorBlueLight     MHColorHex(0x3B82F6)
-#define MHColorBlueDark      MHColorHex(0x1D4ED8)
-// 精工深蓝按钮（#1E3A5F 底 + #3B82F6 描边 + #E0F2FE 文字）
-#define MHColorBluePanel     MHColorHex(0x1E3A5F)
-#define MHColorBluePanelEdge MHColorHex(0x3B82F6)
-#define MHColorBluePanelText MHColorHex(0xE0F2FE)
+// 蓝色系（系统蓝 / 高亮蓝）
+#define MHColorBlue          MHColorHex(0x007AFF)
+#define MHColorBlueLight     MHColorHex(0x4DA2FF)
+#define MHColorBlueDark      MHColorHex(0x0055CC)
+// 按钮面板（浅蓝底 + 系统蓝边 + 深蓝字）
+#define MHColorBluePanel     MHColorHex(0xE8F1FD)
+#define MHColorBluePanelEdge MHColorHex(0x007AFF)
+#define MHColorBluePanelText MHColorHex(0x0A4A99)
 
-// 状态色
-#define MHColorGreen         MHColorHex(0x10B981)
-#define MHColorGreenLight    MHColorHex(0x34D399)
-#define MHColorGreenBg       MHColorHex(0x064E3B)
-#define MHColorOrange        MHColorHex(0xF59E0B)
-#define MHColorRed           MHColorHex(0xEF4444)
-#define MHColorRedLight      MHColorHex(0xFCA5A5)
-#define MHColorRedBg         MHColorHex(0x7F1D1D)
+// 状态色（iOS 6 系统色：绿 / 橙 / 红）
+#define MHColorGreen         MHColorHex(0x34C759)
+#define MHColorGreenLight    MHColorHex(0x28A745)
+#define MHColorGreenBg       MHColorHex(0xD7F5DD)
+#define MHColorOrange        MHColorHex(0xFF9500)
+#define MHColorRed           MHColorHex(0xFF3B30)
+#define MHColorRedLight      MHColorHex(0xC9342B)
+#define MHColorRedBg         MHColorHex(0xFDE0DE)
 
-// 播报稿底部迷你播放条
-#define MHColorMiniBar       MHColorHex(0x151A22)
-#define MHColorMiniBarRule   MHColorHex(0x2A3341)
-#define MHColorMiniBarTrack  MHColorHex(0x334155)
+// 播报稿底部迷你播放条（浅色半透明条）
+#define MHColorMiniBar       MHColorHex(0xF7F7F9)
+#define MHColorMiniBarRule   MHColorHex(0xC8C7CC)
+#define MHColorMiniBarTrack  MHColorHex(0xD1D3D9)
 
-// 导航栏按钮：深岩灰（替代刺眼的默认亮天蓝 #38BDF8）
-// iOS 6 的 UIBarButtonItem 用 tintColor 上色，会画出对应色的渐变胶囊，
-// 所以这个值本身就要足够深，不能只是「深一点的蓝」。
-#define MHColorNavButton     MHColorHex(0x273140)
-#define MHColorNavButtonEdge MHColorHex(0x39465A)
-#define MHColorNavButtonText MHColorHex(0xE2E8F0)
+// 导航栏按钮：iOS 6 原生 UIBarButtonItem 使用系统 tint 自动画渐变胶囊，
+// 这里给一个中性蓝灰，和系统「设置 / 时钟」的按钮观感一致。
+#define MHColorNavButton     MHColorHex(0x4A5F7E)
+#define MHColorNavButtonEdge MHColorHex(0x5E7494)
+#define MHColorNavButtonText MHColorHex(0xFFFFFF)
 
-// 分类色标
-#define MHColorCatModel      MHColorHex(0x4F46E5)
-#define MHColorCatDevice     MHColorHex(0x0284C7)
+// 分类色标（浅色底上可读性更好的深色系）
+#define MHColorCatModel      MHColorHex(0x5856D6)
+#define MHColorCatDevice     MHColorHex(0x007AFF)
 #define MHColorCatEngineer   MHColorHex(0x0D9488)
-#define MHColorCatIndustry   MHColorHex(0xD97706)
+#define MHColorCatIndustry   MHColorHex(0xC27400)
+
 
 #pragma mark - 字体
 
@@ -201,6 +215,44 @@ UIFont *MHFontMonoBold(CGFloat size);
 
 // 监控 level → 颜色。
 + (UIColor *)levelColorForLevelName:(NSString *)level;
+
+// ---- v1.2 原生打磨新增图元 ----
+
+// 双三角「上一首 / 下一首」图标（iOS 6 音乐 App 同款：两个实心三角并排）。
+// next=YES 指向右，next=NO 指向左（不要再用 transform 翻转，避免 1px 锯齿）。
++ (UIImage *)skipIconWithSize:(CGSize)size next:(BOOL)next color:(UIColor *)color;
+
+// 高光立体圆钮（播放/暂停主钮）：顶部高光 + 主体蓝渐变 + 底部暗边，
+// 一次性烘焙成静态图，零离屏渲染。
++ (UIImage *)glossyCircleButtonImageWithSize:(CGFloat)diameter;
+
+// 小组件边框图（星期胶囊、倍速按钮、分类标签）：
+// 1px 描边 + 可选微渐变填充，返回可拉伸的静态图。
++ (UIImage *)chipImageWithSize:(CGSize)size
+                        radius:(CGFloat)radius
+                       topFill:(UIColor *)topFill
+                    bottomFill:(UIColor *)bottomFill
+                         edge:(UIColor *)edge;
+
+// iOS 6 蚀刻/微渐变分类标签（详情页顶部，如「AI/大模型」）：
+// 浅色半透明底 + 彩色 1px 边 + 彩色文字（颜色由 categoryColor 提供）。
++ (UIImage *)categoryTagImageWithSize:(CGSize)size color:(UIColor *)color;
+
+// 资讯源切换栏的浅蓝灰底（36pt，系统分组栏观感）+ 底部 1px 暗线。
++ (UIImage *)segmentedBarBackground;
+
+// 横滑源切换条右边缘的 12pt 渐隐提示（静态图，提示可横滑）。
++ (UIImage *)scrollFadeImageWithSize:(CGSize)size;
+
+// 统一分组表 Section Header / Footer 样式（iOS 6 原生）：
+//   表头 = 15pt Bold #4C566C + (0,1) 白色微投影；
+//   表尾 = 13pt Regular #666E78 + (0,1) 白色微投影；
+//   背景保持透明，让分组表的系统竖条纹透出来（不再刷平色块）。
++ (void)styleGroupedHeaderView:(UIView *)view;
++ (void)styleGroupedFooterView:(UIView *)view;
+
+// 从后端 ISO 时间串（如 2026-12-15T05:02:03+08:00）取 "HH:mm"；解析失败返回 nil。
++ (NSString *)clockHMFromISOString:(NSString *)iso;
 
 // 清空烘焙缓存（内存告警或语言切换时用）。
 + (void)purgeImageCache;
