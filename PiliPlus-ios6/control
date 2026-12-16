@@ -1,0 +1,10 @@
+Package: com.piliplus.ios6
+Name: PiliPlusIOS6
+Version: 0.3.5
+Architecture: iphoneos-arm
+Description: PiliPlus native iOS 6.1.3 client (Phase 1-B: classic light UI, home feeds, search, settings)
+Maintainer: iOS6-Revival
+Author: iOS6-Revival
+Section: Multimedia
+Priority: optional
+Depends: firmware (>= 6.0)

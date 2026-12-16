@@ -1,0 +1,136 @@
+#import "PPDynamicAPI.h"
+#import "PPAPIConstants.h"
+#import "PPNetworkClient.h"
+
+static NSString *PPDynString(id value) {
+    if ([value isKindOfClass:[NSString class]]) return value;
+    if ([value isKindOfClass:[NSNumber class]]) return [value stringValue];
+    return nil;
+}
+static long long PPDynLongLong(id value) {
+    if ([value isKindOfClass:[NSNumber class]]) return [value longLongValue];
+    if ([value isKindOfClass:[NSString class]]) return [value longLongValue];
+    return 0;
+}
+static NSInteger PPDynInteger(id value) {
+    if ([value isKindOfClass:[NSNumber class]]) return [value integerValue];
+    if ([value isKindOfClass:[NSString class]]) return [value integerValue];
+    return 0;
+}
+static BOOL PPDynHasVoucher(NSDictionary *root) {
+    id top = [root objectForKey:@"v_voucher"];
+    if ([top isKindOfClass:[NSString class]] && [top length] > 0) return YES;
+    id data = [root objectForKey:@"data"];
+    if ([data isKindOfClass:[NSDictionary class]]) {
+        id inner = [data objectForKey:@"v_voucher"];
+        if ([inner isKindOfClass:[NSString class]] && [inner length] > 0) return YES;
+    }
+    return NO;
+}
+
+@interface PPDynamicItem ()
+@property (nonatomic, copy, readwrite) NSString *dynamicID;
+@property (nonatomic, copy, readwrite) NSString *authorName;
+@property (nonatomic, copy, readwrite) NSString *text;
+@property (nonatomic, assign, readwrite) long long likeCount;
+@property (nonatomic, assign, readwrite) long long commentCount;
+@property (nonatomic, assign, readwrite) long long forwardCount;
+@property (nonatomic, copy, readwrite) NSString *bvid;
+- (instancetype)initWithDictionary:(NSDictionary *)raw;
+@end
+@implementation PPDynamicItem
+- (instancetype)initWithDictionary:(NSDictionary *)raw {
+    self = [super init];
+    if (self) {
+        self.dynamicID = PPDynString([raw objectForKey:@"id_str"]) ?: @"";
+        NSDictionary *modules = [raw objectForKey:@"modules"];
+        NSDictionary *author = [modules isKindOfClass:[NSDictionary class]] ? [modules objectForKey:@"module_author"] : nil;
+        NSDictionary *dynamic = [modules isKindOfClass:[NSDictionary class]] ? [modules objectForKey:@"module_dynamic"] : nil;
+        NSDictionary *stat = [modules isKindOfClass:[NSDictionary class]] ? [modules objectForKey:@"module_stat"] : nil;
+        if ([author isKindOfClass:[NSDictionary class]]) self.authorName = PPDynString([author objectForKey:@"name"]) ?: @"";
+        else self.authorName = @"";
+        NSDictionary *desc = [dynamic isKindOfClass:[NSDictionary class]] ? [dynamic objectForKey:@"desc"] : nil;
+        NSString *text = ([desc isKindOfClass:[NSDictionary class]]) ? PPDynString([desc objectForKey:@"text"]) : nil;
+        NSDictionary *major = [dynamic isKindOfClass:[NSDictionary class]] ? [dynamic objectForKey:@"major"] : nil;
+        if ([major isKindOfClass:[NSDictionary class]]) {
+            NSDictionary *archive = [major objectForKey:@"archive"];
+            NSDictionary *opus = [major objectForKey:@"opus"];
+            if ([archive isKindOfClass:[NSDictionary class]]) {
+                if ([text length] == 0) text = PPDynString([archive objectForKey:@"title"]);
+                self.bvid = PPDynString([archive objectForKey:@"bvid"]) ?: @"";
+            } else if ([opus isKindOfClass:[NSDictionary class]]) {
+                if ([text length] == 0) text = PPDynString([opus objectForKey:@"title"]);
+                self.bvid = @"";
+            }
+        }
+        self.text = [text length] > 0 ? text : @"[无文本动态]";
+        if ([stat isKindOfClass:[NSDictionary class]]) {
+            NSDictionary *like = [stat objectForKey:@"like"];
+            NSDictionary *comment = [stat objectForKey:@"comment"];
+            NSDictionary *forward = [stat objectForKey:@"forward"];
+            self.likeCount = [like isKindOfClass:[NSDictionary class]] ? PPDynLongLong([like objectForKey:@"count"]) : 0;
+            self.commentCount = [comment isKindOfClass:[NSDictionary class]] ? PPDynLongLong([comment objectForKey:@"count"]) : 0;
+            self.forwardCount = [forward isKindOfClass:[NSDictionary class]] ? PPDynLongLong([forward objectForKey:@"count"]) : 0;
+        }
+    }
+    return self;
+}
+@end
+
+@interface PPDynamicFeedResult ()
+@property (nonatomic, assign, readwrite) NSInteger httpStatus;
+@property (nonatomic, assign, readwrite) NSInteger apiCode;
+@property (nonatomic, copy, readwrite) NSString *message;
+@property (nonatomic, copy, readwrite) NSArray *items;
+@property (nonatomic, copy, readwrite) NSString *offset;
+@property (nonatomic, assign, readwrite) BOOL hasMore;
+@property (nonatomic, assign, readwrite) BOOL vVoucherPresent;
+@end
+@implementation PPDynamicFeedResult
+- (BOOL)riskBlocked { return self.apiCode == -352 || self.apiCode == -101; }
+@end
+
+@implementation PPDynamicAPI
++ (instancetype)sharedAPI {
+    static PPDynamicAPI *sharedAPI = nil;
+    if (sharedAPI == nil) sharedAPI = [[PPDynamicAPI alloc] init];
+    return sharedAPI;
+}
+- (PPDynamicFeedResult *)fetchFeedWithOffset:(NSString *)offset error:(NSError **)error {
+    PPDynamicFeedResult *result = [[PPDynamicFeedResult alloc] init];
+    result.items = @[];
+    result.offset = offset ?: @"";
+    NSString *url = [PPAPIBaseURL stringByAppendingString:@"/x/polymer/web-dynamic/v1/feed/all"];
+    NSDictionary *params = @{@"type": @"all", @"page": @1, @"offset": offset ?: @""};
+    NSInteger status = -1;
+    NSError *requestError = nil;
+    id json = [[PPNetworkClient sharedClient] GETJSONSynchronousURL:url parameters:params kind:PPNetworkRequestKindWeb timeout:20.0 statusCode:&status error:&requestError];
+    result.httpStatus = status;
+    if (requestError != nil || ![json isKindOfClass:[NSDictionary class]]) {
+        result.apiCode = -1;
+        result.message = @"transport or JSON failure";
+        if (error != NULL) *error = requestError;
+        return result;
+    }
+    NSDictionary *root = json;
+    result.apiCode = PPDynInteger([root objectForKey:@"code"]);
+    result.message = PPDynString([root objectForKey:@"message"]) ?: @"";
+    result.vVoucherPresent = PPDynHasVoucher(root);
+    NSDictionary *data = [root objectForKey:@"data"];
+    if ([data isKindOfClass:[NSDictionary class]]) {
+        NSArray *rawItems = [data objectForKey:@"items"];
+        NSMutableArray *items = [NSMutableArray array];
+        if ([rawItems isKindOfClass:[NSArray class]]) {
+            for (id raw in rawItems) {
+                if ([raw isKindOfClass:[NSDictionary class]]) [items addObject:[[PPDynamicItem alloc] initWithDictionary:raw]];
+            }
+        }
+        result.items = items;
+        id nextOffset = [data objectForKey:@"offset"];
+        result.offset = nextOffset != nil ? [nextOffset description] : (offset ?: @"");
+        id hasMore = [data objectForKey:@"has_more"];
+        result.hasMore = [hasMore respondsToSelector:@selector(boolValue)] ? [hasMore boolValue] : NO;
+    }
+    return result;
+}
+@end

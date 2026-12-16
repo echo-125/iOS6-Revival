@@ -1,0 +1,81 @@
+# PiliPlus-ios6 - native iOS 6.1.3 / armv7 client skeleton.
+# Phase 0-C: full-protocol smoke PoC for feeds, comments, TV auth, images and danmaku.
+export THEOS ?= /root/theos
+
+# Four mandatory iOS 6 build/package gates.
+TARGET := iphone:clang:6.1:6.0
+ARCHS := armv7
+TARGET_CODESIGN_FLAGS := -Hsha1 -S
+THEOS_PLATFORM_DEB_COMPRESSION_TYPE := gzip
+_THEOS_PLATFORM_DPKG_DEB := ./scripts/deb_pack.sh
+
+# Reuse the already-verified static OpenSSL 3.5.8 + libcurl 8.23 + zlib 1.3.2 kit.
+LNK_ROOT = ../LegacyNetworkKit
+include $(LNK_ROOT)/LegacyNetworkKit.mk
+
+include $(THEOS)/makefiles/common.mk
+
+APPLICATION_NAME = PiliPlusIOS6
+
+PP_SOURCES = \
+	Sources/App/main.m \
+	Sources/App/PPAppDelegate.m \
+	Sources/Core/PPNetworkClient.m \
+	Sources/Core/PPCookieStore.m \
+	Sources/Core/PPWbiSigner.m \
+	Sources/Core/PPAppSigner.m \
+	Sources/Core/PPRiskInit.m \
+	Sources/Core/PPQueryCodec.m \
+	Sources/Core/PPProcessMetrics.m \
+	Sources/Core/PPPreferences.m \
+	Sources/Core/PPProgressStore.m \
+	Sources/API/PPAPIConstants.m \
+	Sources/API/PPFeedAPI.m \
+	Sources/API/PPReplyAPI.m \
+	Sources/API/PPAuthAPI.m \
+	Sources/API/PPDynamicAPI.m \
+	Sources/API/PPProfileAPI.m \
+	Sources/API/PPVideoAPI.m \
+	Sources/Media/PPVideoProxyServer.m \
+	Sources/Media/PPVideoAccelCache.m \
+	Sources/Media/PPPlayerController.m \
+	Sources/Image/PPImageCache.m \
+	Sources/Image/PPImageView.m \
+	Sources/UI/PPRootTabBarController.m \
+	Sources/UI/PPHomeViewController.m \
+	Sources/UI/PPSearchViewController.m \
+	Sources/UI/PPDynamicsViewController.m \
+	Sources/UI/PPMeViewController.m \
+	Sources/UI/PPSettingsViewController.m \
+	Sources/UI/PPTheme.m \
+	Sources/UI/PPVideoCell.m \
+	Sources/UI/PPVideoDetailViewController.m \
+	Sources/UI/PPReplyThreadViewController.m \
+	Sources/UI/PPSpaceViewController.m
+
+PP_INCLUDES = \
+	-ISources/App \
+	-ISources/Core \
+	-ISources/API \
+	-ISources/Media \
+	-ISources/Image \
+	-ISources/UI \
+	-ISources/Debug
+
+PiliPlusIOS6_FILES = $(PP_SOURCES) $(LNK_FILES)
+PiliPlusIOS6_FRAMEWORKS = UIKit Foundation CoreGraphics Security AVFoundation CoreMedia QuartzCore
+PiliPlusIOS6_LDFLAGS = $(LNK_LDFLAGS)
+
+# ENABLE_AUTOTEST=0 (default) must not define the macro, because runtime code uses #ifdef.
+ifeq ($(ENABLE_AUTOTEST),1)
+PiliPlusIOS6_CFLAGS = $(LNK_CFLAGS) $(PP_INCLUDES) -DENABLE_AUTOTEST=1
+    PiliPlusIOS6_FILES += Sources/Debug/PPAutotestRunner.m Sources/Debug/PPAutotestPhase1A.m Sources/Debug/PPAutotestPhase1B.m
+else
+PiliPlusIOS6_CFLAGS = $(LNK_CFLAGS) $(PP_INCLUDES)
+endif
+
+include $(THEOS_MAKE_PATH)/application.mk
+
+# Runtime trust store must ship inside PiliPlusIOS6.app.
+before-all::
+	@test -s Resources/ca-bundle.crt || cp -f $(LNK_CA_BUNDLE) Resources/ca-bundle.crt

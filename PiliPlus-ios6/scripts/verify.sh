@@ -1,0 +1,157 @@
+#!/bin/bash
+# Five fatal iOS 6 gates, checked against the binary inside the newest .deb.
+set -u
+R=$(cd "$(dirname "$0")/.." && pwd)
+export THEOS="${THEOS:-/root/theos}"
+TC="$THEOS/toolchain/linux/iphone/bin"
+OTOOL="$TC/otool"
+LDID="$TC/ldid"
+STRINGS="$TC/strings"
+NM="$TC/nm"
+FAILED=0
+
+fail_check() {
+    echo "  FAIL: $*" >&2
+    FAILED=1
+}
+
+for tool in "$OTOOL" "$LDID" "$STRINGS" "$NM"; do
+    [ -x "$tool" ] || { echo "FATAL: missing tool $tool" >&2; exit 2; }
+done
+for tool in dpkg-deb ar file xmllint; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "FATAL: missing host tool $tool" >&2; exit 2; }
+done
+
+DEB=$(ls -t "$R"/packages/com.piliplus.ios6_*.deb 2>/dev/null | head -1)
+[ -n "$DEB" ] || { echo "FATAL: no com.piliplus.ios6_*.deb; run build.sh first" >&2; exit 2; }
+echo "=== deb: $DEB ==="
+
+mkdir -p "$R/.theos"
+T=$(mktemp -d "$R/.theos/verify.XXXXXX") || exit 2
+trap 'rm -rf "$T"' EXIT
+dpkg-deb -x "$DEB" "$T" || { echo "FATAL: cannot extract deb" >&2; exit 2; }
+
+APP=$(find "$T/Applications" -maxdepth 1 -name 'PiliPlusIOS6.app' 2>/dev/null | head -1)
+[ -n "$APP" ] || { echo "FATAL: no Applications/PiliPlusIOS6.app in deb" >&2; exit 2; }
+BIN="$APP/PiliPlusIOS6"
+PLIST="$APP/Info.plist"
+[ -f "$BIN" ] || { echo "FATAL: missing executable $BIN" >&2; exit 2; }
+
+echo
+echo "=== GATE 1/5: Mach-O ARM V7 EXECUTE PIE ==="
+HDR=$($OTOOL -hv "$BIN" | tail -1)
+echo "  $HDR"
+if echo "$HDR" | grep -qE 'ARM +V7' && echo "$HDR" | grep -q 'EXECUTE' && echo "$HDR" | grep -q 'PIE'; then
+    echo "  PASS"
+else
+    fail_check "Mach-O header is not ARM V7 EXECUTE PIE"
+fi
+
+echo
+echo "=== GATE 2/5: LC_VERSION_MIN_IPHONEOS 6.0 / sdk 6.1 ==="
+VERSION_INFO=$($OTOOL -l "$BIN" | grep -A 4 'LC_VERSION_MIN_IPHONEOS')
+echo "$VERSION_INFO" | sed 's/^/  /'
+if echo "$VERSION_INFO" | grep -q 'version 6.0' && echo "$VERSION_INFO" | grep -q 'sdk 6.1'; then
+    echo "  PASS"
+else
+    fail_check "LC_VERSION_MIN_IPHONEOS is not version 6.0 / sdk 6.1"
+fi
+
+echo
+echo "=== GATE 3/5: code signature Hash choices=sha1 ==="
+SIG=$($LDID -h "$BIN" 2>&1 | grep -E 'Hash type|Hash choices|CDHash=' || true)
+echo "$SIG" | sed 's/^/  /'
+if echo "$SIG" | grep -q 'Hash choices=sha1'; then
+    echo "  PASS"
+else
+    fail_check "signature is not sha1"
+fi
+
+echo
+echo "=== GATE 4/5: forbidden iOS 7+ symbols ==="
+for sym in NSURLSession MPRemoteCommandCenter UIVisualEffectView NSLayoutConstraint CIQRCodeGenerator UIAlertController; do
+    CO=$($OTOOL -oV "$BIN" 2>/dev/null | grep -c "$sym" || true)
+    CS=$($STRINGS -a "$BIN" 2>/dev/null | grep -c "$sym" || true)
+    CN=$($NM -u "$BIN" 2>/dev/null | grep -c "$sym" || true)
+    TOTAL=$((CO + CS + CN))
+    printf '  %-24s otool=%s strings=%s nm=%s\n' "$sym" "$CO" "$CS" "$CN"
+    [ "$TOTAL" -eq 0 ] || fail_check "forbidden symbol present: $sym"
+done
+[ "$FAILED" -eq 0 ] && echo "  PASS" || true
+
+echo
+echo "=== GATE 5/5: Debian package gzip compression ==="
+MEMBERS=$(ar t "$DEB" 2>/dev/null || true)
+echo "  members: $(echo "$MEMBERS" | tr '\n' ' ')"
+file "$DEB" | sed 's/^/  /'
+if echo "$MEMBERS" | grep -q 'control.tar.gz' && echo "$MEMBERS" | grep -q 'data.tar.gz'; then
+    echo "  PASS"
+else
+    fail_check ".deb is not gzip-compressed"
+fi
+
+echo
+echo "=== EXTRA: ca-bundle.crt inside .app ==="
+if [ -s "$APP/ca-bundle.crt" ]; then
+    echo "  PASS ($(wc -c < "$APP/ca-bundle.crt") bytes)"
+else
+    fail_check "ca-bundle.crt missing or empty in .app"
+fi
+
+echo
+echo "=== EXTRA: static LegacyNetworkKit linkage ==="
+DL=$($OTOOL -L "$BIN" 2>/dev/null || true)
+STATIC_OK=1
+for lib in libcurl libssl libcrypto; do
+    if echo "$DL" | grep -q "$lib"; then
+        echo "  dynamic dependency: $lib"
+        STATIC_OK=0
+    fi
+done
+if [ "$STATIC_OK" -eq 1 ] && $STRINGS -a "$BIN" 2>/dev/null | grep -q 'LNKClient'; then
+    echo "  PASS (no dynamic libcurl/libssl/libcrypto; LNKClient symbol present)"
+else
+    fail_check "LegacyNetworkKit static linkage check failed"
+fi
+
+echo
+echo "=== EXTRA: Info.plist identity and icons ==="
+BUNDLE_ID=$(xmllint --xpath "string(//key[text()='CFBundleIdentifier']/following-sibling::string[1])" "$PLIST" 2>/dev/null)
+EXECUTABLE=$(xmllint --xpath "string(//key[text()='CFBundleExecutable']/following-sibling::string[1])" "$PLIST" 2>/dev/null)
+MIN_OS=$(xmllint --xpath "string(//key[text()='MinimumOSVersion']/following-sibling::string[1])" "$PLIST" 2>/dev/null)
+SCHEME=$(xmllint --xpath "string(//key[text()='CFBundleURLSchemes']/following-sibling::array/string[1])" "$PLIST" 2>/dev/null)
+echo "  CFBundleIdentifier=$BUNDLE_ID"
+echo "  CFBundleExecutable=$EXECUTABLE"
+echo "  MinimumOSVersion=$MIN_OS"
+echo "  URL scheme=$SCHEME"
+[ "$BUNDLE_ID" = "com.piliplus.ios6" ] || fail_check "bundle id mismatch"
+[ "$EXECUTABLE" = "PiliPlusIOS6" ] || fail_check "executable name mismatch"
+[ "$MIN_OS" = "6.0" ] || fail_check "MinimumOSVersion is not 6.0"
+[ "$SCHEME" = "piliplus" ] || fail_check "URL scheme is not piliplus"
+for icon in Icon.png Icon@2x.png Icon-Small.png Icon-Small@2x.png; do
+    [ -s "$APP/$icon" ] || fail_check "missing icon $icon"
+done
+
+echo
+echo "=== EXTRA: autotest symbol mode ==="
+BUILD_MODE=$(cat "$R/.theos/last_build_mode" 2>/dev/null || echo unknown)
+AT_SYMBOLS=$($STRINGS -a "$BIN" 2>/dev/null | grep -c 'PPAutotestRunner' || true)
+TRIGGER_SYMBOLS=$($STRINGS -a "$BIN" 2>/dev/null | grep -c 'piliplus_autotest.trigger' || true)
+echo "  build_mode=$BUILD_MODE PPAutotestRunner=$AT_SYMBOLS trigger=$TRIGGER_SYMBOLS"
+if [ "$BUILD_MODE" = "0" ]; then
+    [ "$AT_SYMBOLS" -eq 0 ] || fail_check "release build still contains PPAutotestRunner"
+    [ "$TRIGGER_SYMBOLS" -eq 0 ] || fail_check "release build still contains autotest trigger literal"
+elif [ "$BUILD_MODE" = "1" ]; then
+    [ "$AT_SYMBOLS" -gt 0 ] || fail_check "autotest build is missing PPAutotestRunner"
+    [ "$TRIGGER_SYMBOLS" -gt 0 ] || fail_check "autotest build is missing trigger literal"
+else
+    fail_check "unknown build mode marker"
+fi
+
+echo
+if [ "$FAILED" -ne 0 ]; then
+    echo "=== VERIFY FAILED ==="
+    exit 1
+fi
+echo "=== VERIFY PASSED: five gates green ==="
+exit 0

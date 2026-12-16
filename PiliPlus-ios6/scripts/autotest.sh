@@ -1,0 +1,58 @@
+#!/bin/bash
+# Host-side autotest driver: write trigger, launch piliplus://, poll log, compare crashes.
+set -u
+cd "$(dirname "$0")/.." || exit 1
+: "${DEVICE_IP:?export DEVICE_IP=<phone ip>}"
+: "${DEVICE_PW:?export DEVICE_PW=<root password>}"
+
+MODE="${1:-ui}"
+APP=PiliPlusIOS6
+SCHEME=piliplus
+LOG=/var/mobile/PiliPlusIOS6.log
+TRIG=/var/mobile/piliplus_autotest.trigger
+MAX_WAIT="${AUTOTEST_MAX_WAIT:-600}"
+
+SSH_OPTS="-oConnectTimeout=25 -oStrictHostKeyChecking=no -oKexAlgorithms=+diffie-hellman-group1-sha1,diffie-hellman-group14-sha1 -oHostKeyAlgorithms=+ssh-rsa -oPubkeyAcceptedAlgorithms=+ssh-rsa"
+R() { sshpass -p "$DEVICE_PW" ssh $SSH_OPTS root@"$DEVICE_IP" "$1"; }
+
+mkdir -p evidence
+R 'ls -1 /var/mobile/Library/Logs/CrashReporter 2>/dev/null' > evidence/crash-before.txt
+
+R "killall -9 $APP 2>/dev/null || true"
+R "rm -f $LOG; printf '%s\n' '$MODE' > $TRIG; chmod 0644 $TRIG"
+R "/usr/bin/uiopen '$SCHEME://' 2>&1 || true"
+
+echo "=== waiting for autotest: DONE (max ${MAX_WAIT}s) ==="
+elapsed=0
+while [ "$elapsed" -lt "$MAX_WAIT" ]; do
+    sleep 4
+    elapsed=$((elapsed + 4))
+    R "cat $LOG 2>/dev/null" > evidence/autotest.log
+    if grep -q 'autotest: DONE' evidence/autotest.log 2>/dev/null; then
+        break
+    fi
+    printf '.'
+done
+echo
+
+R 'ls -1 /var/mobile/Library/Logs/CrashReporter 2>/dev/null' > evidence/crash-after.txt
+
+echo "=== assertions ==="
+grep -E '^(PASS|FAIL) |summary:' evidence/autotest.log | tail -40 || echo "(no assertion lines)"
+echo
+echo "=== new CrashReporter entries ==="
+new_crash=$(grep -v -F -x -f evidence/crash-before.txt evidence/crash-after.txt 2>/dev/null | grep -i "$APP" || true)
+if [ -n "$new_crash" ]; then
+    echo "$new_crash"
+else
+    echo "none"
+fi
+
+if grep -Eq 'summary: checks=[0-9]+ failures=0' evidence/autotest.log 2>/dev/null \
+   && grep -q 'autotest: DONE' evidence/autotest.log 2>/dev/null; then
+    echo "=== RESULT: PASS ==="
+    R "rm -f $TRIG"
+    exit 0
+fi
+echo "=== RESULT: FAIL or incomplete (see evidence/autotest.log) ==="
+exit 1

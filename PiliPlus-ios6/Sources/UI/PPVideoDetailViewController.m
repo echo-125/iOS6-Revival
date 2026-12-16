@@ -1,0 +1,1308 @@
+#import "PPVideoDetailViewController.h"
+#import <AVFoundation/AVFoundation.h>
+#import <QuartzCore/QuartzCore.h>
+#import <math.h>
+#import "PPTheme.h"
+#import "PPVideoAPI.h"
+#import "PPFeedAPI.h"
+#import "PPReplyAPI.h"
+#import "PPPlayerController.h"
+#import "PPVideoProxyServer.h"
+#import "PPVideoAccelCache.h"
+#import "PPProgressStore.h"
+#import "PPImageView.h"
+#import "PPImageCache.h"
+#import "PPVideoCell.h"
+#import "PPSpaceViewController.h"
+#import "PPReplyThreadViewController.h"
+#import <stdarg.h>
+
+#ifdef ENABLE_AUTOTEST
+static void PPDetailATLog(NSString *format, ...) {
+    va_list args;
+    va_start(args, format);
+    NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
+    va_end(args);
+    NSString *line = [NSString stringWithFormat:@"[%.3f] %@\n", [[NSDate date] timeIntervalSince1970], message];
+    NSString *path = @"/var/mobile/PiliPlusIOS6.log";
+    NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
+    if (handle == nil) {
+        [[line dataUsingEncoding:NSUTF8StringEncoding] writeToFile:path atomically:YES];
+    } else {
+        @try {
+            [handle seekToEndOfFile];
+            [handle writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+        } @finally {
+            [handle closeFile];
+        }
+    }
+}
+#else
+#define PPDetailATLog(...) ((void)0)
+#endif
+
+static NSString *PPQualityLabel(NSInteger quality) {
+    switch (quality) {
+        case 64: return @"720P";
+        case 32: return @"480P";
+        case 16: return @"360P";
+        case 6: return @"240P";
+        default: return [NSString stringWithFormat:@"Q%ld", (long)quality];
+    }
+}
+
+static NSString *PPSpeedLabel(float rate) {
+    if (fabsf(rate - 1.0f) < 0.01f) return @"1.0x";
+    if (fabsf(rate - 2.0f) < 0.01f) return @"2.0x";
+    if (fabsf(rate - 1.5f) < 0.01f) return @"1.5x";
+    if (fabsf(rate - 0.5f) < 0.01f) return @"0.5x";
+    return [NSString stringWithFormat:@"%.2fx", rate];
+}
+
+@interface PPVideoDetailViewController () {
+    NSString *_bvid;
+    NSTimeInterval _cloudProgress;
+    BOOL _hasCloudProgress;
+    PPVideoViewInfo *_viewInfo;
+    NSArray *_related;
+    NSArray *_pages;
+    NSInteger _pageIndex;
+    long long _currentCid;
+    NSInteger _selectedQN;
+    NSString *_displayedQualityLabel;
+    BOOL _descExpanded;
+
+    PPPlayerController *_player;
+    UIView *_playerContainer;
+    UIView *_topBar;
+    UIView *_bottomBar;
+    UIButton *_backButton;
+    UILabel *_overlayTitleLabel;
+    UIButton *_qualityButton;
+    UIButton *_speedButton;
+    UIButton *_playButton;
+    UISlider *_slider;
+    UILabel *_currentLabel;
+    UILabel *_durationLabel;
+    UIButton *_fullscreenButton;
+    UILabel *_statusOverlayLabel;
+    UILabel *_toastLabel;
+    NSTimer *_hideTimer;
+    NSTimer *_fallbackTimer;
+    NSTimer *_toastTimer;
+    BOOL _sliderDragging;
+    float _playbackRate;
+    float _rateBeforeLongPress;
+    BOOL _longPressActive;
+
+    UISegmentedControl *_segment;
+    UIView *_infoContainer;
+    UIView *_commentsContainer;
+    UIScrollView *_infoScrollView;
+    UITableView *_commentsTable;
+    UISegmentedControl *_commentSort;
+    UIButton *_commentsMoreButton;
+    UILabel *_commentsEmptyLabel;
+    NSMutableArray *_comments;
+    NSMutableArray *_commentHeights;
+    NSInteger _commentsPage;
+    NSString *_hotNextCursor;
+    NSString *_commentsNextOffset;
+    BOOL _commentsHasMore;
+    BOOL _commentsLoading;
+    BOOL _commentsUsingLegacyNew;
+
+    BOOL _isFullscreenMode;
+    UIView *_fullscreenOverlay;
+    CGSize _portraitPlayerSize;
+    NSArray *_routes;
+    NSUInteger _routeCursor;
+    PPVideoPlayRouteResult *_currentRoute;
+    NSString *_sessionToken;
+    BOOL _loadingPlayback;
+    BOOL _switchingRoute;
+    BOOL _handlingFailure;
+    BOOL _pendingSeekPending;
+    NSTimeInterval _pendingSeekTime;
+    BOOL _autoPlayOnReady;
+    BOOL _handlingEnd;
+    NSTimeInterval _lastProgressSaveTime;
+    NSTimeInterval _currentTime;
+    NSTimeInterval _duration;
+    NSUInteger _currentRouteAttempts;
+    NSUInteger _routeGeneration;
+    BOOL _wasPlayingBeforeDisappear;
+}
+@end
+
+@implementation PPVideoDetailViewController
+
+- (instancetype)initWithBVID:(NSString *)bvid {
+    self = [super initWithNibName:nil bundle:nil];
+    if (self) {
+        _bvid = [bvid copy] ?: @"";
+        _cloudProgress = 0.0;
+        _hasCloudProgress = NO;
+        _selectedQN = 64; // 720P first; displayed label always reflects server quality.
+        _displayedQualityLabel = @"";
+        _playbackRate = 1.0f;
+        _pages = @[];
+        _related = @[];
+        _routes = @[];
+        _comments = [[NSMutableArray alloc] init];
+        _commentHeights = [[NSMutableArray alloc] init];
+        _hotNextCursor = @"0";
+        _commentsNextOffset = @"";
+        _commentsHasMore = YES;
+        self.hidesBottomBarWhenPushed = YES;
+    }
+    return self;
+}
+
+- (NSString *)bvid { return _bvid; }
+- (NSTimeInterval)cloudProgress { return _cloudProgress; }
+- (void)setCloudProgress:(NSTimeInterval)cloudProgress {
+    _cloudProgress = MAX(0.0, cloudProgress);
+    _hasCloudProgress = (_cloudProgress > 0.0);
+}
+- (BOOL)hasCloudProgress { return _hasCloudProgress; }
+- (void)setHasCloudProgress:(BOOL)hasCloudProgress { _hasCloudProgress = hasCloudProgress; }
+- (BOOL)isFullscreenMode { return _isFullscreenMode; }
+- (NSString *)displayedQualityLabel { return _displayedQualityLabel; }
+- (NSUInteger)currentRouteAttempts { return _currentRouteAttempts; }
+- (NSInteger)loadedCommentCount { return (NSInteger)[_comments count]; }
+- (BOOL)playerReady { return (_player.ready && !_switchingRoute); }
+- (NSTimeInterval)playbackTime { return _player.currentTime; }
+- (float)playbackRate { return _player.playbackRate; }
+- (NSTimeInterval)lastSeekMilliseconds { return _player.lastSeekMilliseconds; }
+- (NSString *)currentRouteName { return _currentRoute != nil ? _currentRoute.routeName : @""; }
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"视频详情";
+    self.view.backgroundColor = [PPTheme pageBackground];
+    CGRect bounds = self.view.bounds;
+    CGFloat width = bounds.size.width > 0.0 ? bounds.size.width : 320.0;
+    CGFloat playerHeight = floor(width * 9.0 / 16.0);
+    _portraitPlayerSize = CGSizeMake(width, playerHeight);
+
+    _playerContainer = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, playerHeight)];
+    _playerContainer.backgroundColor = [PPTheme playerBackground];
+    _playerContainer.clipsToBounds = YES;
+    [self.view addSubview:_playerContainer];
+    _player = [PPPlayerController sharedController];
+    [_player attachToView:_playerContainer];
+    [self buildPlayerControls];
+
+    _statusOverlayLabel = [PPTheme labelWithFrame:CGRectMake(0.0, 0.0, width, playerHeight)
+                                             font:[PPTheme fontOfSize:12.0]
+                                            color:[UIColor lightGrayColor]];
+    _statusOverlayLabel.textAlignment = NSTextAlignmentCenter;
+    _statusOverlayLabel.numberOfLines = 2;
+    _statusOverlayLabel.hidden = YES;
+    [_playerContainer addSubview:_statusOverlayLabel];
+    _toastLabel = [PPTheme labelWithFrame:CGRectMake((width - 170.0) / 2.0, playerHeight - 62.0, 170.0, 24.0)
+                                     font:[PPTheme fontOfSize:11.0]
+                                    color:[UIColor whiteColor]];
+    _toastLabel.textAlignment = NSTextAlignmentCenter;
+    _toastLabel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.65];
+    _toastLabel.layer.cornerRadius = 4.0;
+    _toastLabel.clipsToBounds = YES;
+    _toastLabel.hidden = YES;
+    [_playerContainer addSubview:_toastLabel];
+
+    UITapGestureRecognizer *singleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(singleTapped:)];
+    UITapGestureRecognizer *doubleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(doubleTapped:)];
+    doubleTap.numberOfTapsRequired = 2;
+    UILongPressGestureRecognizer *longPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(longPressed:)];
+    longPress.minimumPressDuration = 0.45;
+    singleTap.cancelsTouchesInView = NO;
+    doubleTap.cancelsTouchesInView = NO;
+    longPress.cancelsTouchesInView = NO;
+    [singleTap requireGestureRecognizerToFail:doubleTap];
+    [singleTap requireGestureRecognizerToFail:longPress];
+    [_playerContainer addGestureRecognizer:singleTap];
+    [_playerContainer addGestureRecognizer:doubleTap];
+    [_playerContainer addGestureRecognizer:longPress];
+
+    _segment = [[UISegmentedControl alloc] initWithItems:@[@"简介", @"评论"]];
+    _segment.frame = CGRectMake(8.0, playerHeight + 4.0, width - 16.0, 28.0);
+    _segment.selectedSegmentIndex = 0;
+    _segment.tintColor = [PPTheme pinkColor];
+    [_segment addTarget:self action:@selector(segmentChanged:) forControlEvents:UIControlEventValueChanged];
+    [self.view addSubview:_segment];
+
+    CGFloat contentY = playerHeight + 36.0;
+    CGFloat contentHeight = bounds.size.height - contentY;
+    _infoContainer = [[UIView alloc] initWithFrame:CGRectMake(0.0, contentY, width, contentHeight)];
+    _infoContainer.backgroundColor = [PPTheme pageBackground];
+    [self.view addSubview:_infoContainer];
+    _infoScrollView = [[UIScrollView alloc] initWithFrame:_infoContainer.bounds];
+    _infoScrollView.backgroundColor = [PPTheme pageBackground];
+    _infoScrollView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [_infoContainer addSubview:_infoScrollView];
+    _infoScrollView.contentSize = CGSizeMake(width, contentHeight);
+
+    _commentsContainer = [[UIView alloc] initWithFrame:CGRectMake(0.0, contentY, width, contentHeight)];
+    _commentsContainer.backgroundColor = [PPTheme pageBackground];
+    _commentsContainer.hidden = YES;
+    [self.view addSubview:_commentsContainer];
+    _commentSort = [[UISegmentedControl alloc] initWithItems:@[@"按热度", @"按时间"]];
+    _commentSort.frame = CGRectMake(8.0, 4.0, width - 16.0, 26.0);
+    _commentSort.selectedSegmentIndex = 0;
+    _commentSort.tintColor = [PPTheme pinkColor];
+    [_commentSort addTarget:self action:@selector(commentSortChanged:) forControlEvents:UIControlEventValueChanged];
+    [_commentsContainer addSubview:_commentSort];
+    _commentsTable = [[UITableView alloc] initWithFrame:CGRectMake(0.0, 34.0, width, contentHeight - 34.0) style:UITableViewStylePlain];
+    _commentsTable.dataSource = self;
+    _commentsTable.delegate = self;
+    _commentsTable.backgroundColor = [PPTheme pageBackground];
+    _commentsTable.separatorColor = [PPTheme separatorColor];
+    _commentsTable.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [_commentsContainer addSubview:_commentsTable];
+    _commentsMoreButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    _commentsMoreButton.frame = CGRectMake(0.0, 0.0, width, 38.0);
+    [_commentsMoreButton setTitle:@"加载更多评论" forState:UIControlStateNormal];
+    [_commentsMoreButton setTitleColor:[PPTheme blueColor] forState:UIControlStateNormal];
+    [_commentsMoreButton addTarget:self action:@selector(loadMoreCommentsTapped:) forControlEvents:UIControlEventTouchUpInside];
+    _commentsMoreButton.titleLabel.font = [PPTheme fontOfSize:12.5];
+    _commentsMoreButton.hidden = YES;
+    _commentsTable.tableFooterView = _commentsMoreButton;
+    _commentsEmptyLabel = [PPTheme labelWithFrame:CGRectMake(0.0, 60.0, width, 40.0)
+                                             font:[PPTheme fontOfSize:12.5]
+                                            color:[PPTheme weakTextColor]];
+    _commentsEmptyLabel.textAlignment = NSTextAlignmentCenter;
+    _commentsEmptyLabel.text = @"评论加载中...";
+    _commentsEmptyLabel.hidden = YES;
+    [_commentsContainer addSubview:_commentsEmptyLabel];
+
+    [self showControls];
+    [self loadInitialVideo];
+}
+
+- (void)buildPlayerControls {
+    _topBar = [[UIView alloc] initWithFrame:CGRectZero];
+    _topBar.backgroundColor = [UIColor clearColor];
+    [_playerContainer addSubview:_topBar];
+    _bottomBar = [[UIView alloc] initWithFrame:CGRectZero];
+    _bottomBar.backgroundColor = [UIColor clearColor];
+    [_playerContainer addSubview:_bottomBar];
+
+    _backButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    [_backButton setTitle:@"返回" forState:UIControlStateNormal];
+    [_backButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    _backButton.titleLabel.font = [PPTheme fontOfSize:11.0];
+    [_backButton addTarget:self action:@selector(backTapped:) forControlEvents:UIControlEventTouchUpInside];
+    [_topBar addSubview:_backButton];
+    _overlayTitleLabel = [PPTheme labelWithFrame:CGRectZero font:[PPTheme boldFontOfSize:12.0] color:[UIColor whiteColor]];
+    _overlayTitleLabel.numberOfLines = 1;
+    [_topBar addSubview:_overlayTitleLabel];
+    _qualityButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    [_qualityButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    _qualityButton.titleLabel.font = [PPTheme fontOfSize:11.0];
+    _qualityButton.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.5];
+    [_qualityButton addTarget:self action:@selector(selectQuality:) forControlEvents:UIControlEventTouchUpInside];
+    [_topBar addSubview:_qualityButton];
+    _speedButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    [_speedButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    _speedButton.titleLabel.font = [PPTheme fontOfSize:11.0];
+    _speedButton.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.5];
+    [_speedButton setTitle:@"1.0x" forState:UIControlStateNormal];
+    [_speedButton addTarget:self action:@selector(cycleSpeed:) forControlEvents:UIControlEventTouchUpInside];
+    [_topBar addSubview:_speedButton];
+
+    _playButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    [_playButton setTitle:@"暂停" forState:UIControlStateNormal];
+    [_playButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    _playButton.titleLabel.font = [PPTheme fontOfSize:10.5];
+    _playButton.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.5];
+    [_playButton addTarget:self action:@selector(togglePlayPause:) forControlEvents:UIControlEventTouchUpInside];
+    [_bottomBar addSubview:_playButton];
+    _currentLabel = [PPTheme labelWithFrame:CGRectZero font:[PPTheme fontOfSize:10.5] color:[UIColor whiteColor]];
+    _currentLabel.text = @"00:00";
+    _currentLabel.textAlignment = NSTextAlignmentCenter;
+    [_bottomBar addSubview:_currentLabel];
+    _slider = [[UISlider alloc] initWithFrame:CGRectZero];
+    _slider.minimumValue = 0.0;
+    _slider.maximumValue = 1.0;
+    _slider.minimumTrackTintColor = [PPTheme pinkColor];
+    _slider.maximumTrackTintColor = [UIColor colorWithWhite:0.7 alpha:1.0];
+    [_slider addTarget:self action:@selector(sliderTouchDown:) forControlEvents:UIControlEventTouchDown];
+    [_slider addTarget:self action:@selector(sliderValueChanged:) forControlEvents:UIControlEventValueChanged];
+    [_slider addTarget:self action:@selector(sliderReleased:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+    [_bottomBar addSubview:_slider];
+    _durationLabel = [PPTheme labelWithFrame:CGRectZero font:[PPTheme fontOfSize:10.5] color:[UIColor whiteColor]];
+    _durationLabel.text = @"00:00";
+    _durationLabel.textAlignment = NSTextAlignmentRight;
+    [_bottomBar addSubview:_durationLabel];
+    _fullscreenButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    [_fullscreenButton setTitle:@"全屏" forState:UIControlStateNormal];
+    [_fullscreenButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    _fullscreenButton.titleLabel.font = [PPTheme fontOfSize:10.5];
+    _fullscreenButton.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.5];
+    [_fullscreenButton addTarget:self action:@selector(toggleFullscreen:) forControlEvents:UIControlEventTouchUpInside];
+    [_bottomBar addSubview:_fullscreenButton];
+    [self layoutPlayerControlsForSize:_portraitPlayerSize];
+}
+
+- (void)layoutPlayerControlsForSize:(CGSize)size {
+    CGFloat w = size.width;
+    CGFloat h = size.height;
+    _topBar.frame = CGRectMake(0.0, 0.0, w, 34.0);
+    _bottomBar.frame = CGRectMake(0.0, h - 34.0, w, 34.0);
+    _backButton.frame = CGRectMake(2.0, 3.0, 40.0, 28.0);
+    _overlayTitleLabel.frame = CGRectMake(46.0, 6.0, w - 46.0 - 124.0, 22.0);
+    _qualityButton.frame = CGRectMake(w - 122.0, 4.0, 58.0, 26.0);
+    _speedButton.frame = CGRectMake(w - 60.0, 4.0, 56.0, 26.0);
+    _playButton.frame = CGRectMake(2.0, 3.0, 44.0, 28.0);
+    _currentLabel.frame = CGRectMake(47.0, 9.0, 34.0, 16.0);
+    _slider.frame = CGRectMake(82.0, 5.0, w - 82.0 - 122.0, 24.0);
+    _durationLabel.frame = CGRectMake(w - 122.0, 9.0, 64.0, 16.0);
+    _fullscreenButton.frame = CGRectMake(w - 52.0, 3.0, 48.0, 28.0);
+    _statusOverlayLabel.frame = CGRectMake(8.0, (h - 40.0) / 2.0, w - 16.0, 40.0);
+    _toastLabel.frame = CGRectMake((w - 170.0) / 2.0, h - 62.0, 170.0, 24.0);
+    _backButton.titleEdgeInsets = UIEdgeInsetsZero;
+}
+
+#pragma mark - Loading
+
+- (void)loadInitialVideo {
+    _overlayTitleLabel.text = @"正在加载...";
+    NSString *bvid = _bvid;
+    __weak PPVideoDetailViewController *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @autoreleasepool {
+            PPVideoViewInfo *view = [[PPVideoAPI sharedAPI] viewInfoForBVID:bvid error:NULL];
+            NSArray *related = view != nil ? [[PPVideoAPI sharedAPI] relatedVideosForBVID:bvid error:NULL] : @[];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                PPVideoDetailViewController *strongSelf = weakSelf;
+                if (strongSelf == nil) return;
+                if (view == nil) {
+                    strongSelf->_statusOverlayLabel.text = @"视频信息加载失败\n请检查网络或稍后重试";
+                    strongSelf->_statusOverlayLabel.hidden = NO;
+                    strongSelf->_overlayTitleLabel.text = @"加载失败";
+                    return;
+                }
+                strongSelf->_viewInfo = view;
+                strongSelf->_related = [related copy] ?: @[];
+                strongSelf->_pages = view.pages ?: @[];
+                strongSelf->_pageIndex = 0;
+                strongSelf->_currentCid = [strongSelf currentPageCID];
+                strongSelf->_overlayTitleLabel.text = [strongSelf currentPageTitle];
+                [strongSelf rebuildInfoContent];
+                [strongSelf updateSegmentTitles];
+                [strongSelf reloadComments];
+                [strongSelf startPlaybackForCurrentPageUsingResume:YES];
+            });
+        }
+    });
+}
+
+- (long long)currentPageCID {
+    if ([_pages count] > 0 && _pageIndex >= 0 && _pageIndex < (NSInteger)[_pages count]) {
+        PPVideoPageInfo *page = [_pages objectAtIndex:_pageIndex];
+        if (page.cid > 0) return page.cid;
+    }
+    return _viewInfo != nil ? _viewInfo.cid : 0;
+}
+
+- (NSString *)currentPageTitle {
+    if (_viewInfo == nil) return @"";
+    if ([_pages count] > 1 && _pageIndex >= 0 && _pageIndex < (NSInteger)[_pages count]) {
+        PPVideoPageInfo *page = [_pages objectAtIndex:_pageIndex];
+        if ([page.part length] > 0) return [NSString stringWithFormat:@"P%ld %@", (long)(_pageIndex + 1), page.part];
+    }
+    return _viewInfo.title ?: @"";
+}
+
+- (NSString *)mediaKey {
+    return [PPVideoAccelCache mediaKeyForBvid:_bvid cid:_currentCid qn:_selectedQN];
+}
+
+- (void)updateSegmentTitles {
+    [_segment removeAllSegments];
+    [_segment insertSegmentWithTitle:@"简介" atIndex:0 animated:NO];
+    long long replyCount = _viewInfo != nil ? _viewInfo.replyCount : 0;
+    [_segment insertSegmentWithTitle:[NSString stringWithFormat:@"评论 (%@)", [PPTheme countString:replyCount]] atIndex:1 animated:NO];
+    _segment.selectedSegmentIndex = _commentsContainer.hidden ? 0 : 1;
+}
+
+#pragma mark - Player callbacks
+
+- (void)installPlayerCallbacks {
+    _routeGeneration += 1;
+    NSUInteger generation = _routeGeneration;
+    __weak PPVideoDetailViewController *weakSelf = self;
+    _player.readyHandler = ^(NSTimeInterval startupMilliseconds) {
+        PPVideoDetailViewController *strongSelf = weakSelf;
+        if (strongSelf != nil && strongSelf->_routeGeneration == generation) [strongSelf handlePlayerReady:startupMilliseconds];
+    };
+    _player.timeHandler = ^(NSTimeInterval current, NSTimeInterval duration, NSTimeInterval loaded) {
+        (void)loaded;
+        PPVideoDetailViewController *strongSelf = weakSelf;
+        if (strongSelf != nil && strongSelf->_routeGeneration == generation) [strongSelf handlePlayerTime:current duration:duration];
+    };
+    _player.errorHandler = ^(NSError *error) {
+        NSError *underlying = [[error userInfo] objectForKey:NSUnderlyingErrorKey];
+        PPDetailATLog(@"DETAIL_PLAYER_ERROR domain=%@ code=%ld underlying=%ld", [error domain], (long)[error code], underlying ? (long)[underlying code] : 0L);
+        (void)underlying;
+        PPVideoDetailViewController *strongSelf = weakSelf;
+        if (strongSelf != nil && strongSelf->_routeGeneration == generation) [strongSelf handlePlaybackFailure];
+    };
+    _player.completionHandler = ^{
+        PPVideoDetailViewController *strongSelf = weakSelf;
+        if (strongSelf != nil && strongSelf->_routeGeneration == generation) [strongSelf handlePlayerEnd];
+    };
+}
+
+- (void)startPlaybackForCurrentPageUsingResume:(BOOL)useResume {
+    if (_viewInfo == nil || _loadingPlayback) return;
+    _loadingPlayback = YES;
+    [self invalidateFallbackTimer];
+    NSString *oldToken = _sessionToken;
+    _sessionToken = nil;
+    if ([oldToken length] > 0) [[PPVideoProxyServer sharedServer] invalidateToken:oldToken];
+    _currentRoute = nil;
+    _routes = @[];
+    _routeCursor = 0;
+    _currentCid = [self currentPageCID];
+    PPDetailATLog(@"DETAIL_START qn=%ld cid=%lld resume=%d pending=%.1f autoPlay=%d", (long)_selectedQN, _currentCid, _pendingSeekPending ? 1 : 0, _pendingSeekTime, _autoPlayOnReady ? 1 : 0);
+    if (_currentCid <= 0) {
+        _loadingPlayback = NO;
+        _statusOverlayLabel.text = @"没有可播放的分P";
+        _statusOverlayLabel.hidden = NO;
+        return;
+    }
+    if (useResume) {
+        NSTimeInterval local = [[PPProgressStore sharedStore] resumePositionForBvid:_bvid cid:_currentCid];
+        NSTimeInterval position = local;
+        if (_hasCloudProgress && _cloudProgress > position) position = _cloudProgress;
+        _pendingSeekTime = (position >= 3.0) ? position : 0.0;
+        _pendingSeekPending = (_pendingSeekTime >= 3.0);
+        _autoPlayOnReady = YES;
+    }
+    long long aid = _viewInfo.aid;
+    long long cid = _currentCid;
+    NSInteger qn = _selectedQN;
+    NSString *bvid = _bvid;
+    _statusOverlayLabel.text = [NSString stringWithFormat:@"正在解析 %@ 播放线路...", PPQualityLabel(qn)];
+    _statusOverlayLabel.hidden = NO;
+    __weak PPVideoDetailViewController *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @autoreleasepool {
+            NSArray *probed = [[PPVideoAPI sharedAPI] probePlayUrlsWithAid:aid bvid:bvid cid:cid qn:qn error:NULL];
+            NSMutableArray *ordered = [NSMutableArray array];
+            NSArray *names = @[@"A", @"C", @"B"]; // Route A -> Route C -> Route B
+            for (NSString *name in names) {
+                for (PPVideoPlayRouteResult *r in probed) {
+                    if ([r.routeName isEqualToString:name] && [[PPVideoAPI class] isPlayableRoute:r]) {
+                        [ordered addObject:r];
+                        break;
+                    }
+                }
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                PPVideoDetailViewController *strongSelf = weakSelf;
+                if (strongSelf == nil) return;
+                strongSelf->_routes = [ordered copy];
+                strongSelf->_routeCursor = 0;
+                strongSelf->_loadingPlayback = NO;
+                PPDetailATLog(@"DETAIL_ROUTES count=%lu names=%@", (unsigned long)[ordered count], [[ordered valueForKey:@"routeName"] componentsJoinedByString:@","]);
+                if ([ordered count] == 0) {
+                    strongSelf->_statusOverlayLabel.text = @"没有可用的单文件 MP4 线路\n（已拒绝多段 durl 与非 MP4）";
+                    strongSelf->_statusOverlayLabel.hidden = NO;
+                    return;
+                }
+                [strongSelf tryNextRoute];
+            });
+        }
+    });
+}
+
+- (void)tryNextRoute {
+    if (_routeCursor >= [_routes count]) {
+        _handlingFailure = NO;
+        _switchingRoute = NO;
+        _statusOverlayLabel.text = @"播放失败，请检查网络后返回重试";
+        _statusOverlayLabel.hidden = NO;
+        [_player pause];
+        return;
+    }
+    PPVideoPlayRouteResult *route = [_routes objectAtIndex:_routeCursor];
+    _routeCursor += 1;
+    _currentRoute = route;
+    _currentRouteAttempts += 1;
+    PPDetailATLog(@"DETAIL_TRY route=%@ attempts=%lu/%lu label=%@ candidates=%lu cursor=%lu pending=%d seek=%.1f", route.routeName, (unsigned long)_currentRouteAttempts, (unsigned long)[_routes count], PPQualityLabel(route.quality), (unsigned long)[route.candidateURLs count], (unsigned long)_routeCursor, _pendingSeekPending ? 1 : 0, _pendingSeekTime);
+    _displayedQualityLabel = PPQualityLabel(route.quality);
+    [_qualityButton setTitle:_displayedQualityLabel forState:UIControlStateNormal];
+    [self invalidateFallbackTimer];
+    _fallbackTimer = [NSTimer scheduledTimerWithTimeInterval:16.0 target:self selector:@selector(routeTimeoutFired:) userInfo:nil repeats:NO];
+    _switchingRoute = YES;
+    _handlingFailure = NO;
+    [self installPlayerCallbacks];
+    PPVideoProxyServer *proxy = [PPVideoProxyServer sharedServer];
+    NSDictionary *registration = [proxy registerURLs:route.candidateURLs headers:nil contentType:@"video/mp4" cacheKey:[self mediaKey]];
+    NSString *localURL = [registration objectForKey:@"localURL"];
+    _sessionToken = [[registration objectForKey:@"token"] copy];
+    if ([localURL length] == 0) {
+        [self handlePlaybackFailure];
+        return;
+    }
+    _statusOverlayLabel.text = [NSString stringWithFormat:@"正在起播 %@（Route %@）...", _displayedQualityLabel, route.routeName];
+    _statusOverlayLabel.hidden = NO;
+    PPVideoProxyServer *diagProxy = [PPVideoProxyServer sharedServer];
+    PPDetailATLog(@"DETAIL_PREPARE route=%@ local_url_len=%lu active_before=%lu rejected=%lu", route.routeName, (unsigned long)[localURL length], (unsigned long)diagProxy.activeConnectionCount, (unsigned long)diagProxy.rejectedConnectionCount);
+    (void)diagProxy;
+    // Clear the previous item first. On iOS 6 replacing a failed or stalled
+    // item in-place can leave AVPlayer in a state where every following item
+    // fails with AVFoundationErrorDomain -11819.
+    if (_currentRouteAttempts > 1) {
+        PPDetailATLog(@"DETAIL_RESET_PLAYER attempts=%lu route=%@", (unsigned long)_currentRouteAttempts, route.routeName);
+        [_player resetPlayerInstance];
+    }
+    [_player stop];
+    [_player prepareWithURL:[NSURL URLWithString:localURL] autoplay:NO mediaTag:[self mediaKey]];
+}
+
+- (void)invalidateFallbackTimer {
+    if (_fallbackTimer != nil) {
+        [_fallbackTimer invalidate];
+        _fallbackTimer = nil;
+    }
+}
+
+- (void)routeTimeoutFired:(NSTimer *)timer {
+    (void)timer;
+    _fallbackTimer = nil;
+    PPDetailATLog(@"DETAIL_TIMEOUT route=%@ ready=%d", _currentRoute.routeName, _player.ready ? 1 : 0);
+    if (!_player.ready) [self handlePlaybackFailure];
+}
+
+- (void)handlePlayerReady:(NSTimeInterval)startupMilliseconds {
+    (void)startupMilliseconds;
+    if (![[_player mediaTag] isEqualToString:[self mediaKey]]) return;
+    [self invalidateFallbackTimer];
+    _switchingRoute = NO;
+    PPDetailATLog(@"DETAIL_READY route=%@ label=%@ pending=%d seek=%.1f startup_ms=%.0f", _currentRoute.routeName, _displayedQualityLabel, _pendingSeekPending ? 1 : 0, _pendingSeekTime, startupMilliseconds);
+    _statusOverlayLabel.hidden = YES;
+    _displayedQualityLabel = PPQualityLabel(_currentRoute.quality);
+    [_qualityButton setTitle:_displayedQualityLabel forState:UIControlStateNormal];
+    [_player setPlaybackRateValue:_playbackRate];
+    NSTimeInterval target = _pendingSeekTime;
+    BOOL seekPending = _pendingSeekPending;
+    BOOL shouldAutoPlay = _autoPlayOnReady;
+    NSUInteger generation = _routeGeneration;
+    _pendingSeekPending = NO;
+    // Consume the pending seek now. A previous route's late seek completion
+    // must never clear a newer quality-switch target.
+    _pendingSeekTime = 0.0;
+    NSArray *prefetchCandidates = _currentRoute.candidateURLs;
+    NSString *prefetchKey = [self mediaKey];
+    __weak PPVideoDetailViewController *weakSelf = self;
+    if (seekPending) {
+        [_player seekToTime:target completion:^(BOOL finished, NSTimeInterval ms) {
+            (void)finished;
+            (void)ms;
+            PPVideoDetailViewController *strongSelf = weakSelf;
+            if (strongSelf == nil || strongSelf->_routeGeneration != generation) return;
+            if (shouldAutoPlay) [strongSelf->_player play];
+            [strongSelf updatePlayButton];
+            if (target >= 3.0) {
+                [strongSelf showToast:[NSString stringWithFormat:@"已从 %@ 续播", [PPTheme durationString:target]]];
+            }
+        }];
+    } else {
+        if (shouldAutoPlay) [_player play];
+        [self updatePlayButton];
+    }
+    if ([prefetchCandidates count] > 0) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [[PPVideoAccelCache sharedCache] schedulePrefetchWithMediaKey:prefetchKey candidates:prefetchCandidates];
+        });
+    }
+}
+
+- (PPPlayerController *)player { return _player; }
+
+- (void)handlePlayerTime:(NSTimeInterval)current duration:(NSTimeInterval)duration {
+    _currentTime = current;
+    _duration = duration;
+    if (!_sliderDragging) {
+        if (duration > 1.0) {
+            _slider.maximumValue = (float)duration;
+            _slider.value = (float)MAX(0.0, MIN(current, duration));
+        }
+        _currentLabel.text = [PPTheme durationString:current];
+    }
+    _durationLabel.text = duration > 0.0 ? [PPTheme durationString:duration] : @"--:--";
+    [self updatePlayButton];
+    NSTimeInterval now = CFAbsoluteTimeGetCurrent();
+    if (current > 0.0 && now - _lastProgressSaveTime >= 3.0) {
+        _lastProgressSaveTime = now;
+        [self saveProgress];
+    }
+}
+
+- (void)handlePlaybackFailure {
+    if (_handlingFailure) return;
+    _handlingFailure = YES;
+    // Invalidate late KVO/notification callbacks from the failed attempt. A
+    // ready callback racing with our 16 s watchdog must not seek/play while
+    // the next route is being prepared.
+    _routeGeneration += 1;
+    PPDetailATLog(@"DETAIL_FAILURE route=%@ attempts=%lu currentTime=%.1f ready=%d pending=%d", _currentRoute.routeName, (unsigned long)_currentRouteAttempts, _player.currentTime, _player.ready ? 1 : 0, _pendingSeekPending ? 1 : 0);
+    [self invalidateFallbackTimer];
+    NSString *oldToken = _sessionToken;
+    _sessionToken = nil;
+    if ([oldToken length] > 0) [[PPVideoProxyServer sharedServer] invalidateToken:oldToken];
+    [self saveProgress];
+    NSTimeInterval position = _player.currentTime;
+    if (position >= 3.0) {
+        _pendingSeekTime = position;
+        _pendingSeekPending = YES;
+    }
+    _autoPlayOnReady = YES;
+    [_player pause];
+    __weak PPVideoDetailViewController *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        PPVideoDetailViewController *strongSelf = weakSelf;
+        if (strongSelf == nil) return;
+        strongSelf->_handlingFailure = NO;
+        [strongSelf tryNextRoute];
+    });
+}
+
+- (void)handlePlayerEnd {
+    if (_handlingEnd) return;
+    _handlingEnd = YES;
+    PPDetailATLog(@"DETAIL_END route=%@ time=%.1f", _currentRoute.routeName, _player.currentTime);
+    [self saveProgress];
+    if ([_pages count] > _pageIndex + 1) {
+        _pageIndex += 1;
+        _currentCid = [self currentPageCID];
+        _hasCloudProgress = NO;
+        _pendingSeekTime = 0.0;
+        _pendingSeekPending = NO;
+        _autoPlayOnReady = YES;
+        _overlayTitleLabel.text = [self currentPageTitle];
+        [self rebuildInfoContent];
+        __weak PPVideoDetailViewController *weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            PPVideoDetailViewController *strongSelf = weakSelf;
+            if (strongSelf == nil) return;
+            strongSelf->_handlingEnd = NO;
+            [strongSelf startPlaybackForCurrentPageUsingResume:NO];
+        });
+    } else if ([_related count] > 0) {
+        PPFeedVideoItem *next = [_related objectAtIndex:0];
+        __weak PPVideoDetailViewController *weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            PPVideoDetailViewController *strongSelf = weakSelf;
+            if (strongSelf == nil) return;
+            strongSelf->_handlingEnd = NO;
+            if ([next.bvid length] > 0 && strongSelf.navigationController != nil) {
+                [strongSelf.navigationController pushViewController:[[PPVideoDetailViewController alloc] initWithBVID:next.bvid] animated:YES];
+            }
+        });
+    } else {
+        _handlingEnd = NO;
+    }
+}
+
+- (void)saveProgress {
+    if (_viewInfo == nil || _currentCid <= 0) return;
+    NSTimeInterval current = _player.currentTime;
+    NSTimeInterval duration = _player.duration;
+    if (current <= 0.0) return;
+    [[PPProgressStore sharedStore] setPosition:current duration:duration bvid:_bvid cid:_currentCid];
+}
+
+#pragma mark - Player controls + gestures
+
+- (void)showToast:(NSString *)text {
+    if ([text length] == 0) return;
+    _toastLabel.text = text;
+    _toastLabel.hidden = NO;
+    if (_toastTimer != nil) [_toastTimer invalidate];
+    _toastTimer = [NSTimer scheduledTimerWithTimeInterval:2.2 target:self selector:@selector(hideToast:) userInfo:nil repeats:NO];
+}
+
+- (void)hideToast:(NSTimer *)timer {
+    (void)timer;
+    _toastTimer = nil;
+    _toastLabel.hidden = YES;
+}
+
+- (void)updatePlayButton {
+    [_playButton setTitle:_player.playing ? @"暂停" : @"播放" forState:UIControlStateNormal];
+}
+
+- (void)showControls {
+    _topBar.alpha = 1.0;
+    _bottomBar.alpha = 1.0;
+    _statusOverlayLabel.alpha = 1.0;
+    if (_hideTimer != nil) [_hideTimer invalidate];
+    _hideTimer = [NSTimer scheduledTimerWithTimeInterval:4.0 target:self selector:@selector(hideControlsTimerFired:) userInfo:nil repeats:NO];
+}
+
+- (void)hideControlsTimerFired:(NSTimer *)timer {
+    (void)timer;
+    _hideTimer = nil;
+    if (_sliderDragging || _longPressActive) {
+        [self showControls];
+        return;
+    }
+    _topBar.alpha = 0.0;
+    _bottomBar.alpha = 0.0;
+    _statusOverlayLabel.alpha = 0.0;
+}
+
+- (void)hideControlsNow {
+    _topBar.alpha = 0.0;
+    _bottomBar.alpha = 0.0;
+    _statusOverlayLabel.alpha = 0.0;
+}
+
+- (void)singleTapped:(UITapGestureRecognizer *)recognizer {
+    (void)recognizer;
+    if (_topBar.alpha > 0.5) [self hideControlsNow];
+    else [self showControls];
+}
+
+- (void)doubleTapped:(UITapGestureRecognizer *)recognizer {
+    CGPoint point = [recognizer locationInView:_playerContainer];
+    CGFloat width = _playerContainer.bounds.size.width;
+    if (width <= 0.0) return;
+    if (point.x < width / 3.0) [self seekBy:-10.0];
+    else if (point.x > width * 2.0 / 3.0) [self seekBy:10.0];
+    else [self togglePlayPause:nil];
+    [self showControls];
+}
+
+- (void)longPressed:(UILongPressGestureRecognizer *)recognizer {
+    if (recognizer.state == UIGestureRecognizerStateBegan) {
+        if (!_player.playing) return;
+        _longPressActive = YES;
+        _rateBeforeLongPress = _player.playbackRate;
+        [_player setPlaybackRateValue:2.0f];
+        [self showToast:@"长按 2.0x"];
+    } else if (recognizer.state == UIGestureRecognizerStateEnded ||
+               recognizer.state == UIGestureRecognizerStateCancelled ||
+               recognizer.state == UIGestureRecognizerStateFailed) {
+        if (_longPressActive) {
+            _longPressActive = NO;
+            [_player setPlaybackRateValue:_rateBeforeLongPress > 0.0f ? _rateBeforeLongPress : _playbackRate];
+        }
+    }
+}
+
+- (void)backTapped:(id)sender {
+    (void)sender;
+    [self saveProgress];
+    if (self.navigationController != nil) [self.navigationController popViewControllerAnimated:YES];
+}
+
+- (void)togglePlayPause:(id)sender {
+    (void)sender;
+    if (!_player.ready) return;
+    if (_player.playing) {
+        [_player pause];
+        [self saveProgress];
+    } else {
+        [_player play];
+    }
+    [self updatePlayButton];
+}
+
+- (void)seekBy:(NSTimeInterval)delta {
+    if (!_player.ready) return;
+    NSTimeInterval total = _player.duration;
+    if (total <= 0.0) return;
+    NSTimeInterval target = MAX(0.0, MIN(_player.currentTime + delta, total - 0.2));
+    [_player seekToTime:target completion:nil];
+    [self showToast:[NSString stringWithFormat:@"%@ %@", delta >= 0 ? @"快进" : @"快退", [PPTheme durationString:fabs(delta)]]];
+}
+
+- (void)sliderTouchDown:(id)sender {
+    (void)sender;
+    _sliderDragging = YES;
+    if (_hideTimer != nil) [_hideTimer invalidate];
+}
+
+- (void)sliderValueChanged:(UISlider *)sender {
+    _currentLabel.text = [PPTheme durationString:(NSTimeInterval)sender.value];
+}
+
+- (void)sliderReleased:(UISlider *)sender {
+    _sliderDragging = NO;
+    NSTimeInterval target = (NSTimeInterval)sender.value;
+    [_player seekToTime:target completion:nil];
+    [self showControls];
+}
+
+- (void)cycleSpeed:(id)sender {
+    (void)sender;
+    NSArray *rates = @[@0.5f, @0.75f, @1.0f, @1.25f, @1.5f, @2.0f];
+    NSUInteger current = 2;
+    for (NSUInteger i = 0; i < [rates count]; i++) {
+        if (fabsf(_playbackRate - [[rates objectAtIndex:i] floatValue]) < 0.01f) { current = i; break; }
+    }
+    NSUInteger next = (current + 1) % [rates count];
+    _playbackRate = [[rates objectAtIndex:next] floatValue];
+    [_player setPlaybackRateValue:_playbackRate];
+    [_speedButton setTitle:PPSpeedLabel(_playbackRate) forState:UIControlStateNormal];
+    [self showToast:[NSString stringWithFormat:@"倍速 %@", PPSpeedLabel(_playbackRate)]];
+    [self showControls];
+}
+
+- (void)selectQuality:(id)sender {
+    (void)sender;
+    if (_loadingPlayback || _currentRoute == nil || _player.mediaTag == nil) return;
+    NSInteger nextQN = (_selectedQN == 64) ? 16 : 64;
+    NSTimeInterval position = _player.currentTime;
+    BOOL wasPlaying = _player.playing;
+    [self saveProgress];
+    _selectedQN = nextQN;
+    _pendingSeekTime = position;
+    _pendingSeekPending = (position >= 1.0);
+    _autoPlayOnReady = wasPlaying;
+    [self showToast:[NSString stringWithFormat:@"切换至 %@", PPQualityLabel(nextQN)]];
+    [self startPlaybackForCurrentPageUsingResume:NO];
+}
+
+- (void)toggleFullscreen:(id)sender {
+    (void)sender;
+    if (_isFullscreenMode) [self exitFullscreen];
+    else [self enterFullscreen];
+}
+
+- (void)enterFullscreen {
+    if (_isFullscreenMode) return;
+    UIWindow *window = [[UIApplication sharedApplication] keyWindow];
+    if (window == nil) return;
+    _fullscreenOverlay = [[UIView alloc] initWithFrame:CGRectZero];
+    _fullscreenOverlay.backgroundColor = [PPTheme playerBackground];
+    _fullscreenOverlay.bounds = CGRectMake(0.0, 0.0, 480.0, 320.0);
+    _fullscreenOverlay.center = window.center;
+    _fullscreenOverlay.transform = CGAffineTransformMakeRotation(M_PI_2);
+    [window addSubview:_fullscreenOverlay];
+    [_topBar removeFromSuperview]; // placeholder; bars live in the container, nothing else to move
+    [_playerContainer removeFromSuperview];
+    _playerContainer.transform = CGAffineTransformIdentity;
+    _playerContainer.frame = _fullscreenOverlay.bounds;
+    [_fullscreenOverlay addSubview:_playerContainer];
+    [_playerContainer addSubview:_topBar];
+    [_playerContainer addSubview:_bottomBar];
+    _isFullscreenMode = YES;
+    [self layoutPlayerControlsForSize:_fullscreenOverlay.bounds.size];
+    [_player layoutPlayerLayerInView:_playerContainer];
+    if (self.navigationController != nil) [self.navigationController setNavigationBarHidden:YES animated:NO];
+    [[UIApplication sharedApplication] setStatusBarHidden:YES withAnimation:UIStatusBarAnimationNone];
+    [_fullscreenButton setTitle:@"退出" forState:UIControlStateNormal];
+    [self showControls];
+}
+
+- (void)exitFullscreen {
+    if (!_isFullscreenMode) return;
+    [_playerContainer removeFromSuperview];
+    _playerContainer.transform = CGAffineTransformIdentity;
+    _playerContainer.frame = CGRectMake(0.0, 0.0, _portraitPlayerSize.width, _portraitPlayerSize.height);
+    [self.view addSubview:_playerContainer];
+    [_fullscreenOverlay removeFromSuperview];
+    _fullscreenOverlay = nil;
+    _isFullscreenMode = NO;
+    [self layoutPlayerControlsForSize:_portraitPlayerSize];
+    [_player layoutPlayerLayerInView:_playerContainer];
+    if (self.navigationController != nil) [self.navigationController setNavigationBarHidden:NO animated:NO];
+    [[UIApplication sharedApplication] setStatusBarHidden:NO withAnimation:UIStatusBarAnimationNone];
+    [_fullscreenButton setTitle:@"全屏" forState:UIControlStateNormal];
+    [self showControls];
+}
+
+- (void)segmentChanged:(id)sender {
+    BOOL showComments = (_segment.selectedSegmentIndex == 1);
+    _commentsContainer.hidden = !showComments;
+    _infoContainer.hidden = showComments;
+}
+
+#pragma mark - Info page
+
+- (void)rebuildInfoContent {
+    if (_viewInfo == nil) return;
+    for (UIView *sub in [_infoScrollView.subviews copy]) [sub removeFromSuperview];
+    CGFloat width = _infoContainer.bounds.size.width;
+    if (width <= 0.0) width = 320.0;
+    CGFloat y = 0.0;
+    CGFloat labelX = 8.0;
+    CGFloat labelWidth = width - 16.0;
+
+    PPImageView *avatar = [[PPImageView alloc] initWithFrame:CGRectMake(8.0, y + 5.0, 36.0, 36.0)];
+    avatar.layer.cornerRadius = 18.0;
+    avatar.layer.masksToBounds = YES;
+    [avatar setImageURLString:_viewInfo.ownerFace width:96 height:96];
+    [_infoScrollView addSubview:avatar];
+    UILabel *upName = [PPTheme labelWithFrame:CGRectMake(52.0, y + 4.0, width - 60.0, 18.0)
+                                         font:[PPTheme boldFontOfSize:13.5]
+                                        color:[PPTheme blueColor]];
+    upName.text = _viewInfo.ownerName.length > 0 ? _viewInfo.ownerName : @"未知 UP 主";
+    [_infoScrollView addSubview:upName];
+    UILabel *upSub = [PPTheme labelWithFrame:CGRectMake(52.0, y + 23.0, width - 60.0, 14.0)
+                                        font:[PPTheme fontOfSize:11.0]
+                                       color:[PPTheme weakTextColor]];
+    upSub.text = @"查看 UP 主投稿 ›";
+    [_infoScrollView addSubview:upSub];
+    UIButton *upButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    upButton.frame = CGRectMake(0.0, y, width, 46.0);
+    upButton.backgroundColor = [UIColor clearColor];
+    [upButton addTarget:self action:@selector(openSpace) forControlEvents:UIControlEventTouchUpInside];
+    [_infoScrollView addSubview:upButton];
+    y += 46.0;
+
+    UILabel *title = [PPTheme labelWithFrame:CGRectMake(labelX, y + 2.0, labelWidth, 40.0)
+                                        font:[PPTheme boldFontOfSize:14.0]
+                                       color:[PPTheme textColor]];
+    title.numberOfLines = 2;
+    title.text = _viewInfo.title;
+    [_infoScrollView addSubview:title];
+    y += 44.0;
+
+    UILabel *stats = [PPTheme labelWithFrame:CGRectMake(labelX, y, labelWidth, 16.0)
+                                        font:[PPTheme fontOfSize:11.0]
+                                       color:[PPTheme weakTextColor]];
+    stats.text = [NSString stringWithFormat:@"播放 %@ · 点赞 %@ · 投币 %@ · 收藏 %@",
+                  [PPTheme countString:_viewInfo.viewCount], [PPTheme countString:_viewInfo.likeCount],
+                  [PPTheme countString:_viewInfo.coinCount], [PPTheme countString:_viewInfo.favoriteCount]];
+    [_infoScrollView addSubview:stats];
+    y += 20.0;
+
+    if ([_pages count] > 1) {
+        UIScrollView *pageScroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0.0, y, width, 34.0)];
+        pageScroll.showsHorizontalScrollIndicator = NO;
+        pageScroll.backgroundColor = [PPTheme groupBackground];
+        CGFloat buttonX = 8.0;
+        for (NSUInteger i = 0; i < [_pages count]; i++) {
+            PPVideoPageInfo *page = [_pages objectAtIndex:i];
+            UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+            button.frame = CGRectMake(buttonX, 3.0, 94.0, 28.0);
+            button.tag = (NSInteger)i;
+            NSString *label = [NSString stringWithFormat:@"P%ld %@", (long)(i + 1), page.part.length > 0 ? page.part : @"分P"];
+            if ([label length] > 10) label = [[label substringToIndex:10] stringByAppendingString:@"…"];
+            [button setTitle:label forState:UIControlStateNormal];
+            button.titleLabel.font = [PPTheme fontOfSize:11.0];
+            button.layer.cornerRadius = 4.0;
+            if ((NSInteger)i == _pageIndex) {
+                button.backgroundColor = [PPTheme pinkColor];
+                [button setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+            } else {
+                button.backgroundColor = [PPTheme pageBackground];
+                [button setTitleColor:[PPTheme secondaryTextColor] forState:UIControlStateNormal];
+            }
+            [button addTarget:self action:@selector(pageTapped:) forControlEvents:UIControlEventTouchUpInside];
+            [pageScroll addSubview:button];
+            buttonX += 100.0;
+        }
+        pageScroll.contentSize = CGSizeMake(buttonX + 4.0, 34.0);
+        [_infoScrollView addSubview:pageScroll];
+        y += 38.0;
+    }
+
+    NSString *descText = _viewInfo.desc.length > 0 ? _viewInfo.desc : @"暂无简介";
+    UIFont *descFont = [PPTheme fontOfSize:13.0];
+    CGSize descSize = [descText sizeWithFont:descFont constrainedToSize:CGSizeMake(labelWidth, 4000.0) lineBreakMode:NSLineBreakByWordWrapping];
+    CGFloat fullHeight = MAX(18.0, ceil(descSize.height));
+    CGFloat collapsedHeight = ceil(descFont.lineHeight * 3.0);
+    CGFloat shownHeight = _descExpanded ? fullHeight : MIN(fullHeight, collapsedHeight);
+    UILabel *descLabel = [PPTheme labelWithFrame:CGRectMake(labelX, y + 2.0, labelWidth, shownHeight)
+                                            font:descFont
+                                           color:[PPTheme secondaryTextColor]];
+    descLabel.numberOfLines = _descExpanded ? 0 : 3;
+    descLabel.text = descText;
+    [_infoScrollView addSubview:descLabel];
+    y += shownHeight + 4.0;
+    if (fullHeight > collapsedHeight + 0.5) {
+        UIButton *toggle = [PPTheme buttonWithFrame:CGRectMake(width - 82.0, y, 74.0, 24.0)
+                                               title:_descExpanded ? @"收起 ▴" : @"展开 ▾"
+                                              action:@selector(descToggleTapped:)
+                                              target:self];
+        toggle.titleLabel.font = [PPTheme fontOfSize:12.0];
+        [_infoScrollView addSubview:toggle];
+        y += 26.0;
+    } else {
+        y += 6.0;
+    }
+
+    UILabel *relatedTitle = [PPTheme labelWithFrame:CGRectMake(labelX, y, labelWidth, 20.0)
+                                               font:[PPTheme boldFontOfSize:13.0]
+                                              color:[PPTheme textColor]];
+    relatedTitle.text = @"相关推荐";
+    [_infoScrollView addSubview:relatedTitle];
+    y += 22.0;
+    for (NSUInteger i = 0; i < [_related count]; i++) {
+        PPFeedVideoItem *item = [_related objectAtIndex:i];
+        PPVideoRowCell *cell = [[PPVideoRowCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        cell.frame = CGRectMake(0.0, y, width, 88.0);
+        [cell configureWithItem:item];
+        [_infoScrollView addSubview:cell];
+        UIButton *overlay = [UIButton buttonWithType:UIButtonTypeCustom];
+        overlay.frame = CGRectMake(0.0, y, width, 88.0);
+        overlay.tag = (NSInteger)i;
+        overlay.backgroundColor = [UIColor clearColor];
+        [overlay addTarget:self action:@selector(relatedTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [_infoScrollView addSubview:overlay];
+        y += 88.0;
+    }
+    if ([_related count] == 0) {
+        UILabel *none = [PPTheme labelWithFrame:CGRectMake(labelX, y, labelWidth, 24.0)
+                                           font:[PPTheme fontOfSize:12.0]
+                                          color:[PPTheme weakTextColor]];
+        none.text = @"暂无相关推荐";
+        [_infoScrollView addSubview:none];
+        y += 26.0;
+    }
+    _infoScrollView.contentSize = CGSizeMake(width, y + 8.0);
+}
+
+- (void)descToggleTapped:(id)sender {
+    (void)sender;
+    _descExpanded = !_descExpanded;
+    [self rebuildInfoContent];
+}
+
+- (void)pageTapped:(UIButton *)sender {
+    NSInteger index = sender.tag;
+    if (index < 0 || index >= (NSInteger)[_pages count] || index == _pageIndex) return;
+    [self saveProgress];
+    _pageIndex = index;
+    _currentCid = [self currentPageCID];
+    _hasCloudProgress = NO;
+    _pendingSeekTime = 0.0;
+    _pendingSeekPending = NO;
+    _autoPlayOnReady = YES;
+    _overlayTitleLabel.text = [self currentPageTitle];
+    [_player pause];
+    [_player stop];
+    [self rebuildInfoContent];
+    [self startPlaybackForCurrentPageUsingResume:YES];
+}
+
+- (void)openSpace {
+    if (_viewInfo == nil || _viewInfo.ownerMid <= 0) return;
+    [self saveProgress];
+    PPSpaceViewController *space = [[PPSpaceViewController alloc] initWithMid:_viewInfo.ownerMid];
+    [self.navigationController pushViewController:space animated:YES];
+}
+
+- (void)relatedTapped:(UIButton *)sender {
+    NSInteger index = sender.tag;
+    if (index < 0 || index >= (NSInteger)[_related count]) return;
+    PPFeedVideoItem *item = [_related objectAtIndex:index];
+    if ([item.bvid length] == 0) return;
+    [self saveProgress];
+    PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:item.bvid];
+    [self.navigationController pushViewController:detail animated:YES];
+}
+
+#pragma mark - Comments
+
+- (void)reloadComments {
+    if (_viewInfo == nil) return;
+    [_comments removeAllObjects];
+    [_commentHeights removeAllObjects];
+    _commentsPage = 0;
+    _hotNextCursor = @"0";
+    _commentsNextOffset = @"";
+    _commentsHasMore = YES;
+    _commentsLoading = NO;
+    _commentsUsingLegacyNew = NO;
+    _commentsEmptyLabel.text = @"评论加载中...";
+    _commentsEmptyLabel.hidden = NO;
+    _commentsTable.hidden = YES;
+    _commentsMoreButton.hidden = YES;
+    [self loadMoreCommentsTapped:nil];
+}
+
+- (void)loadMoreCommentsTapped:(id)sender {
+    (void)sender;
+    if (_commentsLoading || !_commentsHasMore || _viewInfo == nil) return;
+    _commentsLoading = YES;
+    BOOL hot = (_commentSort.selectedSegmentIndex == 0);
+    long long aid = _viewInfo.aid;
+    NSInteger nextPage = _commentsPage + 1;
+    NSString *paginationOffset = [_commentsNextOffset copy] ?: @"";
+    BOOL usingLegacyNew = _commentsUsingLegacyNew;
+    __weak PPVideoDetailViewController *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @autoreleasepool {
+            PPReplyResult *result = nil;
+            BOOL fallbackUsed = NO;
+            BOOL usedLegacyNew = usingLegacyNew;
+            BOOL mainPaged = NO;
+            if (hot) {
+                result = [[PPReplyAPI sharedAPI] mainCommentsWithAid:aid mode:3 paginationOffset:paginationOffset error:NULL];
+                if (result.apiCode == 0 && [result.items count] > 0) mainPaged = YES;
+                if (result.apiCode != 0 || [result.items count] == 0) {
+                    PPReplyResult *wbi = [[PPReplyAPI sharedAPI] wbiMainCommentsWithAid:aid pagination:paginationOffset error:NULL];
+                    if (wbi.apiCode == 0 && [wbi.items count] > 0) { result = wbi; fallbackUsed = YES; }
+                    else if (nextPage == 1) {
+                        PPReplyResult *legacy = [[PPReplyAPI sharedAPI] legacyCommentsWithAid:aid sort:2 page:1 size:20 error:NULL];
+                        if (legacy.apiCode == 0 && [legacy.items count] > 0) { result = legacy; fallbackUsed = YES; }
+                    }
+                }
+            } else {
+                if (!usingLegacyNew) {
+                    result = [[PPReplyAPI sharedAPI] mainCommentsWithAid:aid mode:2 paginationOffset:paginationOffset error:NULL];
+                    if (result.apiCode == 0 && [result.items count] > 0) mainPaged = YES;
+                    if (result.apiCode != 0 || [result.items count] == 0) {
+                        result = [[PPReplyAPI sharedAPI] legacyCommentsWithAid:aid sort:1 page:nextPage size:20 error:NULL];
+                        fallbackUsed = YES;
+                        usedLegacyNew = YES;
+                    }
+                } else {
+                    result = [[PPReplyAPI sharedAPI] legacyCommentsWithAid:aid sort:1 page:nextPage size:20 error:NULL];
+                    fallbackUsed = YES;
+                }
+                if ((result.apiCode != 0 || [result.items count] == 0) && nextPage == 1) {
+                    PPReplyResult *wbi = [[PPReplyAPI sharedAPI] wbiMainCommentsWithAid:aid pagination:paginationOffset error:NULL];
+                    if (wbi.apiCode == 0 && [wbi.items count] > 0) { result = wbi; fallbackUsed = YES; }
+                }
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                PPVideoDetailViewController *strongSelf = weakSelf;
+                if (strongSelf == nil) return;
+                strongSelf->_commentsLoading = NO;
+                NSArray *items = result.items;
+                if (result.apiCode == 0 && [items count] > 0) {
+                    strongSelf->_commentsPage = nextPage;
+                    for (PPReplyItem *item in items) {
+                        [strongSelf->_comments addObject:item];
+                        [strongSelf->_commentHeights addObject:@([[PPCommentCell class] heightForReply:item width:264.0])];
+                    }
+                    if (mainPaged) {
+                        NSString *nextOffset = result.nextOffset;
+                        strongSelf->_commentsNextOffset = [nextOffset length] > 0 ? [nextOffset copy] : @"";
+                        strongSelf->_commentsHasMore = ([strongSelf->_commentsNextOffset length] > 0);
+                    } else if (!hot && usedLegacyNew) {
+                        strongSelf->_commentsUsingLegacyNew = YES;
+                        strongSelf->_commentsHasMore = (!fallbackUsed && [items count] >= 20);
+                    } else {
+                        strongSelf->_commentsHasMore = (!fallbackUsed && [items count] >= 20);
+                    }
+                } else {
+                    strongSelf->_commentsHasMore = NO;
+                    if ([strongSelf->_comments count] == 0) {
+                        strongSelf->_commentsEmptyLabel.text = [NSString stringWithFormat:@"暂无评论或加载失败（%ld）", (long)result.apiCode];
+                    }
+                }
+                strongSelf->_commentsEmptyLabel.hidden = ([strongSelf->_comments count] > 0);
+                strongSelf->_commentsTable.hidden = ([strongSelf->_comments count] == 0);
+                [strongSelf->_commentsMoreButton setTitle:strongSelf->_commentsHasMore ? @"加载更多评论" : @"没有更多评论" forState:UIControlStateNormal];
+                strongSelf->_commentsMoreButton.hidden = !strongSelf->_commentsHasMore;
+                [strongSelf->_commentsTable reloadData];
+            });
+        }
+    });
+}
+
+- (void)commentSortChanged:(id)sender {
+    (void)sender;
+    [self reloadComments];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return (NSInteger)[_comments count];
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.row < (NSInteger)[_commentHeights count]) return [[_commentHeights objectAtIndex:indexPath.row] doubleValue];
+    return 80.0;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString *identifier = @"PPVideoCommentCell";
+    PPCommentCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
+    if (cell == nil) cell = [[PPCommentCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier];
+    PPReplyItem *reply = [_comments objectAtIndex:indexPath.row];
+    [cell configureWithReply:reply];
+    long long aid = _viewInfo.aid;
+    long long rpid = reply.rpid;
+    __weak PPVideoDetailViewController *weakSelf = self;
+    cell.onOpenReplies = ^{
+        PPVideoDetailViewController *strongSelf = weakSelf;
+        if (strongSelf == nil) return;
+        PPReplyThreadViewController *thread = [[PPReplyThreadViewController alloc] initWithAid:aid rootRpid:rpid];
+        [strongSelf.navigationController pushViewController:thread animated:YES];
+    };
+    return cell;
+}
+
+#pragma mark - Lifecycle
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [UIApplication sharedApplication].idleTimerDisabled = YES;
+    if (_viewInfo != nil) {
+        if (_player.playerLayer.superlayer != _playerContainer.layer) {
+            [_player.playerLayer removeFromSuperlayer];
+            [_playerContainer.layer insertSublayer:_player.playerLayer atIndex:0];
+        }
+        _player.playerLayer.frame = _playerContainer.bounds;
+        if (![[_player mediaTag] isEqualToString:[self mediaKey]]) {
+            _wasPlayingBeforeDisappear = NO;
+            _handlingFailure = NO;
+            _loadingPlayback = NO;
+            [self startPlaybackForCurrentPageUsingResume:YES];
+        } else if (_wasPlayingBeforeDisappear && _player.ready) {
+            [_player play];
+        }
+    }
+    _wasPlayingBeforeDisappear = NO;
+    [self showControls];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    if (_isFullscreenMode) [self exitFullscreen];
+    if (_hideTimer != nil) { [_hideTimer invalidate]; _hideTimer = nil; }
+    [self invalidateFallbackTimer];
+    [self saveProgress];
+    BOOL popping = self.isMovingFromParentViewController ||
+                   ![self.navigationController.viewControllers containsObject:self];
+    _wasPlayingBeforeDisappear = _player.playing;
+    if (popping) {
+        [_player pause];
+        if ([[_player mediaTag] isEqualToString:[self mediaKey]] || _player.mediaTag == nil) {
+            [_player stop];
+            [_player detachPlayerLayer];
+            _player.readyHandler = nil;
+            _player.timeHandler = nil;
+            _player.errorHandler = nil;
+            _player.completionHandler = nil;
+        }
+        [UIApplication sharedApplication].idleTimerDisabled = NO;
+    } else {
+        [_player pause];
+    }
+    [self updatePlayButton];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    // A pushed detail reuses the shared player; never pause its new item when
+    // the previous detail finishes disappearing.
+    if ([[_player mediaTag] isEqualToString:[self mediaKey]]) [_player pause];
+}
+
+- (void)dealloc {
+    if (_hideTimer != nil) [_hideTimer invalidate];
+    if (_fallbackTimer != nil) [_fallbackTimer invalidate];
+    if (_toastTimer != nil) [_toastTimer invalidate];
+    if (_fullscreenOverlay != nil) [_fullscreenOverlay removeFromSuperview];
+    [UIApplication sharedApplication].idleTimerDisabled = NO;
+}
+
+- (void)didReceiveMemoryWarning {
+    [super didReceiveMemoryWarning];
+    [[PPImageCache sharedCache] clearMemoryCache];
+}
+
+@end

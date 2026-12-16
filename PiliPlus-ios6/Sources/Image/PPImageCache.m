@@ -1,0 +1,258 @@
+#import "PPImageCache.h"
+#import "PPAPIConstants.h"
+#import "PPNetworkClient.h"
+#import "PPQueryCodec.h"
+
+static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
+    for (NSString *key in headers) {
+        if ([key caseInsensitiveCompare:name] == NSOrderedSame) return [headers objectForKey:key];
+    }
+    return nil;
+}
+
+@interface PPImageFetchResult ()
+@property (nonatomic, copy, readwrite) NSString *sourceURL;
+@property (nonatomic, copy, readwrite) NSString *normalizedURL;
+@property (nonatomic, assign, readwrite) NSInteger httpStatus;
+@property (nonatomic, copy, readwrite) NSString *contentType;
+@property (nonatomic, assign, readwrite) NSUInteger byteLength;
+@property (nonatomic, assign, readwrite) BOOL jpegMagicOK;
+@property (nonatomic, strong, readwrite) UIImage *image;
+@property (nonatomic, assign, readwrite) NSTimeInterval decodeMilliseconds;
+@property (nonatomic, assign, readwrite) BOOL memoryCacheHit;
+@property (nonatomic, assign, readwrite) BOOL diskCacheHit;
+@end
+@implementation PPImageFetchResult
+@end
+
+@interface PPImageCache () {
+    NSLock *_lock;
+    NSMutableDictionary *_memoryCache;
+    NSMutableDictionary *_memoryCosts;
+    NSMutableArray *_memoryOrder;
+}
+- (NSString *)imageCacheDirectory;
+- (void)storeImage:(UIImage *)image cost:(NSUInteger)cost forURLString:(NSString *)urlString;
+@end
+
+@implementation PPImageCache
+
++ (instancetype)sharedCache {
+    static PPImageCache *sharedCache = nil;
+    if (sharedCache == nil) sharedCache = [[PPImageCache alloc] init];
+    return sharedCache;
+}
+
++ (NSString *)normalizedJPEGURLString:(NSString *)sourceURL width:(NSInteger)width height:(NSInteger)height {
+    if (![sourceURL isKindOfClass:[NSString class]] || [sourceURL length] == 0) return nil;
+    NSString *url = [sourceURL stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if ([url hasPrefix:@"//"]) url = [@"https:" stringByAppendingString:url];
+    else if ([url hasPrefix:@"http://"]) url = [@"https://" stringByAppendingString:[url substringFromIndex:7]];
+    else if (![url hasPrefix:@"https://"]) url = [@"https://" stringByAppendingString:url];
+    NSRange query = [url rangeOfString:@"?"];
+    if (query.location != NSNotFound) url = [url substringToIndex:query.location];
+    NSRange fragment = [url rangeOfString:@"#"];
+    if (fragment.location != NSNotFound) url = [url substringToIndex:fragment.location];
+    NSRange suffix = [url rangeOfString:@"@"];
+    if (suffix.location != NSNotFound) url = [url substringToIndex:suffix.location];
+    NSInteger w = width > 0 ? width : 320;
+    NSInteger h = height > 0 ? height : 200;
+    return [url stringByAppendingFormat:@"@%ldw_%ldh_1c.jpg", (long)w, (long)h];
+}
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _lock = [[NSLock alloc] init];
+        _memoryCache = [[NSMutableDictionary alloc] init];
+        _memoryCosts = [[NSMutableDictionary alloc] init];
+        _memoryOrder = [[NSMutableArray alloc] init];
+        _maxMemoryBytes = 10 * 1024 * 1024;
+        _maxMemoryCount = 80;
+        _maxDiskBytes = 32ULL * 1024ULL * 1024ULL;
+    }
+    return self;
+}
+
+- (NSString *)imageCacheDirectory {
+    NSArray *directories = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
+    if ([directories count] == 0) return nil;
+    return [[directories objectAtIndex:0] stringByAppendingPathComponent:@"PPImageCache"];
+}
+
+- (unsigned long long)currentDiskUsageBytes {
+    NSString *directory = [self imageCacheDirectory];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSDirectoryEnumerator *enumerator = [fm enumeratorAtPath:directory];
+    unsigned long long total = 0;
+    for (NSString *relative in enumerator) {
+        NSDictionary *attrs = [fm attributesOfItemAtPath:[directory stringByAppendingPathComponent:relative] error:NULL];
+        if ([[attrs objectForKey:NSFileType] isEqualToString:NSFileTypeRegular]) total += [[attrs objectForKey:NSFileSize] unsignedLongLongValue];
+    }
+    return total;
+}
+
+- (NSUInteger)currentMemoryUsageBytes {
+    NSUInteger total = 0;
+    [_lock lock];
+    for (NSNumber *value in [_memoryCosts allValues]) total += [value unsignedIntegerValue];
+    [_lock unlock];
+    return total;
+}
+
+- (void)evictDiskCacheIfNeeded {
+    NSString *directory = [self imageCacheDirectory];
+    unsigned long long limit = _maxDiskBytes > 0 ? _maxDiskBytes : 32ULL * 1024ULL * 1024ULL;
+    unsigned long long usage = [self currentDiskUsageBytes];
+    if (usage <= limit) return;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableArray *files = [NSMutableArray array];
+    for (NSString *name in [fm contentsOfDirectoryAtPath:directory error:NULL]) {
+        if (![[name pathExtension] isEqualToString:@"jpg"]) continue;
+        NSString *full = [directory stringByAppendingPathComponent:name];
+        NSDictionary *attrs = [fm attributesOfItemAtPath:full error:NULL];
+        if (attrs == nil) continue;
+        [files addObject:@[[attrs objectForKey:NSFileModificationDate] ?: [NSDate distantPast], full, [attrs objectForKey:NSFileSize] ?: @0]];
+    }
+    [files sortUsingComparator:^NSComparisonResult(id a, id b) {
+        return [[a objectAtIndex:0] compare:[b objectAtIndex:0]];
+    }];
+    for (NSArray *entry in files) {
+        if (usage <= limit) break;
+        unsigned long long size = [[entry objectAtIndex:2] unsignedLongLongValue];
+        if ([fm removeItemAtPath:[entry objectAtIndex:1] error:NULL]) {
+            usage = (size <= usage) ? usage - size : 0;
+        }
+    }
+}
+
+- (NSString *)diskCachePathForURLString:(NSString *)urlString {
+    NSString *directory = [self imageCacheDirectory];
+    if ([directory length] == 0 || [urlString length] == 0) return nil;
+    return [directory stringByAppendingPathComponent:[PPMD5Hex(urlString) stringByAppendingString:@".jpg"]];
+}
+
+- (UIImage *)imageForURLString:(NSString *)urlString {
+    if ([urlString length] == 0) return nil;
+    [_lock lock];
+    UIImage *image = [_memoryCache objectForKey:urlString];
+    [_lock unlock];
+    return image;
+}
+
+- (void)storeImage:(UIImage *)image forURLString:(NSString *)urlString {
+    [self storeImage:image cost:0 forURLString:urlString];
+}
+
+- (void)storeImage:(UIImage *)image cost:(NSUInteger)cost forURLString:(NSString *)urlString {
+    if (image == nil || [urlString length] == 0) return;
+    NSUInteger effectiveCost = cost > 0 ? cost : (NSUInteger)(image.size.width * image.size.height * 4.0);
+    [_lock lock];
+    if ([_memoryCache objectForKey:urlString] == nil) [_memoryOrder addObject:urlString];
+    [_memoryCache setObject:image forKey:urlString];
+    [_memoryCosts setObject:@(effectiveCost) forKey:urlString];
+    NSUInteger total = 0;
+    for (NSNumber *value in [_memoryCosts allValues]) total += [value unsignedIntegerValue];
+    while (([_memoryOrder count] > _maxMemoryCount || total > _maxMemoryBytes) && [_memoryOrder count] > 1) {
+        NSString *victim = [_memoryOrder objectAtIndex:0];
+        NSNumber *costValue = [_memoryCosts objectForKey:victim];
+        total -= [costValue unsignedIntegerValue];
+        [_memoryOrder removeObjectAtIndex:0];
+        [_memoryCache removeObjectForKey:victim];
+        [_memoryCosts removeObjectForKey:victim];
+    }
+    [_lock unlock];
+}
+
+- (PPImageFetchResult *)fetchImageFromSourceURL:(NSString *)sourceURL
+                                         width:(NSInteger)width
+                                        height:(NSInteger)height
+                                    forceReload:(BOOL)forceReload
+                                         error:(NSError **)error {
+    NSString *normalized = [[self class] normalizedJPEGURLString:sourceURL width:width height:height];
+    if ([normalized length] == 0) {
+        if (error != NULL) *error = [NSError errorWithDomain:@"com.piliplus.ios6.image" code:1 userInfo:@{NSLocalizedDescriptionKey: @"invalid image URL"}];
+        return nil;
+    }
+    PPImageFetchResult *result = [[PPImageFetchResult alloc] init];
+    result.sourceURL = sourceURL;
+    result.normalizedURL = normalized;
+
+    if (!forceReload) {
+        UIImage *cached = [self imageForURLString:normalized];
+        if (cached != nil) {
+            result.image = cached;
+            result.memoryCacheHit = YES;
+            result.byteLength = 0;
+            return result;
+        }
+        NSString *diskPath = [self diskCachePathForURLString:normalized];
+        NSData *diskData = diskPath != nil ? [NSData dataWithContentsOfFile:diskPath] : nil;
+        if ([diskData length] >= 2) {
+            NSTimeInterval start = CFAbsoluteTimeGetCurrent();
+            UIImage *diskImage = [UIImage imageWithData:diskData];
+            result.decodeMilliseconds = (CFAbsoluteTimeGetCurrent() - start) * 1000.0;
+            if (diskImage != nil) {
+                result.image = diskImage;
+                result.byteLength = [diskData length];
+                result.diskCacheHit = YES;
+                result.httpStatus = 0;
+                const unsigned char *bytes = (const unsigned char *)[diskData bytes];
+                result.jpegMagicOK = (bytes[0] == 0xFF && bytes[1] == 0xD8);
+                [self storeImage:diskImage cost:[diskData length] forURLString:normalized];
+                if (diskPath != nil) (void)[[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: [NSDate date]} ofItemAtPath:diskPath error:NULL];
+                return result;
+            }
+        }
+    }
+
+    NSDictionary *headers = @{
+        @"User-Agent": PPAPIUserAgentWeb,
+        @"Accept": @"image/jpeg,image/*;q=0.8",
+        @"Accept-Encoding": @"identity"
+    };
+    NSInteger status = -1;
+    NSDictionary *responseHeaders = nil;
+    NSError *requestError = nil;
+    NSData *data = [[PPNetworkClient sharedClient] GETDataSynchronousURL:normalized headers:headers timeout:30.0 statusCode:&status responseHeaders:&responseHeaders error:&requestError];
+    result.httpStatus = status;
+    result.contentType = PPImageHeaderValue(responseHeaders, @"Content-Type") ?: @"";
+    result.byteLength = [data length];
+    if (requestError != nil || status < 200 || status >= 300 || [data length] < 2) {
+        if (error != NULL) *error = requestError ?: [NSError errorWithDomain:@"com.piliplus.ios6.image" code:2 userInfo:@{NSLocalizedDescriptionKey: @"image download failed"}];
+        return result;
+    }
+    const unsigned char *bytes = (const unsigned char *)[data bytes];
+    result.jpegMagicOK = (bytes[0] == 0xFF && bytes[1] == 0xD8);
+    NSTimeInterval decodeStart = CFAbsoluteTimeGetCurrent();
+    UIImage *image = [UIImage imageWithData:data];
+    result.decodeMilliseconds = (CFAbsoluteTimeGetCurrent() - decodeStart) * 1000.0;
+    result.image = image;
+    if (image == nil) {
+        if (error != NULL) *error = [NSError errorWithDomain:@"com.piliplus.ios6.image" code:3 userInfo:@{NSLocalizedDescriptionKey: @"UIImage decode failed"}];
+        return result;
+    }
+    NSString *directory = [self imageCacheDirectory];
+    if ([directory length] > 0) {
+        [[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];
+        NSString *diskPath = [self diskCachePathForURLString:normalized];
+        if ([diskPath length] > 0) [data writeToFile:diskPath atomically:YES];
+        [self evictDiskCacheIfNeeded];
+    }
+    [self storeImage:image cost:[data length] forURLString:normalized];
+    return result;
+}
+
+- (void)clearMemoryCache {
+    [_lock lock];
+    [_memoryCache removeAllObjects];
+    [_memoryCosts removeAllObjects];
+    [_memoryOrder removeAllObjects];
+    [_lock unlock];
+}
+
+- (void)clearDiskCache {
+    NSString *directory = [self imageCacheDirectory];
+    if ([directory length] > 0) [[NSFileManager defaultManager] removeItemAtPath:directory error:NULL];
+}
+@end
