@@ -189,3 +189,42 @@ FINALPACKAGE=1 bash scripts/build.sh
   - 注：本报告截图中 02_news 显示的是 4 颗横滑胶囊（今日早报/全部订阅/橘鸦Juya/黑鸦Heya）+ 右缘渐隐，符合「超过 4 个源」的设计。
 - 「纯列表形态」路由（P1-3 第 5 点）经核查在 App 中不存在（无 listOnly 分支），按设计资讯页始终显示切换栏，已跳过改动并在 §2 说明。
 - 本轮未改版本号（仍 1.0.1）、未打 tag、未 push 远端；分支 `ui/ios6-native-polish` 保留在本地待验收后合并。
+---
+
+## 附录 A · v1.2.1 轻量补丁（2026-12-16 · 分支 `ui/ios6-native-polish`，基线 `30b625c`）
+
+仅修复 v1.2 验收中发现的两处小瑕，纯 UI + 截图脚本微调，未触及业务逻辑 / 网络层 / plist 结构 / `mh_alarmd`。合并为一个原子 commit。
+
+### A.1 图 3（闹钟 Tab）底部 Footer 文字裁切
+
+**现象**：分组表 section 2 的 footer「与「播报」页连播清单同源：锁屏/后台到点由系统守护进程按此顺序连播。」在 320pt 宽屏上折成两行，第二行正好被底部 TabBar 上沿腰斩；同时「闹钟播报清单」副标一直停在「检查中…」。
+
+**根因与修复**：
+1. **Footer 过长**：精简为单行「与播报页清单同源，锁屏/后台自动连播。」（约 18 字，320pt 宽屏 13pt 字号下单行完整显示，不再折行被切）。
+2. **底部无留白**：给闹钟表格加 `_tableView.contentInset = UIEdgeInsetsMake(0,0,16,0)`，滚动到底时最后一段 footer/行与 TabBar 之间保留正常呼吸空间，不再贴边。
+3. **副标卡在「检查中…」**（真实 UI Bug，非瞬态）：`audioCell` 在 cell 懒加载创建时把 `detailTextLabel.text` 初始化为占位「检查中…」，而 `viewWillAppear`→`refreshAudioStatus` 早于 cell 建好就执行完毕；之后 cell 建好再没有被刷新，副标永远停在「检查中…」。修复：抽出 `-updateAudioLabels`（纯文案更新，不触碰 tableView，避免 `cellForRow→refreshAudioStatus→cellForRow` 递归），在 `audioCell` 建好/复用时立即调用一次；`refreshAudioStatus` 内部也改为调用它 + 只做 accessoryView 更新。现在副标正确显示「5 项 · 每日科技早报 → 橘鸦Juya…」+「5/5 音频已离线」（绿色）。
+
+### A.2 图 5（资讯纯列表）与图 2 画面重合
+
+**核查结论：情况 B（截图脚本拍重）**。逐项确认：
+- 源码中**不存在**任何「纯列表 / listOnly」独立页面或隐藏顶部切换条的模式（`grep listOnly|纯列表|sourceBar.hidden` 无命中）；
+- `AppDelegate openURL:` 只支持 `briefing/news/alarm/monitor/bedside`，无「纯列表」路由；
+- `evidence/screens_v12/02_news.png` 与 `05_news_list.png` 曾**字节完全相同**（MD5 一致），证明脚本把图 2 原地又拍了一遍。
+- 切换条本身渲染正常（`refreshSourceChips` 已把选中项画成蓝色渐变+白字），无 UI 缺陷；上屏第 4 颗胶囊右缘略有渐隐是「>4 个源可横滑」的正常提示。
+
+**修复（纯截图脚本）**：`test_shots` 中在拍 `05_news_list.png` 前，把资讯页切到「全部订阅」（`UISegmentedControl.selectedSegmentIndex=1` 或 >4 源分支下 tag==1 的胶囊按钮 `sendActionsForControlEvents:UIControlEventTouchUpInside`），使其展示**全部订阅单集的纯列表形态**（导航按钮变「同步/投喂」、内容为各订阅源最新单集，明显区别于图 2 的「今日早报 / 往期·播报稿」）。`MHLog` 记录 `SHOT 05 切到全部订阅 switched=1`。重拍后两图 MD5 已不同。
+
+### A.3 验证结果（v1.2.1 补丁）
+
+| 项 | 结果 |
+| :-- | :-- |
+| armv7 release 构建 | ✅ 0 error；除 tool.mk/deprecation 外 0 警告（零新增） |
+| `scripts/verify.sh` 门禁 | ✅ 全绿（V7 PIE / 6.0 / SHA-1 / iOS7+ 符号全 0 / gzip / postinst） |
+| 真机全量自测 | ✅ **229 项断言 / 0 失败**：p0=19、p1=17、p2=14、p3=43、p4=38、p5=16、ui=10、p6=35、p7=37、probe2 无异常；CrashReporter 零新增 |
+| release 装机 + 冷启动 | ✅ 装数据分区（`/` 差值 0 KB）；冷启动正常（briefing 2026-12-16 / feeds 4 源 / 队列 5 轨） |
+| 设备闹钟现场 | ✅ 08:30 每天启用、3 个 LaunchDaemon 已加载、5 轨预解析队列 |
+| 截图 | ✅ 已重拍 `03_alarm.png`、`05_news_list.png`（及全 9 张）与 `_all_composited.png`；02≠05 MD5 |
+
+**改动文件**：`src/UI/AlarmViewController.m`（footer 文案、contentInset、audioCell/refreshAudioStatus 拆分 + updateAudioLabels）、`src/Autotest/MHAutotest.m`（test_shots 图 5 切「全部订阅」）。
+
+**人工复核建议**：闹钟页首屏确认 footer 单行且底部有留白、「闹钟播报清单」副标显示真实「N/N 音频已离线」而非「检查中…」；资讯页切「全部订阅」确认是单集纯列表，与「今日早报」明显不同。

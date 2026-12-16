@@ -190,6 +190,9 @@ static const CGFloat kAlarmHeaderHeight = 28.0;
 	_tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth |
 		UIViewAutoresizingFlexibleHeight;
 	[MHStyle applyDarkThemeToTableView:_tableView grouped:YES];
+	// 底部留白：滚动到底时，最后一段 footer/行与底部 TabBar 之间保留呼吸空间，
+	// 避免文字贴着 TabBar 上沿被「腰斩」。
+	_tableView.contentInset = UIEdgeInsetsMake(0, 0, 16, 0);
 	[self.view addSubview:_tableView];
 
 	[[NSNotificationCenter defaultCenter] addObserver:self
@@ -240,7 +243,7 @@ static const CGFloat kAlarmHeaderHeight = 28.0;
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
 {
 	if (section == 2)
-		return @"与「播报」页连播清单同源：锁屏/后台到点由系统守护进程按此顺序连播。";
+		return @"与播报页清单同源，锁屏/后台自动连播。";
 	if (section == 3)
 		return @"床头模式：横屏常亮大时钟，可上下滑调亮度、点时钟切配色。";
 	return nil;
@@ -436,7 +439,7 @@ static const CGFloat kAlarmHeaderHeight = 28.0;
 		_audioReadyLabel.textColor = MHColorTextMuted;
 		_audioReadyLabel.backgroundColor = MHColorCardDark;
 		_audioReadyLabel.opaque = YES;
-		_audioReadyLabel.text = @"检查中…";
+		_audioReadyLabel.text = @"";
 
 		_audioActionButton = [UIButton buttonWithType:UIButtonTypeCustom];
 		_audioActionButton.frame = CGRectMake(0, 0, 62, 30);
@@ -448,6 +451,12 @@ static const CGFloat kAlarmHeaderHeight = 28.0;
 	}
 	// 用 accessoryView 放「预缓存」按钮会顶掉箭头，这里把按钮放在右侧并保留箭头不可行；
 	// 采用系统 accessor：有缺口时显示「预缓存」按钮，全部就绪时显示箭头。
+	_audioSummaryLabel = cell.textLabel;
+	_audioReadyLabel = cell.detailTextLabel;
+	// v1.2.1：cell 懒加载时 detailTextLabel 初始文案是占位符，viewWillAppear 里的
+	// refreshAudioStatus 早于 cell 建好就跑完了，导致副标永远停在「检查中…」。
+	// 这里在 cell 建好/复用时立即刷新一次，保证显示真实的离线就绪度。
+	[self updateAudioLabels];
 	NSInteger ready = 0, total = 0;
 	[self audioCountsReady:&ready total:&total];
 	if (total > 0 && ready < total)
@@ -729,7 +738,8 @@ static const CGFloat kAlarmHeaderHeight = 28.0;
 	if (outTotal) *outTotal = total;
 }
 
-- (void)refreshAudioStatus
+// 只更新音频清单 cell 的文案（不触碰 tableView，可在 cellForRow 里安全调用，避免递归）。
+- (void)updateAudioLabels
 {
 	NSArray *items = [[MHPlaylistStore shared] enabledItemsAlarm:YES];
 	NSInteger total = (NSInteger)[items count];
@@ -756,6 +766,15 @@ static const CGFloat kAlarmHeaderHeight = 28.0;
 		(long)ready, (long)total, allReady ? "" : "（点预缓存下载缺口）"];
 	_audioReadyLabel.textColor = allReady ? MHColorGreenLight : MHColorOrange;
 	_audioActionButton.hidden = (total == 0 || allReady);
+}
+
+- (void)refreshAudioStatus
+{
+	[self updateAudioLabels];
+
+	NSInteger ready = 0, total = 0;
+	[self audioCountsReady:&ready total:&total];
+	BOOL allReady = (total > 0 && ready == total);
 
 	// 刷新一下当前 cell 的 accessoryView 选择（仅当音频 cell 可见时）
 	NSIndexPath *ip = [NSIndexPath indexPathForRow:0 inSection:2];

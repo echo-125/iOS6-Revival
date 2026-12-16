@@ -4142,12 +4142,49 @@ static void test_shots(void)
 		MHLog(@"SHOT %@ %@", names[i], NSStringFromCGRect(shot.bounds));
 	}
 
-	// 详情页（资讯 Tab + push）
+	// 资讯纯列表（图 5）：切到「全部订阅」，展示全部订阅单集的纯列表形态，
+	// 不要与图 2（今日早报默认视角）重复。（Case B：脚本拍重，非 UI 缺陷）
 	tabs.selectedIndex = 1;
 	UINavigationController *newsNav = (UINavigationController *)tabs.selectedViewController;
 	[newsNav popToRootViewControllerAnimated:NO];
 	NSTimeInterval st2 = [NSDate timeIntervalSinceReferenceDate] + 0.8;
 	while ([NSDate timeIntervalSinceReferenceDate] < st2) {
+		@autoreleasepool {
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+		}
+	}
+	{
+		NewsViewController *newsVC = (NewsViewController *)newsNav.topViewController;
+		UIScrollView *bar = nil;
+		for (UIView *s in newsVC.view.subviews)
+			if ([s isKindOfClass:[UIScrollView class]] && ![s isKindOfClass:[UITableView class]])
+				bar = (UIScrollView *)s;
+		BOOL switched = NO;
+		for (UIView *s in bar.subviews) {
+			if ([s isKindOfClass:[UISegmentedControl class]]) {
+				UISegmentedControl *seg = (UISegmentedControl *)s;
+				if (seg.numberOfSegments > 1) {
+					seg.selectedSegmentIndex = 1;
+					[seg sendActionsForControlEvents:UIControlEventValueChanged];
+					switched = YES;
+				}
+				break;
+			}
+		}
+		if (!switched) {
+			for (UIView *s in bar.subviews) {
+				if ([s isKindOfClass:[UIButton class]] && s.tag == 1) {
+					[(UIButton *)s sendActionsForControlEvents:UIControlEventTouchUpInside];
+					switched = YES;
+					break;
+				}
+			}
+		}
+		MHLog(@"SHOT 05 切到全部订阅 switched=%d", (int)switched);
+	}
+	NSTimeInterval st2b = [NSDate timeIntervalSinceReferenceDate] + 0.9;
+	while ([NSDate timeIntervalSinceReferenceDate] < st2b) {
 		@autoreleasepool {
 			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
 				beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
