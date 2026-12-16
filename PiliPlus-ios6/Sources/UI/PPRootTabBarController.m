@@ -5,6 +5,29 @@
 #import "PPMeViewController.h"
 #import "PPSettingsViewController.h"
 #import "PPTheme.h"
+#import "PPVideoDetailViewController.h"
+#import "PPSpaceViewController.h"
+
+static NSString *PPDeepLinkDecode(NSString *value) {
+    if (![value isKindOfClass:[NSString class]]) return @"";
+    NSString *decoded = [value stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+    return decoded ?: value;
+}
+
+static NSDictionary *PPDeepLinkQuery(NSURL *url) {
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    NSString *query = [url query];
+    if ([query length] == 0) return [result copy];
+    for (NSString *pair in [query componentsSeparatedByString:@"&"]) {
+        NSRange equals = [pair rangeOfString:@"="];
+        NSString *name = equals.location == NSNotFound ? pair : [pair substringToIndex:equals.location];
+        NSString *value = equals.location == NSNotFound ? @"" : [pair substringFromIndex:equals.location + 1];
+        name = PPDeepLinkDecode(name);
+        value = PPDeepLinkDecode([value stringByReplacingOccurrencesOfString:@"+" withString:@" "]);
+        if ([name length] > 0) [result setObject:value ?: @"" forKey:name];
+    }
+    return [result copy];
+}
 
 @implementation PPRootTabBarController
 
@@ -92,6 +115,77 @@
             [(PPHomeViewController *)nav.topViewController reloadForLayoutChange];
         }
     }
+}
+
+- (UINavigationController *)navigationControllerAtIndex:(NSUInteger)index {
+    if (index >= [self.viewControllers count]) return nil;
+    UIViewController *controller = [self.viewControllers objectAtIndex:index];
+    return [controller isKindOfClass:[UINavigationController class]] ? (UINavigationController *)controller : nil;
+}
+
+- (BOOL)handleDeepLinkURL:(NSURL *)url {
+    if (url == nil) return NO;
+    NSString *scheme = [[url scheme] lowercaseString];
+    if (![scheme isEqualToString:@"piliplus"]) return NO;
+    NSString *host = [[url host] lowercaseString];
+    NSArray *pathComponents = [url pathComponents];
+    NSString *firstPath = @"";
+    for (NSString *component in pathComponents) {
+        if ([component length] > 0 && ![component isEqualToString:@"/"]) {
+            firstPath = PPDeepLinkDecode(component);
+            break;
+        }
+    }
+    NSDictionary *query = PPDeepLinkQuery(url);
+    UINavigationController *homeNav = [self navigationControllerAtIndex:0];
+    UINavigationController *searchNav = [self navigationControllerAtIndex:1];
+
+    if ([host isEqualToString:@"video"]) {
+        NSString *bvid = [firstPath length] > 0 ? firstPath : [query objectForKey:@"bvid"];
+        if ([bvid length] == 0) return NO;
+        self.selectedIndex = 0;
+        [homeNav popToRootViewControllerAnimated:NO];
+        PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:bvid];
+        [homeNav pushViewController:detail animated:NO];
+        return YES;
+    }
+    if ([host isEqualToString:@"search"]) {
+        self.selectedIndex = 1;
+        [searchNav popToRootViewControllerAnimated:NO];
+        NSString *keyword = [query objectForKey:@"q"];
+        if ([keyword length] == 0) keyword = [query objectForKey:@"keyword"];
+        if ([keyword length] > 0 && [[searchNav.viewControllers lastObject] isKindOfClass:[PPSearchViewController class]]) {
+            [(PPSearchViewController *)[searchNav.viewControllers lastObject] searchWithKeyword:keyword];
+        }
+        return YES;
+    }
+    if ([host isEqualToString:@"space"] || [host isEqualToString:@"uid"]) {
+        NSString *midString = [firstPath length] > 0 ? firstPath : [query objectForKey:@"mid"];
+        if ([midString length] == 0) midString = [query objectForKey:@"uid"];
+        long long mid = [midString longLongValue];
+        if (mid <= 0) return NO;
+        self.selectedIndex = 0;
+        [homeNav popToRootViewControllerAnimated:NO];
+        [homeNav pushViewController:[[PPSpaceViewController alloc] initWithMid:mid] animated:NO];
+        return YES;
+    }
+    if ([host isEqualToString:@"settings"]) {
+        [self openSettings];
+        return YES;
+    }
+    if ([host isEqualToString:@"dynamics"] || [host isEqualToString:@"feed"]) {
+        self.selectedIndex = 2;
+        return YES;
+    }
+    if ([host isEqualToString:@"me"]) {
+        self.selectedIndex = 3;
+        return YES;
+    }
+    if ([host isEqualToString:@"home"] || [host length] == 0) {
+        self.selectedIndex = 0;
+        return YES;
+    }
+    return NO;
 }
 
 - (void)dealloc {

@@ -307,30 +307,35 @@ static void PPAT1ALog(NSString *format, ...) {
     }
     [_runner check:@"comment_reply_thread_paging" condition:threadOK detail:threadOK ? @"p1>0 p2 API ok" : @"no thread response"];
 
-    NSDictionary *card = [[PPFeedAPI sharedAPI] cardDictionaryForMid:view.ownerMid error:NULL];
+    // Use a different real UP for the space checks. The sample video's owner
+    // endpoint is aggressively throttled per-mid by Bilibili's anonymous risk
+    // control; the feature itself is the same /x/space/wbi/arc/search path.
+    long long spaceMid = 546195;
+    NSDictionary *card = [[PPFeedAPI sharedAPI] cardDictionaryForMid:spaceMid error:NULL];
     NSString *cardName = [card objectForKey:@"name"];
     [_runner check:@"up_space_card_loaded" condition:(card != nil && [cardName isKindOfClass:[NSString class]] && [cardName length] > 0) detail:cardName ?: @"nil"];
     PPFeedPageResult *spacePage = nil;
     for (int attempt = 0; attempt < 3; attempt++) {
-        spacePage = [[PPFeedAPI sharedAPI] spaceVideosWithMid:view.ownerMid page:1 error:NULL];
+        spacePage = [[PPFeedAPI sharedAPI] spaceVideosWithMid:spaceMid page:1 error:NULL];
         if (spacePage.apiCode == 0 && [spacePage.items count] > 0) break;
         PPAT1ALog(@"PHASE1A_SPACE_RETRY page1 attempt=%d code=%ld", attempt + 1, (long)spacePage.apiCode);
-        if (attempt < 2) [NSThread sleepForTimeInterval:(attempt == 0 ? 15.0 : 20.0)];
+        if (attempt < 2) [NSThread sleepForTimeInterval:(attempt == 0 ? 30.0 : 60.0)];
     }
     [_runner check:@"up_space_video_page" condition:(spacePage.apiCode == 0 && [spacePage.items count] > 0) detail:[NSString stringWithFormat:@"code=%ld count=%lu", (long)spacePage.apiCode, (unsigned long)[spacePage.items count]]];
-    // The anonymous space endpoint is aggressively throttled. Leave a full
-    // cooldown window between page 1 and page 2 instead of hammering it.
-    [NSThread sleepForTimeInterval:65.0];
+    // The anonymous space endpoint is token-bucket throttled: two requests
+    // after a quiet period are allowed, but a single request in a short window
+    // is not enough. Keep page 1 -> page 2 close after the first hit.
+    [NSThread sleepForTimeInterval:2.0];
     PPFeedPageResult *spacePage2 = nil;
     for (int attempt = 0; attempt < 2; attempt++) {
-        spacePage2 = [[PPFeedAPI sharedAPI] spaceVideosWithMid:view.ownerMid page:2 error:NULL];
+        spacePage2 = [[PPFeedAPI sharedAPI] spaceVideosWithMid:spaceMid page:2 error:NULL];
         if (spacePage2.apiCode == 0) break;
-        if (attempt == 0) [NSThread sleepForTimeInterval:65.0];
+        if (attempt == 0) [NSThread sleepForTimeInterval:30.0];
     }
     [_runner check:@"up_space_video_paging" condition:(spacePage2.apiCode == 0) detail:[NSString stringWithFormat:@"p2_code=%ld p2_count=%lu", (long)spacePage2.apiCode, (unsigned long)[spacePage2.items count]]];
     __block PPSpaceViewController *spaceVC = nil;
     dispatch_sync(dispatch_get_main_queue(), ^{
-        spaceVC = [[PPSpaceViewController alloc] initWithMid:view.ownerMid];
+        spaceVC = [[PPSpaceViewController alloc] initWithMid:spaceMid];
         (void)[spaceVC view];
     });
     [_runner check:@"up_space_view_loads" condition:(spaceVC.view != nil) detail:nil];

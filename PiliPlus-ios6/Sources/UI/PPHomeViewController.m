@@ -4,6 +4,7 @@
 #import "PPVideoCell.h"
 #import "PPVideoDetailViewController.h"
 #import "PPPreferences.h"
+#import "PPImageCache.h"
 
 static NSString *PPHomeChannelTitle(NSInteger channel) {
     switch (channel) {
@@ -296,6 +297,11 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
 - (void)openVideo:(NSString *)bvid {
     PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:bvid];
     [self.navigationController pushViewController:detail animated:YES];
+}
+
+- (void)didReceiveMemoryWarning {
+    [super didReceiveMemoryWarning];
+    [[PPImageCache sharedCache] clearMemoryCache];
 }
 
 @end

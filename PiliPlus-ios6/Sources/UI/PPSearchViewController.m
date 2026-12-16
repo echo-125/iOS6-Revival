@@ -581,4 +581,9 @@ typedef NS_ENUM(NSInteger, PPSearchState) {
     }
 }
 
+- (void)didReceiveMemoryWarning {
+    [super didReceiveMemoryWarning];
+    [[PPImageCache sharedCache] clearMemoryCache];
+}
+
 @end

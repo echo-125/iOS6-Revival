@@ -1,6 +1,7 @@
 #import "PPAppDelegate.h"
 #import "PPNetworkClient.h"
 #import "PPRootTabBarController.h"
+#import "PPImageCache.h"
 
 #ifdef ENABLE_AUTOTEST
 #import "PPAutotestRunner.h"
@@ -43,6 +44,10 @@ static void PPAppendLogLine(NSString *line) {
     PPRootTabBarController *root = [[PPRootTabBarController alloc] init];
     self.window.rootViewController = root;
     [self.window makeKeyAndVisible];
+    NSURL *launchURL = [launchOptions isKindOfClass:[NSDictionary class]] ? [launchOptions objectForKey:UIApplicationLaunchOptionsURLKey] : nil;
+    if ([launchURL isKindOfClass:[NSURL class]]) {
+        (void)[root handleDeepLinkURL:launchURL];
+    }
 
 #ifdef ENABLE_AUTOTEST
     [[PPAutotestRunner sharedRunner] runIfTriggeredWithWindow:self.window rootViewController:root];
@@ -58,10 +63,7 @@ static void PPAppendLogLine(NSString *line) {
     NSString *host = [[url host] lowercaseString];
     PPRootTabBarController *root = (PPRootTabBarController *)self.window.rootViewController;
     if ([root isKindOfClass:[PPRootTabBarController class]]) {
-        if ([host isEqualToString:@"search"]) root.selectedIndex = 1;
-        else if ([host isEqualToString:@"dynamics"]) root.selectedIndex = 2;
-        else if ([host isEqualToString:@"me"]) root.selectedIndex = 3;
-        else root.selectedIndex = 0;
+        (void)[root handleDeepLinkURL:url];
     }
     PPAppendLogLine([NSString stringWithFormat:@"=== openURL host=%@ ===", host ?: @"-"]);
     return YES;
@@ -70,6 +72,11 @@ static void PPAppendLogLine(NSString *line) {
 - (void)applicationDidBecomeActive:(UIApplication *)application {
     (void)application;
     PPAppendLogLine(@"=== becameActive ===");
+}
+
+- (void)applicationDidReceiveMemoryWarning:(UIApplication *)application {
+    (void)application;
+    [[PPImageCache sharedCache] clearMemoryCache];
 }
 
 @end

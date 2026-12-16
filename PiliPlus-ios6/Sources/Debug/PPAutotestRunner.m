@@ -24,6 +24,7 @@
 #import "PPAutotestPhase1A.h"
 #import "PPAutotestPhase1B.h"
 #import "PPAutotestPhase2.h"
+#import "PPAutotestPhase3.h"
 #import <stdarg.h>
 
 static NSString * const PPATLogPath = @"/var/mobile/PiliPlusIOS6.log";
@@ -103,6 +104,7 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 - (void)runPhase1AChecks;
 - (void)runPhase1BChecks;
 - (void)runPhase2Checks;
+- (void)runPhase3Checks;
 
 @end
 
@@ -183,6 +185,8 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
                     [weakSelf runPhase1BChecks];
                 } else if ([mode isEqualToString:@"phase2"]) {
                     [weakSelf runPhase2Checks];
+                } else if ([mode isEqualToString:@"phase3"]) {
+                    [weakSelf runPhase3Checks];
                 } else {
                     [weakSelf check:@"known_mode" condition:NO detail:mode];
                 }
@@ -625,6 +629,10 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 
 - (void)runPhase2Checks {
     [[PPPhase2Tester sharedTester] runWithRunner:self];
+}
+
+- (void)runPhase3Checks {
+    [[PPPhase3Tester sharedTester] runWithRunner:self];
 }
 
 @end
