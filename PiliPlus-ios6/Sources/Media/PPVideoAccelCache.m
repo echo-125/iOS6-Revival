@@ -11,6 +11,7 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
     NSLock *_lock;
     NSString *_directory;
     NSMutableDictionary *_totals;
+    NSMutableSet *_prefetchKeys;
     NSUInteger _hitCount;
     NSUInteger _missCount;
     unsigned long long _bytesServed;
@@ -41,6 +42,7 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
         _cachedBytes = 0;
         _usageInitialized = NO;
         _totals = [[NSMutableDictionary alloc] init];
+        _prefetchKeys = [[NSMutableSet alloc] init];
         NSArray *directories = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
         if ([directories count] > 0) {
             _directory = [[[directories objectAtIndex:0] stringByAppendingPathComponent:@"PPVideoAccelCache"] copy];
@@ -337,44 +339,58 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
 - (void)schedulePrefetchWithMediaKey:(NSString *)mediaKey candidates:(NSArray *)candidates {
     if ([mediaKey length] == 0 || [candidates count] == 0) return;
     if ([self hasCompleteFirstChunkForMediaKey:mediaKey]) return;
+    [_lock lock];
+    if ([_prefetchKeys containsObject:mediaKey]) { [_lock unlock]; return; }
+    [_prefetchKeys addObject:mediaKey];
+    [_lock unlock];
     NSString *candidate = [[candidates objectAtIndex:0] copy];
     unsigned long long prefetchGeneration = [self generation];
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
-        @autoreleasepool {
-            NSDictionary *headers = @{
-                @"User-Agent": PPAPIUserAgentWeb,
-                @"Referer": PPAPIReferer,
-                @"Accept-Encoding": @"identity",
-                @"Range": @"bytes=0-1048575"
-            };
-            NSInteger status = -1;
-            NSDictionary *responseHeaders = nil;
-            NSError *error = nil;
-            NSData *data = [[PPNetworkClient sharedClient] GETDataSynchronousURL:candidate headers:headers timeout:20.0 statusCode:&status responseHeaders:&responseHeaders error:&error];
-            if (error != nil || (status != 200 && status != 206) || [data length] == 0) return;
-            unsigned long long offset = 0;
-            long long total = -1;
-            for (NSString *key in responseHeaders) {
-                if ([key caseInsensitiveCompare:@"Content-Range"] != NSOrderedSame) continue;
-                NSString *value = [responseHeaders objectForKey:key];
-                NSArray *bySlash = [value componentsSeparatedByString:@"/"];
-                if ([bySlash count] == 2) {
-                    total = [[bySlash objectAtIndex:1] longLongValue];
-                    NSArray *rangeParts = [[bySlash objectAtIndex:0] componentsSeparatedByString:@" "];
-                    if ([rangeParts count] == 2) {
-                        NSArray *bounds = [[rangeParts objectAtIndex:1] componentsSeparatedByString:@"-"];
-                        if ([bounds count] == 2) offset = [[bounds objectAtIndex:0] longLongValue];
+    NSDictionary *headers = @{
+        @"User-Agent": PPAPIUserAgentWeb,
+        @"Referer": PPAPIReferer,
+        @"Accept-Encoding": @"identity",
+        @"Range": @"bytes=0-1048575"
+    };
+    __weak PPVideoAccelCache *weakSelf = self;
+    // P0-3: fetch the head via the MEDIA client (shares the media connection cache
+    // and is kicked off at route selection, before AVPlayer asks for bytes=0-1).
+    [[PPNetworkClient sharedClient] fetchDataWithMediaClientURL:candidate headers:headers timeout:8.0 completion:^(NSData *data, NSDictionary *responseHeaders, NSInteger status, NSError *error) {
+        PPVideoAccelCache *strongSelf = weakSelf;
+        if (strongSelf == nil) return;
+        NSData *payload = [data copy];
+        NSDictionary *respHeaders = [responseHeaders copy];
+        // Disk write must never run on the main thread; parse + store off-main.
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+            @autoreleasepool {
+                if (error == nil && (status == 200 || status == 206) && [payload length] > 0) {
+                    unsigned long long offset = 0;
+                    long long total = -1;
+                    for (NSString *key in respHeaders) {
+                        if ([key caseInsensitiveCompare:@"Content-Range"] != NSOrderedSame) continue;
+                        NSString *value = [respHeaders objectForKey:key];
+                        NSArray *bySlash = [value componentsSeparatedByString:@"/"];
+                        if ([bySlash count] == 2) {
+                            total = [[bySlash objectAtIndex:1] longLongValue];
+                            NSArray *rangeParts = [[bySlash objectAtIndex:0] componentsSeparatedByString:@" "];
+                            if ([rangeParts count] == 2) {
+                                NSArray *bounds = [[rangeParts objectAtIndex:1] componentsSeparatedByString:@"-"];
+                                if ([bounds count] == 2) offset = [[bounds objectAtIndex:0] longLongValue];
+                            }
+                        }
                     }
+                    if (total <= 0) {
+                        for (NSString *key in respHeaders) {
+                            if ([key caseInsensitiveCompare:@"Content-Length"] == NSOrderedSame) total = [[respHeaders objectForKey:key] longLongValue];
+                        }
+                    }
+                    if (offset == 0) [strongSelf storeUpstreamData:payload offset:0 mediaKey:mediaKey totalLength:total generation:prefetchGeneration];
                 }
+                [strongSelf->_lock lock];
+                [strongSelf->_prefetchKeys removeObject:mediaKey];
+                [strongSelf->_lock unlock];
             }
-            if (total <= 0) {
-                for (NSString *key in responseHeaders) {
-                    if ([key caseInsensitiveCompare:@"Content-Length"] == NSOrderedSame) total = [[responseHeaders objectForKey:key] longLongValue];
-                }
-            }
-            if (offset == 0) [self storeUpstreamData:data offset:0 mediaKey:mediaKey totalLength:total generation:prefetchGeneration];
-        }
-    });
+        });
+    }];
 }
 
 - (void)clearAllCache {

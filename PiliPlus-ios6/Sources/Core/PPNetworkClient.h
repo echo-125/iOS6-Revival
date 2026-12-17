@@ -104,4 +104,14 @@ typedef void (^PPNetworkMediaCompleteBlock)(NSError *error);
                                       onData:(PPNetworkMediaDataBlock)onData
                                   onComplete:(PPNetworkMediaCompleteBlock)onComplete;
 
+
+// P0-3: warm a DNS/TCP/TLS connection on the MEDIA client (so the subsequent
+// proxy mediaStream can reuse it), and fetch small media data through the same
+// media client for early head prefetch. Both are best-effort diagnostics helpers.
+- (void)warmConnectionForURL:(NSString *)url;
+- (void)fetchDataWithMediaClientURL:(NSString *)url
+                              headers:(NSDictionary *)headers
+                              timeout:(NSTimeInterval)timeout
+                           completion:(void (^)(NSData *data, NSDictionary *responseHeaders, NSInteger statusCode, NSError *error))completion;
+
 @end

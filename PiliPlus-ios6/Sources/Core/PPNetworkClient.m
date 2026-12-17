@@ -478,4 +478,41 @@ static BOOL PPWaitForSemaphore(dispatch_semaphore_t semaphore, NSTimeInterval ti
                                onComplete:onComplete];
 }
 
+
+- (void)warmConnectionForURL:(NSString *)url {
+    [self prepare];
+    if (![url isKindOfClass:[NSString class]] || [url length] == 0) return;
+    LNKRequest *request = [LNKRequest requestWithURL:url];
+    request.timeout = 3.0;
+    request.connectTimeout = 2.5;
+    [request setHeader:PPAPIReferer forName:@"Referer"];
+    [request setHeader:PPAPIUserAgentWeb forName:@"User-Agent"];
+    [request setHeader:@"identity" forName:@"Accept-Encoding"];
+    [request setHeader:@"bytes=0-1" forName:@"Range"];
+    [_mediaClient sendRequest:request completion:^(LNKResponse *response, NSData *data, NSError *error) {
+        (void)response; (void)data; (void)error;
+    }];
+}
+
+- (void)fetchDataWithMediaClientURL:(NSString *)url
+                              headers:(NSDictionary *)headers
+                              timeout:(NSTimeInterval)timeout
+                           completion:(void (^)(NSData *, NSDictionary *, NSInteger, NSError *))completion {
+    [self prepare];
+    if (![url isKindOfClass:[NSString class]] || [url length] == 0) {
+        if (completion) completion(nil, nil, -1, [NSError errorWithDomain:@"com.piliplus.ios6.network" code:-1 userInfo:@{NSLocalizedDescriptionKey: @"empty url"}]);
+        return;
+    }
+    LNKRequest *request = [LNKRequest requestWithURL:url];
+    request.timeout = timeout > 0.0 ? timeout : 8.0;
+    request.connectTimeout = 2.5;
+    for (NSString *name in headers) {
+        id value = [headers objectForKey:name];
+        if ([value isKindOfClass:[NSString class]]) [request setHeader:value forName:name];
+    }
+    [_mediaClient sendRequest:request completion:^(LNKResponse *response, NSData *data, NSError *error) {
+        if (completion) completion(data, [response.headers copy], response ? response.statusCode : -1, PPSanitizedTransportError(error));
+    }];
+}
+
 @end

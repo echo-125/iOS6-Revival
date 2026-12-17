@@ -108,6 +108,8 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 - (void)runPhase3Checks;
 - (void)runBugfixChecks;
 - (void)runScreensMode;
+- (void)runQn80Checks;
+- (void)runSwitch5Checks;
 
 @end
 
@@ -194,6 +196,10 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
                     [weakSelf runBugfixChecks];
                 } else if ([mode isEqualToString:@"screens"]) {
                     [weakSelf runScreensMode];
+                } else if ([mode isEqualToString:@"qn80"]) {
+                    [weakSelf runQn80Checks];
+                } else if ([mode isEqualToString:@"switch5"]) {
+                    [weakSelf runSwitch5Checks];
                 } else {
                     [weakSelf check:@"known_mode" condition:NO detail:mode];
                 }
@@ -648,6 +654,14 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 
 - (void)runScreensMode {
     [[PPBugfixTester sharedTester] runScreensWithRunner:self];
+}
+
+- (void)runQn80Checks {
+    [[PPBugfixTester sharedTester] runQn80WithRunner:self];
+}
+
+- (void)runSwitch5Checks {
+    [[PPBugfixTester sharedTester] runSwitch5WithRunner:self];
 }
 
 @end

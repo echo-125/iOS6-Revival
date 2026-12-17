@@ -10,6 +10,7 @@
 #import "PPVideoProxyServer.h"
 #import "PPVideoAccelCache.h"
 #import "PPProgressStore.h"
+#import "PPNetworkClient.h"
 #import "PPImageView.h"
 #import "PPImageCache.h"
 #import "PPVideoCell.h"
@@ -19,6 +20,7 @@
 #import "PPHeartbeatManager.h"
 #import "PPCookieStore.h"
 #import <stdarg.h>
+#import <malloc/malloc.h>
 
 #ifdef ENABLE_AUTOTEST
 static void PPDetailATLog(NSString *format, ...) {
@@ -136,6 +138,7 @@ static NSString *PPSpeedLabel(float rate) {
     NSUInteger _currentRouteAttempts;
     NSUInteger _routeGeneration;
     BOOL _wasPlayingBeforeDisappear;
+    BOOL _cloudResumeApplied;
 }
 @end
 
@@ -376,18 +379,10 @@ static NSString *PPSpeedLabel(float rate) {
 - (void)loadInitialVideo {
     _overlayTitleLabel.text = @"正在加载...";
     NSString *bvid = _bvid;
-    BOOL needCloudProgress = (!_hasCloudProgress && [[PPCookieStore sharedStore] isLoggedIn]);
     __weak PPVideoDetailViewController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         @autoreleasepool {
             PPVideoViewInfo *view = [[PPVideoAPI sharedAPI] viewInfoForBVID:bvid error:NULL];
-            NSArray *related = view != nil ? [[PPVideoAPI sharedAPI] relatedVideosForBVID:bvid error:NULL] : @[];
-            NSTimeInterval cloud = -1.0;
-            if (needCloudProgress && view != nil) {
-                long long firstCid = view.cid;
-                if ([view.pages count] > 0) firstCid = [(PPVideoPageInfo *)[view.pages objectAtIndex:0] cid];
-                cloud = [[PPPersonalAPI sharedAPI] cloudProgressForBvid:bvid cid:firstCid error:NULL];
-            }
             dispatch_async(dispatch_get_main_queue(), ^{
                 PPVideoDetailViewController *strongSelf = weakSelf;
                 if (strongSelf == nil) return;
@@ -398,11 +393,6 @@ static NSString *PPSpeedLabel(float rate) {
                     return;
                 }
                 strongSelf->_viewInfo = view;
-                if (cloud > 0.0 && cloud > strongSelf->_cloudProgress) {
-                    strongSelf->_cloudProgress = cloud;
-                    strongSelf->_hasCloudProgress = YES;
-                }
-                strongSelf->_related = [related copy] ?: @[];
                 strongSelf->_pages = view.pages ?: @[];
                 strongSelf->_pageIndex = 0;
                 strongSelf->_currentCid = [strongSelf currentPageCID];
@@ -410,10 +400,61 @@ static NSString *PPSpeedLabel(float rate) {
                 [strongSelf rebuildInfoContent];
                 [strongSelf updateSegmentTitles];
                 [strongSelf reloadComments];
+                // P0-2: first frame must not wait for related videos or cloud progress.
                 [strongSelf startPlaybackForCurrentPageUsingResume:YES];
+                [strongSelf loadRelatedAndCloudAsync];
             });
         }
     });
+}
+
+// P0-2: related list and logged-in cloud progress load in parallel, off the
+// critical path, and are merged back on the main thread once ready.
+- (void)loadRelatedAndCloudAsync {
+    NSString *bvid = _bvid;
+    long long firstCid = _currentCid;
+    if (firstCid <= 0 && _viewInfo != nil) firstCid = _viewInfo.cid;
+    BOOL needCloud = (!_hasCloudProgress && [[PPCookieStore sharedStore] isLoggedIn]);
+    __weak PPVideoDetailViewController *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @autoreleasepool {
+            NSArray *related = [[PPVideoAPI sharedAPI] relatedVideosForBVID:bvid error:NULL];
+            NSTimeInterval cloud = -1.0;
+            if (needCloud && firstCid > 0) {
+                cloud = [[PPPersonalAPI sharedAPI] cloudProgressForBvid:bvid cid:firstCid error:NULL];
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                PPVideoDetailViewController *strongSelf = weakSelf;
+                if (strongSelf == nil) return;
+                if (related != nil) {
+                    strongSelf->_related = [related copy] ?: @[];
+                    [strongSelf rebuildInfoContent];
+                }
+                if (cloud > 0.0 && cloud > strongSelf->_cloudProgress) {
+                    strongSelf->_cloudProgress = cloud;
+                    strongSelf->_hasCloudProgress = YES;
+                    [strongSelf applyCloudProgressIfPossible];
+                }
+            });
+        }
+    });
+}
+
+// P0-2: apply a better cloud resume point once, without disturbing the first
+// frame. Ignored if we are already at/after that point or near the end.
+- (void)applyCloudProgressIfPossible {
+    if (_cloudResumeApplied || !_hasCloudProgress || _cloudProgress <= 3.0) return;
+    if (!_player.ready) return;
+    NSTimeInterval duration = _player.duration;
+    if (duration > 5.0 && _cloudProgress >= duration - 2.0) return;
+    NSTimeInterval current = _player.currentTime;
+    if (_cloudProgress <= current + 5.0) return;
+    _cloudResumeApplied = YES;
+    [self showToast:[NSString stringWithFormat:@"已从云端 %@ 续播", [PPTheme durationString:_cloudProgress]]];
+    [_player seekToTime:_cloudProgress completion:^(BOOL finished, NSTimeInterval ms) {
+        (void)finished; (void)ms;
+        [self updatePlayButton];
+    }];
 }
 
 - (long long)currentPageCID {
@@ -492,6 +533,7 @@ static NSString *PPSpeedLabel(float rate) {
         return;
     }
     if (useResume) {
+        _cloudResumeApplied = NO;
         NSTimeInterval local = [[PPProgressStore sharedStore] resumePositionForBvid:_bvid cid:_currentCid];
         NSTimeInterval position = local;
         if (_hasCloudProgress && _cloudProgress > position) position = _cloudProgress;
@@ -554,7 +596,7 @@ static NSString *PPSpeedLabel(float rate) {
     _displayedQualityLabel = PPQualityLabel(route.quality);
     [_qualityButton setTitle:_displayedQualityLabel forState:UIControlStateNormal];
     [self invalidateFallbackTimer];
-    _fallbackTimer = [NSTimer scheduledTimerWithTimeInterval:5.0 target:self selector:@selector(routeTimeoutFired:) userInfo:nil repeats:NO];
+    _fallbackTimer = [NSTimer scheduledTimerWithTimeInterval:8.0 target:self selector:@selector(routeTimeoutFired:) userInfo:nil repeats:NO];
     _switchingRoute = YES;
     _handlingFailure = NO;
     [self installPlayerCallbacks];
@@ -579,6 +621,12 @@ static NSString *PPSpeedLabel(float rate) {
         [_player resetPlayerInstance];
     }
     [_player stop];
+    // P0-3: warm the first upstream candidate on the media client and start head
+    // prefetch immediately, in parallel with AVPlayer prepare (not 1.5s after ready).
+    if ([_currentRoute.candidateURLs count] > 0) {
+        [[PPNetworkClient sharedClient] warmConnectionForURL:[_currentRoute.candidateURLs objectAtIndex:0]];
+        [[PPVideoAccelCache sharedCache] schedulePrefetchWithMediaKey:[self mediaKey] candidates:_currentRoute.candidateURLs];
+    }
     [_player prepareWithURL:[NSURL URLWithString:localURL] autoplay:NO mediaTag:[self mediaKey]];
 }
 
@@ -605,6 +653,7 @@ static NSString *PPSpeedLabel(float rate) {
     _switchingRoute = NO;
     PPDetailATLog(@"DETAIL_READY route=%@ label=%@ pending=%d seek=%.1f startup_ms=%.0f", _currentRoute.routeName, _displayedQualityLabel, _pendingSeekPending ? 1 : 0, _pendingSeekTime, startupMilliseconds);
     _statusOverlayLabel.hidden = YES;
+    [self applyCloudProgressIfPossible];
     _displayedQualityLabel = PPQualityLabel(_currentRoute.quality);
     [_qualityButton setTitle:_displayedQualityLabel forState:UIControlStateNormal];
     [_player setPlaybackRateValue:_playbackRate];
@@ -737,7 +786,7 @@ static NSString *PPSpeedLabel(float rate) {
             if (strongSelf == nil) return;
             strongSelf->_handlingEnd = NO;
             if ([next.bvid length] > 0 && strongSelf.navigationController != nil) {
-                [strongSelf.navigationController pushViewController:[[PPVideoDetailViewController alloc] initWithBVID:next.bvid] animated:YES];
+                [strongSelf replaceWithVideoBVID:next.bvid];
             }
         });
     } else {
@@ -1361,6 +1410,10 @@ static NSString *PPSpeedLabel(float rate) {
     PPDetailATLog(@"DETAIL_WILL_DISAPPEAR after_heartbeat");
     _wasPlayingBeforeDisappear = _player.playing;
     if (popping) {
+        NSString *deadToken = _sessionToken;
+        _sessionToken = nil;
+        if ([deadToken length] > 0) [[PPVideoProxyServer sharedServer] invalidateToken:deadToken];
+        PPDetailATLog(@"DETAIL_POP_INVALIDATE token_len=%lu", (unsigned long)[deadToken length]);
         [_player pause];
         if ([[_player mediaTag] isEqualToString:[self mediaKey]] || _player.mediaTag == nil) {
             [_player stop];
@@ -1383,9 +1436,51 @@ static NSString *PPSpeedLabel(float rate) {
     // viewWillDisappear already pauses intentionally. Do not pause here: a
     // pushed detail for the same (bvid,cid,qn) reuses the shared player and
     // its mediaTag equals ours, so pausing here froze the new video.
+    if (self.isMovingFromParentViewController || ![self.navigationController.viewControllers containsObject:self]) {
+        [self releaseImageReferences];
+    }
+}
+
+- (void)replaceWithVideoBVID:(NSString *)bvid {
+    UINavigationController *nav = self.navigationController;
+    if (nav == nil || [bvid length] == 0) return;
+    // P0-4: keep the stack at [list root, current detail]; drop the current and any
+    // older auto-played details, then install a single new detail. Back always
+    // returns to the list the user entered playback from.
+    // Also fully drop the previous AVPlayer/item so its decode buffers are released
+    // before the next detail starts (the shared singleton otherwise keeps them).
+    [_player pause];
+    [_player resetPlayerInstance];
+    // Return freed pages to the OS and drop decoded thumbnails so RSS does not
+    // ratchet up across successive auto-played videos (iOS allocator high-water).
+    [[PPImageCache sharedCache] clearMemoryCache];
+    malloc_zone_pressure_relief(malloc_default_zone(), 0);
+    if ([_sessionToken length] > 0) {
+        [[PPVideoProxyServer sharedServer] invalidateToken:_sessionToken];
+        _sessionToken = nil;
+    }
+    NSMutableArray *vcs = [nav.viewControllers mutableCopy];
+    if ([vcs count] > 1) [vcs removeObjectsInRange:NSMakeRange(1, [vcs count] - 1)];
+    [vcs addObject:[[PPVideoDetailViewController alloc] initWithBVID:bvid]];
+    [nav setViewControllers:vcs animated:NO];
+}
+
+- (void)releaseImageReferences {
+    [self releaseImageRefsInView:_infoScrollView];
+    for (UITableViewCell *cell in _commentsTable.visibleCells) [self releaseImageRefsInView:cell.contentView];
+}
+
+- (void)releaseImageRefsInView:(UIView *)view {
+    for (UIView *sub in view.subviews) {
+        if ([sub isKindOfClass:[UIImageView class]]) ((UIImageView *)sub).image = nil;
+        [self releaseImageRefsInView:sub];
+    }
 }
 
 - (void)dealloc {
+#ifdef ENABLE_AUTOTEST
+    PPDetailATLog(@"DETAIL_DEALLOC bvid=%@", _bvid);
+#endif
     if (_hideTimer != nil) [_hideTimer invalidate];
     if (_fallbackTimer != nil) [_fallbackTimer invalidate];
     if (_toastTimer != nil) [_toastTimer invalidate];

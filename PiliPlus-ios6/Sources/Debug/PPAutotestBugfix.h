@@ -6,5 +6,7 @@
 + (instancetype)sharedTester;
 - (void)runWithRunner:(PPAutotestRunner *)runner;
 - (void)runScreensWithRunner:(PPAutotestRunner *)runner;
+- (void)runQn80WithRunner:(PPAutotestRunner *)runner;
+- (void)runSwitch5WithRunner:(PPAutotestRunner *)runner;
 @end
 #endif

@@ -676,7 +676,7 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
                                rangeHeader:_localRange
                                    timeout:5.0
                                bufferBytes:256 * 1024
-                            connectTimeout:4.0
+                            connectTimeout:2.5
                                 onResponse:^(LNKMediaResponse *response) {
                                     [self handleResponse:response];
                                 }
@@ -711,7 +711,7 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
                 if (![self headersSent]) {
                     // Worst-case startup budget: abandon a candidate that has not
                     // delivered headers within ~9 s and immediately try the next.
-                    if (now - _attemptStart >= 9.0) {
+                    if (now - _attemptStart >= 6.5) {
                         [self abortAttempt:@"startup timeout"];
                         break;
                     }

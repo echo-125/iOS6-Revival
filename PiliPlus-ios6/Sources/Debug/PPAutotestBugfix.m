@@ -14,12 +14,18 @@
 #import "PPUserVideoListViewController.h"
 #import "PPPreferences.h"
 #import "PPProcessMetrics.h"
+#import "PPVideoAPI.h"
+#import "PPVideoProxyServer.h"
 #import "PPPlayerController.h"
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
 #import <dlfcn.h>
 #import <stdarg.h>
+
+@interface PPVideoDetailViewController (P0Test)
+- (void)replaceWithVideoBVID:(NSString *)bvid;
+@end
 
 static NSString * const PPBKLogPath = @"/var/mobile/PiliPlusIOS6.log";
 static NSString * const PPShotDirectory = @"/var/mobile/piliplus_shots";
@@ -528,6 +534,87 @@ static BOOL PPBKSaveScreen(NSString *name) {
     NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:PPShotDirectory error:NULL];
     [_runner check:@"screens_capture_files_present" condition:([files count] >= 8) detail:[NSString stringWithFormat:@"count=%lu files=%@", (unsigned long)[files count], [files componentsJoinedByString:@","]]];
     PPBKLog(@"=== Screens mode complete files=%lu ===", (unsigned long)[files count]);
+}
+
+
+- (void)runQn80WithRunner:(PPAutotestRunner *)runner {
+    _runner = runner;
+    PPBKLog(@"=== QN80 probe start (Route C /x/tv/playurl protocol=0 qn=80, read-only) ===");
+    NSArray *bvs = @[@"BV16EmUz3EH1", @"BV1UHmmzJETY"];
+    for (NSString *bvid in bvs) {
+        PPVideoViewInfo *view = [[PPVideoAPI sharedAPI] viewInfoForBVID:bvid error:NULL];
+        if (view == nil) {
+            [_runner check:[NSString stringWithFormat:@"qn80_%@", bvid] condition:NO detail:@"viewInfo failed"];
+            continue;
+        }
+        long long firstCid = view.cid;
+        if ([view.pages count] > 0) firstCid = [(PPVideoPageInfo *)[view.pages objectAtIndex:0] cid];
+        NSArray *routes = [[PPVideoAPI sharedAPI] probePlayUrlsWithAid:view.aid bvid:bvid cid:firstCid qn:80 error:NULL];
+        PPVideoPlayRouteResult *c = nil; PPVideoPlayRouteResult *a = nil;
+        for (PPVideoPlayRouteResult *r in routes) {
+            if ([r.routeName isEqualToString:@"C"]) c = r;
+            else if ([r.routeName isEqualToString:@"A"]) a = r;
+        }
+        BOOL cSingle = (c != nil && c.apiCode == 0 && c.durlCount == 1 && c.isMP4 && [c.candidateURLs count] > 0);
+        BOOL c1080 = (cSingle && c.quality == 80 && c.videoCodecid == 7);
+        NSString *accept = c ? [[c.acceptQualities valueForKey:@"stringValue"] componentsJoinedByString:@","] : @"-";
+        PPBKLog(@"QN80_PROBE bv=%@ cid=%lld routeC=%@", bvid, firstCid, c ? [c compactSummary] : @"nil");
+        PPBKLog(@"QN80_PROBE_A bv=%@ routeA=%@", bvid, a ? [a compactSummary] : @"nil");
+        PPBKLog(@"QN80_VERDICT bv=%@ singleMP4=%d quality=%ld codecid=%ld durl=%ld fmt=%@ accept=%@", bvid, cSingle?1:0, (long)(c?c.quality:-1), (long)(c?c.videoCodecid:-1), (long)(c?c.durlCount:-1), c?c.format:@"-", accept);
+        [_runner check:[NSString stringWithFormat:@"qn80_%@", bvid] condition:c1080 detail:c ? [c compactSummary] : @"nil"];
+    }
+    PPBKLog(@"=== QN80 probe done ===");
+}
+
+- (void)runSwitch5WithRunner:(PPAutotestRunner *)runner {
+    _runner = runner;
+    PPBKLog(@"=== Switch5 start ===");
+    UIWindow *window = [[UIApplication sharedApplication] keyWindow];
+    __block PPRootTabBarController *root = nil; __block UINavigationController *nav = nil;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        if ([window.rootViewController isKindOfClass:[PPRootTabBarController class]]) {
+            root = (PPRootTabBarController *)window.rootViewController;
+            for (UIViewController *c in root.viewControllers) if ([c isKindOfClass:[UINavigationController class]]) [(UINavigationController *)c popToRootViewControllerAnimated:NO];
+            root.selectedIndex = 0;
+            nav = (UINavigationController *)[root.viewControllers objectAtIndex:0];
+        }
+    });
+    if (nav == nil) { [_runner check:@"switch5_root" condition:NO detail:@"no nav"]; return; }
+    NSString *bvid = @"BV16EmUz3EH1";
+    NSMutableArray *used = [NSMutableArray arrayWithObject:bvid];
+    __block PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:bvid];
+    dispatch_sync(dispatch_get_main_queue(), ^{ [nav pushViewController:detail animated:NO]; });
+    [self waitUntil:^BOOL{ return (detail.playerReady); } timeout:48.0];
+    NSTimeInterval rss0 = [PPProcessMetrics residentMegabytes];
+    NSUInteger depth0 = nav.viewControllers.count;
+    PPBKLog(@"SWITCH5_STEP index=0 bvid=%@ rss=%.1f depth=%lu ready=%d", bvid, rss0, (unsigned long)depth0, detail.playerReady?1:0);
+    for (NSInteger i = 1; i < 5; i++) {
+        NSArray *rel = [[PPVideoAPI sharedAPI] relatedVideosForBVID:detail.bvid error:NULL];
+        NSString *next = nil;
+        for (PPFeedVideoItem *it in rel) { if ([it.bvid length] > 0 && ![used containsObject:it.bvid]) { next = it.bvid; break; } }
+        if (next == nil) { PPBKLog(@"SWITCH5_NO_NEXT index=%ld", (long)i); break; }
+        [used addObject:next];
+        dispatch_sync(dispatch_get_main_queue(), ^{ [detail replaceWithVideoBVID:next]; });
+        __block PPVideoDetailViewController *nextDetail = nil;
+        dispatch_sync(dispatch_get_main_queue(), ^{ nextDetail = (PPVideoDetailViewController *)nav.topViewController; });
+        detail = nextDetail;
+        [self waitUntil:^BOOL{ return (detail.playerReady); } timeout:48.0];
+        NSTimeInterval rss = [PPProcessMetrics residentMegabytes];
+        NSUInteger depth = nav.viewControllers.count;
+        PPBKLog(@"SWITCH5_STEP index=%ld bvid=%@ rss=%.1f depth=%lu ready=%d", (long)i, next, rss, (unsigned long)depth, detail.playerReady?1:0);
+    }
+    NSTimeInterval rssLast = [PPProcessMetrics residentMegabytes];
+    NSUInteger depthLast = nav.viewControllers.count;
+    dispatch_sync(dispatch_get_main_queue(), ^{ [nav popToRootViewControllerAnimated:NO]; });
+    [NSThread sleepForTimeInterval:1.0];
+    NSUInteger active = [PPVideoProxyServer sharedServer].activeConnectionCount;
+    NSTimeInterval rssAfterPop = [PPProcessMetrics residentMegabytes];
+    NSUInteger depthAfter = nav.viewControllers.count;
+    PPBKLog(@"SWITCH5_FINAL rss_first=%.1f rss_last=%.1f delta=%.1f depth_last=%lu depth_after=%lu active_after_pop=%lu rss_after_pop=%.1f", rss0, rssLast, rssLast-rss0, (unsigned long)depthLast, (unsigned long)depthAfter, (unsigned long)active, rssAfterPop);
+    [_runner check:@"switch5_nav_stack_bounded" condition:(depth0 <= 2 && depthLast <= 2) detail:[NSString stringWithFormat:@"depth0=%lu depthLast=%lu", (unsigned long)depth0, (unsigned long)depthLast]];
+    [_runner check:@"switch5_rss_delta_le_20mb" condition:((rssLast - rss0) <= 20.0) detail:[NSString stringWithFormat:@"first=%.1f last=%.1f delta=%.1f", rss0, rssLast, rssLast-rss0]];
+    [_runner check:@"switch5_proxy_active_zero_after_pop" condition:(active == 0) detail:[NSString stringWithFormat:@"active=%lu", (unsigned long)active]];
+    PPBKLog(@"=== Switch5 done ===");
 }
 
 @end

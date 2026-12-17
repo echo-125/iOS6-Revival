@@ -379,26 +379,12 @@ static NSArray *PPQualityArray(id value) {
         @"web_location": @1315873
     };
 
-    NSMutableArray *results = [NSMutableArray arrayWithCapacity:3];
-    [results addObject:[self probeRoute:@"A"
-                               endpoint:@"/x/player/wbi/playurl"
-                             parameters:common
-                                   kind:PPNetworkRequestKindWeb
-                                     qn:qn
-                                    wbi:YES
-                                  error:NULL]];
-
-    NSMutableDictionary *html5Params = [common mutableCopy];
-    [html5Params setObject:@"html5" forKey:@"platform"];
-    [html5Params setObject:@1 forKey:@"high_quality"];
-    [results addObject:[self probeRoute:@"B"
-                               endpoint:@"/x/player/wbi/playurl"
-                             parameters:html5Params
-                                   kind:PPNetworkRequestKindWeb
-                                     qn:qn
-                                    wbi:YES
-                                  error:NULL]];
-
+    // P0-1: probe Route A (web wbi) and Route C (TV app) CONCURRENTLY. The single
+    // LNK network thread multiplexes them via curl_multi, so wall time is ~max(A,C)
+    // instead of A+B+C serial. Route B is a redundant html5 variant of A and is only
+    // probed as a last-resort fallback when neither A nor C is playable.
+    __block PPVideoPlayRouteResult *resultA = nil;
+    __block PPVideoPlayRouteResult *resultC = nil;
     NSMutableDictionary *tvParams = [NSMutableDictionary dictionary];
     [tvParams setObject:@(aid) forKey:@"object_id"];
     [tvParams setObject:@(cid) forKey:@"cid"];
@@ -414,14 +400,26 @@ static NSArray *PPQualityArray(id value) {
         [tvParams setObject:accessKey forKey:@"access_key"];
         [tvParams setObject:accessKey forKey:@"mobile_access_key"];
     }
-    [results addObject:[self probeRoute:@"C"
-                               endpoint:@"/x/tv/playurl"
-                             parameters:tvParams
-                                   kind:PPNetworkRequestKindApp
-                                     qn:qn
-                                    wbi:NO
-                                  error:NULL]];
-
+    dispatch_group_t group = dispatch_group_create();
+    dispatch_group_async(group, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        resultA = [self probeRoute:@"A" endpoint:@"/x/player/wbi/playurl" parameters:common kind:PPNetworkRequestKindWeb qn:qn wbi:YES error:NULL];
+    });
+    dispatch_group_async(group, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        resultC = [self probeRoute:@"C" endpoint:@"/x/tv/playurl" parameters:tvParams kind:PPNetworkRequestKindApp qn:qn wbi:NO error:NULL];
+    });
+    dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+    NSMutableArray *results = [NSMutableArray arrayWithCapacity:3];
+    if (resultA != nil) [results addObject:resultA];
+    if (resultC != nil) [results addObject:resultC];
+    BOOL anyPlayable = NO;
+    for (PPVideoPlayRouteResult *r in results) { if ([[self class] isPlayableRoute:r]) { anyPlayable = YES; break; } }
+    if (!anyPlayable) {
+        NSMutableDictionary *html5Params = [common mutableCopy];
+        [html5Params setObject:@"html5" forKey:@"platform"];
+        [html5Params setObject:@1 forKey:@"high_quality"];
+        PPVideoPlayRouteResult *resultB = [self probeRoute:@"B" endpoint:@"/x/player/wbi/playurl" parameters:html5Params kind:PPNetworkRequestKindWeb qn:qn wbi:YES error:NULL];
+        if (resultB != nil) [results addObject:resultB];
+    }
     if (error != NULL) *error = nil;
     return [results copy];
 }
