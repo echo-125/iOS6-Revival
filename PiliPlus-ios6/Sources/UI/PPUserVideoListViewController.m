@@ -40,13 +40,13 @@
     if (_kind == PPUserVideoListKindHistory) self.title = @"观看历史";
     else if (_kind == PPUserVideoListKindToView) self.title = @"稍后再看";
     else self.title = _folderTitle.length > 0 ? _folderTitle : @"收藏夹";
-    self.view.backgroundColor = [PPTheme pageBackground];
+    self.view.backgroundColor = [PPTheme groupBackground];
     CGRect bounds = self.view.bounds;
     _tableView = [[UITableView alloc] initWithFrame:bounds style:UITableViewStylePlain];
     _tableView.dataSource = self;
     _tableView.delegate = self;
     _tableView.rowHeight = 88.0;
-    _tableView.backgroundColor = [PPTheme pageBackground];
+    _tableView.backgroundColor = [PPTheme groupBackground];
     _tableView.separatorColor = [PPTheme separatorColor];
     _tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:_tableView];

@@ -61,7 +61,14 @@ def player_glyph(name, px, color):
     s = px * 8
     img = Image.new('RGBA', (s, s), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    col = (251, 114, 153, 255) if color == 'pink' else (255, 255, 255, 255)
+    if color == 'pink':
+        col = (251, 114, 153, 255)
+    elif color == 'gray':
+        col = (190, 190, 190, 255)
+    elif color == 'dark':
+        col = (102, 102, 102, 255)
+    else:
+        col = (255, 255, 255, 255)
     w = max(2, int(s * 0.085))
     if name == 'play':
         d.polygon([(s*0.30, s*0.16), (s*0.30, s*0.84), (s*0.84, s*0.50)], fill=col)
@@ -87,6 +94,10 @@ def player_glyph(name, px, color):
         d.polygon([(s*0.70, s*0.08), (s*0.92, s*0.30), (s*0.60, s*0.34)], fill=col)
     elif name == 'check':
         d.line([(s*0.24, s*0.52), (s*0.44, s*0.72), (s*0.78, s*0.28)], fill=col, width=max(w, int(s*0.11)), joint="curve")
+    elif name == 'placeholder':
+        d.rounded_rectangle([s*0.16, s*0.22, s*0.84, s*0.78], radius=int(s*0.05), outline=col, width=max(2, int(s*0.05)))
+        d.ellipse([s*0.30, s*0.33, s*0.42, s*0.45], fill=col)
+        d.line([(s*0.26, s*0.70), (s*0.46, s*0.50), (s*0.62, s*0.66), (s*0.72, s*0.56), (s*0.80, s*0.66)], fill=col, width=max(2, int(s*0.045)), joint='curve')
     elif name == 'image_broken':
         d.rounded_rectangle([s*0.14, s*0.20, s*0.86, s*0.80], radius=int(s*0.05), outline=col, width=max(2, int(s*0.055)))
         d.ellipse([s*0.27, s*0.31, s*0.39, s*0.43], fill=col)
@@ -101,6 +112,51 @@ def generate_player_icons():
         for color in ['white', 'pink']:
             player_glyph(name, 22, color).save(os.path.join(RES, 'player_%s_%s.png' % (name, color)))
             player_glyph(name, 44, color).save(os.path.join(RES, 'player_%s_%s@2x.png' % (name, color)))
+    # v1.2.0: static placeholder (light gray) and dark broken glyph (visible on light gray).
+    for name, color in [('placeholder', 'gray'), ('image_broken', 'dark')]:
+        suffix = 'placeholder' if name == 'placeholder' else 'broken_dark'
+        player_glyph(name, 22, color).save(os.path.join(RES, 'player_image_%s.png' % suffix))
+        player_glyph(name, 44, color).save(os.path.join(RES, 'player_image_%s@2x.png' % suffix))
+
+
+def generate_scrims():
+    # 1 px wide vertical alpha gradients, stretched horizontally by the player bars.
+    # Top scrim: opaque-ish black at the top fading to transparent at the bottom.
+    for scale, name in [(1, 'player_scrim_top.png'), (2, 'player_scrim_top@2x.png')]:
+        h = 44 * scale
+        img = Image.new('RGBA', (scale, h), (0, 0, 0, 0))
+        px = img.load()
+        for y in range(h):
+            t = y / float(h - 1)
+            a = int(round(0.68 * (1.0 - t) * 255.0))
+            for x in range(scale):
+                px[x, y] = (0, 0, 0, a)
+        img.save(os.path.join(RES, name))
+    # Bottom scrim: transparent at the top fading to opaque-ish black at the bottom.
+    for scale, name in [(1, 'player_scrim_bottom.png'), (2, 'player_scrim_bottom@2x.png')]:
+        h = 44 * scale
+        img = Image.new('RGBA', (scale, h), (0, 0, 0, 0))
+        px = img.load()
+        for y in range(h):
+            t = y / float(h - 1)
+            a = int(round(0.68 * t * 255.0))
+            for x in range(scale):
+                px[x, y] = (0, 0, 0, a)
+        img.save(os.path.join(RES, name))
+
+
+def generate_tab_selection():
+    # Light tab-bar selection indicator: transparent with a 2 px pink bottom line.
+    for scale, name in [(1, 'tab_selection.png'), (2, 'tab_selection@2x.png')]:
+        w = scale
+        h = 49 * scale
+        line = 2 * scale
+        img = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+        px = img.load()
+        for y in range(h - line, h):
+            for x in range(w):
+                px[x, y] = (251, 114, 153, 255)
+        img.save(os.path.join(RES, name))
 
 
 def main():
@@ -111,7 +167,9 @@ def main():
         tab_icon(kind, 30, kind).save(os.path.join(RES, 'tab_%s.png' % kind))
         tab_icon(kind, 60, kind).save(os.path.join(RES, 'tab_%s@2x.png' % kind))
     generate_player_icons()
-    print('generated app icons, 4 tab glyph pairs, and player icons in', RES)
+    generate_scrims()
+    generate_tab_selection()
+    print('generated app icons, tab glyphs, player icons, scrims and tab selection in', RES)
 
 
 if __name__ == '__main__':

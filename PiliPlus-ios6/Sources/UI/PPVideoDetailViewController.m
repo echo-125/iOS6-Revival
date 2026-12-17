@@ -81,6 +81,9 @@ static NSString *PPSpeedLabel(float rate) {
     UIView *_playerContainer;
     UIView *_topBar;
     UIView *_bottomBar;
+    UIImageView *_scrimTop;
+    UIImageView *_scrimBottom;
+    BOOL _videoInfoRetrying;
     UIButton *_backButton;
     UILabel *_overlayTitleLabel;
     UIButton *_qualityButton;
@@ -200,6 +203,9 @@ static NSString *PPSpeedLabel(float rate) {
     [super viewDidLoad];
     self.title = @"视频详情";
     self.view.backgroundColor = [PPTheme pageBackground];
+    // v1.2.0: edge-to-edge detail (nav bar hidden by the root state machine).
+    // On iOS 6 a non-fullscreen view already starts below the 20 pt status bar,
+    // so the 16:9 player sits flush at y = 0 with no extra top padding.
     CGRect bounds = self.view.bounds;
     CGFloat width = bounds.size.width > 0.0 ? bounds.size.width : 320.0;
     CGFloat playerHeight = floor(width * 9.0 / 16.0);
@@ -223,7 +229,12 @@ static NSString *PPSpeedLabel(float rate) {
     _statusHUD = [[PPPlayerStatusHUD alloc] initWithFrame:_playerContainer.bounds];
     _statusHUD.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     __weak PPVideoDetailViewController *hudSelf = self;
-    _statusHUD.onRetry = ^{ [hudSelf startPlaybackForCurrentPageUsingResume:YES]; };
+    _statusHUD.onRetry = ^{
+        PPVideoDetailViewController *ss = hudSelf;
+        if (ss == nil) return;
+        if (ss->_viewInfo == nil) [ss loadInitialVideo];
+        else [ss startPlaybackForCurrentPageUsingResume:YES];
+    };
     [_playerContainer addSubview:_statusHUD];
     _toastLabel = [PPTheme labelWithFrame:CGRectMake((width - 170.0) / 2.0, playerHeight - 62.0, 170.0, 24.0)
                                      font:[PPTheme fontOfSize:11.0]
@@ -253,7 +264,7 @@ static NSString *PPSpeedLabel(float rate) {
     [_playerContainer addGestureRecognizer:longPress];
 
     _segment = [[UISegmentedControl alloc] initWithItems:@[@"简介", @"评论"]];
-    _segment.frame = CGRectMake(8.0, playerHeight + 4.0, width - 16.0, 28.0);
+    _segment.frame = CGRectMake(8.0, playerHeight + 3.0, width - 16.0, 28.0);
     _segment.selectedSegmentIndex = 0;
     _segment.tintColor = [PPTheme pinkColor];
     [_segment addTarget:self action:@selector(segmentChanged:) forControlEvents:UIControlEventValueChanged];
@@ -279,7 +290,7 @@ static NSString *PPSpeedLabel(float rate) {
                                              color:[PPTheme weakTextColor]];
     [_commentsContainer addSubview:_commentsHeaderLabel];
     _commentSortButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    _commentSortButton.frame = CGRectMake(width - 100.0, 2.0, 92.0, 24.0);
+    _commentSortButton.frame = CGRectMake(width - 100.0, 0.0, 92.0, 44.0);
     [_commentSortButton setTitleColor:[PPTheme blueColor] forState:UIControlStateNormal];
     _commentSortButton.titleLabel.font = [PPTheme fontOfSize:12.0];
     [_commentSortButton setTitle:@"最热 ▾" forState:UIControlStateNormal];
@@ -294,6 +305,7 @@ static NSString *PPSpeedLabel(float rate) {
     _commentsTable.backgroundColor = [PPTheme pageBackground];
     _commentsTable.separatorColor = [PPTheme separatorColor];
     _commentsTable.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _commentsTable.contentInset = UIEdgeInsetsMake(0.0, 0.0, 49.0, 0.0);
     [_commentsContainer addSubview:_commentsTable];
     _commentsMoreButton = [UIButton buttonWithType:UIButtonTypeCustom];
     _commentsMoreButton.frame = CGRectMake(0.0, 0.0, width, 38.0);
@@ -321,6 +333,19 @@ static NSString *PPSpeedLabel(float rate) {
 }
 
 - (void)buildPlayerControls {
+    // v1.2.0: pre-rendered 1 px-wide vertical alpha gradients stretched to the
+    // bar width (zero offscreen rendering). They sit BELOW the controls so white
+    // glyphs stay legible over bright video frames.
+    _scrimTop = [[UIImageView alloc] initWithFrame:CGRectZero];
+    _scrimTop.image = [UIImage imageNamed:@"player_scrim_top"];
+    _scrimTop.contentMode = UIViewContentModeScaleToFill;
+    _scrimTop.userInteractionEnabled = NO;
+    [_playerContainer addSubview:_scrimTop];
+    _scrimBottom = [[UIImageView alloc] initWithFrame:CGRectZero];
+    _scrimBottom.image = [UIImage imageNamed:@"player_scrim_bottom"];
+    _scrimBottom.contentMode = UIViewContentModeScaleToFill;
+    _scrimBottom.userInteractionEnabled = NO;
+    [_playerContainer addSubview:_scrimBottom];
     _topBar = [[UIView alloc] initWithFrame:CGRectZero];
     _topBar.backgroundColor = [UIColor clearColor];
     [_playerContainer addSubview:_topBar];
@@ -340,13 +365,24 @@ static NSString *PPSpeedLabel(float rate) {
     _qualityButton = [UIButton buttonWithType:UIButtonTypeCustom];
     [_qualityButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     _qualityButton.titleLabel.font = [PPTheme fontOfSize:11.0];
-    _qualityButton.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.5];
+    _qualityButton.backgroundColor = [UIColor clearColor];
     [_qualityButton addTarget:self action:@selector(selectQuality:) forControlEvents:UIControlEventTouchUpInside];
+    // 44 pt hit area; the visible pill is drawn by an inset background view.
+    UIView *qualityPill = [[UIView alloc] initWithFrame:CGRectMake(0.0, 9.0, 58.0, 26.0)];
+    qualityPill.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.5];
+    qualityPill.userInteractionEnabled = NO;
+    qualityPill.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [_qualityButton addSubview:qualityPill];
     [_topBar addSubview:_qualityButton];
     _speedButton = [UIButton buttonWithType:UIButtonTypeCustom];
     [_speedButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     _speedButton.titleLabel.font = [PPTheme fontOfSize:11.0];
-    _speedButton.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.5];
+    _speedButton.backgroundColor = [UIColor clearColor];
+    UIView *speedPill = [[UIView alloc] initWithFrame:CGRectMake(0.0, 9.0, 56.0, 26.0)];
+    speedPill.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.5];
+    speedPill.userInteractionEnabled = NO;
+    speedPill.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [_speedButton addSubview:speedPill];
     [_speedButton setTitle:@"1.0x" forState:UIControlStateNormal];
     [_speedButton addTarget:self action:@selector(cycleSpeed:) forControlEvents:UIControlEventTouchUpInside];
     [_topBar addSubview:_speedButton];
@@ -390,10 +426,13 @@ static NSString *PPSpeedLabel(float rate) {
     CGFloat h = size.height;
     _topBar.frame = CGRectMake(0.0, 0.0, w, 44.0);
     _bottomBar.frame = CGRectMake(0.0, h - 44.0, w, 44.0);
+    _scrimTop.frame = CGRectMake(0.0, 0.0, w, 44.0);
+    _scrimBottom.frame = CGRectMake(0.0, h - 44.0, w, 44.0);
     _backButton.frame = CGRectMake(2.0, 0.0, 44.0, 44.0);
     _overlayTitleLabel.frame = CGRectMake(50.0, 11.0, w - 50.0 - 124.0, 22.0);
-    _qualityButton.frame = CGRectMake(w - 122.0, 9.0, 58.0, 26.0);
-    _speedButton.frame = CGRectMake(w - 60.0, 9.0, 56.0, 26.0);
+    // v1.2.0: 44 pt tall hit areas (visual pill stays 26 pt via background view inset).
+    _qualityButton.frame = CGRectMake(w - 122.0, 0.0, 58.0, 44.0);
+    _speedButton.frame = CGRectMake(w - 60.0, 0.0, 56.0, 44.0);
     _playButton.frame = CGRectMake(2.0, 0.0, 44.0, 44.0);
     _currentLabel.frame = CGRectMake(50.0, 14.0, 34.0, 16.0);
     _slider.frame = CGRectMake(86.0, 10.0, w - 86.0 - 122.0, 24.0);
@@ -417,9 +456,11 @@ static NSString *PPSpeedLabel(float rate) {
                 PPVideoDetailViewController *strongSelf = weakSelf;
                 if (strongSelf == nil) return;
                 if (view == nil) {
-                    strongSelf->_statusOverlayLabel.text = @"视频信息加载失败\n请检查网络或稍后重试";
-                    strongSelf->_statusOverlayLabel.hidden = NO;
+                    // v1.2.0 (P1-5): no grey-text dead end - the HUD error state is tappable
+                    // and its onRetry re-runs loadInitialVideo when _viewInfo is still nil.
+                    strongSelf->_statusOverlayLabel.hidden = YES;
                     strongSelf->_overlayTitleLabel.text = @"加载失败";
+                    [strongSelf->_statusHUD showErrorText:@"视频信息加载失败，点击重试"];
                     return;
                 }
                 strongSelf->_viewInfo = view;
@@ -885,6 +926,8 @@ static NSString *PPSpeedLabel(float rate) {
 - (void)showControls {
     _topBar.alpha = 1.0;
     _bottomBar.alpha = 1.0;
+    _scrimTop.alpha = 1.0;
+    _scrimBottom.alpha = 1.0;
     _statusOverlayLabel.alpha = 1.0;
     if (_hideTimer != nil) [_hideTimer invalidate];
     _hideTimer = [NSTimer scheduledTimerWithTimeInterval:4.0 target:self selector:@selector(hideControlsTimerFired:) userInfo:nil repeats:NO];
@@ -913,12 +956,16 @@ static NSString *PPSpeedLabel(float rate) {
     }
     _topBar.alpha = 0.0;
     _bottomBar.alpha = 0.0;
+    _scrimTop.alpha = 0.0;
+    _scrimBottom.alpha = 0.0;
     _statusOverlayLabel.alpha = 0.0;
 }
 
 - (void)hideControlsNow {
     _topBar.alpha = 0.0;
     _bottomBar.alpha = 0.0;
+    _scrimTop.alpha = 0.0;
+    _scrimBottom.alpha = 0.0;
     _statusOverlayLabel.alpha = 0.0;
 }
 
@@ -1055,11 +1102,20 @@ static NSString *PPSpeedLabel(float rate) {
     PPQualityMenuView *menu = [[PPQualityMenuView alloc] initWithQualities:quals current:current];
     __weak PPVideoDetailViewController *weakSelf = self;
     menu.onSelect = ^(NSInteger qn) { [weakSelf switchQualityToQN:qn]; };
-    [menu show];
+    // v1.2.0 (P1-7): in landscape fullscreen the menu must live in the rotated
+    // overlay coordinate space so its text is upright and hit-testing is exact.
+    if (_isFullscreenMode && _fullscreenOverlay != nil) {
+        [menu showInView:_fullscreenOverlay];
+    } else {
+        [menu show];
+    }
 }
 
 - (void)switchQualityToQN:(NSInteger)qn {
-    if (_loadingPlayback || qn == _selectedQN) return;
+    // v1.2.0 (P1-8): compare against the ACTUAL route quality (server may map
+    // requested qn=80 -> quality=64); tapping the already-active tier is a no-op.
+    NSInteger actualQuality = _currentRoute.quality > 0 ? _currentRoute.quality : _selectedQN;
+    if (_loadingPlayback || qn == actualQuality) return;
     NSTimeInterval position = _player.currentTime;
     BOOL wasPlaying = _player.playing;
     [self showControls];
@@ -1090,13 +1146,15 @@ static NSString *PPSpeedLabel(float rate) {
     _fullscreenOverlay.center = window.center;
     _fullscreenOverlay.transform = CGAffineTransformMakeRotation(M_PI_2);
     [window addSubview:_fullscreenOverlay];
-    [_topBar removeFromSuperview]; // placeholder; bars live in the container, nothing else to move
     [_playerContainer removeFromSuperview];
     _playerContainer.transform = CGAffineTransformIdentity;
     _playerContainer.frame = _fullscreenOverlay.bounds;
     [_fullscreenOverlay addSubview:_playerContainer];
-    [_playerContainer addSubview:_topBar];
-    [_playerContainer addSubview:_bottomBar];
+    // Bars + scrims already live inside _playerContainer; re-assert z-order.
+    [_playerContainer bringSubviewToFront:_scrimTop];
+    [_playerContainer bringSubviewToFront:_scrimBottom];
+    [_playerContainer bringSubviewToFront:_topBar];
+    [_playerContainer bringSubviewToFront:_bottomBar];
     _isFullscreenMode = YES;
     [self layoutPlayerControlsForSize:_fullscreenOverlay.bounds.size];
     [_player layoutPlayerLayerInView:_playerContainer];
@@ -1123,7 +1181,9 @@ static NSString *PPSpeedLabel(float rate) {
     // top (the whole screen looks shifted up by ~20pt and titles get clipped).
     [[UIApplication sharedApplication] setStatusBarHidden:NO withAnimation:UIStatusBarAnimationNone];
     if (self.navigationController != nil) {
-        [self.navigationController setNavigationBarHidden:NO animated:NO];
+        // v1.2.0: the detail page itself is edge-to-edge (bar hidden); the root
+        // state machine keeps secondary pages' bars visible.
+        [self.navigationController setNavigationBarHidden:YES animated:NO];
         [self.navigationController.view setNeedsLayout];
         [self.navigationController.view layoutIfNeeded];
     }

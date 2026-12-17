@@ -105,7 +105,9 @@ static BOOL PPDynHasVoucher(NSDictionary *root) {
                 self.bvid = @"";
             }
         }
-        self.text = [text length] > 0 ? text : @"[无文本动态]";
+        // v1.2.0: pure-image dynamics keep an empty text so the cell can render
+        // the image grid compactly instead of a debug-looking placeholder.
+        self.text = [text length] > 0 ? text : @"";
         if ([stat isKindOfClass:[NSDictionary class]]) {
             NSDictionary *like = [stat objectForKey:@"like"];
             NSDictionary *comment = [stat objectForKey:@"comment"];

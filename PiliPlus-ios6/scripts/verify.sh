@@ -110,11 +110,11 @@ fi
 echo
 echo "=== EXTRA: player icon resources inside .app ==="
 PLAYER_ICON_FAIL=0
-for icon in player_play_white.png player_play_white@2x.png player_pause_white.png player_fullscreen_white.png player_fullscreen_exit_white.png player_replay_white.png player_check_pink.png player_image_broken_white.png; do
+for icon in player_play_white.png player_play_white@2x.png player_pause_white.png player_fullscreen_white.png player_fullscreen_exit_white.png player_replay_white.png player_check_pink.png player_image_broken_white.png player_image_placeholder.png player_image_placeholder@2x.png player_image_broken_dark.png player_image_broken_dark@2x.png player_scrim_top.png player_scrim_top@2x.png player_scrim_bottom.png player_scrim_bottom@2x.png tab_selection.png tab_selection@2x.png; do
     if [ ! -s "$APP/$icon" ]; then echo "  MISS $icon"; PLAYER_ICON_FAIL=1; fi
 done
 if [ "$PLAYER_ICON_FAIL" -eq 0 ]; then
-    echo "  PASS (8 player icons bundled)"
+    echo "  PASS (player icons + scrims + placeholder/broken + tab selection bundled)"
 else
     fail_check "player icon resources missing in .app"
 fi

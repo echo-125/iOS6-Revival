@@ -56,17 +56,17 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     [super viewDidLoad];
     self.title = @"首页";
     self.view.backgroundColor = [PPTheme pageBackground];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"设置" style:UIBarButtonItemStyleBordered target:self action:@selector(openSettings)];
+    // v1.2.0: edge-to-edge tab root (nav bar hidden). 38 pt channel bar sits at y=0.
     CGRect bounds = self.view.bounds;
     CGFloat width = bounds.size.width;
-    _channelBar = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, 34.0)];
+    _channelBar = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, 38.0)];
     _channelBar.backgroundColor = [PPTheme pageBackground];
     [self.view addSubview:_channelBar];
     NSMutableArray *buttons = [NSMutableArray array];
     CGFloat buttonWidth = width / 5.0;
     for (NSInteger i = 0; i < 5; i++) {
         UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-        button.frame = CGRectMake(buttonWidth * i, 0.0, buttonWidth, 34.0);
+        button.frame = CGRectMake(buttonWidth * i, 0.0, buttonWidth, 38.0);
         button.tag = i;
         button.titleLabel.font = [PPTheme fontOfSize:12.5];
         [button setTitle:PPHomeChannelTitle(i) forState:UIControlStateNormal];
@@ -75,17 +75,17 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
         [buttons addObject:button];
     }
     _channelButtons = [buttons copy];
-    _indicator = [[UIView alloc] initWithFrame:CGRectMake(0.0, 32.0, 26.0, 2.0)];
+    _indicator = [[UIView alloc] initWithFrame:CGRectMake(0.0, 36.0, 26.0, 2.0)];
     _indicator.backgroundColor = [PPTheme pinkColor];
     [_channelBar addSubview:_indicator];
-    UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0.0, 33.5, width, 0.5)];
+    UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0.0, 37.0, width, 1.0)];
     line.backgroundColor = [PPTheme separatorColor];
     [_channelBar addSubview:line];
 
-    _tableView = [[UITableView alloc] initWithFrame:CGRectMake(0.0, 34.0, width, bounds.size.height - 34.0) style:UITableViewStylePlain];
+    _tableView = [[UITableView alloc] initWithFrame:CGRectMake(0.0, 38.0, width, bounds.size.height - 38.0) style:UITableViewStylePlain];
     _tableView.dataSource = self;
     _tableView.delegate = self;
-    _tableView.backgroundColor = [PPTheme pageBackground];
+    _tableView.backgroundColor = [PPTheme groupBackground];
     _tableView.separatorColor = [PPTheme separatorColor];
     _tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:_tableView];
@@ -104,6 +104,7 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     __weak PPHomeViewController *footerSelf = self;
     _stateFooter.onRetry = ^{ [footerSelf loadMoreForCurrentChannel:NO]; };
     _tableView.tableFooterView = _stateFooter;
+    _tableView.contentInset = UIEdgeInsetsMake(0.0, 0.0, 49.0, 0.0);
     _loadingOverlay = [[PPLoadingOverlayView alloc] initWithFrame:CGRectZero];
     _placeholderLabel = [PPTheme labelWithFrame:CGRectMake(24.0, 120.0, width - 48.0, 70.0)
                                            font:[PPTheme fontOfSize:14.0]
@@ -177,7 +178,7 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
         BOOL selected = (button.tag == _channel);
         [button setTitleColor:(selected ? [PPTheme pinkColor] : [PPTheme secondaryTextColor]) forState:UIControlStateNormal];
     }
-    _indicator.frame = CGRectMake(buttonWidth * _channel + (buttonWidth - 26.0) / 2.0, 32.0, 26.0, 2.0);
+    _indicator.frame = CGRectMake(buttonWidth * _channel + (buttonWidth - 26.0) / 2.0, 36.0, 26.0, 2.0);
     self.navigationItem.title = [@"首页 · " stringByAppendingString:PPHomeChannelTitle(_channel)];
 }
 

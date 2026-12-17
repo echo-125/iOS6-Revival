@@ -35,6 +35,7 @@
     _tableView.delegate = self;
     _tableView.backgroundColor = [PPTheme groupBackground];
     _tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _tableView.contentInset = UIEdgeInsetsMake(0.0, 0.0, 49.0, 0.0);
     [self.view addSubview:_tableView];
     UILabel *footer = [PPTheme labelWithFrame:CGRectMake(0.0, 0.0, bounds.size.width, 44.0)
                                          font:[PPTheme fontOfSize:11.5]
@@ -95,8 +96,12 @@
 - (void)rebuildProfileHeader {
     PPCookieStore *store = [PPCookieStore sharedStore];
     CGFloat width = self.view.bounds.size.width > 0.0 ? self.view.bounds.size.width : 320.0;
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, 106.0)];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, 104.0)];
     header.backgroundColor = [PPTheme pageBackground];
+    // v1.2.0: 2 px theme-pink rule keeps brand identity without a nav bar.
+    UIView *topRule = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, 2.0)];
+    topRule.backgroundColor = [PPTheme pinkColor];
+    [header addSubview:topRule];
     if (!store.isLoggedIn) {
         UILabel *title = [PPTheme labelWithFrame:CGRectMake(12.0, 16.0, width - 24.0, 22.0)
                                             font:[PPTheme boldFontOfSize:16.0]
@@ -202,7 +207,11 @@
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if ([self loggedIn] && indexPath.section == 0) return 56.0;
+    if ([self loggedIn] && indexPath.section == 0) {
+        if (_unread == nil) return 36.0;
+        if (_unread.replyCount == 0 && _unread.mentionCount == 0 && _unread.likeCount == 0 && _unread.systemCount == 0) return 36.0;
+        return 40.0;
+    }
     return 44.0;
 }
 
@@ -224,11 +233,35 @@
         return cell;
     }
     if (indexPath.section == 0) {
-        cell.textLabel.font = [PPTheme fontOfSize:12.5];
-        cell.textLabel.textColor = [PPTheme secondaryTextColor];
-        cell.textLabel.numberOfLines = 0;
-        cell.textLabel.text = _unread != nil ? [_unread summaryText] : @"正在获取未读通知...";
+        // v1.2.0: compact unread card - single line when all zero, 2x2 grid with pink
+        // highlights when there is anything unread.
+        [cell.contentView.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
+        cell.textLabel.text = @"";
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        BOOL allZero = (_unread != nil && _unread.replyCount == 0 && _unread.mentionCount == 0 && _unread.likeCount == 0 && _unread.systemCount == 0);
+        if (_unread == nil) {
+            UILabel *loading = [PPTheme labelWithFrame:CGRectMake(12.0, 0.0, 260.0, 36.0) font:[PPTheme fontOfSize:12.0] color:[PPTheme weakTextColor]];
+            loading.text = @"正在获取未读通知...";
+            [cell.contentView addSubview:loading];
+            return cell;
+        }
+        if (allZero) {
+            UILabel *none = [PPTheme labelWithFrame:CGRectMake(12.0, 0.0, 260.0, 36.0) font:[PPTheme fontOfSize:12.5] color:[PPTheme weakTextColor]];
+            none.text = @"暂无未读通知";
+            [cell.contentView addSubview:none];
+            return cell;
+        }
+        NSArray *names = @[@"回复", @"@我", @"赞", @"系统"];
+        NSArray *values = @[@(_unread.replyCount), @(_unread.mentionCount), @(_unread.likeCount), @(_unread.systemCount)];
+        for (NSInteger i = 0; i < 4; i++) {
+            long long v = [[values objectAtIndex:i] longLongValue];
+            CGFloat cx = 12.0 + (CGFloat)(i % 2) * 150.0;
+            CGFloat cy = (i < 2) ? 2.0 : 19.0;
+            UILabel *item = [PPTheme labelWithFrame:CGRectMake(cx, cy, 140.0, 16.0) font:[PPTheme fontOfSize:12.0] color:[PPTheme secondaryTextColor]];
+            item.text = [NSString stringWithFormat:@"%@ %lld", [names objectAtIndex:i], v];
+            if (v > 0) item.textColor = [PPTheme pinkColor];
+            [cell.contentView addSubview:item];
+        }
         return cell;
     }
     if (indexPath.section == 1) {

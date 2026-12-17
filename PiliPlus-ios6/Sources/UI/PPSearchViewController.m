@@ -67,7 +67,6 @@ typedef NS_ENUM(NSInteger, PPSearchState) {
     UISearchBar *_searchBar;
     UIView *_controls;
     UISegmentedControl *_modeControl;
-    UISegmentedControl *_sortControl;
     UIButton *_durationButton;
     UITableView *_tableView;
     UILabel *_emptyLabel;
@@ -113,7 +112,8 @@ typedef NS_ENUM(NSInteger, PPSearchState) {
     [super viewDidLoad];
     self.title = @"搜索";
     self.view.backgroundColor = [PPTheme pageBackground];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"清空历史" style:UIBarButtonItemStyleBordered target:self action:@selector(clearHistoryTapped)];
+    // v1.2.0: edge-to-edge tab root (nav bar hidden); "清空" now lives in the
+    // search-history section header instead of a permanent nav button.
     CGRect bounds = self.view.bounds;
     CGFloat width = bounds.size.width;
     _items = [[NSMutableArray alloc] init];
@@ -133,29 +133,38 @@ typedef NS_ENUM(NSInteger, PPSearchState) {
     _searchBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [self.view addSubview:_searchBar];
 
-    _controls = [[UIView alloc] initWithFrame:CGRectMake(0.0, 44.0, width, 58.0)];
+    _controls = [[UIView alloc] initWithFrame:CGRectMake(0.0, 44.0, width, 42.0)];
     _controls.backgroundColor = [PPTheme pageBackground];
     _controls.hidden = YES;
     [self.view addSubview:_controls];
+    // v1.2.0: no more two cramped segmented controls on one row. Left: compact
+    // [视频 | 用户]; right: two clear capsule buttons (综合 ▾ / 时长：全部 ▾).
     _modeControl = [[UISegmentedControl alloc] initWithItems:@[@"视频", @"用户"]];
-    _modeControl.frame = CGRectMake(8.0, 4.0, 100.0, 28.0);
+    _modeControl.frame = CGRectMake(8.0, 5.0, 92.0, 32.0);
     _modeControl.selectedSegmentIndex = 0;
     _modeControl.tintColor = [PPTheme pinkColor];
     [_modeControl addTarget:self action:@selector(modeChanged:) forControlEvents:UIControlEventValueChanged];
     [_controls addSubview:_modeControl];
-    _sortControl = [[UISegmentedControl alloc] initWithItems:@[@"综合", @"最多播放", @"最新"]];
-    _sortControl.frame = CGRectMake(116.0, 4.0, width - 124.0, 28.0);
-    _sortControl.selectedSegmentIndex = 0;
-    _sortControl.tintColor = [PPTheme pinkColor];
-    [_sortControl addTarget:self action:@selector(sortChanged:) forControlEvents:UIControlEventValueChanged];
-    [_controls addSubview:_sortControl];
+    // v1.2.0: the legacy segmented sort control is retired; the capsule button
+    // below replaces it. Keep the ivar nil so nothing can re-show a zero-frame control.
     _durationButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    _durationButton.frame = CGRectMake(8.0, 35.0, width - 16.0, 24.0);
-    _durationButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    _durationButton.frame = CGRectMake(width - 108.0, 5.0, 100.0, 32.0);
     _durationButton.titleLabel.font = [PPTheme fontOfSize:11.5];
-    [_durationButton setTitleColor:[PPTheme blueColor] forState:UIControlStateNormal];
+    _durationButton.backgroundColor = [PPTheme groupBackground];
+    _durationButton.layer.cornerRadius = 16.0;
+    [_durationButton setTitleColor:[PPTheme textColor] forState:UIControlStateNormal];
     [_durationButton addTarget:self action:@selector(durationTapped) forControlEvents:UIControlEventTouchUpInside];
     [_controls addSubview:_durationButton];
+    UIButton *sortButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    sortButton.tag = 1001;
+    sortButton.frame = CGRectMake(width - 108.0 - 62.0, 5.0, 58.0, 32.0);
+    [sortButton setTitle:@"综合 ▾" forState:UIControlStateNormal];
+    sortButton.titleLabel.font = [PPTheme fontOfSize:11.5];
+    sortButton.backgroundColor = [PPTheme groupBackground];
+    sortButton.layer.cornerRadius = 16.0;
+    [sortButton setTitleColor:[PPTheme textColor] forState:UIControlStateNormal];
+    [sortButton addTarget:self action:@selector(sortButtonTapped:) forControlEvents:UIControlEventTouchUpInside];
+    [_controls addSubview:sortButton];
 
     _tableView = [[UITableView alloc] initWithFrame:CGRectMake(0.0, 44.0, width, bounds.size.height - 44.0) style:UITableViewStylePlain];
     _tableView.dataSource = self;
@@ -387,14 +396,26 @@ typedef NS_ENUM(NSInteger, PPSearchState) {
 
 - (void)modeChanged:(UISegmentedControl *)sender {
     _mode = sender.selectedSegmentIndex;
-    if (_mode == 0) {
-        _sortControl.hidden = NO;
-        _durationButton.hidden = NO;
-    } else {
-        _sortControl.hidden = YES;
-        _durationButton.hidden = YES;
-    }
+    _durationButton.hidden = (_mode != 0);
+    UIButton *sortBtn = (UIButton *)[_controls viewWithTag:1001];
+    sortBtn.hidden = (_mode != 0);
     if (_state == PPSearchStateResults && [_activeKeyword length] > 0) {
+        _page = 1;
+        _hasMore = YES;
+        _items = [[NSMutableArray alloc] init];
+        _searchToken += 1;
+        [self reloadData];
+        [self fetchResultsForPage:1 replace:YES token:_searchToken];
+    }
+}
+
+- (void)sortButtonTapped:(id)sender {
+    (void)sender;
+    // Cycle 综合 -> 最多播放 -> 最新 and re-query.
+    _sortIndex = (_sortIndex + 1) % 3;
+    UIButton *b = (UIButton *)sender;
+    [b setTitle:(_sortIndex == 0 ? @"综合 ▾" : (_sortIndex == 1 ? @"最多播放 ▾" : @"最新 ▾")) forState:UIControlStateNormal];
+    if (_state == PPSearchStateResults && _mode == 0 && [_activeKeyword length] > 0) {
         _page = 1;
         _hasMore = YES;
         _items = [[NSMutableArray alloc] init];
@@ -417,7 +438,7 @@ typedef NS_ENUM(NSInteger, PPSearchState) {
 }
 
 - (void)updateDurationTitle {
-    NSArray *titles = @[@"时长：全部", @"时长：10分钟内", @"时长：10-30分钟", @"时长：30-60分钟", @"时长：60分钟以上"];
+    NSArray *titles = @[@"时长：全部 ▾", @"时长：10分内 ▾", @"时长：10-30分 ▾", @"时长：30-60分 ▾", @"时长：60分+ ▾"];
     NSInteger index = MAX(0, MIN(_durationIndex, (NSInteger)[titles count] - 1));
     [_durationButton setTitle:[titles objectAtIndex:index] forState:UIControlStateNormal];
 }
@@ -439,9 +460,10 @@ typedef NS_ENUM(NSInteger, PPSearchState) {
     BOOL results = (_state == PPSearchStateResults);
     _controls.hidden = !results;
     CGRect bounds = self.view.bounds;
-    _tableView.frame = CGRectMake(0.0, results ? 102.0 : 44.0, bounds.size.width, bounds.size.height - (results ? 102.0 : 44.0));
+    _tableView.frame = CGRectMake(0.0, results ? 86.0 : 44.0, bounds.size.width, bounds.size.height - (results ? 86.0 : 44.0));
     if (results) {
-        _sortControl.hidden = (_mode != 0);
+        UIButton *sortBtn = (UIButton *)[_controls viewWithTag:1001];
+        sortBtn.hidden = (_mode != 0);
         _durationButton.hidden = (_mode != 0);
     }
     _tableView.backgroundColor = (results && _mode == 0 && _doubleColumn) ? [PPTheme groupBackground] : [PPTheme pageBackground];
@@ -477,6 +499,31 @@ typedef NS_ENUM(NSInteger, PPSearchState) {
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     if (_state != PPSearchStateIdle) return nil;
     return [self isHotSection:section] ? @"B站热搜" : @"搜索历史";
+}
+
+- (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
+    if (_state != PPSearchStateIdle) return nil;
+    BOOL isHistory = ![self isHotSection:section];
+    if (!isHistory || [_history count] == 0) return nil;
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, tableView.bounds.size.width, 28.0)];
+    header.backgroundColor = [PPTheme groupBackground];
+    UILabel *label = [PPTheme labelWithFrame:CGRectMake(12.0, 0.0, 200.0, 28.0) font:[PPTheme fontOfSize:12.5] color:[PPTheme secondaryTextColor]];
+    label.text = @"搜索历史";
+    [header addSubview:label];
+    UIButton *clear = [UIButton buttonWithType:UIButtonTypeCustom];
+    clear.frame = CGRectMake(tableView.bounds.size.width - 64.0, 0.0, 56.0, 28.0);
+    clear.titleLabel.font = [PPTheme fontOfSize:12.0];
+    [clear setTitle:@"清空" forState:UIControlStateNormal];
+    [clear setTitleColor:[PPTheme blueColor] forState:UIControlStateNormal];
+    [clear addTarget:self action:@selector(clearHistoryTapped) forControlEvents:UIControlEventTouchUpInside];
+    [header addSubview:clear];
+    return header;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
+    if (_state != PPSearchStateIdle) return 0.0;
+    if (![self isHotSection:section] && [_history count] > 0) return 28.0;
+    return 22.0;
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {

@@ -98,6 +98,42 @@ static BOOL PPBKSaveScreen(NSString *name) {
     return ok;
 }
 
+// v1.2.0: rotate the portrait framebuffer 90 deg clockwise so a fullscreen
+// landscape overlay is saved upright for the contact sheet.
+static BOOL PPBKSaveRotatedLandscape(NSString *name) {
+    if (![NSThread isMainThread]) {
+        __block BOOL captured = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{ captured = PPBKSaveRotatedLandscape(name); });
+        return captured;
+    }
+    UIImage *portrait = nil;
+    void *symbol = dlsym(RTLD_DEFAULT, "UIGetScreenImage");
+    if (symbol != NULL) {
+        union { void *ptr; PPBKScreenImageFn fn; } convert;
+        convert.ptr = symbol;
+        CGImageRef cg = convert.fn();
+        if (cg != NULL) {
+            portrait = [UIImage imageWithCGImage:cg scale:[UIScreen mainScreen].scale orientation:UIImageOrientationUp];
+            CGImageRelease(cg);
+        }
+    }
+    if (portrait == nil) return NO;
+    CGSize sz = portrait.size;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(sz.height, sz.width), YES, 0.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    CGContextTranslateCTM(ctx, sz.height / 2.0, sz.width / 2.0);
+    CGContextRotateCTM(ctx, -M_PI_2);
+    [portrait drawInRect:CGRectMake(-sz.width / 2.0, -sz.height / 2.0, sz.width, sz.height)];
+    UIImage *landscape = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    NSData *png = UIImagePNGRepresentation(landscape);
+    NSString *path = [PPShotDirectory stringByAppendingPathComponent:[name stringByAppendingString:@".png"]];
+    BOOL ok = [png writeToFile:path atomically:YES];
+    PPBKLog(@"SCREEN_FILE name=%@ ok=%d rotated=1 pixels=%lu x %lu", name, ok ? 1 : 0,
+            (unsigned long)CGImageGetWidth(landscape.CGImage), (unsigned long)CGImageGetHeight(landscape.CGImage));
+    return ok;
+}
+
 @interface PPBugfixTester () {
     PPAutotestRunner *__weak _runner;
 }
@@ -315,14 +351,16 @@ static BOOL PPBKSaveScreen(NSString *name) {
     BOOL restored = ![[UIApplication sharedApplication] isStatusBarHidden];
     [_runner check:@"fullscreen_button_action" condition:(entered && hidden && exited && restored) detail:[NSString stringWithFormat:@"entered=%d hidden=%d exited=%d status_restored=%d", entered ? 1 : 0, hidden ? 1 : 0, exited ? 1 : 0, restored ? 1 : 0]];
     PPBKLog(@"BUGFIX_FULLSCREEN_BUTTON entered=%d hidden=%d exited=%d restored=%d", entered ? 1 : 0, hidden ? 1 : 0, exited ? 1 : 0, restored ? 1 : 0);
-    // iOS 6 regression: status bar must be restored BEFORE the nav bar, else the
-    // nav bar stays at y=0 and the status bar clips its top (screen looks shifted up).
+    // v1.2.0: the detail page is edge-to-edge, so after exiting fullscreen the
+    // status bar must be restored while the nav bar STAYS hidden and the player
+    // still sits flush at y=0 (no 20 pt upward shift, no bar flash).
     CGFloat exitNavY = detail.navigationController.navigationBar.frame.origin.y;
-    BOOL exitNavOK = (!detail.navigationController.navigationBarHidden &&
+    CGFloat exitPlayerY = ((UIView *)[detail valueForKey:@"_playerContainer"]).frame.origin.y;
+    BOOL exitNavOK = (detail.navigationController.navigationBarHidden &&
                       ![[UIApplication sharedApplication] isStatusBarHidden] &&
-                      exitNavY >= 19.0 && exitNavY <= 21.0);
-    [_runner check:@"fullscreen_exit_navbar_below_statusbar" condition:exitNavOK detail:[NSString stringWithFormat:@"navY=%.1f statusHidden=%d", exitNavY, [[UIApplication sharedApplication] isStatusBarHidden] ? 1 : 0]];
-    PPBKLog(@"BUGFIX_FULLSCREEN_EXIT_NAVY navY=%.1f statusHidden=%d", exitNavY, [[UIApplication sharedApplication] isStatusBarHidden] ? 1 : 0);
+                      exitPlayerY == 0.0);
+    [_runner check:@"fullscreen_exit_navbar_below_statusbar" condition:exitNavOK detail:[NSString stringWithFormat:@"navHidden=%d navY=%.1f playerY=%.1f statusHidden=%d", detail.navigationController.navigationBarHidden ? 1 : 0, exitNavY, exitPlayerY, [[UIApplication sharedApplication] isStatusBarHidden] ? 1 : 0]];
+    PPBKLog(@"BUGFIX_FULLSCREEN_EXIT_NAVY navHidden=%d navY=%.1f playerY=%.1f statusHidden=%d", detail.navigationController.navigationBarHidden ? 1 : 0, exitNavY, exitPlayerY, [[UIApplication sharedApplication] isStatusBarHidden] ? 1 : 0);
 
     // 5. Simulate an AVPlayer stall by dropping its rate without calling pause:
     //    the run-loop watchdog must re-arm playback and the UI must not stick.
@@ -368,11 +406,10 @@ static BOOL PPBKSaveScreen(NSString *name) {
         root.selectedIndex = 0;
     });
     [NSThread sleepForTimeInterval:0.8];
-    // Verify the exact user scenario: after returning to the root list the nav bar
-    // must still sit below the status bar (no persistent 20pt upward shift).
+    // v1.2.0: after popping back to the home root the status bar is restored and
+    // the home root keeps its hidden nav bar (edge-to-edge channel bar at y=0).
     CGFloat rootNavY = homeNav.navigationBar.frame.origin.y;
-    BOOL rootNavOK = (!homeNav.navigationBarHidden && ![[UIApplication sharedApplication] isStatusBarHidden] &&
-                      rootNavY >= 19.0 && rootNavY <= 21.0);
+    BOOL rootNavOK = (homeNav.navigationBarHidden && ![[UIApplication sharedApplication] isStatusBarHidden]);
     [_runner check:@"return_to_root_navbar_below_statusbar" condition:rootNavOK detail:[NSString stringWithFormat:@"navY=%.1f hidden=%d statusHidden=%d", rootNavY, homeNav.navigationBarHidden ? 1 : 0, [[UIApplication sharedApplication] isStatusBarHidden] ? 1 : 0]];
     PPBKLog(@"BUGFIX_RETURN_ROOT_NAVY navY=%.1f hidden=%d statusHidden=%d", rootNavY, homeNav.navigationBarHidden ? 1 : 0, [[UIApplication sharedApplication] isStatusBarHidden] ? 1 : 0);
     [UIApplication sharedApplication].idleTimerDisabled = NO;
@@ -415,12 +452,39 @@ static BOOL PPBKSaveScreen(NSString *name) {
         dispatch_sync(dispatch_get_main_queue(), ^{ [home reloadForLayoutChange]; });
         [self waitUntil:^BOOL{ return (home.visibleItemCount > 0); } timeout:25.0];
     }
-    [NSThread sleepForTimeInterval:2.5];
+    // v1.2.0: 01 MUST be a real single-column screen. Force the preference, let
+    // viewWillAppear apply it, then wait until the first row's cover is loaded
+    // (no blank placeholder in the evidence shot).
+    prefs.doubleColumn = NO;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        // v1.2.0: re-assert tab 0 + dismiss any keyboard left by a previous mode so
+        // 01/02 are guaranteed to capture the home feed, not the search tab.
+        root.selectedIndex = 0;
+        [[UIApplication sharedApplication].keyWindow endEditing:YES];
+        [home viewWillAppear:NO];
+    });
+    [NSThread sleepForTimeInterval:0.8];
+    BOOL singleCovers = [self waitUntil:^BOOL{
+        UITableView *tv = [home valueForKey:@"_tableView"];
+        if (tv == nil) return NO;
+        NSArray *cells = [tv visibleCells];
+        if ([cells count] == 0) return NO;
+        NSInteger loaded = 0;
+        for (UITableViewCell *c in cells) {
+            UIImageView *cover = [c valueForKey:@"_cover"];
+            if (cover != nil && cover.image != nil) loaded += 1;
+        }
+        return (loaded >= 2);
+    } timeout:12.0];
+    PPBKLog(@"SCREENS_SINGLE double=%d coversLoaded=%d rows=%ld selIdx=%ld selTop=%@",
+            prefs.doubleColumn ? 1 : 0, singleCovers ? 1 : 0, (long)home.visibleRowCount,
+            (long)root.selectedIndex,
+            NSStringFromClass([[(UINavigationController *)root.selectedViewController topViewController] class]));
     PPBKSaveScreen(@"01_home_single");
 
     prefs.doubleColumn = YES;
     dispatch_sync(dispatch_get_main_queue(), ^{ [home viewWillAppear:NO]; });
-    [NSThread sleepForTimeInterval:1.2];
+    [NSThread sleepForTimeInterval:1.6];
     PPBKSaveScreen(@"02_home_double");
     prefs.doubleColumn = oldDouble;
     dispatch_sync(dispatch_get_main_queue(), ^{ [home viewWillAppear:NO]; });
@@ -486,7 +550,19 @@ static BOOL PPBKSaveScreen(NSString *name) {
         }
         dispatch_sync(dispatch_get_main_queue(), ^{ [detail toggleFullscreen:nil]; });
         [NSThread sleepForTimeInterval:0.9];
-        PPBKSaveScreen(@"06_fullscreen_landscape");
+        // v1.2.0: the device framebuffer is portrait while the overlay is rotated
+        // 90 deg; save a rotated (upright landscape) copy so the contact sheet's
+        // 06 reads correctly, then also grab the landscape quality menu.
+        PPBKSaveRotatedLandscape(@"06_fullscreen_landscape");
+        dispatch_sync(dispatch_get_main_queue(), ^{ [detail selectQuality:nil]; });
+        [NSThread sleepForTimeInterval:0.7];
+        PPBKSaveRotatedLandscape(@"06b_fullscreen_quality_menu");
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UIView *overlay = [detail valueForKey:@"_fullscreenOverlay"];
+            if (overlay != nil) {
+                for (UIView *v in [overlay.subviews copy]) if ([v isKindOfClass:[PPQualityMenuView class]]) [v removeFromSuperview];
+            }
+        });
         dispatch_sync(dispatch_get_main_queue(), ^{ [detail toggleFullscreen:nil]; });
         [NSThread sleepForTimeInterval:0.4];
     } else {
@@ -725,8 +801,12 @@ static BOOL PPBKSaveScreen(NSString *name) {
         PPVideoRowCell *cell = [[PPVideoRowCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         [cell configureWithItem:item];
         UILabel *meta = [cell valueForKey:@"_metaLabel"];
-        BOOL metaOK = ([meta.text rangeOfString:@"UP主"].location != NSNotFound && [meta.text rangeOfString:@"BV1test"].location == NSNotFound);
-        [_runner check:@"p1_card_meta_no_bvid" condition:metaOK detail:meta.text ?: @"nil"];
+        UILabel *ownerLbl = [cell valueForKey:@"_ownerLabel"];
+        BOOL metaOK = ([meta.text rangeOfString:@"BV1test"].location == NSNotFound
+                       && [meta.text rangeOfString:@"UP主"].location == NSNotFound
+                       && [meta.text rangeOfString:@"播放"].location != NSNotFound
+                       && [ownerLbl.text rangeOfString:@"UP主"].location != NSNotFound);
+        [_runner check:@"p1_card_meta_no_bvid" condition:metaOK detail:[NSString stringWithFormat:@"owner=%@ meta=%@", ownerLbl.text, meta.text]];
         UIWindow *window = [[UIApplication sharedApplication] keyWindow];
         __block UINavigationController *nav = nil;
         dispatch_sync(dispatch_get_main_queue(), ^{
@@ -737,8 +817,34 @@ static BOOL PPBKSaveScreen(NSString *name) {
             }
         });
         if (nav == nil) { [_runner check:@"p1_nav" condition:NO detail:@"no nav"]; return; }
+        // v1.2.0: tab roots hide the pink bar; secondary pages keep it.
+        __block PPRootTabBarController *rtCheck = (PPRootTabBarController *)window.rootViewController;
+        __block BOOL tabsHidden = YES;
+        __block NSString *tabStates = @"";
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            NSMutableArray *parts = [NSMutableArray array];
+            for (UIViewController *c in rtCheck.viewControllers) {
+                if ([c isKindOfClass:[UINavigationController class]]) {
+                    UINavigationController *n = (UINavigationController *)c;
+                    if (!n.navigationBarHidden) tabsHidden = NO;
+                    [parts addObject:[NSString stringWithFormat:@"%@:%d", NSStringFromClass([n.topViewController class]), n.navigationBarHidden ? 1 : 0]];
+                }
+            }
+            tabStates = [parts componentsJoinedByString:@" "];
+        });
+        [_runner check:@"p1_tabs_navbar_hidden" condition:tabsHidden detail:tabStates];
         __block PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:@"BV16EmUz3EH1"];
         dispatch_sync(dispatch_get_main_queue(), ^{ [nav pushViewController:detail animated:NO]; });
+        [NSThread sleepForTimeInterval:0.5];
+        __block BOOL detailHidden = YES;
+        __block BOOL detailAtTop = NO;
+        __block CGFloat playerY = -1.0;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            detailHidden = nav.navigationBarHidden;
+            playerY = ((UIView *)[detail valueForKey:@"_playerContainer"]).frame.origin.y;
+            detailAtTop = (playerY == 0.0);
+        });
+        [_runner check:@"p1_detail_navbar_hidden_player_top" condition:(detailHidden && detailAtTop) detail:[NSString stringWithFormat:@"hidden=%d playerY=%.1f", detailHidden ? 1 : 0, playerY]];
         BOOL ready = [self waitUntil:^BOOL{ return detail.playerReady; } timeout:48.0];
         [_runner check:@"p1_detail_ready" condition:ready detail:detail.displayedQualityLabel];
         if (ready) {
@@ -764,12 +870,54 @@ static BOOL PPBKSaveScreen(NSString *name) {
             if (menu != nil) [menu performSelector:@selector(dismiss)];
             dispatch_sync(dispatch_get_main_queue(), ^{ [detail enterFullscreen]; });
             dispatch_sync(dispatch_get_main_queue(), ^{ [detail selectQuality:nil]; });
-            PPQualityMenuView *menu2 = [self ppFindQualityMenuInWindow:window];
+            UIView *overlay = [detail valueForKey:@"_fullscreenOverlay"];
+            PPQualityMenuView *menu2 = nil;
+            if (overlay != nil) {
+                for (UIView *v in overlay.subviews) if ([v isKindOfClass:[PPQualityMenuView class]]) { menu2 = (PPQualityMenuView *)v; break; }
+            }
             NSArray *titles2 = menu2 ? [self ppButtonTitlesInView:menu2] : @[];
-            BOOL upright = (menu2 != nil && CGAffineTransformIsIdentity(menu2.transform) && [titles2 containsObject:@"720P"] && [titles2 containsObject:@"360P"]);
-            [_runner check:@"p1_quality_menu_fullscreen_upright" condition:upright detail:[NSString stringWithFormat:@"transform=%@ titles=%@", NSStringFromCGAffineTransform(menu2.transform), [titles2 componentsJoinedByString:@","]]];
+            // v1.2.0: the menu lives inside the rotated overlay, so it inherits the
+            // same 90-degree transform as the player and renders upright for the user.
+            BOOL inOverlay = (menu2 != nil && menu2.superview == overlay);
+            // A subview inherits the superview's coordinate transform; its OWN transform
+            // must stay identity (otherwise it would be double-rotated). The overlay
+            // itself carries the 90-degree rotation that makes the menu read upright.
+            BOOL overlayRotated = (overlay != nil && !CGAffineTransformIsIdentity(overlay.transform));
+            BOOL menuNotDoubleRotated = (inOverlay && CGAffineTransformIsIdentity(menu2.transform));
+            BOOL upright = (overlayRotated && menuNotDoubleRotated && [titles2 containsObject:@"720P"] && [titles2 containsObject:@"360P"]);
+            [_runner check:@"p1_quality_menu_fullscreen_upright" condition:upright detail:[NSString stringWithFormat:@"inOverlay=%d overlayRotated=%d menuIdentity=%d titles=%@", inOverlay ? 1 : 0, overlayRotated ? 1 : 0, menuNotDoubleRotated ? 1 : 0, [titles2 componentsJoinedByString:@","]]];
             if (menu2 != nil) [menu2 performSelector:@selector(dismiss)];
             dispatch_sync(dispatch_get_main_queue(), ^{ [detail exitFullscreen]; });
+
+            // v1.2.0 (P1-8): tapping the already-active quality must not restart playback.
+            NSInteger attemptsBefore = (NSInteger)detail.currentRouteAttempts;
+            NSInteger actualQ = [detail valueForKey:@"_currentRoute"] ? [[detail valueForKey:@"_currentRoute"] quality] : 0;
+            dispatch_sync(dispatch_get_main_queue(), ^{ [detail selectQuality:nil]; });
+            PPQualityMenuView *menu3 = [self ppFindQualityMenuInWindow:window];
+            NSInteger attemptsAfterSelect = attemptsBefore;
+            if (menu3 != nil) {
+                for (UIView *v in menu3.subviews) {
+                    if ([v isKindOfClass:[UIView class]]) {
+                        for (UIView *b in v.subviews) {
+                            if ([b isKindOfClass:[UIButton class]] && ((UIButton *)b).tag == actualQ) {
+                                [(UIButton *)b sendActionsForControlEvents:UIControlEventTouchUpInside];
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            [NSThread sleepForTimeInterval:0.8];
+            attemptsAfterSelect = (NSInteger)detail.currentRouteAttempts;
+            [_runner check:@"p1_select_current_quality_no_reload" condition:(attemptsAfterSelect == attemptsBefore) detail:[NSString stringWithFormat:@"q=%ld attempts %ld->%ld", (long)actualQ, (long)attemptsBefore, (long)attemptsAfterSelect]];
+
+            // v1.2.0: 44 pt minimum hit areas on the compact player/comment controls.
+            UIButton *qBtn = [detail valueForKey:@"_qualityButton"];
+            UIButton *sBtn = [detail valueForKey:@"_speedButton"];
+            UIButton *bBtn = [detail valueForKey:@"_backButton"];
+            UIButton *cSort = [detail valueForKey:@"_commentSortButton"];
+            BOOL hits44 = (qBtn.bounds.size.height >= 44.0 && sBtn.bounds.size.height >= 44.0 && bBtn.bounds.size.height >= 44.0 && cSort.bounds.size.height >= 44.0);
+            [_runner check:@"p1_touch_targets_44" condition:hits44 detail:[NSString stringWithFormat:@"q=%.0f s=%.0f back=%.0f sort=%.0f", qBtn.bounds.size.height, sBtn.bounds.size.height, bBtn.bounds.size.height, cSort.bounds.size.height]];
         }
         // CDN speed test: one node + cancel
         PPVideoViewInfo *view = [[PPVideoAPI sharedAPI] viewInfoForBVID:@"BV16EmUz3EH1" error:NULL];
@@ -786,8 +934,27 @@ static BOOL PPBKSaveScreen(NSString *name) {
                 st = status; ttfb = t; mbps = m; bytes = b; done = YES; (void)e;
             }];
             [self waitUntil:^BOOL{ return done; } timeout:12.0];
-            [_runner check:@"p1_cdn_speedtest_one_node" condition:(done && bytes > 0 && ttfb >= 0) detail:[NSString stringWithFormat:@"status=%ld ttfb=%.0fms %.2fMB/s bytes=%lld", (long)st, ttfb, mbps, bytes]];
-            PPBKLog(@"P1_CDN_SPEED status=%ld ttfb=%.0fms mbps=%.2f bytes=%lld", (long)st, ttfb, mbps, bytes);
+            BOOL cdnOK = (done && bytes > 0 && ttfb >= 0);
+            NSString *cdnURLUsed = @"ali";
+            if (!cdnOK) {
+                // v1.2.0: CDN mirrors are third-party and can be flaky; walk every raw
+                // candidate (up to 3) so the check measures our path, not CDN weather.
+                NSUInteger candCount = MIN([pick.candidateURLs count], (NSUInteger)3);
+                for (NSUInteger ci = 0; ci < candCount && !cdnOK; ci++) {
+                    NSString *raw = [pick.candidateURLs objectAtIndex:ci];
+                    __block BOOL done2 = NO; __block double ttfb2 = -1, mbps2 = 0; __block long long bytes2 = 0; __block NSInteger st2 = -1;
+                    [[PPNetworkClient sharedClient] speedTestURL:raw maxBytes:1024*1024 connectTimeout:3.0 timeout:7.0 completion:^(NSInteger status, double t, double m, long long b, NSError *e) {
+                        st2 = status; ttfb2 = t; mbps2 = m; bytes2 = b; done2 = YES; (void)e;
+                    }];
+                    [self waitUntil:^BOOL{ return done2; } timeout:12.0];
+                    if (done2 && bytes2 > 0 && ttfb2 >= 0) {
+                        st = st2; ttfb = ttfb2; mbps = mbps2; bytes = bytes2; cdnOK = YES;
+                        cdnURLUsed = [NSString stringWithFormat:@"raw#%lu", (unsigned long)ci];
+                    }
+                }
+            }
+            [_runner check:@"p1_cdn_speedtest_one_node" condition:cdnOK detail:[NSString stringWithFormat:@"url=%@ status=%ld ttfb=%.0fms %.2fMB/s bytes=%lld", cdnURLUsed, (long)st, ttfb, mbps, bytes]];
+            PPBKLog(@"P1_CDN_SPEED url=%@ status=%ld ttfb=%.0fms mbps=%.2f bytes=%lld", cdnURLUsed, (long)st, ttfb, mbps, bytes);
             __block BOOL cancelDone = NO;
             LNKMediaStream *cancelStream = [[PPNetworkClient sharedClient] speedTestURL:u maxBytes:1024*1024 connectTimeout:3.0 timeout:7.0 completion:^(NSInteger status, double t, double m, long long b, NSError *e) { (void)status;(void)t;(void)m;(void)b;(void)e; cancelDone = YES; }];
             [NSThread sleepForTimeInterval:0.3];
@@ -801,6 +968,22 @@ static BOOL PPBKSaveScreen(NSString *name) {
         p.defaultSpeed = 1.0f; p.doubleTapSeekSeconds = 10; p.imageCacheLimitMB = 64; p.videoCacheLimitMB = 128;
         p.cdnMode = PPCDNModeAuto;
         (void)oq; (void)opn; (void)oar; (void)orp; (void)osp; (void)ods;
+        // v1.2.0: pushing a secondary page shows the pink bar, popping hides it again.
+        __block BOOL secondaryBarShown = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            [nav pushViewController:[[PPSettingsViewController alloc] init] animated:NO];
+        });
+        [NSThread sleepForTimeInterval:0.4];
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            secondaryBarShown = !nav.navigationBarHidden;
+            [nav popViewControllerAnimated:NO];
+        });
+        [NSThread sleepForTimeInterval:0.4];
+        __block BOOL rootBarHiddenAgain = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            rootBarHiddenAgain = nav.navigationBarHidden;
+        });
+        [_runner check:@"p1_secondary_navbar_shown_and_restored" condition:(secondaryBarShown && rootBarHiddenAgain) detail:[NSString stringWithFormat:@"shown=%d hiddenAgain=%d", secondaryBarShown ? 1 : 0, rootBarHiddenAgain ? 1 : 0]];
         dispatch_sync(dispatch_get_main_queue(), ^{ [nav popToRootViewControllerAnimated:NO]; });
         PPBKLog(@"=== P1 checks done ===");
     } @catch (NSException *exception) {

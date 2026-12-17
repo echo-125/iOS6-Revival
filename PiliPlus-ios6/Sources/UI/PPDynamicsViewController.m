@@ -34,7 +34,11 @@
 - (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
     self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
     if (self) {
-        self.backgroundColor = [PPTheme pageBackground];
+        // v1.2.0: #F4F4F4 page + white card with a 1 px #E5E5E5 border (no corner radius).
+        self.backgroundColor = [PPTheme groupBackground];
+        self.contentView.backgroundColor = [PPTheme pageBackground];
+        self.contentView.layer.borderColor = [PPTheme cardBorderColor].CGColor;
+        self.contentView.layer.borderWidth = 0.5;
         self.selectionStyle = UITableViewCellSelectionStyleNone;
         _avatar = [[PPImageView alloc] initWithFrame:CGRectMake(8.0, 8.0, 32.0, 32.0)];
         _avatar.layer.cornerRadius = 16.0;
@@ -91,7 +95,9 @@
 - (void)configureWithItem:(PPDynamicItem *)item {
     _nameLabel.text = item.authorName;
     _timeLabel.text = item.pubTimestamp > 0 ? [PPTheme relativeTimeStringForTimestamp:item.pubTimestamp] : item.pubTimeText;
+    BOOL hasText = ([item.text length] > 0);
     _textLabel.text = item.text;
+    _textLabel.hidden = !hasText;
     [_avatar setImageURLString:item.authorFace width:96 height:96];
     _imageURLs = [item.imageURLs copy] ?: @[];
     BOOL video = (item.kind == 1);
@@ -105,12 +111,19 @@
         _durationLabel.text = [PPTheme durationString:item.duration];
         _durationLabel.frame = CGRectMake(8.0 + 304.0 - 52.0, 82.0 + 171.0 - 18.0, 50.0, 16.0);
     }
+    // v1.2.0: pure-image dynamics pull the image grid up under the header row.
+    CGFloat imageY = hasText ? 80.0 : 48.0;
     for (int i = 0; i < 3; i++) {
         BOOL show = images && i < (NSInteger)[_imageURLs count];
         _imageViews[i].hidden = !show;
         _imageButtons[i].hidden = !show;
-        if (show) [_imageViews[i] setImageURLString:[_imageURLs objectAtIndex:i] width:320 height:320];
+        if (show) {
+            _imageViews[i].frame = CGRectMake(8.0 + i * 104.0, imageY, 96.0, 96.0);
+            _imageButtons[i].frame = _imageViews[i].frame;
+            [_imageViews[i] setImageURLString:[_imageURLs objectAtIndex:i] width:320 height:320];
+        }
     }
+    _moreLabel.frame = CGRectMake(8.0 + 2 * 104.0 + 52.0, imageY + 38.0, 44.0, 20.0);
     BOOL more = images && [_imageURLs count] > 3;
     _moreLabel.hidden = !more;
     if (more) _moreLabel.text = [NSString stringWithFormat:@"+%lu", (unsigned long)([_imageURLs count] - 3)];
@@ -161,13 +174,15 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"动态";
-    self.view.backgroundColor = [PPTheme pageBackground];
+    // v1.2.0: edge-to-edge tab root (nav bar hidden); #F4F4F4 page + white cards.
+    self.view.backgroundColor = [PPTheme groupBackground];
     CGRect bounds = self.view.bounds;
     _tableView = [[UITableView alloc] initWithFrame:bounds style:UITableViewStylePlain];
     _tableView.dataSource = self;
     _tableView.delegate = self;
-    _tableView.backgroundColor = [PPTheme pageBackground];
+    _tableView.backgroundColor = [PPTheme groupBackground];
     _tableView.separatorColor = [PPTheme separatorColor];
+    _tableView.contentInset = UIEdgeInsetsMake(0.0, 0.0, 49.0, 0.0);
     _tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:_tableView];
     _items = [[NSMutableArray alloc] init];
@@ -196,7 +211,7 @@
     prompt.textAlignment = NSTextAlignmentCenter;
     [_promptView addSubview:prompt];
     UIButton *loginButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    loginButton.frame = CGRectMake((bounds.size.width - 140.0) / 2.0, 176.0, 140.0, 38.0);
+    loginButton.frame = CGRectMake((bounds.size.width - 140.0) / 2.0, 176.0, 140.0, 44.0);
     loginButton.backgroundColor = [PPTheme pinkColor];
     loginButton.layer.cornerRadius = 6.0;
     loginButton.titleLabel.font = [PPTheme fontOfSize:14.0];
@@ -300,9 +315,9 @@
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     PPDynamicItem *item = [_items objectAtIndex:indexPath.row];
-    if (item.kind == 1) return 261.0;
-    if (item.kind == 2) return 188.0;
-    return 84.0;
+    if (item.kind == 1) return ([item.text length] > 0) ? 261.0 : 228.0;
+    if (item.kind == 2) return ([item.text length] > 0) ? 188.0 : 156.0;
+    return ([item.text length] > 0) ? 84.0 : 56.0;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {

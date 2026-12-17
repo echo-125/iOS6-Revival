@@ -29,7 +29,7 @@
     CGFloat w = self.bounds.size.width;
     _spinner.center = CGPointMake(w/2.0 - 54.0, 22.0);
     _label.frame = CGRectMake(10.0, 13.0, w - 20.0, 18.0);
-    _retry.frame = CGRectMake(w/2.0 - 70.0, 12.0, 140.0, 20.0);
+    _retry.frame = CGRectMake(w/2.0 - 90.0, 0.0, 180.0, 44.0);
 }
 - (void)setState:(PPStateFooterState)state text:(NSString *)text {
     BOOL loading = (state == PPStateFooterLoading);

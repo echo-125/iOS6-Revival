@@ -29,6 +29,17 @@ static NSDictionary *PPDeepLinkQuery(NSURL *url) {
     return [result copy];
 }
 
+// v1.2.0: centralized top-bar policy. The 4 tab roots and the video detail
+// page are edge-to-edge (no pink navigation bar); every secondary page keeps
+// the standard pink bar with a native back button.
+static BOOL PPNavBarHiddenForViewController(UIViewController *controller) {
+    return [controller isKindOfClass:[PPHomeViewController class]] ||
+           [controller isKindOfClass:[PPSearchViewController class]] ||
+           [controller isKindOfClass:[PPDynamicsViewController class]] ||
+           [controller isKindOfClass:[PPMeViewController class]] ||
+           [controller isKindOfClass:[PPVideoDetailViewController class]];
+}
+
 @implementation PPRootTabBarController
 
 - (void)viewDidLoad {
@@ -36,27 +47,41 @@ static NSDictionary *PPDeepLinkQuery(NSURL *url) {
     self.view.backgroundColor = [PPTheme pageBackground];
     self.tabBar.selectedImageTintColor = [PPTheme pinkColor];
     self.tabBar.backgroundColor = [UIColor clearColor];
+    // v1.2.0: light selection indicator (transparent + 2 px pink bottom line)
+    // instead of the heavy default rounded grey block.
+    UIImage *selectionIndicator = [UIImage imageNamed:@"tab_selection"];
+    if (selectionIndicator != nil) self.tabBar.selectionIndicatorImage = selectionIndicator;
     self.delegate = self;
 
     PPHomeViewController *home = [[PPHomeViewController alloc] init];
     UINavigationController *homeNav = [[UINavigationController alloc] initWithRootViewController:home];
+    homeNav.delegate = self;
     homeNav.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"首页" image:[UIImage imageNamed:@"tab_home"] tag:0];
 
     PPSearchViewController *search = [[PPSearchViewController alloc] init];
     UINavigationController *searchNav = [[UINavigationController alloc] initWithRootViewController:search];
+    searchNav.delegate = self;
     searchNav.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"搜索" image:[UIImage imageNamed:@"tab_search"] tag:1];
 
     PPDynamicsViewController *dynamics = [[PPDynamicsViewController alloc] init];
     UINavigationController *dynamicsNav = [[UINavigationController alloc] initWithRootViewController:dynamics];
+    dynamicsNav.delegate = self;
     dynamicsNav.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"动态" image:[UIImage imageNamed:@"tab_dynamics"] tag:2];
 
     PPMeViewController *me = [[PPMeViewController alloc] init];
     UINavigationController *meNav = [[UINavigationController alloc] initWithRootViewController:me];
+    meNav.delegate = self;
     meNav.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"我的" image:[UIImage imageNamed:@"tab_me"] tag:3];
 
     self.viewControllers = @[homeNav, searchNav, dynamicsNav, meNav];
     self.selectedIndex = 0;
     [self applyNavigationStyle];
+    for (UIViewController *controller in self.viewControllers) {
+        if ([controller isKindOfClass:[UINavigationController class]]) {
+            UINavigationController *nav = (UINavigationController *)controller;
+            [nav setNavigationBarHidden:PPNavBarHiddenForViewController(nav.topViewController) animated:NO];
+        }
+    }
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(openSettingsNotification:)
                                                  name:@"PPOpenSettingsNotification"
@@ -83,11 +108,41 @@ static NSDictionary *PPDeepLinkQuery(NSURL *url) {
     }
 }
 
+#pragma mark - UINavigationControllerDelegate (top-bar state machine)
+
+- (void)pp_syncNavBarForController:(UINavigationController *)nav animated:(BOOL)animated {
+    if (nav == nil) return;
+    BOOL hide = PPNavBarHiddenForViewController(nav.topViewController);
+    if (nav.navigationBarHidden != hide) {
+        [nav setNavigationBarHidden:hide animated:animated];
+    }
+}
+
+- (void)navigationController:(UINavigationController *)navigationController
+      willShowViewController:(UIViewController *)viewController
+                    animated:(BOOL)animated {
+    BOOL hide = PPNavBarHiddenForViewController(viewController);
+    [navigationController setNavigationBarHidden:hide animated:animated];
+    navigationController.navigationBar.tintColor = [PPTheme pinkColor];
+}
+
+- (void)navigationController:(UINavigationController *)navigationController
+       didShowViewController:(UIViewController *)viewController
+                    animated:(BOOL)animated {
+    (void)animated;
+    // Re-assert after the transition: iOS 6 can restore the bar on pop.
+    BOOL hide = PPNavBarHiddenForViewController(viewController);
+    if (navigationController.navigationBarHidden != hide) {
+        [navigationController setNavigationBarHidden:hide animated:NO];
+    }
+}
+
 - (void)tabBarController:(UITabBarController *)tabBarController didSelectViewController:(UIViewController *)viewController {
     (void)tabBarController;
     if ([viewController isKindOfClass:[UINavigationController class]]) {
         UINavigationController *nav = (UINavigationController *)viewController;
         nav.navigationBar.tintColor = [PPTheme pinkColor];
+        [self pp_syncNavBarForController:nav animated:NO];
     }
 }
 

@@ -12,6 +12,9 @@
 + (UIColor *)secondaryTextColor;
 + (UIColor *)weakTextColor;
 + (UIColor *)playerBackground;
++ (UIColor *)cardBorderColor;
++ (UIColor *)placeholderBackground;
++ (UIColor *)valueTextColor;
 
 + (UIFont *)fontOfSize:(CGFloat)size;
 + (UIFont *)boldFontOfSize:(CGFloat)size;

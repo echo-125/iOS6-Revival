@@ -36,6 +36,7 @@
     _tableView.delegate = self;
     _tableView.backgroundColor = [PPTheme groupBackground];
     _tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _tableView.contentInset = UIEdgeInsetsMake(0.0, 0.0, 49.0, 0.0);
     [self.view addSubview:_tableView];
 
     _layoutSwitch = [[UISwitch alloc] init];
@@ -44,6 +45,10 @@
     [_autoPlayNextSwitch addTarget:self action:@selector(autoPlayNextChanged:) forControlEvents:UIControlEventValueChanged];
     _autoResumeSwitch = [[UISwitch alloc] init];
     [_autoResumeSwitch addTarget:self action:@selector(autoResumeChanged:) forControlEvents:UIControlEventValueChanged];
+    // v1.2.0: theme-pink switches (iOS 6 native onTintColor) + readable value text.
+    _layoutSwitch.onTintColor = [PPTheme pinkColor];
+    _autoPlayNextSwitch.onTintColor = [PPTheme pinkColor];
+    _autoResumeSwitch.onTintColor = [PPTheme pinkColor];
 
     _footerLabel = [PPTheme labelWithFrame:CGRectMake(0.0, 0.0, bounds.size.width, 44.0)
                                      font:[PPTheme fontOfSize:11.5]
@@ -110,8 +115,8 @@
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     cell.textLabel.font = [PPTheme fontOfSize:13.5];
     cell.textLabel.textColor = [PPTheme textColor];
-    cell.detailTextLabel.font = [PPTheme fontOfSize:11.5];
-    cell.detailTextLabel.textColor = [PPTheme weakTextColor];
+    cell.detailTextLabel.font = [PPTheme fontOfSize:13.0];
+    cell.detailTextLabel.textColor = [PPTheme valueTextColor];
     cell.detailTextLabel.text = @"";
     PPPreferences *p = [PPPreferences sharedPreferences];
     if (indexPath.section == 0) {

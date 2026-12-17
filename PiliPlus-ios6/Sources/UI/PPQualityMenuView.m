@@ -21,16 +21,30 @@
 - (void)show {
     UIWindow *window = [[UIApplication sharedApplication] keyWindow];
     if (window == nil) return;
-    self.frame = window.bounds;
+    [self presentInHostView:window];
+}
+
+// v1.2.0 (P1-7): in landscape fullscreen the host view is the rotated
+// _fullscreenOverlay, so the menu shares the player's coordinate space and
+// renders upright with exact hit-testing.
+- (void)showInView:(UIView *)hostView {
+    if (hostView == nil) return;
+    [self presentInHostView:hostView];
+}
+
+- (void)presentInHostView:(UIView *)host {
+    self.frame = host.bounds;
+    self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.18];
 
     UIControl *dim = [[UIControl alloc] initWithFrame:self.bounds];
+    dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     dim.backgroundColor = [UIColor clearColor];
     [dim addTarget:self action:@selector(dismiss) forControlEvents:UIControlEventTouchUpInside];
     [self addSubview:dim];
 
-    CGFloat rowH = 36.0;
-    CGFloat panelW = 118.0;
+    CGFloat rowH = 44.0;   // v1.2.0: >= 44 pt touch target
+    CGFloat panelW = 124.0;
     CGFloat panelH = rowH * (CGFloat)[_qualities count] + 8.0;
     UIView *panel = [[UIView alloc] initWithFrame:CGRectMake((self.bounds.size.width - panelW) / 2.0,
                                                              (self.bounds.size.height - panelH) / 2.0,
@@ -40,6 +54,7 @@
     panel.layer.borderWidth = 0.5;
     panel.layer.borderColor = [PPTheme separatorColor].CGColor;
     panel.clipsToBounds = YES;
+    panel.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
     [self addSubview:panel];
 
     for (NSUInteger i = 0; i < [_qualities count]; i++) {
@@ -63,7 +78,7 @@
             [panel addSubview:line];
         }
     }
-    [window addSubview:self];
+    [host addSubview:self];
 }
 
 - (void)rowTapped:(UIButton *)sender {
