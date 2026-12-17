@@ -1,6 +1,8 @@
 #import "PPDynamicsViewController.h"
 #import <QuartzCore/QuartzCore.h>
 #import "PPTheme.h"
+#import "PPLoadingOverlayView.h"
+#import "PPStateFooterView.h"
 #import "PPDynamicAPI.h"
 #import "PPImageView.h"
 #import "PPCookieStore.h"
@@ -141,6 +143,8 @@
     UITableView *_tableView;
     UIView *_promptView;
     UILabel *_emptyLabel;
+    PPLoadingOverlayView *_loadingOverlay;
+    PPStateFooterView *_stateFooter;
     NSMutableArray *_items;
     NSString *_nextOffset;
     BOOL _hasMore;
@@ -173,6 +177,11 @@
     _emptyLabel.numberOfLines = 2;
     _emptyLabel.hidden = YES;
     [self.view addSubview:_emptyLabel];
+    _stateFooter = [[PPStateFooterView alloc] initWithFrame:CGRectMake(0.0, 0.0, bounds.size.width, 44.0)];
+    __weak PPDynamicsViewController *footerSelf = self;
+    _stateFooter.onRetry = ^{ [footerSelf reloadFeedReplace:YES]; };
+    _tableView.tableFooterView = _stateFooter;
+    _loadingOverlay = [[PPLoadingOverlayView alloc] initWithFrame:CGRectZero];
 
     _promptView = [[UIView alloc] initWithFrame:bounds];
     _promptView.backgroundColor = [PPTheme pageBackground];
@@ -207,6 +216,8 @@
         _promptView.hidden = NO;
         _tableView.hidden = YES;
         _emptyLabel.hidden = YES;
+        [_loadingOverlay hide];
+        [_stateFooter setState:PPStateFooterIdle text:@""];
         return;
     }
     _promptView.hidden = YES;
@@ -221,6 +232,8 @@
 - (void)reloadFeedReplace:(BOOL)replace {
     if (_loading || ![[PPCookieStore sharedStore] isLoggedIn]) return;
     _loading = YES;
+    if (replace && [_items count] == 0) [_loadingOverlay showWithText:@"正在加载动态..." inView:self.view];
+    [_stateFooter setState:PPStateFooterIdle text:@""];
     NSString *offset = replace ? @"" : (_nextOffset ?: @"");
     NSUInteger token = _loadToken + 1;
     _loadToken = token;
@@ -232,6 +245,7 @@
                 PPDynamicsViewController *strongSelf = weakSelf;
                 if (strongSelf == nil || token != strongSelf->_loadToken) return;
                 strongSelf->_loading = NO;
+                [strongSelf->_loadingOverlay hide];
                 if (result.apiCode == 0) {
                     if (replace) [strongSelf->_items removeAllObjects];
                     [strongSelf->_items addObjectsFromArray:result.items ?: @[]];
@@ -241,12 +255,16 @@
                     strongSelf->_hasMore = NO;
                     if ([strongSelf->_items count] == 0) {
                         strongSelf->_emptyLabel.text = [NSString stringWithFormat:@"动态加载失败（%ld）\n%@", (long)result.apiCode, result.message ?: @"请稍后重试"];
+                        [strongSelf->_stateFooter setState:PPStateFooterFailed text:@"动态加载失败，点击重试"];
                     }
                 }
                 strongSelf->_emptyLabel.hidden = ([strongSelf->_items count] > 0);
                 if ([strongSelf->_items count] == 0 && result.apiCode == 0) {
                     strongSelf->_emptyLabel.text = @"暂无关注动态";
                     strongSelf->_emptyLabel.hidden = NO;
+                    [strongSelf->_stateFooter setState:PPStateFooterNoMore text:@"暂无关注动态"];
+                } else if (result.apiCode == 0) {
+                    [strongSelf->_stateFooter setState:(strongSelf->_hasMore ? PPStateFooterIdle : PPStateFooterNoMore) text:(strongSelf->_hasMore ? @"点击加载更多" : @"没有更多了")];
                 }
                 [strongSelf->_tableView reloadData];
             });

@@ -1,5 +1,7 @@
 #import "PPUserVideoListViewController.h"
 #import "PPTheme.h"
+#import "PPLoadingOverlayView.h"
+#import "PPStateFooterView.h"
 #import "PPPersonalAPI.h"
 #import "PPCookieStore.h"
 #import "PPVideoCell.h"
@@ -12,6 +14,8 @@
     UITableView *_tableView;
     UIRefreshControl *_refreshControl;
     UILabel *_emptyLabel;
+    PPLoadingOverlayView *_loadingOverlay;
+    PPStateFooterView *_stateFooter;
     NSMutableArray *_items;
     NSInteger _page;
     BOOL _hasMore;
@@ -60,6 +64,15 @@
     _emptyLabel.numberOfLines = 2;
     _emptyLabel.text = @"正在加载...";
     [self.view addSubview:_emptyLabel];
+    _stateFooter = [[PPStateFooterView alloc] initWithFrame:CGRectMake(0.0, 0.0, bounds.size.width, 44.0)];
+    __weak PPUserVideoListViewController *footerSelf = self;
+    _stateFooter.onRetry = ^{
+        PPUserVideoListViewController *ss = footerSelf;
+        if (ss == nil) return;
+        if ([ss->_items count] > 0) [ss loadNextPageIfNeeded]; else [ss reloadList];
+    };
+    _tableView.tableFooterView = _stateFooter;
+    _loadingOverlay = [[PPLoadingOverlayView alloc] initWithFrame:CGRectZero];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -90,11 +103,13 @@
         _emptyLabel.hidden = NO;
         _refreshControl.hidden = YES;
         [_refreshControl endRefreshing];
+        [_loadingOverlay hide];
+        [_stateFooter setState:PPStateFooterIdle text:@""];
         [_tableView reloadData];
         return;
     }
     _refreshControl.hidden = NO;
-    if ([_items count] == 0 && ![_refreshControl isRefreshing]) _emptyLabel.hidden = NO;
+    if ([_items count] == 0 && ![_refreshControl isRefreshing]) { _emptyLabel.hidden = YES; [_loadingOverlay showWithText:@"正在加载..." inView:self.view]; } else { [_loadingOverlay hide]; }
     __weak PPUserVideoListViewController *weakSelf = self;
     PPUserVideoListKind kind = _kind;
     long long folderID = _folderID;
@@ -115,12 +130,16 @@
                 if (strongSelf == nil || token != strongSelf->_loadToken) return;
                 strongSelf->_loading = NO;
                 [strongSelf->_refreshControl endRefreshing];
+                [strongSelf->_loadingOverlay hide];
                 [strongSelf->_items setArray:items ?: @[]];
                 strongSelf->_hasMore = (kind == PPUserVideoListKindFav && hasMore);
                 strongSelf->_page = 1;
                 strongSelf->_emptyLabel.hidden = ([strongSelf->_items count] > 0);
                 if ([strongSelf->_items count] == 0) {
                     strongSelf->_emptyLabel.text = error != nil ? @"加载失败，请检查网络后下拉重试" : @"暂无内容";
+                    [strongSelf->_stateFooter setState:(error != nil ? PPStateFooterFailed : PPStateFooterNoMore) text:(error != nil ? @"加载失败，点击重试" : @"暂无内容")];
+                } else {
+                    [strongSelf->_stateFooter setState:(strongSelf->_hasMore ? PPStateFooterIdle : PPStateFooterNoMore) text:(strongSelf->_hasMore ? @"点击加载更多" : @"没有更多了")];
                 }
                 [strongSelf->_tableView reloadData];
             });
@@ -131,6 +150,7 @@
 - (void)loadNextPageIfNeeded {
     if (_loading || !_hasMore || _kind != PPUserVideoListKindFav) return;
     _loading = YES;
+    [_stateFooter setState:PPStateFooterLoading text:@"正在加载更多..."];
     NSInteger nextPage = _page + 1;
     long long folderID = _folderID;
     NSUInteger token = _loadToken;
@@ -148,6 +168,7 @@
                     strongSelf->_page = nextPage;
                 }
                 strongSelf->_hasMore = hasMore;
+                [strongSelf->_stateFooter setState:(hasMore ? PPStateFooterIdle : PPStateFooterNoMore) text:(hasMore ? @"点击加载更多" : @"没有更多了")];
                 [strongSelf->_tableView reloadData];
             });
         }

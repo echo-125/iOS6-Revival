@@ -5,6 +5,8 @@
 #import "PPFeedAPI.h"
 #import "PPImageView.h"
 #import "PPTheme.h"
+#import "PPLoadingOverlayView.h"
+#import "PPStateFooterView.h"
 
 @implementation PPSpaceViewController {
     long long _mid;
@@ -14,7 +16,8 @@
     UILabel *_signLabel;
     UILabel *_statsLabel;
     UITableView *_tableView;
-    UIButton *_loadMoreButton;
+    PPStateFooterView *_stateFooter;
+    PPLoadingOverlayView *_loadingOverlay;
     NSMutableArray *_items;
     NSDictionary *_card;
     NSInteger _page;
@@ -73,12 +76,15 @@
     _items = [[NSMutableArray alloc] init];
     _page = 1;
     _hasMore = YES;
-    _loadMoreButton = [UIButton buttonWithType:UIButtonTypeRoundedRect];
-    _loadMoreButton.frame = CGRectMake(0.0, 0.0, bounds.size.width, 40.0);
-    [_loadMoreButton setTitle:@"加载更多投稿" forState:UIControlStateNormal];
-    [_loadMoreButton addTarget:self action:@selector(loadMore) forControlEvents:UIControlEventTouchUpInside];
-    _tableView.tableFooterView = _loadMoreButton;
-    _loadMoreButton.hidden = YES;
+    _stateFooter = [[PPStateFooterView alloc] initWithFrame:CGRectMake(0.0, 0.0, bounds.size.width, 44.0)];
+    __weak PPSpaceViewController *footerSelf = self;
+    _stateFooter.onRetry = ^{
+        PPSpaceViewController *ss = footerSelf;
+        if (ss == nil) return;
+        if ([ss->_items count] > 0) [ss loadMore]; else [ss loadCardAndFirstPage];
+    };
+    _tableView.tableFooterView = _stateFooter;
+    _loadingOverlay = [[PPLoadingOverlayView alloc] initWithFrame:CGRectZero];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -89,6 +95,8 @@
 - (void)loadCardAndFirstPage {
     if (_loading) return;
     _loading = YES;
+    if ([_items count] == 0) [_loadingOverlay showWithText:@"正在加载 UP 主空间..." inView:self.view];
+    [_stateFooter setState:PPStateFooterIdle text:@""];
     long long mid = _mid;
     __weak PPSpaceViewController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
@@ -99,6 +107,7 @@
                 PPSpaceViewController *strongSelf = weakSelf;
                 if (strongSelf == nil) return;
                 strongSelf->_loading = NO;
+                [strongSelf->_loadingOverlay hide];
                 if (card != nil) [strongSelf applyCard:card];
                 if (page.apiCode == 0) {
                     [strongSelf->_items setArray:page.items];
@@ -109,8 +118,9 @@
                     strongSelf->_hasMore = NO;
                     strongSelf->_nameLabel.text = [NSString stringWithFormat:@"加载失败（%ld）", (long)page.apiCode];
                     strongSelf->_signLabel.text = @"请检查网络后返回重试";
+                    [strongSelf->_stateFooter setState:PPStateFooterFailed text:[NSString stringWithFormat:@"加载失败(%.0ld)，点击重试", (long)page.apiCode]];
                 }
-                strongSelf->_loadMoreButton.hidden = !strongSelf->_hasMore;
+                if (page.apiCode == 0) [strongSelf->_stateFooter setState:(strongSelf->_hasMore ? PPStateFooterIdle : PPStateFooterNoMore) text:(strongSelf->_hasMore ? @"点击加载更多投稿" : @"没有更多了")];
                 [strongSelf->_tableView reloadData];
             });
         }
@@ -145,8 +155,7 @@
 - (void)loadMore {
     if (_loading || !_hasMore) return;
     _loading = YES;
-    [_loadMoreButton setTitle:@"加载中..." forState:UIControlStateNormal];
-    _loadMoreButton.enabled = NO;
+    [_stateFooter setState:PPStateFooterLoading text:@"正在加载更多..."];
     long long mid = _mid;
     NSInteger page = _page + 1;
     __weak PPSpaceViewController *weakSelf = self;
@@ -157,15 +166,17 @@
                 PPSpaceViewController *strongSelf = weakSelf;
                 if (strongSelf == nil) return;
                 strongSelf->_loading = NO;
-                strongSelf->_loadMoreButton.enabled = YES;
                 if (result.apiCode == 0) {
                     [strongSelf->_items addObjectsFromArray:result.items];
                     strongSelf->_page = page;
                     strongSelf->_hasMore = ([result.items count] >= 30);
                     [strongSelf->_tableView reloadData];
                 }
-                [strongSelf->_loadMoreButton setTitle:strongSelf->_hasMore ? @"加载更多投稿" : @"没有更多了" forState:UIControlStateNormal];
-                strongSelf->_loadMoreButton.hidden = !strongSelf->_hasMore;
+                if (result.apiCode != 0) {
+                    [strongSelf->_stateFooter setState:PPStateFooterFailed text:[NSString stringWithFormat:@"加载失败(%.0ld)，点击重试", (long)result.apiCode]];
+                } else {
+                    [strongSelf->_stateFooter setState:(strongSelf->_hasMore ? PPStateFooterIdle : PPStateFooterNoMore) text:(strongSelf->_hasMore ? @"点击加载更多投稿" : @"没有更多了")];
+                }
             });
         }
     });

@@ -1,5 +1,7 @@
 #import "PPFavFolderViewController.h"
 #import "PPTheme.h"
+#import "PPLoadingOverlayView.h"
+#import "PPStateFooterView.h"
 #import "PPPersonalAPI.h"
 #import "PPCookieStore.h"
 #import "PPUserVideoListViewController.h"
@@ -7,6 +9,8 @@
 @implementation PPFavFolderViewController {
     UITableView *_tableView;
     UILabel *_emptyLabel;
+    PPLoadingOverlayView *_loadingOverlay;
+    PPStateFooterView *_stateFooter;
     NSMutableArray *_folders;
     BOOL _loading;
     BOOL _didAppear;
@@ -34,6 +38,11 @@
     _emptyLabel.numberOfLines = 2;
     _emptyLabel.text = @"正在加载...";
     [self.view addSubview:_emptyLabel];
+    _stateFooter = [[PPStateFooterView alloc] initWithFrame:CGRectMake(0.0, 0.0, bounds.size.width, 44.0)];
+    __weak PPFavFolderViewController *footerSelf = self;
+    _stateFooter.onRetry = ^{ [footerSelf loadFolders]; };
+    _tableView.tableFooterView = _stateFooter;
+    _loadingOverlay = [[PPLoadingOverlayView alloc] initWithFrame:CGRectZero];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -49,17 +58,24 @@
     PPCookieStore *store = [PPCookieStore sharedStore];
     if (!store.isLoggedIn) {
         _emptyLabel.text = @"请先登录账号后查看收藏夹";
+        _emptyLabel.hidden = NO;
+        [_loadingOverlay hide];
+        [_stateFooter setState:PPStateFooterIdle text:@""];
         return;
     }
     NSString *uid = store.activeUID;
     long long mid = [uid longLongValue];
     if (mid <= 0) {
         _emptyLabel.text = @"当前账号缺少 UID，无法读取收藏夹";
+        _emptyLabel.hidden = NO;
+        [_loadingOverlay hide];
+        [_stateFooter setState:PPStateFooterIdle text:@""];
         return;
     }
     _loading = YES;
-    _emptyLabel.hidden = NO;
-    _emptyLabel.text = @"正在加载收藏夹...";
+    _emptyLabel.hidden = YES;
+    [_loadingOverlay showWithText:@"正在加载收藏夹..." inView:self.view];
+    [_stateFooter setState:PPStateFooterIdle text:@""];
     __weak PPFavFolderViewController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         @autoreleasepool {
@@ -70,7 +86,13 @@
                 strongSelf->_loading = NO;
                 [strongSelf->_folders setArray:folders ?: @[]];
                 strongSelf->_emptyLabel.hidden = ([strongSelf->_folders count] > 0);
-                if ([strongSelf->_folders count] == 0) strongSelf->_emptyLabel.text = @"暂无收藏夹或加载失败";
+                [strongSelf->_loadingOverlay hide];
+                if ([strongSelf->_folders count] == 0) {
+                    strongSelf->_emptyLabel.text = @"暂无收藏夹或加载失败";
+                    [strongSelf->_stateFooter setState:PPStateFooterFailed text:@"暂无收藏夹或加载失败，点击重试"];
+                } else {
+                    [strongSelf->_stateFooter setState:PPStateFooterNoMore text:@"没有更多了"];
+                }
                 [strongSelf->_tableView reloadData];
             });
         }

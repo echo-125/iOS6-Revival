@@ -1,6 +1,8 @@
 #import "PPSearchViewController.h"
 #import <QuartzCore/QuartzCore.h>
 #import "PPTheme.h"
+#import "PPLoadingOverlayView.h"
+#import "PPStateFooterView.h"
 #import "PPFeedAPI.h"
 #import "PPVideoCell.h"
 #import "PPVideoDetailViewController.h"
@@ -69,6 +71,8 @@ typedef NS_ENUM(NSInteger, PPSearchState) {
     UIButton *_durationButton;
     UITableView *_tableView;
     UILabel *_emptyLabel;
+    PPLoadingOverlayView *_loadingOverlay;
+    PPStateFooterView *_stateFooter;
     NSMutableArray *_items;
     NSArray *_suggestions;
     NSArray *_hotWords;
@@ -167,6 +171,18 @@ typedef NS_ENUM(NSInteger, PPSearchState) {
     _emptyLabel.numberOfLines = 2;
     _emptyLabel.hidden = YES;
     [self.view addSubview:_emptyLabel];
+    _stateFooter = [[PPStateFooterView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, 44.0)];
+    __weak PPSearchViewController *footerSelf = self;
+    _stateFooter.onRetry = ^{
+        PPSearchViewController *ss = footerSelf;
+        if (ss == nil) return;
+        ss->_searchToken += 1;
+        NSUInteger token = ss->_searchToken;
+        BOOL hasItems = ([ss->_items count] > 0);
+        [ss fetchResultsForPage:(hasItems ? ss->_page + 1 : 1) replace:!hasItems token:token];
+    };
+    _tableView.tableFooterView = _stateFooter;
+    _loadingOverlay = [[PPLoadingOverlayView alloc] initWithFrame:CGRectZero];
 
     [self updateDurationTitle];
     _searchBar.showsCancelButton = NO;
@@ -329,6 +345,8 @@ typedef NS_ENUM(NSInteger, PPSearchState) {
     NSInteger sortIndex = _sortIndex;
     NSInteger durationIndex = _durationIndex;
     _searching = YES;
+    if (replace && [_items count] == 0) [_loadingOverlay showWithText:@"正在搜索..." inView:self.view]; else [_loadingOverlay hide];
+    [_stateFooter setState:PPStateFooterIdle text:@""];
     __weak PPSearchViewController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         @autoreleasepool {
@@ -344,6 +362,7 @@ typedef NS_ENUM(NSInteger, PPSearchState) {
                 PPSearchViewController *strongSelf = weakSelf;
                 if (strongSelf == nil || token != strongSelf->_searchToken) return;
                 strongSelf->_searching = NO;
+                [strongSelf->_loadingOverlay hide];
                 if (result.apiCode == 0) {
                     if (replace) [strongSelf->_items setArray:result.items ?: @[]];
                     else [strongSelf->_items addObjectsFromArray:result.items ?: @[]];
@@ -354,6 +373,13 @@ typedef NS_ENUM(NSInteger, PPSearchState) {
                     strongSelf->_hasMore = NO;
                 }
                 [strongSelf reloadData];
+                if (result.apiCode != 0) {
+                    [strongSelf->_stateFooter setState:PPStateFooterFailed text:@"搜索失败，点击重试"];
+                } else if (strongSelf->_hasMore) {
+                    [strongSelf->_stateFooter setState:PPStateFooterIdle text:@"点击加载更多"];
+                } else {
+                    [strongSelf->_stateFooter setState:PPStateFooterNoMore text:@"没有更多结果"];
+                }
             });
         }
     });
@@ -419,6 +445,7 @@ typedef NS_ENUM(NSInteger, PPSearchState) {
         _durationButton.hidden = (_mode != 0);
     }
     _tableView.backgroundColor = (results && _mode == 0 && _doubleColumn) ? [PPTheme groupBackground] : [PPTheme pageBackground];
+    if (!results) { [_loadingOverlay hide]; [_stateFooter setState:PPStateFooterIdle text:@""]; }
 }
 
 - (BOOL)isHotSection:(NSInteger)section {
