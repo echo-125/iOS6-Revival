@@ -79,6 +79,8 @@ static NSArray *PPQualityArray(id value) {
         _aid = PPLongLongValue([dictionary objectForKey:@"aid"]);
         _cid = PPLongLongValue([dictionary objectForKey:@"cid"]);
         _duration = (NSTimeInterval)PPLongLongValue([dictionary objectForKey:@"duration"]);
+        _pubdate = PPLongLongValue([dictionary objectForKey:@"pubdate"]);
+        _ctime = PPLongLongValue([dictionary objectForKey:@"ctime"]);
         _bvid = [bvid copy];
         _title = [[dictionary objectForKey:@"title"] isKindOfClass:[NSString class]] ? [dictionary objectForKey:@"title"] : @"";
         _pic = PPStringValue([dictionary objectForKey:@"pic"]) ?: @"";

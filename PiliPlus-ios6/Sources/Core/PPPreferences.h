@@ -17,6 +17,14 @@ typedef NS_ENUM(NSInteger, PPCDNMode) {
 
 @property (nonatomic, assign) BOOL doubleColumn;
 @property (nonatomic, assign) PPCDNMode cdnMode;
+@property (nonatomic, assign) NSInteger defaultQuality;      // 64=720P (default), 16=360P
+@property (nonatomic, assign) BOOL autoPlayNext;             // default YES
+@property (nonatomic, assign) BOOL autoResume;               // default YES
+@property (nonatomic, assign) NSInteger routePreference;     // 0 auto/TV-first, 1 TV-first, 2 Web-first
+@property (nonatomic, assign) float defaultSpeed;            // 0.75/1.0/1.25/1.5
+@property (nonatomic, assign) NSInteger doubleTapSeekSeconds;// 5/10/15/20
+@property (nonatomic, assign) NSInteger imageCacheLimitMB;   // 32/64/128/256
+@property (nonatomic, assign) NSInteger videoCacheLimitMB;   // 64/128/256/512
 
 + (NSArray *)orderedCDNModes;
 + (NSString *)displayNameForCDNMode:(PPCDNMode)mode;

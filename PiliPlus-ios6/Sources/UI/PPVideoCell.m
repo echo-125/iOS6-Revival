@@ -51,7 +51,7 @@ static NSString *PPDurationString(NSTimeInterval duration) {
 - (void)configureWithItem:(PPFeedVideoItem *)item {
     _titleLabel.text = item.title;
     _ownerLabel.text = [NSString stringWithFormat:@"UP主  %@", item.ownerName.length > 0 ? item.ownerName : @"未知"];
-    _metaLabel.text = [NSString stringWithFormat:@"%@ 播放 · %@", [PPTheme countString:item.viewCount], item.bvid];
+    _metaLabel.text = [NSString stringWithFormat:@"%@ · %@ 播放", item.ownerName.length > 0 ? item.ownerName : @"未知 UP 主", [PPTheme countString:item.viewCount]];
     _durationLabel.text = PPDurationString(item.duration);
     [_cover setImageURLString:item.pic width:320 height:200];
 }

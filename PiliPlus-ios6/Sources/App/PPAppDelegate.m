@@ -2,6 +2,8 @@
 #import "PPNetworkClient.h"
 #import "PPRootTabBarController.h"
 #import "PPImageCache.h"
+#import "PPPreferences.h"
+#import "PPVideoAccelCache.h"
 
 #ifdef ENABLE_AUTOTEST
 #import "PPAutotestRunner.h"
@@ -35,6 +37,10 @@ static void PPAppendLogLine(NSString *line) {
 
     PPAppendLogLine([NSString stringWithFormat:@"=== launch: iOS %@ on %@ ===",
         [[UIDevice currentDevice] systemVersion], [[UIDevice currentDevice] model]]);
+
+    PPPreferences *prefs = [PPPreferences sharedPreferences];
+    [[PPImageCache sharedCache] setMaxDiskBytes:(unsigned long long)prefs.imageCacheLimitMB * 1024ULL * 1024ULL];
+    [[PPVideoAccelCache sharedCache] setMaxDiskBytes:(unsigned long long)prefs.videoCacheLimitMB * 1024ULL * 1024ULL];
 
     PPNetworkClient *network = [PPNetworkClient sharedClient];
     [network prepare];

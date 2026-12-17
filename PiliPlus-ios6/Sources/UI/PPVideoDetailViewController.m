@@ -11,6 +11,8 @@
 #import "PPVideoAccelCache.h"
 #import "PPProgressStore.h"
 #import "PPNetworkClient.h"
+#import "PPPreferences.h"
+#import "PPQualityMenuView.h"
 #import "PPImageView.h"
 #import "PPImageCache.h"
 #import "PPVideoCell.h"
@@ -48,6 +50,7 @@ static void PPDetailATLog(NSString *format, ...) {
 
 static NSString *PPQualityLabel(NSInteger quality) {
     switch (quality) {
+        case 80: return @"1080P";
         case 64: return @"720P";
         case 32: return @"480P";
         case 16: return @"360P";
@@ -105,7 +108,10 @@ static NSString *PPSpeedLabel(float rate) {
     UIView *_commentsContainer;
     UIScrollView *_infoScrollView;
     UITableView *_commentsTable;
-    UISegmentedControl *_commentSort;
+    UILabel *_commentsHeaderLabel;
+    UIButton *_commentSortButton;
+    NSInteger _commentSortMode;
+    NSTimer *_commentSortDebounce;
     UIButton *_commentsMoreButton;
     UILabel *_commentsEmptyLabel;
     NSMutableArray *_comments;
@@ -139,6 +145,7 @@ static NSString *PPSpeedLabel(float rate) {
     NSUInteger _routeGeneration;
     BOOL _wasPlayingBeforeDisappear;
     BOOL _cloudResumeApplied;
+    BOOL _ended;
 }
 @end
 
@@ -150,9 +157,9 @@ static NSString *PPSpeedLabel(float rate) {
         _bvid = [bvid copy] ?: @"";
         _cloudProgress = 0.0;
         _hasCloudProgress = NO;
-        _selectedQN = 64; // 720P first; displayed label always reflects server quality.
+        _selectedQN = [[PPPreferences sharedPreferences] defaultQuality]; // 720P default; label reflects server quality.
         _displayedQualityLabel = @"";
-        _playbackRate = 1.0f;
+        _playbackRate = [[PPPreferences sharedPreferences] defaultSpeed];
         _pages = @[];
         _related = @[];
         _routes = @[];
@@ -257,13 +264,21 @@ static NSString *PPSpeedLabel(float rate) {
     _commentsContainer.backgroundColor = [PPTheme pageBackground];
     _commentsContainer.hidden = YES;
     [self.view addSubview:_commentsContainer];
-    _commentSort = [[UISegmentedControl alloc] initWithItems:@[@"按热度", @"按时间"]];
-    _commentSort.frame = CGRectMake(8.0, 4.0, width - 16.0, 26.0);
-    _commentSort.selectedSegmentIndex = 0;
-    _commentSort.tintColor = [PPTheme pinkColor];
-    [_commentSort addTarget:self action:@selector(commentSortChanged:) forControlEvents:UIControlEventValueChanged];
-    [_commentsContainer addSubview:_commentSort];
-    _commentsTable = [[UITableView alloc] initWithFrame:CGRectMake(0.0, 34.0, width, contentHeight - 34.0) style:UITableViewStylePlain];
+    _commentsHeaderLabel = [PPTheme labelWithFrame:CGRectMake(8.0, 6.0, width - 110.0, 16.0)
+                                              font:[PPTheme fontOfSize:11.5]
+                                             color:[PPTheme weakTextColor]];
+    [_commentsContainer addSubview:_commentsHeaderLabel];
+    _commentSortButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    _commentSortButton.frame = CGRectMake(width - 100.0, 2.0, 92.0, 24.0);
+    [_commentSortButton setTitleColor:[PPTheme blueColor] forState:UIControlStateNormal];
+    _commentSortButton.titleLabel.font = [PPTheme fontOfSize:12.0];
+    [_commentSortButton setTitle:@"最热 ▾" forState:UIControlStateNormal];
+    [_commentSortButton addTarget:self action:@selector(commentSortButtonTapped:) forControlEvents:UIControlEventTouchUpInside];
+    [_commentsContainer addSubview:_commentSortButton];
+    UIView *commentsHeaderLine = [[UIView alloc] initWithFrame:CGRectMake(0.0, 29.0, width, 0.5)];
+    commentsHeaderLine.backgroundColor = [PPTheme separatorColor];
+    [_commentsContainer addSubview:commentsHeaderLine];
+    _commentsTable = [[UITableView alloc] initWithFrame:CGRectMake(0.0, 30.0, width, contentHeight - 30.0) style:UITableViewStylePlain];
     _commentsTable.dataSource = self;
     _commentsTable.delegate = self;
     _commentsTable.backgroundColor = [PPTheme pageBackground];
@@ -299,7 +314,7 @@ static NSString *PPSpeedLabel(float rate) {
     [_playerContainer addSubview:_bottomBar];
 
     _backButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    [_backButton setTitle:@"返回" forState:UIControlStateNormal];
+    [_backButton setImage:[UIImage imageNamed:@"player_back_white"] forState:UIControlStateNormal];
     [_backButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     _backButton.titleLabel.font = [PPTheme fontOfSize:11.0];
     [_backButton addTarget:self action:@selector(backTapped:) forControlEvents:UIControlEventTouchUpInside];
@@ -322,7 +337,7 @@ static NSString *PPSpeedLabel(float rate) {
     [_topBar addSubview:_speedButton];
 
     _playButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    [_playButton setTitle:@"暂停" forState:UIControlStateNormal];
+    [_playButton setImage:[UIImage imageNamed:@"player_play_white"] forState:UIControlStateNormal];
     [_playButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     _playButton.titleLabel.font = [PPTheme fontOfSize:10.5];
     _playButton.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.5];
@@ -346,7 +361,7 @@ static NSString *PPSpeedLabel(float rate) {
     _durationLabel.textAlignment = NSTextAlignmentRight;
     [_bottomBar addSubview:_durationLabel];
     _fullscreenButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    [_fullscreenButton setTitle:@"全屏" forState:UIControlStateNormal];
+    [_fullscreenButton setImage:[UIImage imageNamed:@"player_fullscreen_white"] forState:UIControlStateNormal];
     [_fullscreenButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     _fullscreenButton.titleLabel.font = [PPTheme fontOfSize:10.5];
     _fullscreenButton.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.5];
@@ -358,17 +373,17 @@ static NSString *PPSpeedLabel(float rate) {
 - (void)layoutPlayerControlsForSize:(CGSize)size {
     CGFloat w = size.width;
     CGFloat h = size.height;
-    _topBar.frame = CGRectMake(0.0, 0.0, w, 34.0);
-    _bottomBar.frame = CGRectMake(0.0, h - 34.0, w, 34.0);
-    _backButton.frame = CGRectMake(2.0, 3.0, 40.0, 28.0);
-    _overlayTitleLabel.frame = CGRectMake(46.0, 6.0, w - 46.0 - 124.0, 22.0);
-    _qualityButton.frame = CGRectMake(w - 122.0, 4.0, 58.0, 26.0);
-    _speedButton.frame = CGRectMake(w - 60.0, 4.0, 56.0, 26.0);
-    _playButton.frame = CGRectMake(2.0, 3.0, 44.0, 28.0);
-    _currentLabel.frame = CGRectMake(47.0, 9.0, 34.0, 16.0);
-    _slider.frame = CGRectMake(82.0, 5.0, w - 82.0 - 122.0, 24.0);
-    _durationLabel.frame = CGRectMake(w - 122.0, 9.0, 64.0, 16.0);
-    _fullscreenButton.frame = CGRectMake(w - 52.0, 3.0, 48.0, 28.0);
+    _topBar.frame = CGRectMake(0.0, 0.0, w, 44.0);
+    _bottomBar.frame = CGRectMake(0.0, h - 44.0, w, 44.0);
+    _backButton.frame = CGRectMake(2.0, 0.0, 44.0, 44.0);
+    _overlayTitleLabel.frame = CGRectMake(50.0, 11.0, w - 50.0 - 124.0, 22.0);
+    _qualityButton.frame = CGRectMake(w - 122.0, 9.0, 58.0, 26.0);
+    _speedButton.frame = CGRectMake(w - 60.0, 9.0, 56.0, 26.0);
+    _playButton.frame = CGRectMake(2.0, 0.0, 44.0, 44.0);
+    _currentLabel.frame = CGRectMake(50.0, 14.0, 34.0, 16.0);
+    _slider.frame = CGRectMake(86.0, 10.0, w - 86.0 - 122.0, 24.0);
+    _durationLabel.frame = CGRectMake(w - 122.0, 14.0, 64.0, 16.0);
+    _fullscreenButton.frame = CGRectMake(w - 46.0, 0.0, 44.0, 44.0);
     _statusOverlayLabel.frame = CGRectMake(8.0, (h - 40.0) / 2.0, w - 16.0, 40.0);
     _toastLabel.frame = CGRectMake((w - 170.0) / 2.0, h - 62.0, 170.0, 24.0);
     _backButton.titleEdgeInsets = UIEdgeInsetsZero;
@@ -517,6 +532,7 @@ static NSString *PPSpeedLabel(float rate) {
 - (void)startPlaybackForCurrentPageUsingResume:(BOOL)useResume {
     if (_viewInfo == nil || _loadingPlayback) return;
     _loadingPlayback = YES;
+    _ended = NO;
     [self invalidateFallbackTimer];
     NSString *oldToken = _sessionToken;
     _sessionToken = nil;
@@ -532,7 +548,7 @@ static NSString *PPSpeedLabel(float rate) {
         _statusOverlayLabel.hidden = NO;
         return;
     }
-    if (useResume) {
+    if (useResume && [[PPPreferences sharedPreferences] autoResume]) {
         _cloudResumeApplied = NO;
         NSTimeInterval local = [[PPProgressStore sharedStore] resumePositionForBvid:_bvid cid:_currentCid];
         NSTimeInterval position = local;
@@ -552,7 +568,8 @@ static NSString *PPSpeedLabel(float rate) {
         @autoreleasepool {
             NSArray *probed = [[PPVideoAPI sharedAPI] probePlayUrlsWithAid:aid bvid:bvid cid:cid qn:qn error:NULL];
             NSMutableArray *ordered = [NSMutableArray array];
-            NSArray *names = @[@"C", @"A", @"B"]; // P0: Route C (TV, fastest ~1.5s) first, then A, then B
+            NSInteger routePref = [[PPPreferences sharedPreferences] routePreference];
+            NSArray *names = (routePref == 2) ? @[@"A", @"C", @"B"] : @[@"C", @"A", @"B"]; // 0/1 TV-first, 2 Web-first
             for (NSString *name in names) {
                 for (PPVideoPlayRouteResult *r in probed) {
                     if ([r.routeName isEqualToString:name] && [[PPVideoAPI class] isPlayableRoute:r]) {
@@ -759,7 +776,9 @@ static NSString *PPSpeedLabel(float rate) {
         [self updatePlayButton];
         return;
     }
+    if (![[PPPreferences sharedPreferences] autoPlayNext]) { _handlingEnd = NO; return; }
     _handlingEnd = YES;
+    _ended = YES;
     PPDetailATLog(@"DETAIL_END route=%@ time=%.1f", _currentRoute.routeName, _player.currentTime);
     [self saveProgress];
     if ([_pages count] > _pageIndex + 1) {
@@ -833,7 +852,8 @@ static NSString *PPSpeedLabel(float rate) {
 }
 
 - (void)updatePlayButton {
-    [_playButton setTitle:_player.playing ? @"暂停" : @"播放" forState:UIControlStateNormal];
+    NSString *icon = _ended ? @"player_replay_white" : (_player.playing ? @"player_pause_white" : @"player_play_white");
+    [_playButton setImage:[UIImage imageNamed:icon] forState:UIControlStateNormal];
 }
 
 - (void)showControls {
@@ -886,8 +906,9 @@ static NSString *PPSpeedLabel(float rate) {
     CGPoint point = [recognizer locationInView:_playerContainer];
     CGFloat width = _playerContainer.bounds.size.width;
     if (width <= 0.0) return;
-    if (point.x < width / 3.0) [self seekBy:-10.0];
-    else if (point.x > width * 2.0 / 3.0) [self seekBy:10.0];
+    NSTimeInterval step = (NSTimeInterval)[[PPPreferences sharedPreferences] doubleTapSeekSeconds];
+    if (point.x < width / 3.0) [self seekBy:-step];
+    else if (point.x > width * 2.0 / 3.0) [self seekBy:step];
     else [self togglePlayPause:nil];
     [self showControls];
 }
@@ -920,6 +941,16 @@ static NSString *PPSpeedLabel(float rate) {
     (void)sender;
     if (!_player.ready) return;
     [self showControls];
+    if (_ended) {
+        _ended = NO;
+        [_player seekToTime:0.0 completion:^(BOOL finished, NSTimeInterval ms) {
+            (void)finished; (void)ms;
+            [_player play];
+            [self updatePlayButton];
+        }];
+        [self updatePlayButton];
+        return;
+    }
     if (_player.playing) {
         [_player pause];
         [self saveProgress];
@@ -976,17 +1007,39 @@ static NSString *PPSpeedLabel(float rate) {
 - (void)selectQuality:(id)sender {
     (void)sender;
     if (_loadingPlayback || _currentRoute == nil || _player.mediaTag == nil) return;
-    NSInteger nextQN = (_selectedQN == 64) ? 16 : 64;
+    // P1-2: strictly expose only the single-file MP4 qualities proven on-device
+    // (720P=64, 360P=16). 1080P/480P are never offered (qn80 probe: actualQ=64).
+    NSMutableArray *quals = [NSMutableArray array];
+    for (NSNumber *q in _currentRoute.acceptQualities) {
+        NSInteger v = [q integerValue];
+        if ((v == 64 || v == 16) && ![quals containsObject:q]) [quals addObject:q];
+    }
+    if ([quals count] == 0) { [quals addObject:@64]; [quals addObject:@16]; }
+    [quals sortUsingComparator:^NSComparisonResult(NSNumber *a, NSNumber *b) {
+        NSInteger va = [a integerValue], vb = [b integerValue];
+        if (va == vb) return NSOrderedSame;
+        return va > vb ? NSOrderedAscending : NSOrderedDescending;
+    }];
+    NSInteger current = _currentRoute.quality > 0 ? _currentRoute.quality : _selectedQN;
+    [self showControls];
+    PPQualityMenuView *menu = [[PPQualityMenuView alloc] initWithQualities:quals current:current];
+    __weak PPVideoDetailViewController *weakSelf = self;
+    menu.onSelect = ^(NSInteger qn) { [weakSelf switchQualityToQN:qn]; };
+    [menu show];
+}
+
+- (void)switchQualityToQN:(NSInteger)qn {
+    if (_loadingPlayback || qn == _selectedQN) return;
     NSTimeInterval position = _player.currentTime;
     BOOL wasPlaying = _player.playing;
     [self showControls];
     [self saveProgress];
     [self reportHeartbeatWithEvent:@"quality_switch"];
-    _selectedQN = nextQN;
+    _selectedQN = qn;
     _pendingSeekTime = position;
     _pendingSeekPending = (position >= 1.0);
     _autoPlayOnReady = wasPlaying;
-    [self showToast:[NSString stringWithFormat:@"切换至 %@", PPQualityLabel(nextQN)]];
+    [self showToast:[NSString stringWithFormat:@"正在切换至 %@…", PPQualityLabel(qn)]];
     [self startPlaybackForCurrentPageUsingResume:NO];
 }
 
@@ -1018,7 +1071,7 @@ static NSString *PPSpeedLabel(float rate) {
     [_player layoutPlayerLayerInView:_playerContainer];
     [[UIApplication sharedApplication] setStatusBarHidden:YES withAnimation:UIStatusBarAnimationNone];
     if (self.navigationController != nil) [self.navigationController setNavigationBarHidden:YES animated:NO];
-    [_fullscreenButton setTitle:@"退出" forState:UIControlStateNormal];
+    [_fullscreenButton setImage:[UIImage imageNamed:@"player_fullscreen_exit_white"] forState:UIControlStateNormal];
     [self showControls];
 }
 
@@ -1045,7 +1098,7 @@ static NSString *PPSpeedLabel(float rate) {
     }
     [self.view setNeedsLayout];
     [self.view layoutIfNeeded];
-    [_fullscreenButton setTitle:@"全屏" forState:UIControlStateNormal];
+    [_fullscreenButton setImage:[UIImage imageNamed:@"player_fullscreen_white"] forState:UIControlStateNormal];
     [self showControls];
 }
 
@@ -1104,6 +1157,18 @@ static NSString *PPSpeedLabel(float rate) {
                   [PPTheme countString:_viewInfo.coinCount], [PPTheme countString:_viewInfo.favoriteCount]];
     [_infoScrollView addSubview:stats];
     y += 20.0;
+
+    // P1-4: dedicated weak meta line (does not compete with the 304pt stats row).
+    NSString *dateText = [PPTheme dateStringForTimestamp:_viewInfo.pubdate];
+    NSString *durationText = [PPTheme durationString:_viewInfo.duration];
+    UILabel *publishMeta = [PPTheme labelWithFrame:CGRectMake(labelX, y, labelWidth, 14.0)
+                                            font:[PPTheme fontOfSize:10.5]
+                                           color:[PPTheme weakTextColor]];
+    publishMeta.text = [dateText length] > 0
+        ? [NSString stringWithFormat:@"%@ 发布 · 时长 %@", dateText, durationText]
+        : [NSString stringWithFormat:@"时长 %@", durationText];
+    [_infoScrollView addSubview:publishMeta];
+    y += 16.0;
 
     if ([_pages count] > 1) {
         UIScrollView *pageScroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0.0, y, width, 34.0)];
@@ -1237,6 +1302,7 @@ static NSString *PPSpeedLabel(float rate) {
 
 - (void)reloadComments {
     if (_viewInfo == nil) return;
+    [self updateCommentsHeader];
     [_comments removeAllObjects];
     [_commentHeights removeAllObjects];
     _commentsPage = 0;
@@ -1256,7 +1322,7 @@ static NSString *PPSpeedLabel(float rate) {
     (void)sender;
     if (_commentsLoading || !_commentsHasMore || _viewInfo == nil) return;
     _commentsLoading = YES;
-    BOOL hot = (_commentSort.selectedSegmentIndex == 0);
+    BOOL hot = (_commentSortMode == 0);
     long long aid = _viewInfo.aid;
     NSInteger nextPage = _commentsPage + 1;
     NSString *paginationOffset = [_commentsNextOffset copy] ?: @"";
@@ -1301,6 +1367,7 @@ static NSString *PPSpeedLabel(float rate) {
                 PPVideoDetailViewController *strongSelf = weakSelf;
                 if (strongSelf == nil) return;
                 strongSelf->_commentsLoading = NO;
+                strongSelf->_commentSortButton.enabled = YES;
                 NSArray *items = result.items;
                 if (result.apiCode == 0 && [items count] > 0) {
                     strongSelf->_commentsPage = nextPage;
@@ -1334,9 +1401,27 @@ static NSString *PPSpeedLabel(float rate) {
     });
 }
 
-- (void)commentSortChanged:(id)sender {
+- (void)commentSortButtonTapped:(id)sender {
     (void)sender;
+    _commentSortMode = (_commentSortMode == 0) ? 1 : 0;
+    [self updateCommentsHeader];
+    if (_commentSortDebounce != nil) [_commentSortDebounce invalidate];
+    _commentSortDebounce = [NSTimer scheduledTimerWithTimeInterval:0.35 target:self selector:@selector(commentSortDebounceFired:) userInfo:nil repeats:NO];
+}
+
+- (void)commentSortDebounceFired:(NSTimer *)timer {
+    (void)timer;
+    _commentSortDebounce = nil;
+    _commentSortButton.enabled = NO;
+    _commentsEmptyLabel.text = @"正在加载评论...";
+    _commentsEmptyLabel.hidden = NO;
     [self reloadComments];
+}
+
+- (void)updateCommentsHeader {
+    long long count = _viewInfo != nil ? _viewInfo.replyCount : 0;
+    _commentsHeaderLabel.text = [NSString stringWithFormat:@"全部评论 %@", [PPTheme countString:count]];
+    [_commentSortButton setTitle:(_commentSortMode == 0 ? @"最热 ▾" : @"最新 ▾") forState:UIControlStateNormal];
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
@@ -1398,6 +1483,7 @@ static NSString *PPSpeedLabel(float rate) {
     [super viewWillDisappear:animated];
     PPDetailATLog(@"DETAIL_WILL_DISAPPEAR after_super self=%p", self);
     if (_hideTimer != nil) { [_hideTimer invalidate]; _hideTimer = nil; }
+    if (_commentSortDebounce != nil) { [_commentSortDebounce invalidate]; _commentSortDebounce = nil; }
     PPDetailATLog(@"DETAIL_WILL_DISAPPEAR after_hide_timer");
     [self invalidateFallbackTimer];
     PPDetailATLog(@"DETAIL_WILL_DISAPPEAR after_fallback_timer");
@@ -1484,6 +1570,7 @@ static NSString *PPSpeedLabel(float rate) {
     if (_hideTimer != nil) [_hideTimer invalidate];
     if (_fallbackTimer != nil) [_fallbackTimer invalidate];
     if (_toastTimer != nil) [_toastTimer invalidate];
+    if (_commentSortDebounce != nil) [_commentSortDebounce invalidate];
     if (_fullscreenOverlay != nil) [_fullscreenOverlay removeFromSuperview];
     if (_isFullscreenMode) {
         _isFullscreenMode = NO;

@@ -21,6 +21,7 @@
 + (NSString *)durationString:(NSTimeInterval)seconds;
 + (NSString *)countString:(long long)value;
 + (NSString *)timeStringForTimestamp:(long long)timestamp;
++ (NSString *)dateStringForTimestamp:(long long)timestamp;
 + (NSString *)relativeTimeStringForTimestamp:(long long)timestamp;
 + (NSString *)emojiText:(NSString *)text;
 

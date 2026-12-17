@@ -56,6 +56,53 @@ def tab_icon(name, size, kind):
     return img.resize((size, size), Image.LANCZOS)
 
 
+
+def player_glyph(name, px, color):
+    s = px * 8
+    img = Image.new('RGBA', (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    col = (251, 114, 153, 255) if color == 'pink' else (255, 255, 255, 255)
+    w = max(2, int(s * 0.085))
+    if name == 'play':
+        d.polygon([(s*0.30, s*0.16), (s*0.30, s*0.84), (s*0.84, s*0.50)], fill=col)
+    elif name == 'pause':
+        d.rounded_rectangle([s*0.26, s*0.16, s*0.42, s*0.84], radius=int(s*0.03), fill=col)
+        d.rounded_rectangle([s*0.58, s*0.16, s*0.74, s*0.84], radius=int(s*0.03), fill=col)
+    elif name == 'back':
+        d.line([(s*0.64, s*0.20), (s*0.34, s*0.50), (s*0.64, s*0.80)], fill=col, width=w, joint="curve")
+    elif name == 'fullscreen':
+        L, R, T, B, ln = int(s*0.20), int(s*0.80), int(s*0.20), int(s*0.80), int(s*0.30)
+        d.line([(L,T),(L,T+ln)], fill=col, width=w); d.line([(L,T),(L+ln,T)], fill=col, width=w)
+        d.line([(R,T),(R,T+ln)], fill=col, width=w); d.line([(R,T),(R-ln,T)], fill=col, width=w)
+        d.line([(L,B),(L,B-ln)], fill=col, width=w); d.line([(L,B),(L+ln,B)], fill=col, width=w)
+        d.line([(R,B),(R,B-ln)], fill=col, width=w); d.line([(R,B),(R-ln,B)], fill=col, width=w)
+    elif name == 'fullscreen_exit':
+        L, R, T, B, ln = int(s*0.32), int(s*0.68), int(s*0.32), int(s*0.68), int(s*0.22)
+        d.line([(L,T),(L,T-ln)], fill=col, width=w); d.line([(L,T),(L-ln,T)], fill=col, width=w)
+        d.line([(R,T),(R,T-ln)], fill=col, width=w); d.line([(R,T),(R+ln,T)], fill=col, width=w)
+        d.line([(L,B),(L,B+ln)], fill=col, width=w); d.line([(L,B),(L-ln,B)], fill=col, width=w)
+        d.line([(R,B),(R,B+ln)], fill=col, width=w); d.line([(R,B),(R+ln,B)], fill=col, width=w)
+    elif name == 'replay':
+        d.arc([s*0.22, s*0.22, s*0.78, s*0.78], start=40, end=330, fill=col, width=w)
+        d.polygon([(s*0.70, s*0.08), (s*0.92, s*0.30), (s*0.60, s*0.34)], fill=col)
+    elif name == 'check':
+        d.line([(s*0.24, s*0.52), (s*0.44, s*0.72), (s*0.78, s*0.28)], fill=col, width=max(w, int(s*0.11)), joint="curve")
+    elif name == 'image_broken':
+        d.rounded_rectangle([s*0.14, s*0.20, s*0.86, s*0.80], radius=int(s*0.05), outline=col, width=max(2, int(s*0.055)))
+        d.ellipse([s*0.27, s*0.31, s*0.39, s*0.43], fill=col)
+        d.line([(s*0.28, s*0.72), (s*0.50, s*0.48), (s*0.70, s*0.72)], fill=col, width=max(2, int(s*0.05)))
+        d.line([(s*0.64, s*0.22), (s*0.50, s*0.50), (s*0.68, s*0.78)], fill=col, width=max(2, int(s*0.05)))
+    return img.resize((px, px), Image.LANCZOS)
+
+
+def generate_player_icons():
+    names = ['play', 'pause', 'back', 'fullscreen', 'fullscreen_exit', 'replay', 'check', 'image_broken']
+    for name in names:
+        for color in ['white', 'pink']:
+            player_glyph(name, 22, color).save(os.path.join(RES, 'player_%s_%s.png' % (name, color)))
+            player_glyph(name, 44, color).save(os.path.join(RES, 'player_%s_%s@2x.png' % (name, color)))
+
+
 def main():
     os.makedirs(RES, exist_ok=True)
     for name, size in [('Icon.png', 57), ('Icon@2x.png', 114), ('Icon-Small.png', 29), ('Icon-Small@2x.png', 58)]:
@@ -63,7 +110,8 @@ def main():
     for kind in ['home', 'search', 'dynamics', 'me']:
         tab_icon(kind, 30, kind).save(os.path.join(RES, 'tab_%s.png' % kind))
         tab_icon(kind, 60, kind).save(os.path.join(RES, 'tab_%s@2x.png' % kind))
-    print('generated app icons and 4 tab glyph pairs in', RES)
+    generate_player_icons()
+    print('generated app icons, 4 tab glyph pairs, and player icons in', RES)
 
 
 if __name__ == '__main__':

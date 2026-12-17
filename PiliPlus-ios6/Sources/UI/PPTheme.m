@@ -72,6 +72,14 @@ static UIColor *PPHexColor(unsigned int hex) {
     return [formatter stringFromDate:date];
 }
 
++ (NSString *)dateStringForTimestamp:(long long)timestamp {
+    if (timestamp <= 0) return @"";
+    NSDate *date = [NSDate dateWithTimeIntervalSince1970:(NSTimeInterval)timestamp];
+    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+    [formatter setDateFormat:@"yyyy-MM-dd"];
+    return [formatter stringFromDate:date];
+}
+
 + (NSString *)relativeTimeStringForTimestamp:(long long)timestamp {
     if (timestamp <= 0) return @"";
     NSTimeInterval delta = [[NSDate date] timeIntervalSince1970] - (NSTimeInterval)timestamp;

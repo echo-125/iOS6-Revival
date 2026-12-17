@@ -11,6 +11,8 @@
 @property (nonatomic, assign, readonly) long long aid;
 @property (nonatomic, assign, readonly) long long cid;
 @property (nonatomic, assign, readonly) NSTimeInterval duration;
+@property (nonatomic, assign, readonly) long long pubdate;
+@property (nonatomic, assign, readonly) long long ctime;
 @property (nonatomic, copy, readonly) NSString *bvid;
 @property (nonatomic, copy, readonly) NSString *title;
 @property (nonatomic, copy, readonly) NSString *pic;

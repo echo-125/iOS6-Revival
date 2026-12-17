@@ -53,6 +53,7 @@ PP_SOURCES = \
 	Sources/UI/PPTheme.m \
 	Sources/UI/PPVideoCell.m \
 	Sources/UI/PPVideoDetailViewController.m \
+	Sources/UI/PPQualityMenuView.m \
 	Sources/UI/PPReplyThreadViewController.m \
 	Sources/UI/PPSpaceViewController.m \
 	Sources/UI/PPTVLoginViewController.m \

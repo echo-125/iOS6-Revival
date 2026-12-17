@@ -4,10 +4,11 @@
 #import "PPQueryCodec.h"
 
 static const unsigned long long PPVideoChunkBytes = 256 * 1024;
-static const unsigned long long PPVideoDefaultMaxBytes = 64ULL * 1024ULL * 1024ULL;
+static const unsigned long long PPVideoDefaultMaxBytes = 128ULL * 1024ULL * 1024ULL;
 static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
 
 @implementation PPVideoAccelCache {
+    unsigned long long _maxDiskBytes;
     NSLock *_lock;
     NSString *_directory;
     NSMutableDictionary *_totals;
@@ -404,6 +405,13 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
     _bytesStored = 0;
     _cachedBytes = 0;
     _usageInitialized = YES;
+    [_lock unlock];
+}
+
+- (void)setMaxDiskBytes:(unsigned long long)maxDiskBytes {
+    [_lock lock];
+    _maxDiskBytes = maxDiskBytes > 0 ? maxDiskBytes : PPVideoDefaultMaxBytes;
+    if (_cachedBytes > _maxDiskBytes) [self evictLocked];
     [_lock unlock];
 }
 

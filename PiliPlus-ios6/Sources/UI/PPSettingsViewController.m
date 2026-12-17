@@ -7,6 +7,8 @@
 @interface PPSettingsViewController () {
     UITableView *_tableView;
     UISwitch *_layoutSwitch;
+    UISwitch *_autoPlayNextSwitch;
+    UISwitch *_autoResumeSwitch;
     UILabel *_footerLabel;
 }
 @end
@@ -24,9 +26,14 @@
     _tableView.backgroundColor = [PPTheme groupBackground];
     _tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:_tableView];
+
     _layoutSwitch = [[UISwitch alloc] init];
-    _layoutSwitch.on = [[PPPreferences sharedPreferences] doubleColumn];
     [_layoutSwitch addTarget:self action:@selector(layoutSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+    _autoPlayNextSwitch = [[UISwitch alloc] init];
+    [_autoPlayNextSwitch addTarget:self action:@selector(autoPlayNextChanged:) forControlEvents:UIControlEventValueChanged];
+    _autoResumeSwitch = [[UISwitch alloc] init];
+    [_autoResumeSwitch addTarget:self action:@selector(autoResumeChanged:) forControlEvents:UIControlEventValueChanged];
+
     _footerLabel = [PPTheme labelWithFrame:CGRectMake(0.0, 0.0, bounds.size.width, 44.0)
                                      font:[PPTheme fontOfSize:11.5]
                                     color:[PPTheme weakTextColor]];
@@ -37,7 +44,10 @@
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    _layoutSwitch.on = [[PPPreferences sharedPreferences] doubleColumn];
+    PPPreferences *p = [PPPreferences sharedPreferences];
+    _layoutSwitch.on = p.doubleColumn;
+    _autoPlayNextSwitch.on = p.autoPlayNext;
+    _autoResumeSwitch.on = p.autoResume;
     [_tableView reloadData];
 }
 
@@ -45,32 +55,38 @@
     [PPPreferences sharedPreferences].doubleColumn = sender.on;
     [[NSNotificationCenter defaultCenter] postNotificationName:@"PPLayoutPreferenceChangedNotification" object:nil];
 }
+- (void)autoPlayNextChanged:(UISwitch *)sender { [PPPreferences sharedPreferences].autoPlayNext = sender.on; }
+- (void)autoResumeChanged:(UISwitch *)sender { [PPPreferences sharedPreferences].autoResume = sender.on; }
 
 - (NSString *)sizeStringForBytes:(unsigned long long)bytes {
     return [NSString stringWithFormat:@"%.2f MB", (double)bytes / (1024.0 * 1024.0)];
 }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 4; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 6; }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == 0) return 1;
-    if (section == 1) return (NSInteger)[[PPPreferences orderedCDNModes] count];
-    if (section == 2) return 3;
+    if (section == 0) return 6;
+    if (section == 1) return 1;
+    if (section == 2) return (NSInteger)[[PPPreferences orderedCDNModes] count];
+    if (section == 3) return 2;
+    if (section == 4) return 4;
     return 1;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     switch (section) {
-        case 0: return @"首页与搜索排版";
-        case 1: return @"视频 CDN 节点（手动偏好）";
-        case 2: return @"临时缓存";
+        case 0: return @"播放";
+        case 1: return @"首页与搜索排版";
+        case 2: return @"视频 CDN 节点（手动偏好）";
+        case 3: return @"缓存上限（修改后立即淘汰）";
+        case 4: return @"临时缓存与历史";
         default: return @"关于";
     }
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 1) return @"手动节点仅改写 upos-* 主机；Akamai 与 mcdn 始终保持原始 Host。";
-    if (section == 2) return @"图片临时缓存上限 32 MB，视频加速缓存上限 64 MB（有界 LRU）。点按对应行可清空。";
+    if (section == 2) return @"手动节点仅改写 upos-* 主机；Akamai 与 mcdn 始终保持原始 Host。";
+    if (section == 3) return @"图片默认 64 MB、视频默认 128 MB；超限按 LRU 自动淘汰。";
     return nil;
 }
 
@@ -86,20 +102,51 @@
     cell.detailTextLabel.font = [PPTheme fontOfSize:11.5];
     cell.detailTextLabel.textColor = [PPTheme weakTextColor];
     cell.detailTextLabel.text = @"";
+    PPPreferences *p = [PPPreferences sharedPreferences];
     if (indexPath.section == 0) {
+        cell.selectionStyle = UITableViewCellSelectionStyleGray;
+        if (indexPath.row == 0) {
+            cell.textLabel.text = @"视频默认分辨率";
+            cell.detailTextLabel.text = (p.defaultQuality == 16) ? @"360P" : @"720P";
+        } else if (indexPath.row == 1) {
+            cell.textLabel.text = @"开启自动连播";
+            cell.accessoryView = _autoPlayNextSwitch;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        } else if (indexPath.row == 2) {
+            cell.textLabel.text = @"开启自动续播";
+            cell.accessoryView = _autoResumeSwitch;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        } else if (indexPath.row == 3) {
+            cell.textLabel.text = @"首选取流路线";
+            cell.detailTextLabel.text = (p.routePreference == 2) ? @"Web 优先" : (p.routePreference == 1 ? @"TV 优先" : @"自动（TV 优先）");
+        } else if (indexPath.row == 4) {
+            cell.textLabel.text = @"默认倍速";
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%.2gx", p.defaultSpeed];
+        } else {
+            cell.textLabel.text = @"双击快进/快退";
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld s", (long)p.doubleTapSeekSeconds];
+        }
+    } else if (indexPath.section == 1) {
         cell.textLabel.text = @"双列宫格（关闭为单列）";
         cell.accessoryView = _layoutSwitch;
-    } else if (indexPath.section == 1) {
+    } else if (indexPath.section == 2) {
         NSInteger mode = [[[PPPreferences orderedCDNModes] objectAtIndex:indexPath.row] integerValue];
         cell.textLabel.text = [PPPreferences displayNameForCDNMode:(PPCDNMode)mode];
         cell.selectionStyle = UITableViewCellSelectionStyleGray;
-        if (mode == (NSInteger)[PPPreferences sharedPreferences].cdnMode) {
+        if (mode == (NSInteger)p.cdnMode) {
             cell.accessoryType = UITableViewCellAccessoryCheckmark;
             cell.textLabel.textColor = [PPTheme pinkColor];
-        } else {
-            cell.textLabel.textColor = [PPTheme textColor];
         }
-    } else if (indexPath.section == 2) {
+    } else if (indexPath.section == 3) {
+        cell.selectionStyle = UITableViewCellSelectionStyleGray;
+        if (indexPath.row == 0) {
+            cell.textLabel.text = @"图片磁盘缓存上限";
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld MB（现 %.1f MB）", (long)p.imageCacheLimitMB, (double)[[PPImageCache sharedCache] currentDiskUsageBytes] / (1024.0 * 1024.0)];
+        } else {
+            cell.textLabel.text = @"视频加速缓存上限";
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld MB（现 %.1f MB）", (long)p.videoCacheLimitMB, (double)[[PPVideoAccelCache sharedCache] currentDiskUsageBytes] / (1024.0 * 1024.0)];
+        }
+    } else if (indexPath.section == 4) {
         cell.selectionStyle = UITableViewCellSelectionStyleGray;
         if (indexPath.row == 0) {
             cell.textLabel.text = @"图片临时缓存（点按清空）";
@@ -109,28 +156,63 @@
             cell.textLabel.text = @"视频加速缓存（点按清空）";
             cell.detailTextLabel.text = [self sizeStringForBytes:[[PPVideoAccelCache sharedCache] currentDiskUsageBytes]];
             cell.textLabel.textColor = [PPTheme blueColor];
-        } else {
+        } else if (indexPath.row == 2) {
             cell.textLabel.text = @"一键清空全部临时缓存";
             cell.textLabel.textColor = [PPTheme pinkColor];
             cell.textLabel.textAlignment = NSTextAlignmentCenter;
+        } else {
+            cell.textLabel.text = @"清空搜索历史";
+            cell.textLabel.textColor = [PPTheme blueColor];
         }
     } else {
         NSString *version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"-";
         cell.textLabel.text = [NSString stringWithFormat:@"PiliPlus-ios6  v%@", version];
         cell.detailTextLabel.text = @"Objective-C · armv7 · iOS 6.1.3";
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
     }
     return cell;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.section == 1) {
-        NSInteger mode = [[[PPPreferences orderedCDNModes] objectAtIndex:indexPath.row] integerValue];
-        [PPPreferences sharedPreferences].cdnMode = (PPCDNMode)mode;
-        [tableView reloadData];
-        _footerLabel.text = [NSString stringWithFormat:@"CDN 偏好：%@", [PPPreferences displayNameForCDNMode:(PPCDNMode)mode]];
+    PPPreferences *p = [PPPreferences sharedPreferences];
+    if (indexPath.section == 0) {
+        if (indexPath.row == 0) {
+            p.defaultQuality = (p.defaultQuality == 64) ? 16 : 64;
+        } else if (indexPath.row == 3) {
+            p.routePreference = (p.routePreference + 1) % 3;
+        } else if (indexPath.row == 4) {
+            NSArray *speeds = @[@0.75f, @1.0f, @1.25f, @1.5f];
+            NSUInteger idx = 1;
+            for (NSUInteger i = 0; i < [speeds count]; i++) if (fabsf(p.defaultSpeed - [[speeds objectAtIndex:i] floatValue]) < 0.01f) { idx = i; break; }
+            p.defaultSpeed = [[speeds objectAtIndex:(idx + 1) % [speeds count]] floatValue];
+        } else if (indexPath.row == 5) {
+            NSArray *secs = @[@5, @10, @15, @20];
+            NSUInteger idx = 1;
+            for (NSUInteger i = 0; i < [secs count]; i++) if (p.doubleTapSeekSeconds == [[secs objectAtIndex:i] integerValue]) { idx = i; break; }
+            p.doubleTapSeekSeconds = [[secs objectAtIndex:(idx + 1) % [secs count]] integerValue];
+        }
     } else if (indexPath.section == 2) {
+        NSInteger mode = [[[PPPreferences orderedCDNModes] objectAtIndex:indexPath.row] integerValue];
+        p.cdnMode = (PPCDNMode)mode;
+    } else if (indexPath.section == 3) {
+        if (indexPath.row == 0) {
+            NSArray *limits = @[@32, @64, @128, @256];
+            NSUInteger idx = 1;
+            for (NSUInteger i = 0; i < [limits count]; i++) if (p.imageCacheLimitMB == [[limits objectAtIndex:i] integerValue]) { idx = i; break; }
+            NSInteger next = [[limits objectAtIndex:(idx + 1) % [limits count]] integerValue];
+            p.imageCacheLimitMB = next;
+            [[PPImageCache sharedCache] setMaxDiskBytes:(unsigned long long)next * 1024ULL * 1024ULL];
+            _footerLabel.text = [NSString stringWithFormat:@"图片缓存上限已设为 %ld MB", (long)next];
+        } else {
+            NSArray *limits = @[@64, @128, @256, @512];
+            NSUInteger idx = 1;
+            for (NSUInteger i = 0; i < [limits count]; i++) if (p.videoCacheLimitMB == [[limits objectAtIndex:i] integerValue]) { idx = i; break; }
+            NSInteger next = [[limits objectAtIndex:(idx + 1) % [limits count]] integerValue];
+            p.videoCacheLimitMB = next;
+            [[PPVideoAccelCache sharedCache] setMaxDiskBytes:(unsigned long long)next * 1024ULL * 1024ULL];
+            _footerLabel.text = [NSString stringWithFormat:@"视频缓存上限已设为 %ld MB", (long)next];
+        }
+    } else if (indexPath.section == 4) {
         PPImageCache *imageCache = [PPImageCache sharedCache];
         PPVideoAccelCache *videoCache = [PPVideoAccelCache sharedCache];
         if (indexPath.row == 0) {
@@ -140,14 +222,18 @@
         } else if (indexPath.row == 1) {
             [videoCache clearAllCache];
             _footerLabel.text = @"视频加速缓存已清空";
-        } else {
+        } else if (indexPath.row == 2) {
             [imageCache clearMemoryCache];
             [imageCache clearDiskCache];
             [videoCache clearAllCache];
             _footerLabel.text = @"图片与视频临时缓存已全部清空";
+        } else {
+            [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"PPSearchHistory"];
+            [[NSUserDefaults standardUserDefaults] synchronize];
+            _footerLabel.text = @"搜索历史已清空";
         }
-        [tableView reloadData];
     }
+    [tableView reloadData];
 }
 
 @end

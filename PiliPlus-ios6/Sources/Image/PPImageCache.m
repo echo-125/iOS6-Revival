@@ -72,7 +72,7 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
         _memoryOrder = [[NSMutableArray alloc] init];
         _maxMemoryBytes = 10 * 1024 * 1024;
         _maxMemoryCount = 80;
-        _maxDiskBytes = 32ULL * 1024ULL * 1024ULL;
+        _maxDiskBytes = 64ULL * 1024ULL * 1024ULL;
     }
     return self;
 }
@@ -105,7 +105,7 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
 
 - (void)evictDiskCacheIfNeeded {
     NSString *directory = [self imageCacheDirectory];
-    unsigned long long limit = _maxDiskBytes > 0 ? _maxDiskBytes : 32ULL * 1024ULL * 1024ULL;
+    unsigned long long limit = _maxDiskBytes > 0 ? _maxDiskBytes : 64ULL * 1024ULL * 1024ULL;
     unsigned long long usage = [self currentDiskUsageBytes];
     if (usage <= limit) return;
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -258,4 +258,9 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     NSString *directory = [self imageCacheDirectory];
     if ([directory length] > 0) [[NSFileManager defaultManager] removeItemAtPath:directory error:NULL];
 }
+- (void)setMaxDiskBytes:(unsigned long long)maxDiskBytes {
+    _maxDiskBytes = maxDiskBytes;
+    [self evictDiskCacheIfNeeded];
+}
+
 @end
