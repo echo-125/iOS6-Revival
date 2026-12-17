@@ -42,8 +42,7 @@
     _header.backgroundColor = [PPTheme pageBackground];
     [self.view addSubview:_header];
     _avatar = [[PPImageView alloc] initWithFrame:CGRectMake(12.0, 12.0, 56.0, 56.0)];
-    _avatar.layer.cornerRadius = 28.0;
-    _avatar.layer.masksToBounds = YES;
+    // v1.2.0 (P2-4): circular avatar is a pre-clipped bitmap; no layer cornerRadius/masksToBounds.
     [_header addSubview:_avatar];
     _nameLabel = [PPTheme labelWithFrame:CGRectMake(78.0, 10.0, bounds.size.width - 86.0, 22.0)
                                    font:[PPTheme boldFontOfSize:16.0]
@@ -137,7 +136,7 @@
     if (![sign isKindOfClass:[NSString class]]) sign = @"";
     _nameLabel.text = [name length] > 0 ? name : [NSString stringWithFormat:@"UID %lld", _mid];
     _signLabel.text = [sign length] > 0 ? sign : @"这个人很懒，什么都没有写";
-    [_avatar setImageURLString:face width:96 height:96];
+    [_avatar setAvatarURLString:face diameter:56.0];
     long long fans = 0;
     long long likes = 0;
     long long videos = 0;

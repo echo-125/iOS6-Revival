@@ -11,7 +11,11 @@
     if (self) {
         self.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.92];
         _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleGray];
+        _spinner.backgroundColor = [UIColor clearColor];
         _label = [[UILabel alloc] initWithFrame:CGRectZero];
+        // v1.2.0: iOS 6 UILabel defaults to a white background; always clear.
+        _label.backgroundColor = [UIColor clearColor];
+        _label.opaque = NO;
         _label.font = [PPTheme fontOfSize:12.5];
         _label.textColor = [PPTheme weakTextColor];
         _label.textAlignment = NSTextAlignmentCenter;

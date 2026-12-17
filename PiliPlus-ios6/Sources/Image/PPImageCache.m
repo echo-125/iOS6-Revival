@@ -30,6 +30,7 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     NSMutableDictionary *_memoryCache;
     NSMutableDictionary *_memoryCosts;
     NSMutableArray *_memoryOrder;
+    NSMutableDictionary *_avatarMemoryCache;
 }
 - (NSString *)imageCacheDirectory;
 - (void)storeImage:(UIImage *)image cost:(NSUInteger)cost forURLString:(NSString *)urlString;
@@ -72,7 +73,9 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
         _memoryOrder = [[NSMutableArray alloc] init];
         _maxMemoryBytes = 10 * 1024 * 1024;
         _maxMemoryCount = 80;
-        _maxDiskBytes = 64ULL * 1024ULL * 1024ULL;
+        // v1.2.0 factory default: 128 MB image disk cache.
+        _maxDiskBytes = 128ULL * 1024ULL * 1024ULL;
+        _avatarMemoryCache = [[NSMutableDictionary alloc] init];
     }
     return self;
 }
@@ -105,7 +108,7 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
 
 - (void)evictDiskCacheIfNeeded {
     NSString *directory = [self imageCacheDirectory];
-    unsigned long long limit = _maxDiskBytes > 0 ? _maxDiskBytes : 64ULL * 1024ULL * 1024ULL;
+    unsigned long long limit = _maxDiskBytes > 0 ? _maxDiskBytes : 128ULL * 1024ULL * 1024ULL;
     unsigned long long usage = [self currentDiskUsageBytes];
     if (usage <= limit) return;
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -251,7 +254,86 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     [_memoryCache removeAllObjects];
     [_memoryCosts removeAllObjects];
     [_memoryOrder removeAllObjects];
+    [_avatarMemoryCache removeAllObjects];
     [_lock unlock];
+}
+
+#pragma mark - Circular avatar pre-clipping (v1.2.0, audit P2-4)
+
+// Pure CPU bitmap work (runs on the caller's background queue; never touches a
+// layer and never uses CoreGraphics clipping paths on screen).
+- (UIImage *)circularAvatarFromImage:(UIImage *)image diameter:(CGFloat)diameter {
+    if (image == nil || diameter <= 0.0) return image;
+    CGFloat side = ceil(diameter * 2.0) / 2.0;
+    CGSize target = CGSizeMake(side, side);
+    UIGraphicsBeginImageContextWithOptions(target, NO, 0.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    if (ctx == NULL) { UIGraphicsEndImageContext(); return image; }
+    // Aspect-fill into the square, then clip to an inscribed circle once.
+    CGSize src = image.size;
+    CGFloat scale = 1.0;
+    if (src.width > 0.0 && src.height > 0.0) {
+        scale = MAX(side / src.width, side / src.height);
+    }
+    CGFloat drawW = src.width * scale;
+    CGFloat drawH = src.height * scale;
+    CGRect drawRect = CGRectMake((side - drawW) / 2.0, (side - drawH) / 2.0, drawW, drawH);
+    CGContextAddEllipseInRect(ctx, CGRectMake(0.0, 0.0, side, side));
+    CGContextClip(ctx);
+    [image drawInRect:drawRect];
+    UIImage *round = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return round != nil ? round : image;
+}
+
+- (NSString *)avatarCacheKeyForURLString:(NSString *)urlString diameter:(CGFloat)diameter {
+    return [NSString stringWithFormat:@"avatar|%.0f|%@", (double)diameter, urlString ?: @""];
+}
+
+- (UIImage *)circularAvatarForURLString:(NSString *)urlString diameter:(CGFloat)diameter {
+    if ([urlString length] == 0 || diameter <= 0.0) return nil;
+    NSString *key = [self avatarCacheKeyForURLString:urlString diameter:diameter];
+    [_lock lock];
+    UIImage *cached = [_avatarMemoryCache objectForKey:key];
+    [_lock unlock];
+    if (cached != nil) return cached;
+    UIImage *source = [self imageForURLString:urlString];
+    if (source == nil) return nil;
+    UIImage *round = [self circularAvatarFromImage:source diameter:diameter];
+    if (round != nil) {
+        [_lock lock];
+        if ([_avatarMemoryCache count] > 120) [_avatarMemoryCache removeAllObjects];
+        [_avatarMemoryCache setObject:round forKey:key];
+        [_lock unlock];
+    }
+    return round;
+}
+
+- (UIImage *)avatarImageForURLString:(NSString *)urlString diameter:(CGFloat)diameter {
+    if ([urlString length] == 0) return nil;
+    NSInteger side = (NSInteger)ceil(diameter);
+    NSInteger fetchSide = side <= 36 ? 96 : 160;
+    // Reuse the in-memory source if it is already loaded (avoid a second fetch).
+    NSString *normalized = [[self class] normalizedJPEGURLString:urlString width:fetchSide height:fetchSide];
+    UIImage *source = [self imageForURLString:normalized];
+    if (source == nil) {
+        PPImageFetchResult *result = [self fetchImageFromSourceURL:urlString width:fetchSide height:fetchSide forceReload:NO error:NULL];
+        source = result.image;
+    }
+    if (source == nil) return nil;
+    NSString *key = [self avatarCacheKeyForURLString:normalized diameter:diameter];
+    [_lock lock];
+    UIImage *cached = [_avatarMemoryCache objectForKey:key];
+    [_lock unlock];
+    if (cached != nil) return cached;
+    UIImage *round = [self circularAvatarFromImage:source diameter:diameter];
+    if (round != nil) {
+        [_lock lock];
+        if ([_avatarMemoryCache count] > 120) [_avatarMemoryCache removeAllObjects];
+        [_avatarMemoryCache setObject:round forKey:key];
+        [_lock unlock];
+    }
+    return round;
 }
 
 - (void)clearDiskCache {

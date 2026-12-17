@@ -14,6 +14,8 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
     BOOL _playing;
     BOOL _wantsPlayback;
     BOOL _autoplay;
+    BOOL _seeking;
+    NSUInteger _seekGeneration;
     NSTimer *_playbackWatchdog;
     BOOL _startupRecorded;
     NSTimeInterval _startupStart;
@@ -47,11 +49,19 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
         _lastSeekMilliseconds = 0.0;
         _loadedFraction = 0.0;
         _playbackRate = 1.0f;
+        _seeking = NO;
+        _seekGeneration = 0;
         _wantsPlayback = NO;
         _playbackWatchdog = nil;
         _mediaTag = nil;
         _completionHandler = nil;
         [self configureAudioSession];
+        // v1.2.0 (audit P1-9): entering background pauses playback and clears
+        // the playback intent so the 2 Hz watchdog cannot resume audio in background.
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(applicationDidEnterBackground:)
+                                                     name:UIApplicationDidEnterBackgroundNotification
+                                                   object:nil];
         __weak PPPlayerController *weakSelf = self;
         _timeObserver = [_player addPeriodicTimeObserverForInterval:CMTimeMake(1, 2)
                                                            queue:dispatch_get_main_queue()
@@ -88,6 +98,7 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
 - (AVPlayerLayer *)playerLayer { return _playerLayer; }
 - (BOOL)ready { return _ready; }
 - (BOOL)playing { return _playing; }
+- (BOOL)seeking { return _seeking; }
 - (NSTimeInterval)duration {
     if (_item == nil) return 0.0;
     NSTimeInterval value = CMTimeGetSeconds(_item.duration);
@@ -125,6 +136,9 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
     [self removeItemObservers];
     _ready = NO;
     _playing = NO;
+    _seeking = NO;
+    _seekGeneration += 1;
+    _playbackRate = 1.0f;
     _wantsPlayback = autoplay;
     _mediaTag = [mediaTag copy];
     _autoplay = autoplay;
@@ -187,6 +201,7 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
             _wantsPlayback = NO;
             _playing = NO;
             _ready = NO;
+            _seeking = NO;
             [self stopPlaybackWatchdog];
             NSError *error = _item.error ?: [NSError errorWithDomain:@"com.piliplus.ios6.player"
                                                                 code:1
@@ -234,6 +249,7 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
 - (void)playerItemFailedToPlayToEnd:(NSNotification *)notification {
     _wantsPlayback = NO;
     _playing = NO;
+    _seeking = NO;
     [self stopPlaybackWatchdog];
     NSError *error = [[notification userInfo] objectForKey:AVPlayerItemFailedToPlayToEndTimeErrorKey];
     if (error == nil) {
@@ -258,8 +274,9 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
 - (void)play {
     if (_item == nil) return;
     _wantsPlayback = YES;
+    _playbackRate = 1.0f;
     [_player play];
-    if (_playbackRate > 0.0f) _player.rate = _playbackRate;
+    _player.rate = 1.0f;
     _playing = YES;
     [self ensurePlaybackWatchdog];
 }
@@ -276,10 +293,22 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
 }
 
 - (void)setPlaybackRateValue:(float)rate {
-    if (rate < 0.5f) rate = 0.5f;
-    if (rate > 2.0f) rate = 2.0f;
-    _playbackRate = rate;
-    if (_wantsPlayback) _player.rate = rate;
+    (void)rate;
+    // v1.2.0: variable-speed playback was removed; the player is always 1.0x.
+    _playbackRate = 1.0f;
+    if (_wantsPlayback && !_seeking) _player.rate = 1.0f;
+}
+
+- (void)applicationDidEnterBackground:(NSNotification *)notification {
+    (void)notification;
+    // v1.2.0 (audit P1-9): pause and drop _wantsPlayback on background so the
+    // watchdog cannot re-arm playback while the app is not frontmost.
+    _wantsPlayback = NO;
+    _seeking = NO;
+    _seekGeneration += 1;
+    [self stopPlaybackWatchdog];
+    [_player pause];
+    _playing = NO;
 }
 
 - (void)ensurePlaybackWatchdog {
@@ -315,14 +344,17 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
 - (void)playbackWatchdogFired:(NSTimer *)timer {
     (void)timer;
     if (!_wantsPlayback || _item == nil) return;
+    // v1.2.0 (audit P1-9): never re-arm play while a seek is in flight.
+    if (_seeking) return;
     BOOL wasPlaying = _playing;
     NSTimeInterval current = [self currentTime];
     NSTimeInterval total = [self duration];
     if (_item.status == AVPlayerItemStatusReadyToPlay) {
         BOOL atEnd = (total > 0.0 && isfinite(current) && current >= total - 0.2);
         if (!atEnd && _player.rate < 0.01f) {
+            _playbackRate = 1.0f;
             [_player play];
-            if (_playbackRate > 0.0f) _player.rate = _playbackRate;
+            _player.rate = 1.0f;
         }
     }
     _playing = (_player.rate > 0.01f);
@@ -339,13 +371,21 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
     if (total > 0.0) target = MIN(target, total - 0.05);
     _seekStart = CFAbsoluteTimeGetCurrent();
     _lastSeekMilliseconds = 0.0;
+    // v1.2.0 (audit P1-9): the watchdog skips re-play while _seeking is YES.
+    _seeking = YES;
+    _seekGeneration += 1;
+    NSUInteger seekGeneration = _seekGeneration;
+    __weak PPPlayerController *weakSelf = self;
     [_player seekToTime:CMTimeMakeWithSeconds(target, 1000)
         toleranceBefore:CMTimeMake(1, 1000)
          toleranceAfter:CMTimeMake(1, 1000)
       completionHandler:^(BOOL finished) {
-          NSTimeInterval elapsed = (CFAbsoluteTimeGetCurrent() - _seekStart) * 1000.0;
-          _lastSeekMilliseconds = elapsed;
-          PPPlayerSeekBlock handler = self.seekHandler;
+          PPPlayerController *strongSelf = weakSelf;
+          if (strongSelf == nil) return;
+          NSTimeInterval elapsed = (CFAbsoluteTimeGetCurrent() - strongSelf->_seekStart) * 1000.0;
+          strongSelf->_lastSeekMilliseconds = elapsed;
+          if (seekGeneration == strongSelf->_seekGeneration) strongSelf->_seeking = NO;
+          PPPlayerSeekBlock handler = strongSelf.seekHandler;
           dispatch_async(dispatch_get_main_queue(), ^{
               if (handler) handler(finished, elapsed);
               if (completion) completion(finished, elapsed);
@@ -355,6 +395,9 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
 
 - (void)stop {
     _wantsPlayback = NO;
+    _seeking = NO;
+    _seekGeneration += 1;
+    _playbackRate = 1.0f;
     [self stopPlaybackWatchdog];
     [_player pause];
     _playing = NO;
@@ -368,6 +411,9 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
 
 - (void)resetPlayerInstance {
     _wantsPlayback = NO;
+    _seeking = NO;
+    _seekGeneration += 1;
+    _playbackRate = 1.0f;
     [self stopPlaybackWatchdog];
     [self removeItemObservers];
     if (_timeObserver != nil) {

@@ -150,8 +150,6 @@ static void PPAT2Log(NSString *format, ...) {
         if (loggedIn) {
             PPUserProfile *profile = [[PPProfileAPI sharedAPI] fetchProfileWithError:NULL];
             [_runner check:@"poc_logged_profile_available" condition:(profile != nil && profile.isLogin) detail:[NSString stringWithFormat:@"login=%d api=%ld", profile.isLogin ? 1 : 0, (long)profile.apiCode]];
-            PPUnreadSummary *unread = [[PPPersonalAPI sharedAPI] unreadSummaryWithError:NULL];
-            [_runner check:@"poc_logged_unread_read" condition:(unread != nil) detail:unread ? [unread summaryText] : @"unavailable"];
             NSArray *history = [[PPPersonalAPI sharedAPI] historyItemsWithError:NULL];
             NSArray *later = [[PPPersonalAPI sharedAPI] toViewItemsWithError:NULL];
             NSArray *folders = [[PPPersonalAPI sharedAPI] favFoldersWithMid:profile.mid error:NULL];
@@ -160,7 +158,7 @@ static void PPAT2Log(NSString *format, ...) {
             [_runner check:@"poc_logged_fav_folders_read" condition:([folders count] >= 0) detail:[NSString stringWithFormat:@"count=%lu", (unsigned long)[folders count]]];
             PPDynamicFeedResult *feed = [[PPDynamicAPI sharedAPI] fetchFeedWithOffset:@"" error:NULL];
             [_runner check:@"poc_logged_dynamics_read" condition:(feed.apiCode == 0) detail:[NSString stringWithFormat:@"code=%ld count=%lu", (long)feed.apiCode, (unsigned long)[feed.items count]]];
-            PPAT2Log(@"PHASE2_LOGGED_IN history=%lu later=%lu folders=%lu dyn_code=%ld unread=%@", (unsigned long)[history count], (unsigned long)[later count], (unsigned long)[folders count], (long)feed.apiCode, unread ? @"yes" : @"no");
+            PPAT2Log(@"PHASE2_LOGGED_IN history=%lu later=%lu folders=%lu dyn_code=%ld", (unsigned long)[history count], (unsigned long)[later count], (unsigned long)[folders count], (long)feed.apiCode);
         }
     } else {
         PPAT2Log(@"PHASE2_LOGGED_IN SKIPPED: piliplus_poc_auth.plist absent; manual TV scan verification pending");

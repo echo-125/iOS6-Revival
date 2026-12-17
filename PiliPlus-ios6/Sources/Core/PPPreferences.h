@@ -9,22 +9,39 @@ typedef NS_ENUM(NSInteger, PPCDNMode) {
     PPCDNModeAkamai = 5
 };
 
-// Settings shared by the whole app. Only the two settings allowed by the
-// v0.3.5 contract live here: list layout and manual CDN preference.
+// v1.2.0: per-channel single/double column layout targets. Each home
+// sub-page (recommend/hot/ranking/weekly) and the search results list has
+// its own independent persisted switch.
+typedef NS_ENUM(NSInteger, PPLayoutChannel) {
+    PPLayoutChannelRecommend = 0,
+    PPLayoutChannelHot = 1,
+    PPLayoutChannelRanking = 2,
+    PPLayoutChannelWeekly = 3,
+    PPLayoutChannelSearch = 4,
+    PPLayoutChannelCount = 5
+};
+
+// Settings shared by the whole app.
+// v1.2.0 factory defaults: 360P (qn=16), video accel cache 256 MB, image disk
+// cache 128 MB. Variable-speed playback and its default-speed key are removed.
 @interface PPPreferences : NSObject
 
 + (instancetype)sharedPreferences;
 
-@property (nonatomic, assign) BOOL doubleColumn;
 @property (nonatomic, assign) PPCDNMode cdnMode;
-@property (nonatomic, assign) NSInteger defaultQuality;      // 64=720P (default), 16=360P
+@property (nonatomic, assign) NSInteger defaultQuality;      // 16=360P (default), 64=720P
 @property (nonatomic, assign) BOOL autoPlayNext;             // default YES
 @property (nonatomic, assign) BOOL autoResume;               // default YES
 @property (nonatomic, assign) NSInteger routePreference;     // 0 auto/TV-first, 1 TV-first, 2 Web-first
-@property (nonatomic, assign) float defaultSpeed;            // 0.75/1.0/1.25/1.5
 @property (nonatomic, assign) NSInteger doubleTapSeekSeconds;// 5/10/15/20
-@property (nonatomic, assign) NSInteger imageCacheLimitMB;   // 32/64/128/256
-@property (nonatomic, assign) NSInteger videoCacheLimitMB;   // 64/128/256/512
+@property (nonatomic, assign) NSInteger imageCacheLimitMB;   // 32/64/128/256, default 128
+@property (nonatomic, assign) NSInteger videoCacheLimitMB;   // 64/128/256/512, default 256
+
+// v1.2.0: per-channel layout persistence. Reading falls back to the legacy
+// global PPLayoutDoubleColumn key (migration), then to single column (NO).
+- (BOOL)isDoubleColumnForChannel:(PPLayoutChannel)channel;
+- (void)setDoubleColumn:(BOOL)doubleColumn forChannel:(PPLayoutChannel)channel;
++ (NSString *)displayNameForLayoutChannel:(PPLayoutChannel)channel;
 
 + (NSArray *)orderedCDNModes;
 + (NSString *)displayNameForCDNMode:(PPCDNMode)mode;

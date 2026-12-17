@@ -35,8 +35,7 @@ typedef NS_ENUM(NSInteger, PPSearchState) {
     if (self) {
         self.backgroundColor = [PPTheme pageBackground];
         _avatar = [[PPImageView alloc] initWithFrame:CGRectMake(8.0, 10.0, 44.0, 44.0)];
-        _avatar.layer.cornerRadius = 22.0;
-        _avatar.layer.masksToBounds = YES;
+        // v1.2.0 (P2-4): circular avatar is a pre-clipped bitmap; no layer cornerRadius/masksToBounds.
         [self.contentView addSubview:_avatar];
         _nameLabel = [PPTheme labelWithFrame:CGRectMake(60.0, 8.0, 252.0, 20.0)
                                          font:[PPTheme boldFontOfSize:13.5]
@@ -54,7 +53,7 @@ typedef NS_ENUM(NSInteger, PPSearchState) {
 - (void)configureWithUser:(PPSearchUserItem *)user {
     _nameLabel.text = [NSString stringWithFormat:@"%@  L%ld", user.name, (long)user.level];
     _summaryLabel.text = [NSString stringWithFormat:@"粉丝 %@ · 投稿 %@ · %@", [PPTheme countString:user.fans], [PPTheme countString:user.videoCount], user.sign.length > 0 ? user.sign : @"暂无签名"];
-    [_avatar setImageURLString:user.face width:96 height:96];
+    [_avatar setAvatarURLString:user.face diameter:44.0];
 }
 
 - (void)prepareForReuse {
@@ -123,7 +122,7 @@ typedef NS_ENUM(NSInteger, PPSearchState) {
     _state = PPSearchStateIdle;
     _mode = 0;
     _hasMore = NO;
-    _doubleColumn = [[PPPreferences sharedPreferences] doubleColumn];
+    _doubleColumn = [[PPPreferences sharedPreferences] isDoubleColumnForChannel:PPLayoutChannelSearch];
 
     _searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(0.0, 0.0, width, 44.0)];
     _searchBar.delegate = self;
@@ -200,11 +199,12 @@ typedef NS_ENUM(NSInteger, PPSearchState) {
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    BOOL wantedDouble = [[PPPreferences sharedPreferences] doubleColumn];
+    BOOL wantedDouble = [[PPPreferences sharedPreferences] isDoubleColumnForChannel:PPLayoutChannelSearch];
     if (wantedDouble != _doubleColumn) {
         _doubleColumn = wantedDouble;
         [_tableView reloadData];
     }
+    [self updateLayoutForState];
     if (_state == PPSearchStateIdle) [self reloadData];
 }
 

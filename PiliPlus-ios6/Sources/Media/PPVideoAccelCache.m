@@ -4,14 +4,20 @@
 #import "PPQueryCodec.h"
 
 static const unsigned long long PPVideoChunkBytes = 256 * 1024;
-static const unsigned long long PPVideoDefaultMaxBytes = 128ULL * 1024ULL * 1024ULL;
+// v1.2.0 factory default: 256 MB (was 128 MB).
+static const unsigned long long PPVideoDefaultMaxBytes = 256ULL * 1024ULL * 1024ULL;
 static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
+// Orphan *.part cleanup cadence (store calls) and age threshold.
+static const NSUInteger PPVideoSweepEveryNStores = 8;
+static const NSTimeInterval PPVideoOrphanPartMaxAge = 600.0;
 
-@implementation PPVideoAccelCache {
-    unsigned long long _maxDiskBytes;
+static void *PPVideoCacheIOQueueKey = &PPVideoCacheIOQueueKey;
+
+@interface PPVideoAccelCache () {
+    // ---- guarded by _lock (in-memory only; NO disk I/O while held) ----
     NSLock *_lock;
-    NSString *_directory;
-    NSMutableDictionary *_totals;
+    unsigned long long _maxDiskBytes;
+    NSMutableDictionary *_totals;       // hash -> NSNumber(totalLength)
     NSMutableSet *_prefetchKeys;
     NSUInteger _hitCount;
     NSUInteger _missCount;
@@ -20,7 +26,17 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
     unsigned long long _generation;
     unsigned long long _cachedBytes;
     BOOL _usageInitialized;
+    NSMutableDictionary *_knownFileSizes; // filename -> NSNumber(size) for chunk/part
+    unsigned long long _queuedStoreBytes; // bytes retained by pending I/O blocks
+    // ---- immutable ----
+    NSString *_directory;
+    // ---- I/O queue only ----
+    dispatch_queue_t _ioQueue;
+    NSUInteger _storeCounter;
 }
+@end
+
+@implementation PPVideoAccelCache
 
 + (instancetype)sharedCache {
     static PPVideoAccelCache *shared = nil;
@@ -44,6 +60,10 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
         _usageInitialized = NO;
         _totals = [[NSMutableDictionary alloc] init];
         _prefetchKeys = [[NSMutableSet alloc] init];
+        _knownFileSizes = [[NSMutableDictionary alloc] init];
+        _queuedStoreBytes = 0;
+        _ioQueue = dispatch_queue_create("com.piliplus.ios6.videoaccelcache.io", DISPATCH_QUEUE_SERIAL);
+        dispatch_queue_set_specific(_ioQueue, PPVideoCacheIOQueueKey, PPVideoCacheIOQueueKey, NULL);
         NSArray *directories = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
         if ([directories count] > 0) {
             _directory = [[[directories objectAtIndex:0] stringByAppendingPathComponent:@"PPVideoAccelCache"] copy];
@@ -53,6 +73,12 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
     }
     return self;
 }
+
+- (BOOL)onIOQueue {
+    return dispatch_get_specific(PPVideoCacheIOQueueKey) != NULL;
+}
+
+#pragma mark - Lock-only accessors
 
 - (unsigned long long)maxDiskBytes {
     [_lock lock];
@@ -67,36 +93,9 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
 - (NSUInteger)missCount { [_lock lock]; NSUInteger v = _missCount; [_lock unlock]; return v; }
 - (unsigned long long)bytesServedFromCache { [_lock lock]; unsigned long long v = _bytesServed; [_lock unlock]; return v; }
 - (unsigned long long)bytesStored { [_lock lock]; unsigned long long v = _bytesStored; [_lock unlock]; return v; }
+- (unsigned long long)currentDiskUsageBytes { [_lock lock]; unsigned long long v = _cachedBytes; [_lock unlock]; return v; }
 
-- (unsigned long long)diskUsageLocked {
-    if (_directory == nil) return 0;
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSDirectoryEnumerator *enumerator = [fm enumeratorAtPath:_directory];
-    unsigned long long total = 0;
-    for (NSString *relative in enumerator) {
-        NSDictionary *attrs = [fm attributesOfItemAtPath:[_directory stringByAppendingPathComponent:relative] error:NULL];
-        if ([[attrs objectForKey:NSFileType] isEqualToString:NSFileTypeRegular]) {
-            total += [[attrs objectForKey:NSFileSize] unsignedLongLongValue];
-        }
-    }
-    return total;
-}
-
-- (unsigned long long)currentDiskUsageBytes {
-    [_lock lock];
-    unsigned long long value = [self diskUsageLocked];
-    [_lock unlock];
-    return value;
-}
-
-- (BOOL)ensureDirectoryLocked {
-    if (_directory == nil) return NO;
-    return [[NSFileManager defaultManager] createDirectoryAtPath:_directory
-                                     withIntermediateDirectories:YES
-                                                      attributes:nil
-                                                           error:NULL] ||
-           [[NSFileManager defaultManager] fileExistsAtPath:_directory];
-}
+#pragma mark - Paths / meta
 
 - (NSString *)pathForHash:(NSString *)hash suffix:(NSString *)suffix {
     return [_directory stringByAppendingPathComponent:[hash stringByAppendingString:suffix]];
@@ -106,79 +105,336 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
     return [self pathForHash:hash suffix:[NSString stringWithFormat:@"_%08llu.%@", index, part ? @"part" : @"chunk"]];
 }
 
-- (long long)totalLengthForHashLocked:(NSString *)hash {
+- (BOOL)isChunkOrPartName:(NSString *)name {
+    NSString *ext = [name pathExtension];
+    return [ext isEqualToString:@"chunk"] || [ext isEqualToString:@"part"];
+}
+
+// I/O queue only. Reads the on-disk .meta when not cached in memory.
+- (long long)totalLengthForHash:(NSString *)hash {
+    [_lock lock];
     NSNumber *cached = [_totals objectForKey:hash];
+    [_lock unlock];
     if (cached != nil) return [cached longLongValue];
     NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:[self pathForHash:hash suffix:@".meta"]];
     if ([meta isKindOfClass:[NSDictionary class]]) {
         long long total = [[meta objectForKey:@"total"] longLongValue];
         if (total > 0) {
+            [_lock lock];
             [_totals setObject:@(total) forKey:hash];
+            [_lock unlock];
             return total;
         }
     }
     return 0;
 }
 
+// I/O queue only.
 - (void)saveTotalLength:(long long)totalLength hash:(NSString *)hash {
     if (totalLength <= 0) return;
-    if ([self totalLengthForHashLocked:hash] == totalLength) return;
+    if ([self totalLengthForHash:hash] == totalLength) return;
     NSDictionary *meta = @{@"total": @(totalLength)};
     (void)[meta writeToFile:[self pathForHash:hash suffix:@".meta"] atomically:YES];
+    [_lock lock];
     [_totals setObject:@(totalLength) forKey:hash];
+    [_lock unlock];
 }
 
-- (void)evictLocked {
-    unsigned long long usage = _cachedBytes;
-    unsigned long long limit = _maxDiskBytes > 0 ? _maxDiskBytes : PPVideoDefaultMaxBytes;
-    if (usage <= limit) return;
+// I/O queue only. Single directory scan: computes chunk+part total and rebuilds
+// the known-size index. No nested enumeration.
+- (unsigned long long)scanDirectoryOnIO:(NSMutableDictionary *)outSizes {
+    unsigned long long total = 0;
     NSFileManager *fm = [NSFileManager defaultManager];
-    NSMutableArray *files = [NSMutableArray array];
-    for (NSString *name in [fm contentsOfDirectoryAtPath:_directory error:NULL]) {
-        if (![[name pathExtension] isEqualToString:@"chunk"] && ![[name pathExtension] isEqualToString:@"part"]) continue;
-        NSString *fullPath = [_directory stringByAppendingPathComponent:name];
-        NSDictionary *attrs = [fm attributesOfItemAtPath:fullPath error:NULL];
-        if (attrs == nil) continue;
-        NSDate *date = [attrs objectForKey:NSFileModificationDate] ?: [NSDate distantPast];
-        [files addObject:@[date, fullPath, [attrs objectForKey:NSFileSize] ?: @0, name]];
+    NSArray *names = [fm contentsOfDirectoryAtPath:_directory error:NULL];
+    for (NSString *name in names) {
+        if (![self isChunkOrPartName:name]) continue;
+        NSDictionary *attrs = [fm attributesOfItemAtPath:[_directory stringByAppendingPathComponent:name] error:NULL];
+        if (![[attrs objectForKey:NSFileType] isEqualToString:NSFileTypeRegular]) continue;
+        unsigned long long size = [[attrs objectForKey:NSFileSize] unsignedLongLongValue];
+        total += size;
+        if (outSizes != nil) [outSizes setObject:@(size) forKey:name];
     }
-    [files sortUsingComparator:^NSComparisonResult(id a, id b) {
+    return total;
+}
+
+// I/O queue only. Reconciles in-memory accounting with what is really on disk.
+- (unsigned long long)reconcileOnIO {
+    NSMutableDictionary *sizes = [NSMutableDictionary dictionary];
+    unsigned long long total = [self scanDirectoryOnIO:sizes];
+    [_lock lock];
+    [_knownFileSizes removeAllObjects];
+    [_knownFileSizes addEntriesFromDictionary:sizes];
+    _cachedBytes = total;
+    _usageInitialized = YES;
+    [_lock unlock];
+    return total;
+}
+
+// I/O queue only. Removes stale/orphan *.part and *.meta left by interrupted
+// sessions. Runs periodically, never on the per-chunk hot path.
+- (void)sweepOrphansOnIO {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *names = [fm contentsOfDirectoryAtPath:_directory error:NULL];
+    if ([names count] == 0) return;
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    NSMutableSet *hashesWithData = [NSMutableSet set];
+    NSMutableSet *hashesWithMeta = [NSMutableSet set];
+    NSMutableArray *orphanParts = [NSMutableArray array];
+    for (NSString *name in names) {
+        NSString *ext = [name pathExtension];
+        if ([ext isEqualToString:@"chunk"] || [ext isEqualToString:@"part"]) {
+            NSString *hash = [[name componentsSeparatedByString:@"_"] objectAtIndex:0];
+            if ([hash length] > 0) [hashesWithData addObject:hash];
+            if ([ext isEqualToString:@"part"]) {
+                NSDictionary *attrs = [fm attributesOfItemAtPath:[_directory stringByAppendingPathComponent:name] error:NULL];
+                NSDate *mtime = [attrs objectForKey:NSFileModificationDate];
+                NSTimeInterval age = mtime != nil ? now - [mtime timeIntervalSince1970] : PPVideoOrphanPartMaxAge + 1.0;
+                NSString *hash2 = [[name componentsSeparatedByString:@"_"] objectAtIndex:0];
+                if (age >= PPVideoOrphanPartMaxAge || ![fm fileExistsAtPath:[self pathForHash:hash2 suffix:@".meta"]]) {
+                    [orphanParts addObject:name];
+                }
+            }
+        } else if ([ext isEqualToString:@"meta"]) {
+            [hashesWithMeta addObject:[name stringByDeletingPathExtension]];
+        }
+    }
+    for (NSString *name in orphanParts) {
+        unsigned long long size = [[[_knownFileSizes objectForKey:name] copy] unsignedLongLongValue];
+        if ([fm removeItemAtPath:[_directory stringByAppendingPathComponent:name] error:NULL]) {
+            [_lock lock];
+            NSNumber *known = [_knownFileSizes objectForKey:name];
+            unsigned long long actual = [known unsignedLongLongValue];
+            if (known != nil) {
+                if (actual <= _cachedBytes) _cachedBytes -= actual; else _cachedBytes = 0;
+                [_knownFileSizes removeObjectForKey:name];
+            }
+            [_lock unlock];
+            (void)size;
+        }
+    }
+    for (NSString *hash in hashesWithMeta) {
+        if ([hashesWithData containsObject:hash]) continue;
+        // Only drop metadata that has no chunk/part and no in-flight prefetch
+        // for a key we just started (prefetch keys are media keys, not hashes,
+        // so a freshly written .meta without data is simply orphaned).
+        if ([fm removeItemAtPath:[self pathForHash:hash suffix:@".meta"] error:NULL]) {
+            [_lock lock];
+            [_totals removeObjectForKey:hash];
+            [_lock unlock];
+        }
+    }
+}
+
+// I/O queue only. Single scan + mtime-sorted LRU eviction; also removes meta
+// files that no longer have any chunk/part. Re-syncs accounting to disk.
+- (void)evictIfNeededOnIO:(BOOL)force {
+    unsigned long long limit = 0;
+    [_lock lock];
+    limit = _maxDiskBytes > 0 ? _maxDiskBytes : PPVideoDefaultMaxBytes;
+    unsigned long long accounted = _cachedBytes;
+    [_lock unlock];
+    if (!force && accounted <= limit) return;
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *names = [fm contentsOfDirectoryAtPath:_directory error:NULL];
+    if ([names count] == 0) {
+        [_lock lock];
+        [_knownFileSizes removeAllObjects];
+        _cachedBytes = 0;
+        [_totals removeAllObjects];
+        _usageInitialized = YES;
+        [_lock unlock];
+        return;
+    }
+    NSMutableArray *dataFiles = [NSMutableArray array];
+    NSMutableSet *hashesWithData = [NSMutableSet set];
+    NSMutableArray *metaNames = [NSMutableArray array];
+    for (NSString *name in names) {
+        NSString *ext = [name pathExtension];
+        BOOL isChunk = [ext isEqualToString:@"chunk"];
+        BOOL isPart = [ext isEqualToString:@"part"];
+        if (!isChunk && !isPart) {
+            if ([ext isEqualToString:@"meta"]) [metaNames addObject:name];
+            continue;
+        }
+        NSDictionary *attrs = [fm attributesOfItemAtPath:[_directory stringByAppendingPathComponent:name] error:NULL];
+        if (attrs == nil) continue;
+        NSString *hash = [[name componentsSeparatedByString:@"_"] objectAtIndex:0];
+        if ([hash length] > 0) [hashesWithData addObject:hash];
+        NSDate *date = [attrs objectForKey:NSFileModificationDate] ?: [NSDate distantPast];
+        unsigned long long size = [[attrs objectForKey:NSFileSize] unsignedLongLongValue];
+        [dataFiles addObject:@[date, name, @(size)]];
+    }
+    [dataFiles sortUsingComparator:^NSComparisonResult(id a, id b) {
         return [[a objectAtIndex:0] compare:[b objectAtIndex:0]];
     }];
-    for (NSArray *entry in files) {
+    unsigned long long usage = 0;
+    for (NSArray *entry in dataFiles) usage += [[entry objectAtIndex:2] unsignedLongLongValue];
+    NSMutableDictionary *sizes = [NSMutableDictionary dictionaryWithCapacity:[dataFiles count]];
+    for (NSArray *entry in dataFiles) {
+        [sizes setObject:[entry objectAtIndex:2] forKey:[entry objectAtIndex:1]];
+    }
+    for (NSArray *entry in dataFiles) {
         if (usage <= limit) break;
-        NSString *fullPath = [entry objectAtIndex:1];
+        NSString *name = [entry objectAtIndex:1];
         unsigned long long size = [[entry objectAtIndex:2] unsignedLongLongValue];
-        if ([fm removeItemAtPath:fullPath error:NULL]) {
-            if (size <= usage) usage -= size; else usage = 0;
-            if (size <= _cachedBytes) _cachedBytes -= size; else _cachedBytes = 0;
+        if ([fm removeItemAtPath:[_directory stringByAppendingPathComponent:name] error:NULL]) {
+            usage = (size <= usage) ? usage - size : 0;
+            [sizes removeObjectForKey:name];
         }
     }
-    // Remove metadata left behind without any chunk files.
-    for (NSString *name in [fm contentsOfDirectoryAtPath:_directory error:NULL]) {
-        if (![[name pathExtension] isEqualToString:@"meta"]) continue;
-        NSString *hash = [name stringByDeletingPathExtension];
-        BOOL hasChunk = NO;
-        for (NSString *other in [fm contentsOfDirectoryAtPath:_directory error:NULL]) {
-            if ([other hasPrefix:[hash stringByAppendingString:@"_"]] && [[other pathExtension] isEqualToString:@"chunk"]) {
-                hasChunk = YES;
-                break;
-            }
-        }
-        if (!hasChunk) {
-            [fm removeItemAtPath:[_directory stringByAppendingPathComponent:name] error:NULL];
+    for (NSString *metaName in metaNames) {
+        NSString *hash = [metaName stringByDeletingPathExtension];
+        if ([hashesWithData containsObject:hash]) continue;
+        if ([fm removeItemAtPath:[self pathForHash:hash suffix:@".meta"] error:NULL]) {
+            [_lock lock];
             [_totals removeObjectForKey:hash];
+            [_lock unlock];
         }
     }
+    [_lock lock];
+    [_knownFileSizes removeAllObjects];
+    [_knownFileSizes addEntriesFromDictionary:sizes];
+    _cachedBytes = usage;
+    _usageInitialized = YES;
+    [_lock unlock];
 }
 
-- (BOOL)hasCompleteFirstChunkForMediaKey:(NSString *)mediaKey {
-    if ([mediaKey length] == 0) return NO;
-    NSString *hash = PPMD5Hex(mediaKey);
+#pragma mark - Store (I/O queue)
+
+- (void)storeOnIO:(NSData *)data
+           offset:(unsigned long long)offset
+             hash:(NSString *)hash
+      totalLength:(long long)totalLength
+       generation:(unsigned long long)generation {
+    NSFileManager *fm = [NSFileManager defaultManager];
     [_lock lock];
-    BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:[self chunkPathForHash:hash index:0 part:NO]];
+    BOOL stale = (generation != _generation);
+    BOOL needInit = !_usageInitialized;
     [_lock unlock];
-    return exists;
+    if (stale) return;
+    if (needInit) (void)[self reconcileOnIO];
+    if (![fm createDirectoryAtPath:_directory withIntermediateDirectories:YES attributes:nil error:NULL] &&
+        ![fm fileExistsAtPath:_directory]) return;
+    if (totalLength > 0) [self saveTotalLength:totalLength hash:hash];
+    NSUInteger processed = 0;
+    NSUInteger length = [data length];
+    long long total = totalLength > 0 ? totalLength : [self totalLengthForHash:hash];
+    while (processed < length) {
+        [_lock lock];
+        stale = (generation != _generation);
+        [_lock unlock];
+        if (stale) return;
+        unsigned long long absolute = offset + (unsigned long long)processed;
+        if (total > 0 && absolute >= (unsigned long long)total) break;
+        unsigned long long index = absolute / PPVideoChunkBytes;
+        unsigned long long within = absolute % PPVideoChunkBytes;
+        NSUInteger take = (NSUInteger)MIN((unsigned long long)(length - processed), PPVideoChunkBytes - within);
+        if (total > 0 && absolute + take > (unsigned long long)total) {
+            take = (NSUInteger)((unsigned long long)total - absolute);
+        }
+        if (take == 0) break;
+        NSString *chunkName = [NSString stringWithFormat:@"%@_%08llu.chunk", hash, index];
+        NSString *partName = [NSString stringWithFormat:@"%@_%08llu.part", hash, index];
+        NSString *chunkPath = [self pathForHash:hash suffix:[NSString stringWithFormat:@"_%08llu.chunk", index]];
+        NSString *partPath = [self pathForHash:hash suffix:[NSString stringWithFormat:@"_%08llu.part", index]];
+        if ([fm fileExistsAtPath:chunkPath]) {
+            // A completed chunk is immutable. Ignore overlapping upstream copies.
+            processed += take;
+            continue;
+        }
+        NSDictionary *partAttributes = [fm attributesOfItemAtPath:partPath error:NULL];
+        unsigned long long partSize = [[partAttributes objectForKey:NSFileSize] unsignedLongLongValue];
+        unsigned long long expected = PPVideoChunkBytes;
+        if (total > 0 && (index + 1) * PPVideoChunkBytes >= (unsigned long long)total) {
+            expected = (unsigned long long)total - index * PPVideoChunkBytes;
+        }
+        if (partSize > expected) {
+            if ([fm removeItemAtPath:partPath error:NULL]) {
+                [_lock lock];
+                if (partSize <= _cachedBytes) _cachedBytes -= partSize; else _cachedBytes = 0;
+                [_knownFileSizes removeObjectForKey:partName];
+                [_lock unlock];
+            }
+            partSize = 0;
+        }
+        // Only append data that directly continues the contiguous prefix of
+        // this chunk; a hole must never be exposed as a complete chunk.
+        if (within > partSize) { processed += take; continue; }
+        unsigned long long segmentEnd = within + (unsigned long long)take;
+        if (segmentEnd <= partSize) { processed += take; continue; }
+        NSUInteger skip = (NSUInteger)(partSize > within ? partSize - within : 0);
+        if (skip >= take) { processed += take; continue; }
+        NSData *tail = [data subdataWithRange:NSMakeRange(processed + skip, take - skip)];
+        unsigned long long oldPartSize = partSize;
+        BOOL wrote = NO;
+        if (oldPartSize == 0) {
+            wrote = [tail writeToFile:partPath atomically:YES];
+        } else {
+            if (![fm fileExistsAtPath:partPath]) (void)[fm createFileAtPath:partPath contents:nil attributes:nil];
+            NSFileHandle *handle = [NSFileHandle fileHandleForUpdatingAtPath:partPath];
+            if (handle != nil) {
+                @try {
+                    [handle seekToFileOffset:oldPartSize];
+                    [handle writeData:tail];
+                    wrote = YES;
+                } @catch (NSException *exception) {
+                    (void)exception;
+                } @finally {
+                    [handle closeFile];
+                }
+            }
+        }
+        if (!wrote) { processed += take; continue; }
+        NSDictionary *afterAttrs = [fm attributesOfItemAtPath:partPath error:NULL];
+        unsigned long long newPartSize = [[afterAttrs objectForKey:NSFileSize] unsignedLongLongValue];
+        if (newPartSize > oldPartSize) {
+            unsigned long long delta = newPartSize - oldPartSize;
+            [_lock lock];
+            if (generation == _generation) {
+                _cachedBytes += delta;                       // .part on disk is accounted immediately
+                [_knownFileSizes setObject:@(newPartSize) forKey:partName];
+            }
+            [_lock unlock];
+        }
+        partSize = newPartSize;
+        if (partSize >= expected) {
+            [_lock lock];
+            stale = (generation != _generation);
+            [_lock unlock];
+            if (stale) return;
+            (void)[fm removeItemAtPath:chunkPath error:NULL];
+            if ([fm moveItemAtPath:partPath toPath:chunkPath error:NULL]) {
+                (void)[fm setAttributes:@{NSFileModificationDate: [NSDate date]} ofItemAtPath:chunkPath error:NULL];
+                [_lock lock];
+                if (generation == _generation) {
+                    NSNumber *known = [_knownFileSizes objectForKey:partName];
+                    [_knownFileSizes removeObjectForKey:partName];
+                    [_knownFileSizes setObject:@(partSize) forKey:chunkName];
+                    // Sealing only adds the delta between what was already
+                    // accounted for the .part and the real on-disk chunk size.
+                    unsigned long long already = [known unsignedLongLongValue];
+                    if (partSize > already && already < _cachedBytes + partSize) {
+                        // already is included in _cachedBytes; add only the growth.
+                        if (already <= partSize) _cachedBytes += (partSize - already);
+                    } else if (known == nil) {
+                        _cachedBytes += partSize;
+                    }
+                    _bytesStored += partSize;
+                }
+                [_lock unlock];
+            }
+        }
+        processed += take;
+    }
+    [_lock lock];
+    _storeCounter += 1;
+    BOOL shouldSweep = (_storeCounter % PPVideoSweepEveryNStores == 0);
+    unsigned long long accounted = _cachedBytes;
+    unsigned long long limit = _maxDiskBytes > 0 ? _maxDiskBytes : PPVideoDefaultMaxBytes;
+    [_lock unlock];
+    if (accounted > limit) [self evictIfNeededOnIO:NO];
+    else if (shouldSweep) [self sweepOrphansOnIO];
 }
 
 - (void)storeUpstreamData:(NSData *)data
@@ -195,120 +451,66 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
                generation:(unsigned long long)generation {
     if ([data length] == 0 || [mediaKey length] == 0) return;
     NSString *hash = PPMD5Hex(mediaKey);
-    [_lock lock];
-    if (generation != _generation) { [_lock unlock]; return; }
-    if (!_usageInitialized) {
-        _cachedBytes = [self diskUsageLocked];
-        _usageInitialized = YES;
-    }
-    if (![self ensureDirectoryLocked]) { [_lock unlock]; return; }
-    if (totalLength > 0) [self saveTotalLength:totalLength hash:hash];
-    NSFileManager *fm = [NSFileManager defaultManager];
-    const unsigned char *bytes = (const unsigned char *)[data bytes];
-    NSUInteger processed = 0;
     NSUInteger length = [data length];
-    long long total = totalLength > 0 ? totalLength : [self totalLengthForHashLocked:hash];
-    while (processed < length) {
-        unsigned long long absolute = offset + (unsigned long long)processed;
-        if (total > 0 && absolute >= (unsigned long long)total) break;
-        unsigned long long index = absolute / PPVideoChunkBytes;
-        unsigned long long within = absolute % PPVideoChunkBytes;
-        NSUInteger take = (NSUInteger)MIN((unsigned long long)(length - processed), PPVideoChunkBytes - within);
-        if (total > 0 && absolute + take > (unsigned long long)total) {
-            take = (NSUInteger)((unsigned long long)total - absolute);
-        }
-        if (take == 0) break;
-        NSString *chunkPath = [self chunkPathForHash:hash index:index part:NO];
-        if ([fm fileExistsAtPath:chunkPath]) {
-            // A completed chunk is immutable. Ignore overlapping upstream
-            // copies; they are already represented by the sealed chunk.
-            processed += take;
-            continue;
-        }
-        NSString *partPath = [self chunkPathForHash:hash index:index part:YES];
-        NSDictionary *partAttributes = [fm attributesOfItemAtPath:partPath error:NULL];
-        unsigned long long partSize = [[partAttributes objectForKey:NSFileSize] unsignedLongLongValue];
-        unsigned long long expected = PPVideoChunkBytes;
-        if (total > 0 && (index + 1) * PPVideoChunkBytes >= (unsigned long long)total) {
-            expected = (unsigned long long)total - index * PPVideoChunkBytes;
-        }
-        if (partSize > expected) {
-            (void)[fm removeItemAtPath:partPath error:NULL];
-            partSize = 0;
-        }
-        // Only append data that directly continues the contiguous prefix of
-        // this chunk. Concurrent AVPlayer range requests may arrive out of
-        // order; a hole must never be exposed as a complete chunk.
-        if (within > partSize) {
-            processed += take;
-            continue;
-        }
-        unsigned long long segmentEnd = within + (unsigned long long)take;
-        if (segmentEnd <= partSize) {
-            processed += take;
-            continue;
-        }
-        NSUInteger skip = (NSUInteger)(partSize > within ? partSize - within : 0);
-        if (skip >= take) {
-            processed += take;
-            continue;
-        }
-        NSData *tail = [NSData dataWithBytes:bytes + processed + skip length:take - skip];
-        if (partSize == 0) {
-            (void)[tail writeToFile:partPath atomically:YES];
+    // v1.2.0: best-effort acceleration cache with a bounded in-flight queue.
+    // The proxy can deliver far more data than the contiguous-prefix rule can
+    // store (AVPlayer reads a long video out of order during startup). Without
+    // a bound those queued chunks would stay retained in memory and inflate RSS
+    // (switch5 delta 2->5 regressed to 22.6 MB). Drop new chunks while the I/O
+    // backlog exceeds 1 MB; playback never depends on the cache.
+    BOOL skip = NO;
+    [_lock lock];
+    if (generation != _generation || _queuedStoreBytes >= 1024ULL * 1024ULL) {
+        skip = YES;
+    } else {
+        // Quick pre-filter using the in-memory file-size index (no disk I/O):
+        // skip immutable chunks and out-of-order data that cannot be appended.
+        unsigned long long index = offset / PPVideoChunkBytes;
+        unsigned long long within = offset % PPVideoChunkBytes;
+        NSString *chunkName = [NSString stringWithFormat:@"%@_%08llu.chunk", hash, index];
+        NSString *partName = [NSString stringWithFormat:@"%@_%08llu.part", hash, index];
+        if ([_knownFileSizes objectForKey:chunkName] != nil) {
+            skip = YES;
         } else {
-            if (![fm fileExistsAtPath:partPath]) (void)[fm createFileAtPath:partPath contents:nil attributes:nil];
-            NSFileHandle *handle = [NSFileHandle fileHandleForUpdatingAtPath:partPath];
-            if (handle == nil) {
-                processed += take;
-                continue;
-            }
-            @try {
-                [handle seekToFileOffset:partSize];
-                [handle writeData:tail];
-            } @catch (NSException *exception) {
-                (void)exception;
-            } @finally {
-                [handle closeFile];
-            }
+            NSNumber *knownPart = [_knownFileSizes objectForKey:partName];
+            unsigned long long partSize = knownPart != nil ? [knownPart unsignedLongLongValue] : 0;
+            if (within > partSize) skip = YES;
         }
-        partSize += (unsigned long long)(take - skip);
-        if (partSize >= expected) {
-            (void)[fm removeItemAtPath:chunkPath error:NULL];
-            if ([fm moveItemAtPath:partPath toPath:chunkPath error:NULL]) {
-                _bytesStored += partSize;
-                _cachedBytes += partSize;
-                // Touch LRU timestamp on write.
-                (void)[fm setAttributes:@{NSFileModificationDate: [NSDate date]} ofItemAtPath:chunkPath error:NULL];
-            }
-        }
-        processed += take;
+        if (!skip) _queuedStoreBytes += (unsigned long long)length;
     }
-    [self evictLocked];
     [_lock unlock];
+    if (skip) return;
+    NSData *payload = [data copy];
+    dispatch_async(_ioQueue, ^{
+        @autoreleasepool {
+            [self storeOnIO:payload offset:offset hash:hash totalLength:totalLength generation:generation];
+            [self->_lock lock];
+            unsigned long long queued = self->_queuedStoreBytes;
+            self->_queuedStoreBytes = (queued >= (unsigned long long)length) ? (queued - (unsigned long long)length) : 0;
+            [self->_lock unlock];
+        }
+    });
 }
 
-- (NSData *)cachedDataForMediaKey:(NSString *)mediaKey
-                           offset:(unsigned long long)offset
-                        maxLength:(NSUInteger)maxLength
-                        outLength:(NSUInteger *)outLength
-                      totalLength:(long long *)outTotalLength {
+#pragma mark - Read (I/O queue, lock never held across disk)
+
+- (NSData *)readCachedDataOnIOForHash:(NSString *)hash
+                               offset:(unsigned long long)offset
+                            maxLength:(NSUInteger)maxLength
+                           outLength:(NSUInteger *)outLength
+                         outTotalLength:(long long *)outTotalLength {
     if (outLength) *outLength = 0;
     if (outTotalLength) *outTotalLength = 0;
-    if ([mediaKey length] == 0 || maxLength == 0) return nil;
-    NSString *hash = PPMD5Hex(mediaKey);
-    [_lock lock];
-    if (![self ensureDirectoryLocked]) { _missCount += 1; [_lock unlock]; return nil; }
-    long long total = [self totalLengthForHashLocked:hash];
-    if (total <= 0) { _missCount += 1; [_lock unlock]; return nil; }
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:_directory]) return nil;
+    long long total = [self totalLengthForHash:hash];
+    if (total <= 0) return nil;
     unsigned long long index = offset / PPVideoChunkBytes;
     unsigned long long within = offset % PPVideoChunkBytes;
     NSString *chunkPath = [self chunkPathForHash:hash index:index part:NO];
     NSData *first = [NSData dataWithContentsOfFile:chunkPath];
     if ([first length] == 0 || within >= (unsigned long long)[first length] ||
         (within == 0 && [first length] < (NSUInteger)MIN(PPVideoChunkBytes, (unsigned long long)total))) {
-        _missCount += 1;
-        [_lock unlock];
         return nil;
     }
     NSMutableData *result = [NSMutableData data];
@@ -325,16 +527,52 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
         if (nextTake < expected) break;
         index += 1;
     }
-    if ([result length] == 0) { _missCount += 1; [_lock unlock]; return nil; }
-    // LRU: touch the served chunk. This runs on a proxy connection thread.
-    (void)[[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: [NSDate date]}
-                                          ofItemAtPath:chunkPath error:NULL];
-    _hitCount += 1;
-    _bytesServed += (unsigned long long)[result length];
+    if ([result length] == 0) return nil;
+    // LRU touch on the served chunk.
+    (void)[fm setAttributes:@{NSFileModificationDate: [NSDate date]} ofItemAtPath:chunkPath error:NULL];
     if (outLength) *outLength = [result length];
     if (outTotalLength) *outTotalLength = total;
-    [_lock unlock];
     return [result copy];
+}
+
+- (NSData *)cachedDataForMediaKey:(NSString *)mediaKey
+                           offset:(unsigned long long)offset
+                        maxLength:(NSUInteger)maxLength
+                        outLength:(NSUInteger *)outLength
+                      totalLength:(long long *)outTotalLength {
+    if (outLength) *outLength = 0;
+    if (outTotalLength) *outTotalLength = 0;
+    if ([mediaKey length] == 0 || maxLength == 0) return nil;
+    NSString *hash = PPMD5Hex(mediaKey);
+    __block NSData *result = nil;
+    __block NSUInteger served = 0;
+    __block long long total = 0;
+    dispatch_sync(_ioQueue, ^{
+        @autoreleasepool {
+            result = [self readCachedDataOnIOForHash:hash offset:offset maxLength:maxLength outLength:&served outTotalLength:&total];
+        }
+    });
+    [_lock lock];
+    if (result == nil) {
+        _missCount += 1;
+    } else {
+        _hitCount += 1;
+        _bytesServed += (unsigned long long)served;
+    }
+    [_lock unlock];
+    if (result != nil) {
+        if (outLength) *outLength = served;
+        if (outTotalLength) *outTotalLength = total;
+    }
+    return result;
+}
+
+#pragma mark - Prefetch
+
+- (BOOL)hasCompleteFirstChunkForMediaKey:(NSString *)mediaKey {
+    if ([mediaKey length] == 0) return NO;
+    NSString *hash = PPMD5Hex(mediaKey);
+    return [[NSFileManager defaultManager] fileExistsAtPath:[self chunkPathForHash:hash index:0 part:NO]];
 }
 
 - (void)schedulePrefetchWithMediaKey:(NSString *)mediaKey candidates:(NSArray *)candidates {
@@ -394,29 +632,67 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
     }];
 }
 
+#pragma mark - Maintenance
+
+- (void)flushDiskOperations {
+    if ([self onIOQueue]) return;
+    dispatch_sync(_ioQueue, ^{});
+}
+
+- (unsigned long long)reconcileDiskUsage {
+    __block unsigned long long total = 0;
+    if ([self onIOQueue]) return [self reconcileOnIO];
+    dispatch_sync(_ioQueue, ^{ total = [self reconcileOnIO]; });
+    return total;
+}
+
+- (unsigned long long)onDiskUsageBytes {
+    __block unsigned long long total = 0;
+    dispatch_sync(_ioQueue, ^{ total = [self scanDirectoryOnIO:nil]; });
+    return total;
+}
+
 - (void)clearAllCache {
     [_lock lock];
     _generation += 1;
-    (void)[[NSFileManager defaultManager] removeItemAtPath:_directory error:NULL];
     [_totals removeAllObjects];
+    [_knownFileSizes removeAllObjects];
     _hitCount = 0;
     _missCount = 0;
     _bytesServed = 0;
     _bytesStored = 0;
     _cachedBytes = 0;
+    _queuedStoreBytes = 0;
     _usageInitialized = YES;
     [_lock unlock];
+    dispatch_async(_ioQueue, ^{
+        @autoreleasepool {
+            (void)[[NSFileManager defaultManager] removeItemAtPath:self->_directory error:NULL];
+        }
+    });
 }
 
 - (void)setMaxDiskBytes:(unsigned long long)maxDiskBytes {
     [_lock lock];
     _maxDiskBytes = maxDiskBytes > 0 ? maxDiskBytes : PPVideoDefaultMaxBytes;
-    if (!_usageInitialized) {
-        _cachedBytes = [self diskUsageLocked];
-        _usageInitialized = YES;
-    }
-    if (_cachedBytes > _maxDiskBytes) [self evictLocked];
+    unsigned long long limit = _maxDiskBytes;
+    BOOL needInit = !_usageInitialized;
+    unsigned long long accounted = _cachedBytes;
     [_lock unlock];
+    // Eviction runs on the private I/O queue; wait for it so the caller (and
+    // the settings UI) observes the new, bounded usage on return. The global
+    // lock is never held while scanning or deleting files.
+    if ([self onIOQueue]) {
+        if (needInit) (void)[self reconcileOnIO];
+        [self evictIfNeededOnIO:YES];
+        return;
+    }
+    dispatch_sync(_ioQueue, ^{
+        @autoreleasepool {
+            if (needInit) (void)[self reconcileOnIO];
+            if (needInit || accounted > limit) [self evictIfNeededOnIO:YES];
+        }
+    });
 }
 
 @end

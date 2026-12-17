@@ -56,9 +56,9 @@ static void PPAT1BLog(NSString *format, ...) {
     PPAT1BLog(@"=== Phase 1-B checks ===");
     [_runner sampleMetrics];
     PPPreferences *prefs = [PPPreferences sharedPreferences];
-    BOOL oldDouble = prefs.doubleColumn;
+    BOOL oldDouble = [prefs isDoubleColumnForChannel:PPLayoutChannelRecommend];
     PPCDNMode oldCDN = prefs.cdnMode;
-    prefs.doubleColumn = NO;
+    [prefs setDoubleColumn:NO forChannel:PPLayoutChannelRecommend];
 
     // Root navigation identity and the removal of the Phase 0 PoC tab.
     UIWindow *keyWindow = [[UIApplication sharedApplication] keyWindow];
@@ -72,7 +72,7 @@ static void PPAT1BLog(NSString *format, ...) {
     [_runner check:@"tab_titles_home_search_dynamics_me" condition:[tabTitles isEqualToArray:@[@"首页", @"搜索", @"动态", @"我的"]] detail:[tabTitles componentsJoinedByString:@"/"]];
 
     // Preferences + CDN whitelist.
-    [_runner check:@"layout_default_requested_single" condition:(prefs.doubleColumn == NO) detail:nil];
+    [_runner check:@"layout_default_requested_single" condition:([prefs isDoubleColumnForChannel:PPLayoutChannelRecommend] == NO) detail:nil];
     prefs.cdnMode = PPCDNModeAli;
     BOOL persisted = (prefs.cdnMode == PPCDNModeAli);
     prefs.cdnMode = oldCDN;
@@ -137,11 +137,11 @@ static void PPAT1BLog(NSString *format, ...) {
     dispatch_sync(dispatch_get_main_queue(), ^{ [home selectChannel:0]; });
     [self waitUntil:^BOOL{ return (home.currentChannel == 0 && home.visibleItemCount > 0); } timeout:32.0];
     NSInteger beforeLayout = home.visibleItemCount;
-    prefs.doubleColumn = YES;
+    [prefs setDoubleColumn:YES forChannel:PPLayoutChannelRecommend];
     dispatch_sync(dispatch_get_main_queue(), ^{ [home viewWillAppear:NO]; });
     BOOL doubleMode = (home.isDoubleColumn && home.visibleRowCount == (home.visibleItemCount + 1) / 2);
     [_runner check:@"home_double_column_grid_layout" condition:doubleMode detail:[NSString stringWithFormat:@"items=%ld rows=%ld", (long)home.visibleItemCount, (long)home.visibleRowCount]];
-    prefs.doubleColumn = NO;
+    [prefs setDoubleColumn:NO forChannel:PPLayoutChannelRecommend];
     dispatch_sync(dispatch_get_main_queue(), ^{ [home viewWillAppear:NO]; });
     BOOL singleMode = (!home.isDoubleColumn && home.visibleRowCount == home.visibleItemCount && home.visibleItemCount == beforeLayout);
     [_runner check:@"home_single_column_layout_restored" condition:singleMode detail:[NSString stringWithFormat:@"items=%ld rows=%ld", (long)home.visibleItemCount, (long)home.visibleRowCount]];
@@ -195,9 +195,9 @@ static void PPAT1BLog(NSString *format, ...) {
 
     // Simulation of moving search results into double-column mode uses the
     // same shared preference the real table reads in viewWillAppear.
-    prefs.doubleColumn = YES;
-    [_runner check:@"layout_preference_for_search_grid" condition:(prefs.doubleColumn == YES) detail:nil];
-    prefs.doubleColumn = NO;
+    [prefs setDoubleColumn:YES forChannel:PPLayoutChannelSearch];
+    [_runner check:@"layout_preference_for_search_grid" condition:([prefs isDoubleColumnForChannel:PPLayoutChannelSearch] == YES) detail:nil];
+    [prefs setDoubleColumn:NO forChannel:PPLayoutChannelSearch];
 
     // Settings page loads and uses live cache sizes.
     __block PPSettingsViewController *settings = nil;
@@ -218,7 +218,7 @@ static void PPAT1BLog(NSString *format, ...) {
     unsigned long long videoAfter = videoCache.currentDiskUsageBytes;
     [_runner check:@"video_cache_fill_and_clear_zero" condition:(videoUsed > 0 && videoAfter == 0) detail:[NSString stringWithFormat:@"used=%llu after=%llu", videoUsed, videoAfter]];
 
-    prefs.doubleColumn = oldDouble;
+    [prefs setDoubleColumn:oldDouble forChannel:PPLayoutChannelRecommend];
     prefs.cdnMode = oldCDN;
     double rss = [PPProcessMetrics residentMegabytes];
     [_runner check:@"phase1b_rss_sample_safe" condition:(rss < 256.0) detail:[NSString stringWithFormat:@"rss_mb=%.1f", rss]];

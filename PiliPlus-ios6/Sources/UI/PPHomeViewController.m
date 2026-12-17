@@ -48,6 +48,10 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
 
 - (NSInteger)currentChannel { return _channel; }
 - (BOOL)isDoubleColumn { return _doubleColumn; }
+- (BOOL)isDoubleColumnForChannel:(NSInteger)channel {
+    if (channel < 0 || channel > 3) return NO;
+    return [[PPPreferences sharedPreferences] isDoubleColumnForChannel:(PPLayoutChannel)channel];
+}
 - (NSInteger)visibleItemCount { return (NSInteger)[_items count]; }
 - (NSInteger)visibleRowCount { return _doubleColumn ? (NSInteger)(([_items count] + 1) / 2) : (NSInteger)[_items count]; }
 - (BOOL)isShowingLivePlaceholder { return !_placeholderLabel.hidden; }
@@ -116,21 +120,33 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     [self.view addSubview:_placeholderLabel];
     _items = [[NSMutableArray alloc] init];
     _channel = 0;
-    _doubleColumn = [[PPPreferences sharedPreferences] doubleColumn];
+    _doubleColumn = [self isDoubleColumnForChannel:_channel];
     [self updateChannelHighlight];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(pp_accountChanged:) name:PPAccountChangedNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(pp_layoutChanged:) name:@"PPLayoutPreferenceChangedNotification" object:nil];
     _accountKey = [[PPCookieStore sharedStore] activeAccountKey];
+}
+
+// v1.2.0: each home sub-page reads its own persisted layout switch. Called on
+// channel switch and whenever the view re-appears (e.g. back from Settings).
+- (void)syncLayoutFromPreferences {
+    BOOL wantedDouble = [self isDoubleColumnForChannel:_channel];
+    if (wantedDouble != _doubleColumn) {
+        _doubleColumn = wantedDouble;
+        [_tableView reloadData];
+    }
+}
+
+- (void)pp_layoutChanged:(NSNotification *)note {
+    (void)note;
+    [self syncLayoutFromPreferences];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     NSString *key = [[PPCookieStore sharedStore] activeAccountKey];
     if (![key isEqualToString:_accountKey]) { _accountKey = key; _accountDirty = YES; }
-    BOOL wantedDouble = [[PPPreferences sharedPreferences] doubleColumn];
-    if (wantedDouble != _doubleColumn) {
-        _doubleColumn = wantedDouble;
-        [_tableView reloadData];
-    }
+    [self syncLayoutFromPreferences];
     if (_accountDirty) {
         _accountDirty = NO;
         [_items removeAllObjects];
@@ -154,6 +170,8 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
 - (void)selectChannel:(NSInteger)channel {
     if (channel < 0 || channel > 4) return;
     _channel = channel;
+    // v1.2.0: apply the newly selected channel's own layout before loading.
+    _doubleColumn = [self isDoubleColumnForChannel:_channel];
     [self updateChannelHighlight];
     BOOL live = (channel == 4);
     _placeholderLabel.hidden = !live;
@@ -169,6 +187,7 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
         [_tableView reloadData];
         return;
     }
+    [_tableView reloadData];
     [self reloadForLayoutChange];
 }
 

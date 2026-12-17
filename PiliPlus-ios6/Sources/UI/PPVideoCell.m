@@ -267,8 +267,7 @@ static NSString *PPDurationString(NSTimeInterval duration) {
         self.backgroundColor = [PPTheme pageBackground];
         self.selectionStyle = UITableViewCellSelectionStyleNone;
         _avatar = [[PPImageView alloc] initWithFrame:CGRectMake(8.0, 8.0, 32.0, 32.0)];
-        _avatar.layer.cornerRadius = 16.0;
-        _avatar.layer.masksToBounds = YES;
+        // v1.2.0 (P2-4): circular avatar is a pre-clipped bitmap; no layer cornerRadius/masksToBounds.
         [self.contentView addSubview:_avatar];
         _nameLabel = [PPTheme labelWithFrame:CGRectMake(48.0, 6.0, 190.0, 18.0)
                                         font:[PPTheme fontOfSize:12.5]
@@ -320,7 +319,7 @@ static NSString *PPDurationString(NSTimeInterval duration) {
     _timeLabel.text = [PPTheme timeStringForTimestamp:reply.ctime];
     _likeLabel.text = [NSString stringWithFormat:@"赞 %@", [PPTheme countString:reply.likeCount]];
     _messageLabel.text = [PPTheme emojiText:reply.message];
-    [_avatar setImageURLString:reply.avatarURL width:96 height:96];
+    [_avatar setAvatarURLString:reply.avatarURL diameter:32.0];
     CGFloat textHeight = [[self class] textHeightForReply:reply width:264.0];
     _messageLabel.frame = CGRectMake(48.0, 40.0, 264.0, textHeight);
     if (reply.replyCount > 0) {

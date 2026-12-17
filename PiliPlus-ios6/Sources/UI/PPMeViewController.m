@@ -13,10 +13,16 @@
 #import "PPUserVideoListViewController.h"
 #import "PPFavFolderViewController.h"
 
+// v1.2.0 "我的" page slimming:
+//  * The unread-notification card and the /x/msgfeed/unread request are removed
+//    entirely. This page only fetches the profile card.
+//  * The "个人内容（只读）" group header is removed; the list items (观看历史 /
+//    稍后再看 / 我的收藏夹 / 设置) are presented directly for a compact page.
+//  * The avatar is a pre-clipped circular bitmap from PPImageCache (no layer
+//    cornerRadius / masksToBounds offscreen rendering).
 @implementation PPMeViewController {
     UITableView *_tableView;
     PPUserProfile *_profile;
-    PPUnreadSummary *_unread;
     BOOL _requestInFlight;
     NSUInteger _profileGeneration;
     BOOL _accountDirty;
@@ -55,12 +61,11 @@
     if (_accountDirty) {
         _accountDirty = NO;
         _profile = nil;
-        _unread = nil;
         _requestInFlight = NO;
         _profileGeneration += 1;
     }
     [self reloadAccountUI];
-    if ([[PPCookieStore sharedStore] isLoggedIn]) [self refreshProfileAndUnread];
+    if ([[PPCookieStore sharedStore] isLoggedIn]) [self refreshProfile];
 }
 
 - (void)reloadAccountUI {
@@ -68,7 +73,8 @@
     [_tableView reloadData];
 }
 
-- (void)refreshProfileAndUnread {
+// v1.2.0: profile only. No unread-notification request is ever issued here.
+- (void)refreshProfile {
     if (_requestInFlight || ![[PPCookieStore sharedStore] isLoggedIn]) return;
     _requestInFlight = YES;
     _profileGeneration += 1;
@@ -77,13 +83,11 @@
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         @autoreleasepool {
             PPUserProfile *profile = [[PPProfileAPI sharedAPI] fetchProfileWithError:NULL];
-            PPUnreadSummary *unread = profile.isLogin ? [[PPPersonalAPI sharedAPI] unreadSummaryWithError:NULL] : nil;
             dispatch_async(dispatch_get_main_queue(), ^{
                 PPMeViewController *strongSelf = weakSelf;
                 if (strongSelf == nil || generation != strongSelf->_profileGeneration) return;
                 strongSelf->_requestInFlight = NO;
                 strongSelf->_profile = profile;
-                strongSelf->_unread = unread;
                 if (profile != nil && profile.isLogin) {
                     [[PPCookieStore sharedStore] updateActiveIdentityName:profile.name face:profile.face];
                 }
@@ -133,10 +137,9 @@
         [header addSubview:cookie];
     } else {
         PPImageView *avatar = [[PPImageView alloc] initWithFrame:CGRectMake(12.0, 22.0, 56.0, 56.0)];
-        avatar.layer.cornerRadius = 28.0;
-        avatar.layer.masksToBounds = YES;
+        // v1.2.0 (P2-4): pre-clipped circular bitmap; no layer cornerRadius/masksToBounds.
         NSString *face = _profile.isLogin ? _profile.face : store.activeFace;
-        [avatar setImageURLString:face width:96 height:96];
+        [avatar setAvatarURLString:face diameter:56.0];
         [header addSubview:avatar];
         UILabel *name = [PPTheme labelWithFrame:CGRectMake(80.0, 20.0, width - 172.0, 22.0)
                                            font:[PPTheme boldFontOfSize:15.0]
@@ -189,42 +192,36 @@
 - (BOOL)loggedIn { return [[PPCookieStore sharedStore] isLoggedIn]; }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return [self loggedIn] ? 3 : 1;
+    // Logged in: one group (观看历史 / 稍后再看 / 我的收藏夹) + one 设置 row.
+    // Logged out: a single 设置 row.
+    return [self loggedIn] ? 2 : 1;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (![self loggedIn]) return 1;
-    if (section == 0) return 1;
-    if (section == 1) return 3;
+    if (section == 0) return 3;
     return 1;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (![self loggedIn]) return @"设置";
-    if (section == 0) return @"未读通知汇总（只读）";
-    if (section == 1) return @"个人内容（只读）";
+    // v1.2.0: no "未读通知汇总" and no "个人内容（只读）" header; the first group
+    // is presented directly without a section title for a compact page.
+    if (![self loggedIn]) return nil;
+    if (section == 0) return nil;
     return @"设置";
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if ([self loggedIn] && indexPath.section == 0) {
-        if (_unread == nil) return 36.0;
-        if (_unread.replyCount == 0 && _unread.mentionCount == 0 && _unread.likeCount == 0 && _unread.systemCount == 0) return 36.0;
-        return 40.0;
-    }
     return 44.0;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     static NSString *identifier = @"PPMenuCell";
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
-    if (cell == nil) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:identifier];
+    if (cell == nil) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier];
     cell.textLabel.font = [PPTheme fontOfSize:13.5];
     cell.textLabel.textColor = [PPTheme textColor];
     cell.textLabel.numberOfLines = 1;
-    cell.detailTextLabel.font = [PPTheme fontOfSize:11.0];
-    cell.detailTextLabel.textColor = [PPTheme weakTextColor];
-    cell.detailTextLabel.text = @"";
     cell.accessoryType = UITableViewCellAccessoryNone;
     cell.selectionStyle = UITableViewCellSelectionStyleBlue;
     if (![self loggedIn]) {
@@ -233,38 +230,6 @@
         return cell;
     }
     if (indexPath.section == 0) {
-        // v1.2.0: compact unread card - single line when all zero, 2x2 grid with pink
-        // highlights when there is anything unread.
-        [cell.contentView.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
-        cell.textLabel.text = @"";
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        BOOL allZero = (_unread != nil && _unread.replyCount == 0 && _unread.mentionCount == 0 && _unread.likeCount == 0 && _unread.systemCount == 0);
-        if (_unread == nil) {
-            UILabel *loading = [PPTheme labelWithFrame:CGRectMake(12.0, 0.0, 260.0, 36.0) font:[PPTheme fontOfSize:12.0] color:[PPTheme weakTextColor]];
-            loading.text = @"正在获取未读通知...";
-            [cell.contentView addSubview:loading];
-            return cell;
-        }
-        if (allZero) {
-            UILabel *none = [PPTheme labelWithFrame:CGRectMake(12.0, 0.0, 260.0, 36.0) font:[PPTheme fontOfSize:12.5] color:[PPTheme weakTextColor]];
-            none.text = @"暂无未读通知";
-            [cell.contentView addSubview:none];
-            return cell;
-        }
-        NSArray *names = @[@"回复", @"@我", @"赞", @"系统"];
-        NSArray *values = @[@(_unread.replyCount), @(_unread.mentionCount), @(_unread.likeCount), @(_unread.systemCount)];
-        for (NSInteger i = 0; i < 4; i++) {
-            long long v = [[values objectAtIndex:i] longLongValue];
-            CGFloat cx = 12.0 + (CGFloat)(i % 2) * 150.0;
-            CGFloat cy = (i < 2) ? 2.0 : 19.0;
-            UILabel *item = [PPTheme labelWithFrame:CGRectMake(cx, cy, 140.0, 16.0) font:[PPTheme fontOfSize:12.0] color:[PPTheme secondaryTextColor]];
-            item.text = [NSString stringWithFormat:@"%@ %lld", [names objectAtIndex:i], v];
-            if (v > 0) item.textColor = [PPTheme pinkColor];
-            [cell.contentView addSubview:item];
-        }
-        return cell;
-    }
-    if (indexPath.section == 1) {
         if (indexPath.row == 0) cell.textLabel.text = @"观看历史";
         else if (indexPath.row == 1) cell.textLabel.text = @"稍后再看";
         else cell.textLabel.text = @"我的收藏夹";
@@ -282,8 +247,7 @@
         [self openSettings];
         return;
     }
-    if (indexPath.section == 0) return;
-    if (indexPath.section == 1) {
+    if (indexPath.section == 0) {
         if (indexPath.row == 0) {
             [self.navigationController pushViewController:[[PPUserVideoListViewController alloc] initWithKind:PPUserVideoListKindHistory folderID:0 folderTitle:@""] animated:YES];
         } else if (indexPath.row == 1) {
@@ -307,13 +271,12 @@
     _accountDirty = YES;
     _accountKey = [[PPCookieStore sharedStore] activeAccountKey];
     _profile = nil;
-    _unread = nil;
     _requestInFlight = NO;
     _profileGeneration += 1;
     [self reloadAccountUI];
     if (self.view.window != nil) {
         _accountDirty = NO;
-        if ([[PPCookieStore sharedStore] isLoggedIn]) [self refreshProfileAndUnread];
+        if ([[PPCookieStore sharedStore] isLoggedIn]) [self refreshProfile];
     }
 }
 

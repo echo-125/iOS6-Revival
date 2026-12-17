@@ -135,10 +135,25 @@ static UIColor *PPHexColor(unsigned int hex) {
             }
         }
     }
-    // Unmapped [xxx] tokens: keep text but strip the brackets so raw markup is less jarring.
-    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"\\[([^\\[\\]]{1,12})\\]" options:0 error:NULL];
+    // v1.2.0 (screenshot 05 fix): unmapped Bilibili emoji codes are NEVER
+    // stripped of their brackets any more. A code that contains an underscore
+    // is shortened to its action part `[动作]` (e.g. [星瞳-表情包_好欸好欸] ->
+    // [好欸好欸]); a code without an underscore keeps its original `[名称]`.
+    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"\\[([^\\[\\]]+)\\]" options:0 error:NULL];
     if (regex != nil) {
-        [regex replaceMatchesInString:result options:0 range:NSMakeRange(0, [result length]) withTemplate:@"$1"];
+        NSArray *matches = [regex matchesInString:result options:0 range:NSMakeRange(0, [result length])];
+        // Replace from the end so earlier ranges stay valid.
+        for (NSInteger i = (NSInteger)[matches count] - 1; i >= 0; i--) {
+            NSTextCheckingResult *match = [matches objectAtIndex:(NSUInteger)i];
+            NSRange tokenRange = [match rangeAtIndex:1];
+            NSString *token = [result substringWithRange:tokenRange];
+            NSRange underscore = [token rangeOfString:@"_" options:NSBackwardsSearch];
+            if (underscore.location == NSNotFound) continue; // keep [名称] verbatim
+            NSString *action = [token substringFromIndex:NSMaxRange(underscore)];
+            if ([action length] == 0) continue;
+            NSString *shortened = [NSString stringWithFormat:@"[%@]", action];
+            [result replaceCharactersInRange:[match range] withString:shortened];
+        }
     }
     return [result copy];
 }

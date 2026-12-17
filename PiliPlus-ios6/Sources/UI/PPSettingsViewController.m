@@ -9,7 +9,7 @@
 
 @interface PPSettingsViewController () {
     UITableView *_tableView;
-    UISwitch *_layoutSwitch;
+    NSMutableDictionary *_layoutSwitches;
     UISwitch *_autoPlayNextSwitch;
     UISwitch *_autoResumeSwitch;
     UILabel *_footerLabel;
@@ -39,14 +39,20 @@
     _tableView.contentInset = UIEdgeInsetsMake(0.0, 0.0, 49.0, 0.0);
     [self.view addSubview:_tableView];
 
-    _layoutSwitch = [[UISwitch alloc] init];
-    [_layoutSwitch addTarget:self action:@selector(layoutSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+    // v1.2.0: independent pink UISwitch per home sub-page + search results.
+    _layoutSwitches = [[NSMutableDictionary alloc] init];
+    for (NSInteger ch = PPLayoutChannelRecommend; ch < PPLayoutChannelCount; ch++) {
+        UISwitch *sw = [[UISwitch alloc] init];
+        sw.tag = ch;
+        sw.onTintColor = [PPTheme pinkColor];
+        [sw addTarget:self action:@selector(layoutSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+        [_layoutSwitches setObject:sw forKey:@(ch)];
+    }
     _autoPlayNextSwitch = [[UISwitch alloc] init];
     [_autoPlayNextSwitch addTarget:self action:@selector(autoPlayNextChanged:) forControlEvents:UIControlEventValueChanged];
     _autoResumeSwitch = [[UISwitch alloc] init];
     [_autoResumeSwitch addTarget:self action:@selector(autoResumeChanged:) forControlEvents:UIControlEventValueChanged];
     // v1.2.0: theme-pink switches (iOS 6 native onTintColor) + readable value text.
-    _layoutSwitch.onTintColor = [PPTheme pinkColor];
     _autoPlayNextSwitch.onTintColor = [PPTheme pinkColor];
     _autoResumeSwitch.onTintColor = [PPTheme pinkColor];
 
@@ -61,14 +67,18 @@
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     PPPreferences *p = [PPPreferences sharedPreferences];
-    _layoutSwitch.on = p.doubleColumn;
+    for (NSNumber *key in _layoutSwitches) {
+        UISwitch *sw = [_layoutSwitches objectForKey:key];
+        sw.on = [p isDoubleColumnForChannel:(PPLayoutChannel)[key integerValue]];
+    }
     _autoPlayNextSwitch.on = p.autoPlayNext;
     _autoResumeSwitch.on = p.autoResume;
     [_tableView reloadData];
 }
 
 - (void)layoutSwitchChanged:(UISwitch *)sender {
-    [PPPreferences sharedPreferences].doubleColumn = sender.on;
+    PPLayoutChannel channel = (PPLayoutChannel)sender.tag;
+    [[PPPreferences sharedPreferences] setDoubleColumn:sender.on forChannel:channel];
     [[NSNotificationCenter defaultCenter] postNotificationName:@"PPLayoutPreferenceChangedNotification" object:nil];
 }
 - (void)autoPlayNextChanged:(UISwitch *)sender { [PPPreferences sharedPreferences].autoPlayNext = sender.on; }
@@ -81,8 +91,8 @@
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 6; }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == 0) return 6;
-    if (section == 1) return 1;
+    if (section == 0) return 5;   // v1.2.0: default-speed row removed
+    if (section == 1) return (NSInteger)PPLayoutChannelCount;   // 推荐/热门/排行/每周必看/搜索结果
     if (section == 2) return (NSInteger)[[PPPreferences orderedCDNModes] count];
     if (section == 3) return 2;
     if (section == 4) return 6;
@@ -102,7 +112,8 @@
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 2) return @"手动节点仅改写 upos-* 主机；Akamai 与 mcdn 始终保持原始 Host。";
-    if (section == 3) return @"图片默认 64 MB、视频默认 128 MB；超限按 LRU 自动淘汰。";
+    if (section == 1) return @"每个子页面独立设置：开启为双列宫格，关闭为单列列表。";
+    if (section == 3) return @"出厂默认：图片 128 MB、视频 256 MB；超限按 LRU 自动淘汰。";
     return nil;
 }
 
@@ -135,16 +146,19 @@
         } else if (indexPath.row == 3) {
             cell.textLabel.text = @"首选取流路线";
             cell.detailTextLabel.text = (p.routePreference == 2) ? @"Web 优先" : (p.routePreference == 1 ? @"TV 优先" : @"自动（TV 优先）");
-        } else if (indexPath.row == 4) {
-            cell.textLabel.text = @"默认倍速";
-            cell.detailTextLabel.text = [NSString stringWithFormat:@"%.2gx", p.defaultSpeed];
         } else {
             cell.textLabel.text = @"双击快进/快退";
             cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld s", (long)p.doubleTapSeekSeconds];
         }
     } else if (indexPath.section == 1) {
-        cell.textLabel.text = @"双列宫格（关闭为单列）";
-        cell.accessoryView = _layoutSwitch;
+        PPLayoutChannel channel = (PPLayoutChannel)indexPath.row;
+        cell.textLabel.text = [NSString stringWithFormat:@"%@ 双列宫格", [PPPreferences displayNameForLayoutChannel:channel]];
+        UISwitch *sw = [_layoutSwitches objectForKey:@(channel)];
+        if (sw != nil) {
+            sw.on = [p isDoubleColumnForChannel:channel];
+            sw.onTintColor = [PPTheme pinkColor];
+            cell.accessoryView = sw;
+        }
     } else if (indexPath.section == 2) {
         NSInteger mode = [[[PPPreferences orderedCDNModes] objectAtIndex:indexPath.row] integerValue];
         cell.textLabel.text = [PPPreferences displayNameForCDNMode:(PPCDNMode)mode];
@@ -205,11 +219,6 @@
         } else if (indexPath.row == 3) {
             p.routePreference = (p.routePreference + 1) % 3;
         } else if (indexPath.row == 4) {
-            NSArray *speeds = @[@0.75f, @1.0f, @1.25f, @1.5f];
-            NSUInteger idx = 1;
-            for (NSUInteger i = 0; i < [speeds count]; i++) if (fabsf(p.defaultSpeed - [[speeds objectAtIndex:i] floatValue]) < 0.01f) { idx = i; break; }
-            p.defaultSpeed = [[speeds objectAtIndex:(idx + 1) % [speeds count]] floatValue];
-        } else if (indexPath.row == 5) {
             NSArray *secs = @[@5, @10, @15, @20];
             NSUInteger idx = 1;
             for (NSUInteger i = 0; i < [secs count]; i++) if (p.doubleTapSeekSeconds == [[secs objectAtIndex:i] integerValue]) { idx = i; break; }
@@ -221,7 +230,7 @@
     } else if (indexPath.section == 3) {
         if (indexPath.row == 0) {
             NSArray *limits = @[@32, @64, @128, @256];
-            NSUInteger idx = 1;
+            NSUInteger idx = 2;
             for (NSUInteger i = 0; i < [limits count]; i++) if (p.imageCacheLimitMB == [[limits objectAtIndex:i] integerValue]) { idx = i; break; }
             NSInteger next = [[limits objectAtIndex:(idx + 1) % [limits count]] integerValue];
             p.imageCacheLimitMB = next;
@@ -229,7 +238,7 @@
             _footerLabel.text = [NSString stringWithFormat:@"图片缓存上限已设为 %ld MB", (long)next];
         } else {
             NSArray *limits = @[@64, @128, @256, @512];
-            NSUInteger idx = 1;
+            NSUInteger idx = 2;
             for (NSUInteger i = 0; i < [limits count]; i++) if (p.videoCacheLimitMB == [[limits objectAtIndex:i] integerValue]) { idx = i; break; }
             NSInteger next = [[limits objectAtIndex:(idx + 1) % [limits count]] integerValue];
             p.videoCacheLimitMB = next;

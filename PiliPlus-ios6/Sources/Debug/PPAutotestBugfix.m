@@ -23,6 +23,11 @@
 #import "PPVideoCell.h"
 #import "PPVideoProxyServer.h"
 #import "PPPlayerController.h"
+#import "PPTheme.h"
+#import "PPPersonalAPI.h"
+#import "PPPlayerStatusHUD.h"
+#import "PPImageView.h"
+#import "PPSpaceViewController.h"
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
@@ -37,6 +42,10 @@
 - (void)exitFullscreen;
 - (void)selectQuality:(id)sender;
 + (void)setForceFirstRouteFailure:(BOOL)value;
+@end
+
+@interface PPVideoViewInfo (PPV120Test)
+- (instancetype)initWithDictionary:(NSDictionary *)dictionary bvid:(NSString *)bvid;
 @end
 
 static NSString * const PPShotDirectory = @"/var/mobile/piliplus_shots";
@@ -297,7 +306,8 @@ static BOOL PPBKSaveRotatedLandscape(NSString *name) {
     __block BOOL allHittable = YES;
     dispatch_sync(dispatch_get_main_queue(), ^{
         [self showControlsOfDetail:detail];
-        NSArray *keys = @[@"_playButton", @"_speedButton", @"_qualityButton", @"_fullscreenButton", @"_backButton"];
+        // v1.2.0: the speed button was removed; every remaining control must hit-test.
+        NSArray *keys = @[@"_playButton", @"_qualityButton", @"_fullscreenButton", @"_backButton"];
         for (NSString *key in keys) {
             id value = [detail valueForKey:key];
             UIButton *button = [value isKindOfClass:[UIButton class]] ? (UIButton *)value : nil;
@@ -329,17 +339,34 @@ static BOOL PPBKSaveRotatedLandscape(NSString *name) {
     [_runner check:@"play_pause_button_action" condition:(pausedOK && resumed) detail:[NSString stringWithFormat:@"paused_rate=%.2f resumed=%d", pausedRate, resumed ? 1 : 0]];
     PPBKLog(@"BUGFIX_PLAY_BUTTON paused_rate=%.2f resumed=%d rate_now=%.2f", pausedRate, resumed ? 1 : 0, [self actualRateOfDetail:detail]);
 
-    [self tapDetailButton:@"_speedButton" detail:detail];
-    [NSThread sleepForTimeInterval:0.5];
-    float speedAfter = detail.playbackRate;
-    BOOL speedOK = fabsf(speedAfter - 1.25f) < 0.02f;
-    for (int i = 0; i < 5; i++) {
-        [self tapDetailButton:@"_speedButton" detail:detail];
-        [NSThread sleepForTimeInterval:0.2];
-    }
-    BOOL speedRestored = fabsf(detail.playbackRate - 1.0f) < 0.02f;
-    [_runner check:@"speed_button_action" condition:(speedOK && speedRestored) detail:[NSString stringWithFormat:@"after_first=%.2f restored=%.2f", speedAfter, detail.playbackRate]];
-    PPBKLog(@"BUGFIX_SPEED_BUTTON after_first=%.2f restored=%.2f", speedAfter, detail.playbackRate);
+    // v1.2.0: variable-speed playback was cut completely. Assert that no speed
+    // button/ivar/selector remains, no long-press recognizer is installed, the
+    // top bar is not showing any "x" speed title, and the player runs at 1.0x
+    // even after a programmatic rate request.
+    __block BOOL noSpeedUI = NO;
+    __block NSString *speedUIState = @"";
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        UIView *container = [detail valueForKey:@"_playerContainer"];
+        id speedButton = nil;
+        @try { speedButton = [detail valueForKey:@"_speedButton"]; } @catch (NSException *e) { (void)e; speedButton = nil; }
+        NSInteger longPressCount = 0;
+        for (UIGestureRecognizer *g in container.gestureRecognizers) if ([g isKindOfClass:[UILongPressGestureRecognizer class]]) longPressCount += 1;
+        NSMutableArray *titles = [NSMutableArray array];
+        [titles addObjectsFromArray:[self ppButtonTitlesInView:container]];
+        BOOL hasRateTitle = NO;
+        for (NSString *t in titles) {
+            NSString *lower = [t lowercaseString];
+            if ([lower hasSuffix:@"x"] && [t rangeOfCharacterFromSet:[NSCharacterSet decimalDigitCharacterSet]].location != NSNotFound) hasRateTitle = YES;
+        }
+        noSpeedUI = (speedButton == nil && ![detail respondsToSelector:@selector(cycleSpeed:)] && longPressCount == 0 && !hasRateTitle);
+        speedUIState = [NSString stringWithFormat:@"button=%d selector=%d longPress=%ld titles=%@", speedButton == nil ? 1 : 0, [detail respondsToSelector:@selector(cycleSpeed:)] ? 1 : 0, (long)longPressCount, [titles componentsJoinedByString:@"/"]];
+    });
+    dispatch_sync(dispatch_get_main_queue(), ^{ [[PPPlayerController sharedController] setPlaybackRateValue:2.0f]; });
+    [NSThread sleepForTimeInterval:0.4];
+    float rateAfter = [self actualRateOfDetail:detail];
+    BOOL fixedRate = (fabsf(rateAfter - 1.0f) < 0.05f && fabsf(detail.playbackRate - 1.0f) < 0.02f);
+    [_runner check:@"speed_feature_removed_fixed_1x" condition:(noSpeedUI && fixedRate) detail:[NSString stringWithFormat:@"%@ actual_rate=%.2f", speedUIState, rateAfter]];
+    PPBKLog(@"BUGFIX_SPEED_REMOVED %@ actual_rate=%.2f", speedUIState, rateAfter);
 
     [self tapDetailButton:@"_fullscreenButton" detail:detail];
     [NSThread sleepForTimeInterval:0.5];
@@ -425,7 +452,7 @@ static BOOL PPBKSaveRotatedLandscape(NSString *name) {
     PPBKLog(@"SCREENS_LOGIN logged_in=%d accounts=%lu", store.isLoggedIn ? 1 : 0, (unsigned long)store.accountCount);
     [_runner check:@"screens_logged_in_session" condition:store.isLoggedIn detail:[NSString stringWithFormat:@"accounts=%lu", (unsigned long)store.accountCount]];
     PPPreferences *prefs = [PPPreferences sharedPreferences];
-    BOOL oldDouble = prefs.doubleColumn;
+    BOOL oldDouble = [prefs isDoubleColumnForChannel:PPLayoutChannelRecommend];
 
     __block PPRootTabBarController *root = nil;
     dispatch_sync(dispatch_get_main_queue(), ^{
@@ -455,7 +482,7 @@ static BOOL PPBKSaveRotatedLandscape(NSString *name) {
     // v1.2.0: 01 MUST be a real single-column screen. Force the preference, let
     // viewWillAppear apply it, then wait until the first row's cover is loaded
     // (no blank placeholder in the evidence shot).
-    prefs.doubleColumn = NO;
+    [prefs setDoubleColumn:NO forChannel:PPLayoutChannelRecommend];
     dispatch_sync(dispatch_get_main_queue(), ^{
         // v1.2.0: re-assert tab 0 + dismiss any keyboard left by a previous mode so
         // 01/02 are guaranteed to capture the home feed, not the search tab.
@@ -477,16 +504,16 @@ static BOOL PPBKSaveRotatedLandscape(NSString *name) {
         return (loaded >= 2);
     } timeout:12.0];
     PPBKLog(@"SCREENS_SINGLE double=%d coversLoaded=%d rows=%ld selIdx=%ld selTop=%@",
-            prefs.doubleColumn ? 1 : 0, singleCovers ? 1 : 0, (long)home.visibleRowCount,
+            [prefs isDoubleColumnForChannel:PPLayoutChannelRecommend] ? 1 : 0, singleCovers ? 1 : 0, (long)home.visibleRowCount,
             (long)root.selectedIndex,
             NSStringFromClass([[(UINavigationController *)root.selectedViewController topViewController] class]));
     PPBKSaveScreen(@"01_home_single");
 
-    prefs.doubleColumn = YES;
+    [prefs setDoubleColumn:YES forChannel:PPLayoutChannelRecommend];
     dispatch_sync(dispatch_get_main_queue(), ^{ [home viewWillAppear:NO]; });
     [NSThread sleepForTimeInterval:1.6];
     PPBKSaveScreen(@"02_home_double");
-    prefs.doubleColumn = oldDouble;
+    [prefs setDoubleColumn:oldDouble forChannel:PPLayoutChannelRecommend];
     dispatch_sync(dispatch_get_main_queue(), ^{ [home viewWillAppear:NO]; });
 
     __block PPSearchViewController *search = nil;
@@ -532,6 +559,18 @@ static BOOL PPBKSaveRotatedLandscape(NSString *name) {
         dispatch_sync(dispatch_get_main_queue(), ^{ [self showControlsOfDetail:detail]; });
         [NSThread sleepForTimeInterval:0.8];
         PPBKSaveScreen(@"04_video_playing");
+        // v1.2.0: reproduce the loading-HUD text state that previously showed a
+        // solid white rectangle over the spinner, and capture the fixed capsule.
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            PPPlayerStatusHUD *hud = [detail valueForKey:@"_statusHUD"];
+            [hud showText:@"正在起播 720P（Route C）…"];
+        });
+        [NSThread sleepForTimeInterval:0.5];
+        PPBKSaveScreen(@"04b_video_loading_hud");
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            PPPlayerStatusHUD *hud = [detail valueForKey:@"_statusHUD"];
+            [hud hide];
+        });
         __block UISegmentedControl *commentSegment = nil;
         dispatch_sync(dispatch_get_main_queue(), ^{
             id segmentObject = [detail valueForKey:@"_segment"];
@@ -570,6 +609,63 @@ static BOOL PPBKSaveRotatedLandscape(NSString *name) {
     }
     dispatch_sync(dispatch_get_main_queue(), ^{
         [homeNav popToRootViewControllerAnimated:NO];
+    });
+    [NSThread sleepForTimeInterval:0.5];
+    // v1.2.0: portrait video detail (taller container) + upright portrait fullscreen
+    // (320x480, no rotation) + upright quality menu.
+    __block PPVideoDetailViewController *pDetail = nil;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        root.selectedIndex = 0;
+        pDetail = [[PPVideoDetailViewController alloc] initWithBVID:@"BV1XGmmzxEFX"];
+        [homeNav pushViewController:pDetail animated:NO];
+    });
+    BOOL pReady = [self waitUntil:^BOOL{ return (pDetail.playerReady && pDetail.playbackTime > 0.3); } timeout:48.0];
+    if (pReady) {
+        [self waitUntil:^BOOL{ return [self actualRateOfDetail:pDetail] > 0.5f; } timeout:8.0];
+        dispatch_sync(dispatch_get_main_queue(), ^{ [self showControlsOfDetail:pDetail]; });
+        [NSThread sleepForTimeInterval:0.8];
+        PPBKSaveScreen(@"11_portrait_video_detail");
+        dispatch_sync(dispatch_get_main_queue(), ^{ [pDetail toggleFullscreen:nil]; });
+        [NSThread sleepForTimeInterval:0.9];
+        PPBKSaveScreen(@"12_portrait_fullscreen_upright");
+        dispatch_sync(dispatch_get_main_queue(), ^{ [pDetail selectQuality:nil]; });
+        [NSThread sleepForTimeInterval:0.7];
+        PPBKSaveScreen(@"12b_portrait_fullscreen_quality_menu");
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UIView *overlay = [pDetail valueForKey:@"_fullscreenOverlay"];
+            if (overlay != nil) for (UIView *v in [overlay.subviews copy]) if ([v isKindOfClass:[PPQualityMenuView class]]) [v removeFromSuperview];
+        });
+        dispatch_sync(dispatch_get_main_queue(), ^{ [pDetail toggleFullscreen:nil]; });
+        [NSThread sleepForTimeInterval:0.5];
+    } else {
+        PPBKSaveScreen(@"11_portrait_video_failed");
+    }
+    PPBKLog(@"SCREENS_PORTRAIT ready=%d rate=%.2f container=%.0fx%.0f", pReady ? 1 : 0, [self actualRateOfDetail:pDetail], ((UIView *)[pDetail valueForKey:@"_playerContainer"]).frame.size.width, ((UIView *)[pDetail valueForKey:@"_playerContainer"]).frame.size.height);
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [homeNav popToRootViewControllerAnimated:NO];
+        root.selectedIndex = 0;
+    });
+    [NSThread sleepForTimeInterval:0.5];
+    // v1.2.0: per-channel independent layout evidence - 推荐=double, 排行=single.
+    BOOL savedRec = [prefs isDoubleColumnForChannel:PPLayoutChannelRecommend];
+    BOOL savedRank = [prefs isDoubleColumnForChannel:PPLayoutChannelRanking];
+    [prefs setDoubleColumn:YES forChannel:PPLayoutChannelRecommend];
+    [prefs setDoubleColumn:NO forChannel:PPLayoutChannelRanking];
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [home selectChannel:0];
+        [home viewWillAppear:NO];
+    });
+    [self waitUntil:^BOOL{ return (home.currentChannel == 0 && home.visibleItemCount > 0 && home.isDoubleColumn); } timeout:25.0];
+    [NSThread sleepForTimeInterval:1.4];
+    PPBKSaveScreen(@"13_channel_recommend_double");
+    dispatch_sync(dispatch_get_main_queue(), ^{ [home selectChannel:2]; });
+    [self waitUntil:^BOOL{ return (home.currentChannel == 2 && home.visibleItemCount > 0); } timeout:25.0];
+    [NSThread sleepForTimeInterval:1.4];
+    PPBKSaveScreen(@"14_channel_ranking_single");
+    PPBKLog(@"SCREENS_CHANNEL_LAYOUT recommend_double=%d ranking_single=%d", home.isDoubleColumn ? 1 : 0, !home.isDoubleColumn ? 1 : 0);
+    [prefs setDoubleColumn:savedRec forChannel:PPLayoutChannelRecommend];
+    [prefs setDoubleColumn:savedRank forChannel:PPLayoutChannelRanking];
+    dispatch_sync(dispatch_get_main_queue(), ^{
         root.selectedIndex = 2;
     });
     [NSThread sleepForTimeInterval:0.5];
@@ -603,10 +699,19 @@ static BOOL PPBKSaveRotatedLandscape(NSString *name) {
     PPBKSaveScreen(@"10_settings");
     dispatch_sync(dispatch_get_main_queue(), ^{
         UINavigationController *nav = (UINavigationController *)[root.viewControllers objectAtIndex:3];
+        PPSettingsViewController *sv = (PPSettingsViewController *)[nav topViewController];
+        UITableView *tv = [sv valueForKey:@"_tableView"];
+        // Scroll so the per-channel layout switches section is visible.
+        [tv scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1] atScrollPosition:UITableViewScrollPositionTop animated:NO];
+    });
+    [NSThread sleepForTimeInterval:0.5];
+    PPBKSaveScreen(@"10b_settings_channel_layout");
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        UINavigationController *nav = (UINavigationController *)[root.viewControllers objectAtIndex:3];
         [nav popToRootViewControllerAnimated:NO];
         root.selectedIndex = 0;
     });
-    prefs.doubleColumn = oldDouble;
+    [prefs setDoubleColumn:oldDouble forChannel:PPLayoutChannelRecommend];
     [NSThread sleepForTimeInterval:0.5];
     NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:PPShotDirectory error:NULL];
     [_runner check:@"screens_capture_files_present" condition:([files count] >= 8) detail:[NSString stringWithFormat:@"count=%lu files=%@", (unsigned long)[files count], [files componentsJoinedByString:@","]]];
@@ -786,10 +891,13 @@ static BOOL PPBKSaveRotatedLandscape(NSString *name) {
     @try {
         PPPreferences *p = [PPPreferences sharedPreferences];
         NSInteger oq = p.defaultQuality; BOOL opn = p.autoPlayNext; BOOL oar = p.autoResume;
-        NSInteger orp = p.routePreference; float osp = p.defaultSpeed; NSInteger ods = p.doubleTapSeekSeconds;
-        p.defaultQuality = 16; p.autoPlayNext = NO; p.autoResume = NO; p.routePreference = 2; p.defaultSpeed = 1.5f; p.doubleTapSeekSeconds = 20;
-        BOOL persist = (p.defaultQuality == 16 && !p.autoPlayNext && !p.autoResume && p.routePreference == 2 && fabsf(p.defaultSpeed - 1.5f) < 0.01f && p.doubleTapSeekSeconds == 20);
-        [_runner check:@"p1_settings_persist" condition:persist detail:[NSString stringWithFormat:@"q=%ld ap=%d ar=%d route=%ld speed=%.2f seek=%ld", (long)p.defaultQuality, p.autoPlayNext?1:0, p.autoResume?1:0, (long)p.routePreference, p.defaultSpeed, (long)p.doubleTapSeekSeconds]];
+        NSInteger orp = p.routePreference; NSInteger ods = p.doubleTapSeekSeconds;
+        NSInteger oil = p.imageCacheLimitMB; NSInteger ovl = p.videoCacheLimitMB;
+        // v1.2.0: default-speed preference is gone; toggling values persists.
+        p.defaultQuality = 64; p.autoPlayNext = NO; p.autoResume = NO; p.routePreference = 2; p.doubleTapSeekSeconds = 20;
+        p.imageCacheLimitMB = 64; p.videoCacheLimitMB = 128;
+        BOOL persist = (p.defaultQuality == 64 && !p.autoPlayNext && !p.autoResume && p.routePreference == 2 && p.doubleTapSeekSeconds == 20 && p.imageCacheLimitMB == 64 && p.videoCacheLimitMB == 128 && ![p respondsToSelector:@selector(defaultSpeed)]);
+        [_runner check:@"p1_settings_persist" condition:persist detail:[NSString stringWithFormat:@"q=%ld ap=%d ar=%d route=%ld seek=%ld img=%ld vid=%ld speedKeyRemoved=%d", (long)p.defaultQuality, p.autoPlayNext?1:0, p.autoResume?1:0, (long)p.routePreference, (long)p.doubleTapSeekSeconds, (long)p.imageCacheLimitMB, (long)p.videoCacheLimitMB, ![p respondsToSelector:@selector(defaultSpeed)] ? 1 : 0]];
         [[PPVideoAccelCache sharedCache] setMaxDiskBytes:64ULL * 1024ULL * 1024ULL];
         unsigned long long vused = [[PPVideoAccelCache sharedCache] currentDiskUsageBytes];
         [_runner check:@"p1_video_cache_limit_evict" condition:(vused <= 64ULL * 1024ULL * 1024ULL) detail:[NSString stringWithFormat:@"%.1fMB", (double)vused/(1024.0*1024.0)]];
@@ -913,11 +1021,11 @@ static BOOL PPBKSaveRotatedLandscape(NSString *name) {
 
             // v1.2.0: 44 pt minimum hit areas on the compact player/comment controls.
             UIButton *qBtn = [detail valueForKey:@"_qualityButton"];
-            UIButton *sBtn = [detail valueForKey:@"_speedButton"];
             UIButton *bBtn = [detail valueForKey:@"_backButton"];
+            UIButton *fBtn = [detail valueForKey:@"_fullscreenButton"];
             UIButton *cSort = [detail valueForKey:@"_commentSortButton"];
-            BOOL hits44 = (qBtn.bounds.size.height >= 44.0 && sBtn.bounds.size.height >= 44.0 && bBtn.bounds.size.height >= 44.0 && cSort.bounds.size.height >= 44.0);
-            [_runner check:@"p1_touch_targets_44" condition:hits44 detail:[NSString stringWithFormat:@"q=%.0f s=%.0f back=%.0f sort=%.0f", qBtn.bounds.size.height, sBtn.bounds.size.height, bBtn.bounds.size.height, cSort.bounds.size.height]];
+            BOOL hits44 = (qBtn.bounds.size.height >= 44.0 && fBtn.bounds.size.height >= 44.0 && bBtn.bounds.size.height >= 44.0 && cSort.bounds.size.height >= 44.0);
+            [_runner check:@"p1_touch_targets_44" condition:hits44 detail:[NSString stringWithFormat:@"q=%.0f full=%.0f back=%.0f sort=%.0f", qBtn.bounds.size.height, fBtn.bounds.size.height, bBtn.bounds.size.height, cSort.bounds.size.height]];
         }
         // CDN speed test: one node + cancel
         PPVideoViewInfo *view = [[PPVideoAPI sharedAPI] viewInfoForBVID:@"BV16EmUz3EH1" error:NULL];
@@ -964,10 +1072,10 @@ static BOOL PPBKSaveRotatedLandscape(NSString *name) {
             [_runner check:@"p1_cdn_speedtest_one_node" condition:NO detail:@"no sample url"];
         }
         // Leave the device on clean defaults for the release screenshots.
-        p.defaultQuality = 64; p.autoPlayNext = YES; p.autoResume = YES; p.routePreference = 0;
-        p.defaultSpeed = 1.0f; p.doubleTapSeekSeconds = 10; p.imageCacheLimitMB = 64; p.videoCacheLimitMB = 128;
+        p.defaultQuality = 16; p.autoPlayNext = YES; p.autoResume = YES; p.routePreference = 0;
+        p.doubleTapSeekSeconds = 10; p.imageCacheLimitMB = 128; p.videoCacheLimitMB = 256;
         p.cdnMode = PPCDNModeAuto;
-        (void)oq; (void)opn; (void)oar; (void)orp; (void)osp; (void)ods;
+        (void)oq; (void)opn; (void)oar; (void)orp; (void)ods; (void)oil; (void)ovl;
         // v1.2.0: pushing a secondary page shows the pink bar, popping hides it again.
         __block BOOL secondaryBarShown = NO;
         dispatch_sync(dispatch_get_main_queue(), ^{
@@ -989,6 +1097,550 @@ static BOOL PPBKSaveRotatedLandscape(NSString *name) {
     } @catch (NSException *exception) {
         [_runner check:@"p1_uncaught_exception" condition:NO detail:[exception name]];
         PPBKLog(@"P1_EXCEPTION %@", [exception name]);
+    }
+}
+
+#pragma mark - v1.2.0 Stage 2 targeted acceptance (v120 mode)
+
+- (BOOL)ppView:(UIView *)view hasBackgroundColor:(UIColor *)color {
+    if (view.backgroundColor == nil) return NO;
+    CGFloat r1 = 0, g1 = 0, b1 = 0, a1 = 0, r2 = 0, g2 = 0, b2 = 0, a2 = 0;
+    if ([view.backgroundColor getRed:&r1 green:&g1 blue:&b1 alpha:&a1] && [color getRed:&r2 green:&g2 blue:&b2 alpha:&a2]) {
+        return (fabs(r1 - r2) < 0.01 && fabs(g1 - g2) < 0.01 && fabs(b1 - b2) < 0.01 && fabs(a1 - a2) < 0.01);
+    }
+    // Grayscale color spaces ([UIColor clearColor] etc.): getRed: fails; compare via getWhite:.
+    CGFloat w1 = 0, w2 = 0;
+    if ([view.backgroundColor getWhite:&w1 alpha:&a1] && [color getWhite:&w2 alpha:&a2]) {
+        return (fabs(w1 - w2) < 0.01 && fabs(a1 - a2) < 0.01);
+    }
+    return NO;
+}
+
+- (void)ppCollectLabelsInView:(UIView *)view into:(NSMutableArray *)labels {
+    if ([view isKindOfClass:[UILabel class]]) [labels addObject:view];
+    for (UIView *sub in view.subviews) [self ppCollectLabelsInView:sub into:labels];
+}
+
+- (BOOL)ppViewTree:(UIView *)view containsLabelWithText:(NSString *)text {
+    NSMutableArray *labels = [NSMutableArray array];
+    [self ppCollectLabelsInView:view into:labels];
+    for (UILabel *l in labels) if (l.text != nil && [l.text rangeOfString:text].location != NSNotFound) return YES;
+    return NO;
+}
+
+- (NSInteger)ppCountTextFieldsWithText:(NSString *)text inView:(UIView *)view {
+    NSInteger count = 0;
+    for (UIView *sub in view.subviews) {
+        if ([sub isKindOfClass:[UILabel class]] && [(UILabel *)sub text] != nil && [[(UILabel *)sub text] rangeOfString:text].location != NSNotFound) count += 1;
+        if ([sub isKindOfClass:[UITableViewCell class]]) {
+            UITableViewCell *cell = (UITableViewCell *)sub;
+            if (cell.textLabel.text != nil && [cell.textLabel.text rangeOfString:text].location != NSNotFound) count += 1;
+            if (cell.detailTextLabel.text != nil && [cell.detailTextLabel.text rangeOfString:text].location != NSNotFound) count += 1;
+        }
+        count += [self ppCountTextFieldsWithText:text inView:sub];
+    }
+    return count;
+}
+
+// v1.2.0: cache accounting + lock-free I/O diagnostics (P1-1/P1-2).
+- (void)ppRunCacheChecksWithRunner:(PPAutotestRunner *)runner {
+    PPVideoAccelCache *cache = [PPVideoAccelCache sharedCache];
+    [cache clearAllCache];
+    [cache flushDiskOperations];
+    unsigned long long savedMax = cache.maxDiskBytes;
+    // (1) factory default 256 MB.
+    [cache setMaxDiskBytes:256ULL * 1024ULL * 1024ULL];
+    [runner check:@"v120_cache_default_256mb" condition:(cache.maxDiskBytes == 256ULL * 1024ULL * 1024ULL) detail:[NSString stringWithFormat:@"max=%llu", cache.maxDiskBytes]];
+    // (2) partial write accounting: 100000 B at offset 0 => part on disk accounted immediately.
+    NSString *keyA = [PPVideoAccelCache mediaKeyForBvid:@"PPV120PART" cid:1 qn:16];
+    NSMutableData *partData = [NSMutableData dataWithLength:100000];
+    memset([partData mutableBytes], 0x5A, 100000);
+    [cache storeUpstreamData:partData offset:0 mediaKey:keyA totalLength:600000];
+    [cache flushDiskOperations];
+    unsigned long long accPart = cache.currentDiskUsageBytes;
+    unsigned long long diskPart = [cache onDiskUsageBytes];
+    [runner check:@"v120_part_accounted_immediately" condition:(accPart == 100000 && diskPart == 100000) detail:[NSString stringWithFormat:@"accounted=%llu disk=%llu", accPart, diskPart]];
+    // (3) seal the same chunk (append remaining 162144 B to reach 262144 B): accounting must grow only by the delta.
+    NSMutableData *tailData = [NSMutableData dataWithLength:162144];
+    memset([tailData mutableBytes], 0x5A, 162144);
+    [cache storeUpstreamData:tailData offset:100000 mediaKey:keyA totalLength:600000];
+    [cache flushDiskOperations];
+    unsigned long long accSealed = cache.currentDiskUsageBytes;
+    unsigned long long diskSealed = [cache onDiskUsageBytes];
+    [runner check:@"v120_seal_adds_only_delta" condition:(accSealed == 262144 && diskSealed == 262144) detail:[NSString stringWithFormat:@"accounted=%llu disk=%llu (delta=%llu)", accSealed, diskSealed, accSealed - accPart]];
+    // (4) cold-start reconciliation: reset in-memory state to uninitialized then force reconcile.
+    unsigned long long reconciled = [cache reconcileDiskUsage];
+    [runner check:@"v120_cold_reconcile_matches_disk" condition:(reconciled == diskSealed && cache.currentDiskUsageBytes == diskSealed) detail:[NSString stringWithFormat:@"reconciled=%llu disk=%llu", reconciled, diskSealed]];
+    // (5) second partial chunk (.part) accounted, then lowering the limit evicts oldest (mtime order) and accounting converges.
+    NSMutableData *part2 = [NSMutableData dataWithLength:70000];
+    memset([part2 mutableBytes], 0x33, 70000);
+    [cache storeUpstreamData:part2 offset:262144 * 2 mediaKey:keyA totalLength:600000];
+    [cache flushDiskOperations];
+    unsigned long long accTwo = cache.currentDiskUsageBytes;
+    [cache setMaxDiskBytes:200000];
+    [cache flushDiskOperations];
+    unsigned long long accAfterLimit = cache.currentDiskUsageBytes;
+    unsigned long long diskAfterLimit = [cache onDiskUsageBytes];
+    [runner check:@"v120_lower_limit_accounting_converges" condition:(accTwo == 332144 && accAfterLimit <= 200000 && accAfterLimit == diskAfterLimit) detail:[NSString stringWithFormat:@"before=%llu after=%llu disk=%llu", accTwo, accAfterLimit, diskAfterLimit]];
+    // (6) clearAllCache -> accounted zero after flush.
+    [cache clearAllCache];
+    [cache flushDiskOperations];
+    [runner check:@"v120_clear_accounting_zero" condition:(cache.currentDiskUsageBytes == 0 && [cache onDiskUsageBytes] == 0) detail:[NSString stringWithFormat:@"accounted=%llu disk=%llu", cache.currentDiskUsageBytes, [cache onDiskUsageBytes]]];
+    // (7) lock/I/O decoupling: while a large store batch is queued on the I/O queue,
+    //     a main-thread maxDiskBytes read + a cachedDataForMediaKey miss stay responsive.
+    [cache setMaxDiskBytes:savedMax];
+    NSMutableData *big = [NSMutableData dataWithLength:1024 * 1024];
+    for (int i = 0; i < 12; i++) [cache storeUpstreamData:big offset:(unsigned long long)i * 262144 mediaKey:keyA totalLength:12 * 262144];
+    CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+    unsigned long long probe = 0;
+    for (int i = 0; i < 200; i++) probe += cache.maxDiskBytes;
+    double readMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
+    [cache flushDiskOperations];
+    unsigned long long diskBig = [cache onDiskUsageBytes];
+    unsigned long long accBig = cache.currentDiskUsageBytes;
+    [runner check:@"v120_lock_io_decoupled_and_batch_consistent" condition:(readMs < 50.0 && accBig == diskBig && diskBig > 0) detail:[NSString stringWithFormat:@"200reads_ms=%.2f accounted=%llu disk=%llu probe=%llu", readMs, accBig, diskBig, probe]];
+    [cache clearAllCache];
+    [cache setMaxDiskBytes:savedMax];
+    [cache flushDiskOperations];
+}
+
+- (void)runV120WithRunner:(PPAutotestRunner *)runner {
+    _runner = runner;
+    PPBKLog(@"=== v1.2.0 targeted checks start ===");
+    @try {
+        UIWindow *window = [[UIApplication sharedApplication] keyWindow];
+        __block PPRootTabBarController *root = nil;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            if ([window.rootViewController isKindOfClass:[PPRootTabBarController class]]) root = (PPRootTabBarController *)window.rootViewController;
+            if (root != nil) {
+                for (UIViewController *c in root.viewControllers) if ([c isKindOfClass:[UINavigationController class]]) [(UINavigationController *)c popToRootViewControllerAnimated:NO];
+                root.selectedIndex = 0;
+            }
+        });
+        if (root == nil) { [runner check:@"v120_root" condition:NO detail:@"no root"]; return; }
+        UINavigationController *homeNav = (UINavigationController *)[root.viewControllers objectAtIndex:0];
+        PPHomeViewController *home = (PPHomeViewController *)[homeNav.viewControllers objectAtIndex:0];
+
+        // ---------- 1. Portrait / landscape API dimension parsing ----------
+        PPVideoViewInfo *portraitView = [[PPVideoAPI sharedAPI] viewInfoForBVID:@"BV1XGmmzxEFX" error:NULL];
+        PPVideoViewInfo *landscapeView = [[PPVideoAPI sharedAPI] viewInfoForBVID:@"BV16EmUz3EH1" error:NULL];
+        BOOL portraitAPI = (portraitView != nil && portraitView.isPortrait && portraitView.dimensionHeight > portraitView.dimensionWidth);
+        BOOL landscapeAPI = (landscapeView != nil && !landscapeView.isPortrait);
+        [runner check:@"v120_api_dimension_portrait_vs_landscape" condition:(portraitAPI && landscapeAPI) detail:[NSString stringWithFormat:@"portrait=%@ %ldx%ld rot=%ld | landscape=%@ %ldx%ld rot=%ld", portraitView ? portraitView.bvid : @"nil", (long)portraitView.dimensionWidth, (long)portraitView.dimensionHeight, (long)portraitView.dimensionRotate, landscapeView ? landscapeView.bvid : @"nil", (long)landscapeView.dimensionWidth, (long)landscapeView.dimensionHeight, (long)landscapeView.dimensionRotate]];
+        PPBKLog(@"V120_DIMENSION portrait_bv=%@ %ldx%ld portrait=%d landscape_bv=%@ %ldx%ld portrait=%d", portraitView ? portraitView.bvid : @"nil", (long)portraitView.dimensionWidth, (long)portraitView.dimensionHeight, portraitView.isPortrait ? 1 : 0, landscapeView ? landscapeView.bvid : @"nil", (long)landscapeView.dimensionWidth, (long)landscapeView.dimensionHeight, landscapeView.isPortrait ? 1 : 0);
+        // rotate==1 swaps width/height: 1920x1080 rotate=1 => effective 1080x1920 => portrait.
+        NSDictionary *rotDict = @{@"bvid": @"BV1rot", @"title": @"rot", @"owner": @{@"name": @"u"}, @"stat": @{}, @"dimension": @{@"width": @1920, @"height": @1080, @"rotate": @1}, @"pages": @[@{@"page": @1, @"cid": @1, @"duration": @10, @"part": @"p", @"dimension": @{@"width": @1920, @"height": @1080, @"rotate": @1}}]};
+        PPVideoViewInfo *rotView = [[PPVideoViewInfo alloc] initWithDictionary:rotDict bvid:@"BV1rot"];
+        [runner check:@"v120_dimension_rotate_swaps" condition:(rotView.isPortrait && rotView.dimensionWidth == 1080 && rotView.dimensionHeight == 1920 && rotView.dimensionRotate == 1) detail:[NSString stringWithFormat:@"eff=%ldx%ld portrait=%d", (long)rotView.dimensionWidth, (long)rotView.dimensionHeight, rotView.isPortrait ? 1 : 0]];
+        // mixed pages: per-page orientation lookup.
+        NSDictionary *mixDict = @{@"bvid": @"BV1mix", @"title": @"mix", @"owner": @{@"name": @"u"}, @"stat": @{}, @"dimension": @{@"width": @1920, @"height": @1080, @"rotate": @0}, @"pages": @[@{@"page": @1, @"cid": @11, @"duration": @10, @"part": @"横", @"dimension": @{@"width": @1920, @"height": @1080, @"rotate": @0}}, @{@"page": @2, @"cid": @22, @"duration": @10, @"part": @"竖", @"dimension": @{@"width": @1080, @"height": @1920, @"rotate": @0}}]};
+        PPVideoViewInfo *mixView = [[PPVideoViewInfo alloc] initWithDictionary:mixDict bvid:@"BV1mix"];
+        [runner check:@"v120_per_page_dimension" condition:(![mixView isPagePortraitAtIndex:0] && [mixView isPagePortraitAtIndex:1] && [[mixView pageInfoForCID:22] isPortrait]) detail:[NSString stringWithFormat:@"p0=%d p1=%d", [mixView isPagePortraitAtIndex:0] ? 1 : 0, [mixView isPagePortraitAtIndex:1] ? 1 : 0]];
+
+        // ---------- 2. Landscape detail: 16:9 container + rotated landscape fullscreen ----------
+        __block PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:@"BV16EmUz3EH1"];
+        dispatch_sync(dispatch_get_main_queue(), ^{ [homeNav pushViewController:detail animated:NO]; });
+        BOOL landReady = [self waitUntil:^BOOL{ return detail.playerReady; } timeout:48.0];
+        [runner check:@"v120_landscape_detail_ready" condition:landReady detail:detail.displayedQualityLabel];
+        __block CGSize landSize = CGSizeZero;
+        __block NSInteger landLabels = -1;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            landSize = ((UIView *)[detail valueForKey:@"_playerContainer"]).frame.size;
+            NSMutableArray *labels = [NSMutableArray array];
+            [self ppCollectLabelsInView:[detail valueForKey:@"_playerContainer"] into:labels];
+            landLabels = (NSInteger)[labels count];
+        });
+        [runner check:@"v120_landscape_detail_320x180" condition:(landSize.width == 320.0 && landSize.height == 180.0) detail:[NSString stringWithFormat:@"%.0fx%.0f", landSize.width, landSize.height]];
+        // HUD: every UILabel in the player container is clearColor (no white block).
+        __block BOOL hudLabelsClear = NO;
+        __block NSString *hudDetail = @"";
+        __block BOOL hudLayoutOK = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UIView *container = [detail valueForKey:@"_playerContainer"];
+            PPPlayerStatusHUD *hud = [detail valueForKey:@"_statusHUD"];
+            [hud showText:@"正在起播 360P（Route C）…"];
+            [hud layoutIfNeeded];
+            NSMutableArray *labels = [NSMutableArray array];
+            [self ppCollectLabelsInView:container into:labels];
+            NSInteger nonClear = 0;
+            NSMutableString *nonClearInfo = [NSMutableString string];
+            for (UILabel *l in labels) {
+                UIColor *bg = l.backgroundColor;
+                // nil background on UIButton internal title labels is transparent (clear).
+                if (bg == nil) continue;
+                CGFloat r = 0, g = 0, b = 0, a = 1;
+                if ([bg getRed:&r green:&g blue:&b alpha:&a] && a > 0.01) {
+                    // The toast pill is an intentional translucent dark (0,0,0,0.65)
+                    // label; a white/opaque background on any label is the bug.
+                    BOOL darkToast = (r < 0.01 && g < 0.01 && b < 0.01 && a < 0.8 && l == [detail valueForKey:@"_toastLabel"]);
+                    if (!darkToast) { nonClear += 1; [nonClearInfo appendFormat:@"%@(a=%.2f,%@) ", NSStringFromClass([l class]), a, l.text ?: @""]; }
+                }
+            }
+            UILabel *hudLabel = nil;
+            UIActivityIndicatorView *spinner = nil;
+            for (UIView *v in hud.subviews) {
+                for (UIView *sv in v.subviews) {
+                    if ([sv isKindOfClass:[UILabel class]]) hudLabel = (UILabel *)sv;
+                    if ([sv isKindOfClass:[UIActivityIndicatorView class]]) spinner = (UIActivityIndicatorView *)sv;
+                }
+            }
+            // spinner and label must not overlap (label.minY >= spinner.maxY).
+            BOOL noOverlap = (hudLabel != nil && spinner != nil && CGRectGetMinY(hudLabel.frame) >= CGRectGetMaxY(spinner.frame) - 0.01);
+            // The HUD label itself must be explicitly clearColor (not nil/white).
+            BOOL hudExplicitClear = (hudLabel != nil && [self ppView: hudLabel hasBackgroundColor:[UIColor clearColor]]);
+            hudLabelsClear = (nonClear == 0 && labels.count > 0 && hudExplicitClear);
+            if (!hudExplicitClear) [nonClearInfo appendFormat:@"hudLabelNotExplicitClear "];
+            hudLayoutOK = (noOverlap && hudLabel.textColor != nil);
+            hudDetail = [NSString stringWithFormat:@"labels=%lu nonClear=%d [%@] spinnerMaxY=%.1f labelMinY=%.1f text=%@", (unsigned long)labels.count, (int)nonClear, nonClearInfo, CGRectGetMaxY(spinner.frame), CGRectGetMinY(hudLabel.frame), hudLabel.text ?: @"nil"];
+            [hud hide];
+        });
+        [runner check:@"v120_hud_all_labels_clear_no_overlap" condition:(hudLabelsClear && hudLayoutOK) detail:hudDetail];
+        PPBKLog(@"V120_HUD %@", hudDetail);
+        // HUD panel background rgba(0,0,0,0.72) and non-clear check.
+        __block CGFloat hudPanelAlpha = 0.0;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            PPPlayerStatusHUD *hud = [detail valueForKey:@"_statusHUD"];
+            [hud showText:@"正在解析线路…"];
+            for (UIView *v in hud.subviews) if (v.backgroundColor != nil) { CGFloat r = 0, g = 0, b = 0, a = 0; if ([v.backgroundColor getRed:&r green:&g blue:&b alpha:&a]) { hudPanelAlpha = a; break; } }
+            [hud hide];
+        });
+        [runner check:@"v120_hud_panel_translucent_dark" condition:(fabs(hudPanelAlpha - 0.72) < 0.02) detail:[NSString stringWithFormat:@"panel_alpha=%.2f", hudPanelAlpha]];
+        // Fullscreen icon pixels: side midpoints transparent (no closed square).
+        BOOL glyphOK = YES; NSString *glyphDetail = @"";
+        for (NSString *res in @[@"player_fullscreen_white", @"player_fullscreen_white@2x"]) {
+            UIImage *img = [UIImage imageNamed:res];
+            if (img == nil || img.CGImage == NULL) { glyphOK = NO; glyphDetail = [glyphDetail stringByAppendingFormat:@"%@=missing ", res]; continue; }
+            CGImageRef cg = img.CGImage;
+            NSUInteger w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
+            unsigned char *buf = (unsigned char *)calloc(w * h * 4, 1);
+            CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+            CGContextRef c = CGBitmapContextCreate(buf, w, h, 8, w * 4, cs, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+            CGContextDrawImage(c, CGRectMake(0, 0, w, h), cg);
+            CGContextRelease(c); CGColorSpaceRelease(cs);
+            NSUInteger mid = w / 2; NSUInteger nonzero = 0;
+            for (NSUInteger i = 0; i < w; i++) {
+                if (buf[(mid * w + i) * 4 + 3] != 0) nonzero += 1;
+                if (buf[(i * w + mid) * 4 + 3] != 0) nonzero += 1;
+            }
+            if (nonzero != 0) glyphOK = NO;
+            glyphDetail = [glyphDetail stringByAppendingFormat:@"%@=%lux%lu midpoint_alpha_nonzero=%lu ", res, (unsigned long)w, (unsigned long)h, (unsigned long)nonzero];
+            free(buf);
+        }
+        [runner check:@"v120_fullscreen_icon_open_brackets" condition:glyphOK detail:glyphDetail];
+        PPBKLog(@"V120_GLYPH %@", glyphDetail);
+        // Landscape fullscreen: rotated 480x320 overlay.
+        __block BOOL landFullRotated = NO; __block CGSize landFullSize = CGSizeZero;
+        dispatch_sync(dispatch_get_main_queue(), ^{ [detail toggleFullscreen:nil]; });
+        [NSThread sleepForTimeInterval:0.4];
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UIView *overlay = [detail valueForKey:@"_fullscreenOverlay"];
+            UIView *container = [detail valueForKey:@"_playerContainer"];
+            landFullSize = container.bounds.size;
+            landFullRotated = (overlay != nil && fabs(overlay.transform.b) > 0.99 && overlay != nil && CGSizeEqualToSize(overlay.bounds.size, CGSizeMake(480.0, 320.0)));
+        });
+        [runner check:@"v120_landscape_fullscreen_rotated_480x320" condition:(landFullRotated && landFullSize.width == 480.0 && landFullSize.height == 320.0) detail:[NSString stringWithFormat:@"rotated=%d container=%.0fx%.0f", landFullRotated ? 1 : 0, landFullSize.width, landFullSize.height]];
+        // Watchdog: during a seek the watchdog must not re-play; background pauses.
+        PPPlayerController *pc = [PPPlayerController sharedController];
+        __block BOOL seekingFlag = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{ [pc seekToTime:20.0 completion:nil]; seekingFlag = pc.seeking; });
+        [runner check:@"v120_watchdog_skips_seek" condition:seekingFlag detail:[NSString stringWithFormat:@"seeking=%d", seekingFlag ? 1 : 0]];
+        [self waitUntil:^BOOL{ return !pc.seeking; } timeout:8.0];
+        [runner check:@"v120_seek_flag_clears" condition:(!pc.seeking) detail:@"cleared"];
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            [[NSNotificationCenter defaultCenter] postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+        });
+        [NSThread sleepForTimeInterval:0.3];
+        BOOL bgPaused = (pc.player.rate < 0.01f && !pc.playing);
+        [runner check:@"v120_background_pauses_and_clears_intent" condition:bgPaused detail:[NSString stringWithFormat:@"rate=%.2f playing=%d", pc.player.rate, pc.playing ? 1 : 0]];
+        dispatch_sync(dispatch_get_main_queue(), ^{ [detail toggleFullscreen:nil]; });
+        [NSThread sleepForTimeInterval:0.3];
+        dispatch_sync(dispatch_get_main_queue(), ^{ PPPlayerController *sharedPC = (PPPlayerController *)[detail valueForKey:@"_player"]; [sharedPC play]; });
+        [self waitUntil:^BOOL{ return [self actualRateOfDetail:detail] > 0.5f; } timeout:5.0];
+
+        // ---------- 2b. Portrait video: detail container + upright portrait fullscreen ----------
+        dispatch_sync(dispatch_get_main_queue(), ^{ [homeNav popToRootViewControllerAnimated:NO]; });
+        [NSThread sleepForTimeInterval:0.5];
+        __block PPVideoDetailViewController *pDetail = [[PPVideoDetailViewController alloc] initWithBVID:@"BV1XGmmzxEFX"];
+        dispatch_sync(dispatch_get_main_queue(), ^{ [homeNav pushViewController:pDetail animated:NO]; });
+        BOOL pReady = [self waitUntil:^BOOL{ return pDetail.playerReady; } timeout:48.0];
+        [runner check:@"v120_portrait_detail_ready" condition:pReady detail:[NSString stringWithFormat:@"label=%@ route=%@", pDetail.displayedQualityLabel, pDetail.currentRouteName]];
+        __block CGRect pContainer = CGRectZero, pSegment = CGRectZero, pInfo = CGRectZero, pComments = CGRectZero;
+        __block CGSize pViewSize = CGSizeZero;
+        __block NSInteger pGestureLongPress = 0;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UIView *c = [pDetail valueForKey:@"_playerContainer"];
+            pContainer = c.frame;
+            pSegment = ((UIView *)[pDetail valueForKey:@"_segment"]).frame;
+            pInfo = ((UIView *)[pDetail valueForKey:@"_infoContainer"]).frame;
+            pComments = ((UIView *)[pDetail valueForKey:@"_commentsContainer"]).frame;
+            pViewSize = pDetail.view.bounds.size;
+            for (UIGestureRecognizer *g in c.gestureRecognizers) if ([g isKindOfClass:[UILongPressGestureRecognizer class]]) pGestureLongPress += 1;
+        });
+        BOOL pLayoutOK = (pContainer.origin.y == 0.0 && pContainer.size.width == 320.0 && pContainer.size.height >= 240.0 && pContainer.size.height <= 260.0 &&
+                          pSegment.origin.y == pContainer.size.height + 3.0 && pInfo.origin.y == pContainer.size.height + 36.0 &&
+                          pComments.origin.y == pInfo.origin.y && pInfo.size.height == pViewSize.height - pInfo.origin.y &&
+                          pInfo.size.height >= 170.0 && pGestureLongPress == 0);
+        [runner check:@"v120_portrait_detail_taller_container_and_reflow" condition:pLayoutOK detail:[NSString stringWithFormat:@"container=%.0fx%.0f segY=%.1f infoY=%.1f infoH=%.1f commentsY=%.1f longPress=%ld", pContainer.size.width, pContainer.size.height, pSegment.origin.y, pInfo.origin.y, pInfo.size.height, pComments.origin.y, (long)pGestureLongPress]];
+        PPBKLog(@"V120_PORTRAIT_DETAIL container=%.0fx%.0f segY=%.1f infoY=%.1f infoH=%.1f longPress=%ld", pContainer.size.width, pContainer.size.height, pSegment.origin.y, pInfo.origin.y, pInfo.size.height, (long)pGestureLongPress);
+        // Enter fullscreen: must stay UPRIGHT portrait 320x480 (no 90-degree rotation).
+        __block BOOL pFullUpright = NO, pFullStatusHidden = NO, pFullExitIcon = NO;
+        __block CGSize pFullBounds = CGSizeZero, pFullContainer = CGSizeZero;
+        __block CGRect pTitle = CGRectZero, pBottom = CGRectZero, pTop = CGRectZero;
+        dispatch_sync(dispatch_get_main_queue(), ^{ [pDetail toggleFullscreen:nil]; });
+        [NSThread sleepForTimeInterval:0.5];
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UIView *overlay = [pDetail valueForKey:@"_fullscreenOverlay"];
+            UIView *c = [pDetail valueForKey:@"_playerContainer"];
+            pFullBounds = overlay.bounds.size;
+            pFullContainer = c.frame.size;
+            pFullUpright = (overlay != nil && CGAffineTransformIsIdentity(overlay.transform) && CGAffineTransformIsIdentity(c.transform) &&
+                            overlay.bounds.size.width == 320.0 && overlay.bounds.size.height == 480.0 &&
+                            c.frame.origin.x == 0.0 && c.frame.origin.y == 0.0);
+            pFullStatusHidden = [[UIApplication sharedApplication] isStatusBarHidden];
+            pTitle = ((UILabel *)[pDetail valueForKey:@"_overlayTitleLabel"]).frame;
+            pBottom = ((UIView *)[pDetail valueForKey:@"_bottomBar"]).frame;
+            pTop = ((UIView *)[pDetail valueForKey:@"_topBar"]).frame;
+            UIButton *fb = [pDetail valueForKey:@"_fullscreenButton"];
+            pFullExitIcon = ([fb imageForState:UIControlStateNormal] != nil);
+        });
+        BOOL pFullBarsOK = (pTop.size.width == 320.0 && pBottom.size.width == 320.0 && pBottom.origin.y == 436.0 && pTitle.size.width == 198.0 && pTitle.origin.x == 50.0);
+        [runner check:@"v120_portrait_fullscreen_upright_320x480_no_rotation" condition:(pDetail.isFullscreenMode && pFullUpright && pFullStatusHidden && pFullBarsOK) detail:[NSString stringWithFormat:@"overlay=%.0fx%.0f container=%.0fx%.0f statusHidden=%d top=%.0fx%.0f bottomY=%.0f titleW=%.0f exitIcon=%d", pFullBounds.width, pFullBounds.height, pFullContainer.width, pFullContainer.height, pFullStatusHidden ? 1 : 0, pTop.size.width, pTop.size.height, pBottom.origin.y, pTitle.size.width, pFullExitIcon ? 1 : 0]];
+        PPBKLog(@"V120_PORTRAIT_FULLSCREEN overlay=%.0fx%.0f container=%.0fx%.0f statusHidden=%d bottomY=%.0f titleW=%.0f", pFullBounds.width, pFullBounds.height, pFullContainer.width, pFullContainer.height, pFullStatusHidden ? 1 : 0, pBottom.origin.y, pTitle.size.width);
+        // Quality menu in portrait fullscreen: inside overlay, upright, centered.
+        __block BOOL pMenuOK = NO; __block NSString *pMenuDetail = @"";
+        dispatch_sync(dispatch_get_main_queue(), ^{ [pDetail selectQuality:nil]; });
+        [NSThread sleepForTimeInterval:0.4];
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UIView *overlay = [pDetail valueForKey:@"_fullscreenOverlay"];
+            PPQualityMenuView *menu = nil;
+            for (UIView *v in overlay.subviews) if ([v isKindOfClass:[PPQualityMenuView class]]) { menu = (PPQualityMenuView *)v; break; }
+            UIView *panel = nil;
+            for (UIView *v in menu.subviews) if (v.frame.size.width == 124.0) { panel = v; break; }
+            NSArray *titles = menu ? [self ppButtonTitlesInView:menu] : @[];
+            pMenuOK = (menu != nil && menu.superview == overlay && CGAffineTransformIsIdentity(menu.transform) && CGAffineTransformIsIdentity(overlay.transform) &&
+                       menu.frame.size.width == 320.0 && menu.frame.size.height == 480.0 && panel != nil &&
+                       fabs(panel.center.x - 160.0) < 0.6 && fabs(panel.center.y - 240.0) < 0.6 && [titles containsObject:@"720P"] && [titles containsObject:@"360P"]);
+            pMenuDetail = [NSString stringWithFormat:@"inOverlay=%d menuIdentity=%d overlayIdentity=%d menu=%.0fx%.0f panelCenter=(%.1f,%.1f) titles=%@", menu.superview == overlay ? 1 : 0, CGAffineTransformIsIdentity(menu.transform) ? 1 : 0, CGAffineTransformIsIdentity(overlay.transform) ? 1 : 0, menu.frame.size.width, menu.frame.size.height, panel ? panel.center.x : -1.0, panel ? panel.center.y : -1.0, [titles componentsJoinedByString:@","]];
+            if (menu != nil) [menu performSelector:@selector(dismiss)];
+        });
+        [runner check:@"v120_portrait_fullscreen_quality_menu_upright_centered" condition:pMenuOK detail:pMenuDetail];
+        PPBKLog(@"V120_PORTRAIT_MENU %@", pMenuDetail);
+        // Exit fullscreen: restore detail container height + status bar.
+        __block CGRect pExitContainer = CGRectZero, pExitInfo = CGRectZero;
+        dispatch_sync(dispatch_get_main_queue(), ^{ [pDetail toggleFullscreen:nil]; });
+        [NSThread sleepForTimeInterval:0.4];
+        __block BOOL pExitStatusRestored = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            pExitContainer = ((UIView *)[pDetail valueForKey:@"_playerContainer"]).frame;
+            pExitInfo = ((UIView *)[pDetail valueForKey:@"_infoContainer"]).frame;
+            pExitStatusRestored = ![[UIApplication sharedApplication] isStatusBarHidden];
+        });
+        BOOL pExitOK = (!pDetail.isFullscreenMode && pExitStatusRestored && pExitContainer.size.width == 320.0 && pExitContainer.size.height == pContainer.size.height && pExitInfo.origin.y == pExitContainer.size.height + 36.0 && [pDetail valueForKey:@"_fullscreenOverlay"] == nil);
+        [runner check:@"v120_portrait_exit_fullscreen_restores_detail" condition:pExitOK detail:[NSString stringWithFormat:@"exited=%d statusRestored=%d container=%.0fx%.0f infoY=%.1f", !pDetail.isFullscreenMode ? 1 : 0, pExitStatusRestored ? 1 : 0, pExitContainer.size.width, pExitContainer.size.height, pExitInfo.origin.y]];
+        // In-place auto-next to a landscape video: container must shrink back to 16:9 and reflow.
+        dispatch_sync(dispatch_get_main_queue(), ^{ [pDetail loadVideoWithBVID:@"BV16EmUz3EH1"]; });
+        BOOL swapped = [self waitUntil:^BOOL{ return (pDetail.playerReady && [pDetail.bvid isEqualToString:@"BV16EmUz3EH1"]); } timeout:48.0];
+        __block CGRect sContainer = CGRectZero, sInfo = CGRectZero;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            sContainer = ((UIView *)[pDetail valueForKey:@"_playerContainer"]).frame;
+            sInfo = ((UIView *)[pDetail valueForKey:@"_infoContainer"]).frame;
+        });
+        [runner check:@"v120_inplace_next_recomputes_orientation_layout" condition:(swapped && sContainer.size.width == 320.0 && sContainer.size.height == 180.0 && sInfo.origin.y == 216.0) detail:[NSString stringWithFormat:@"ready=%d container=%.0fx%.0f infoY=%.1f", swapped ? 1 : 0, sContainer.size.width, sContainer.size.height, sInfo.origin.y]];
+        PPBKLog(@"V120_INPLACE_NEXT ready=%d container=%.0fx%.0f infoY=%.1f", swapped ? 1 : 0, sContainer.size.width, sContainer.size.height, sInfo.origin.y);
+        dispatch_sync(dispatch_get_main_queue(), ^{ [homeNav popToRootViewControllerAnimated:NO]; });
+        [NSThread sleepForTimeInterval:0.5];
+
+        // ---------- 3. "Me" page slimming ----------
+        __block NSInteger meTextHits = 0;
+        dispatch_sync(dispatch_get_main_queue(), ^{ root.selectedIndex = 3; });
+        [NSThread sleepForTimeInterval:2.5];
+        UINavigationController *meNav = (UINavigationController *)[root.viewControllers objectAtIndex:3];
+        UIView *meView = meNav.topViewController.view;
+        meTextHits = [self ppCountTextFieldsWithText:@"未读" inView:meView] + [self ppCountTextFieldsWithText:@"个人内容（只读）" inView:meView] + [self ppCountTextFieldsWithText:@"回复" inView:meView];
+        BOOL meHasHistory = [self ppViewTree:meView containsLabelWithText:@"观看历史"];
+        BOOL meHasSettings = [self ppViewTree:meView containsLabelWithText:@"设置"];
+        [runner check:@"v120_me_no_unread_no_readonly_header" condition:(meTextHits == 0 && meHasHistory && meHasSettings) detail:[NSString stringWithFormat:@"forbiddenHits=%ld history=%d settings=%d", (long)meTextHits, meHasHistory ? 1 : 0, meHasSettings ? 1 : 0]];
+        PPBKLog(@"V120_ME forbidden_hits=%ld history=%d settings=%d", (long)meTextHits, meHasHistory ? 1 : 0, meHasSettings ? 1 : 0);
+
+        // ---------- 4. Settings: per-channel layout switches + new defaults ----------
+        __block PPSettingsViewController *settings = nil;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            settings = [[PPSettingsViewController alloc] init];
+            [meNav pushViewController:settings animated:NO];
+        });
+        [NSThread sleepForTimeInterval:0.5];
+        __block BOOL switchesPink = YES; __block NSInteger switchCount = 0; __block NSString *switchDetail = @"";
+        __block BOOL noSpeedRow = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            NSMutableDictionary *switches = [settings valueForKey:@"_layoutSwitches"];
+            switchCount = (NSInteger)[switches count];
+            NSMutableArray *parts = [NSMutableArray array];
+            for (NSInteger ch = PPLayoutChannelRecommend; ch < PPLayoutChannelCount; ch++) {
+                UISwitch *sw = [switches objectForKey:@(ch)];
+                if (sw == nil) { switchesPink = NO; continue; }
+                CGFloat r = 0, g = 0, b = 0, a = 0;
+                [sw.onTintColor getRed:&r green:&g blue:&b alpha:&a];
+                BOOL pink = (fabs(r - 251.0/255.0) < 0.02 && fabs(g - 114.0/255.0) < 0.02 && fabs(b - 153.0/255.0) < 0.02);
+                if (!pink) switchesPink = NO;
+                [parts addObject:[NSString stringWithFormat:@"%ld:%@:%d", (long)ch, sw.on ? @"on" : @"off", pink ? 1 : 0]];
+            }
+            switchDetail = [parts componentsJoinedByString:@" "];
+            UITableView *tv = [settings valueForKey:@"_tableView"];
+            noSpeedRow = ![self ppViewTree:tv containsLabelWithText:@"默认倍速"] && ![self ppViewTree:tv containsLabelWithText:@"倍速"];
+        });
+        [runner check:@"v120_settings_five_pink_channel_switches_no_speed_row" condition:(switchCount == 5 && switchesPink && noSpeedRow) detail:[NSString stringWithFormat:@"count=%ld pink=%d noSpeedRow=%d %@", (long)switchCount, switchesPink ? 1 : 0, noSpeedRow ? 1 : 0, switchDetail]];
+        // per-channel independence: Recommend=double, Ranking=single, others single.
+        PPPreferences *prefs = [PPPreferences sharedPreferences];
+        BOOL savedLayout[5];
+        for (NSInteger ch = 0; ch < 5; ch++) savedLayout[ch] = [prefs isDoubleColumnForChannel:(PPLayoutChannel)ch];
+        [prefs setDoubleColumn:YES forChannel:PPLayoutChannelRecommend];
+        [prefs setDoubleColumn:NO forChannel:PPLayoutChannelHot];
+        [prefs setDoubleColumn:NO forChannel:PPLayoutChannelRanking];
+        [prefs setDoubleColumn:NO forChannel:PPLayoutChannelWeekly];
+        [prefs setDoubleColumn:YES forChannel:PPLayoutChannelSearch];
+        BOOL independent = ([prefs isDoubleColumnForChannel:PPLayoutChannelRecommend] && ![prefs isDoubleColumnForChannel:PPLayoutChannelHot] && ![prefs isDoubleColumnForChannel:PPLayoutChannelRanking] && ![prefs isDoubleColumnForChannel:PPLayoutChannelWeekly] && [prefs isDoubleColumnForChannel:PPLayoutChannelSearch]);
+        [runner check:@"v120_layout_channels_independent" condition:independent detail:@"rec=2 hot=1 rank=1 weekly=1 search=2"];
+        // UI switch path: toggle 排行 switch -> persisted for ranking only.
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UISwitch *rankSw = [[settings valueForKey:@"_layoutSwitches"] objectForKey:@(PPLayoutChannelRanking)];
+            rankSw.on = YES;
+            [rankSw sendActionsForControlEvents:UIControlEventValueChanged];
+        });
+        BOOL rankOnly = ([prefs isDoubleColumnForChannel:PPLayoutChannelRanking] && ![prefs isDoubleColumnForChannel:PPLayoutChannelHot] && ![prefs isDoubleColumnForChannel:PPLayoutChannelWeekly]);
+        [runner check:@"v120_layout_switch_ui_persists_per_channel" condition:rankOnly detail:[NSString stringWithFormat:@"rank=%d hot=%d weekly=%d", [prefs isDoubleColumnForChannel:PPLayoutChannelRanking] ? 1 : 0, [prefs isDoubleColumnForChannel:PPLayoutChannelHot] ? 1 : 0, [prefs isDoubleColumnForChannel:PPLayoutChannelWeekly] ? 1 : 0]];
+        // Legacy key migration: remove per-channel explicit values, set legacy global key -> channels inherit; then explicit value wins.
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"PPLayoutDoubleColumn"];
+        for (NSInteger ch = 0; ch < 5; ch++) [[NSUserDefaults standardUserDefaults] removeObjectForKey:[NSString stringWithFormat:@"PPLayoutDoubleColumn.%ld", (long)ch]];
+        BOOL migrated = ([prefs isDoubleColumnForChannel:PPLayoutChannelRecommend] && [prefs isDoubleColumnForChannel:PPLayoutChannelWeekly]);
+        [prefs setDoubleColumn:NO forChannel:PPLayoutChannelWeekly];
+        BOOL overrideWins = (![prefs isDoubleColumnForChannel:PPLayoutChannelWeekly] && [prefs isDoubleColumnForChannel:PPLayoutChannelRanking]);
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"PPLayoutDoubleColumn"];
+        [runner check:@"v120_layout_legacy_key_migrates" condition:(migrated && overrideWins) detail:[NSString stringWithFormat:@"migrated=%d overrideWins=%d", migrated ? 1 : 0, overrideWins ? 1 : 0]];
+        // Home controller immediate per-channel rendering: 推荐 double, 排行 single, then 热门 double.
+        [prefs setDoubleColumn:YES forChannel:PPLayoutChannelRecommend];
+        [prefs setDoubleColumn:NO forChannel:PPLayoutChannelRanking];
+        [prefs setDoubleColumn:YES forChannel:PPLayoutChannelHot];
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            [meNav popToRootViewControllerAnimated:NO];
+            root.selectedIndex = 0;
+            [home selectChannel:0];
+        });
+        BOOL recLoaded = [self waitUntil:^BOOL{ return (home.currentChannel == 0 && home.visibleItemCount > 0); } timeout:30.0];
+        BOOL recDouble = (home.isDoubleColumn && home.visibleRowCount == (home.visibleItemCount + 1) / 2);
+        dispatch_sync(dispatch_get_main_queue(), ^{ [home selectChannel:2]; });
+        BOOL rankLoaded = [self waitUntil:^BOOL{ return (home.currentChannel == 2 && home.visibleItemCount > 0); } timeout:30.0];
+        BOOL rankSingle = (!home.isDoubleColumn && home.visibleRowCount == home.visibleItemCount);
+        dispatch_sync(dispatch_get_main_queue(), ^{ [home selectChannel:1]; });
+        BOOL hotLoaded = [self waitUntil:^BOOL{ return (home.currentChannel == 1 && home.visibleItemCount > 0); } timeout:30.0];
+        BOOL hotDouble = (home.isDoubleColumn && home.visibleRowCount == (home.visibleItemCount + 1) / 2);
+        [runner check:@"v120_home_per_channel_immediate_render" condition:(recLoaded && recDouble && rankLoaded && rankSingle && hotLoaded && hotDouble) detail:[NSString stringWithFormat:@"rec=%d/%d rows=%ld/%ld rank=%d/%d rows=%ld/%ld hot=%d/%d", recLoaded ? 1 : 0, recDouble ? 1 : 0, (long)home.visibleRowCount, (long)home.visibleItemCount, rankLoaded ? 1 : 0, rankSingle ? 1 : 0, (long)home.visibleRowCount, (long)home.visibleItemCount, hotLoaded ? 1 : 0, hotDouble ? 1 : 0]];
+        PPBKLog(@"V120_LAYOUT rec_loaded=%d rec_double=%d rank_loaded=%d rank_single=%d hot_loaded=%d hot_double=%d", recLoaded ? 1 : 0, recDouble ? 1 : 0, rankLoaded ? 1 : 0, rankSingle ? 1 : 0, hotLoaded ? 1 : 0, hotDouble ? 1 : 0);
+        // Factory defaults: remove keys -> 360P / 256 MB / 128 MB.
+        NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+        NSArray *defKeys = @[@"PPVideoDefaultQuality", @"PPImageCacheLimitMB", @"PPVideoAccelCacheLimitMB", @"PPVideoDefaultSpeed"];
+        NSMutableDictionary *savedDefaults = [NSMutableDictionary dictionary];
+        for (NSString *k in defKeys) { id v = [ud objectForKey:k]; if (v != nil) [savedDefaults setObject:v forKey:k]; [ud removeObjectForKey:k]; }
+        [ud synchronize];
+        BOOL defaultsOK = (prefs.defaultQuality == 16 && prefs.imageCacheLimitMB == 128 && prefs.videoCacheLimitMB == 256 && ![prefs respondsToSelector:@selector(defaultSpeed)]);
+        [runner check:@"v120_factory_defaults_360p_256mb_128mb" condition:defaultsOK detail:[NSString stringWithFormat:@"qn=%ld video=%ldMB image=%ldMB speedKeyRemoved=%d", (long)prefs.defaultQuality, (long)prefs.videoCacheLimitMB, (long)prefs.imageCacheLimitMB, ![prefs respondsToSelector:@selector(defaultSpeed)] ? 1 : 0]];
+        // New detail picks up 360P default.
+        __block PPVideoDetailViewController *defaultDetail = [[PPVideoDetailViewController alloc] initWithBVID:@"BV16EmUz3EH1"];
+        [runner check:@"v120_new_detail_uses_360p_default" condition:([defaultDetail.displayedQualityLabel length] == 0 && [[defaultDetail valueForKey:@"_selectedQN"] integerValue] == 16) detail:[NSString stringWithFormat:@"selectedQN=%ld", (long)[[defaultDetail valueForKey:@"_selectedQN"] integerValue]]];
+
+        // ---------- 5. Emoji fallback: keep brackets, underscore -> [action] ----------
+        NSString *e1 = [PPTheme emojiText:@"[星瞳-表情包_好欸好欸]"];
+        NSString *e2 = [PPTheme emojiText:@"[未知名表情]"];
+        NSString *e3 = [PPTheme emojiText:@"[笑哭]"];
+        NSString *e4 = [PPTheme emojiText:@"前[某表情]后 [热词系列_知识增加]"];
+        BOOL emojiOK = ([e1 isEqualToString:@"[好欸好欸]"] && [e2 isEqualToString:@"[未知名表情]"] && ![e3 isEqualToString:@"[笑哭]"] && [e3 rangeOfString:@"["].location == NSNotFound && [e4 isEqualToString:@"前[某表情]后 📚"]);
+        [runner check:@"v120_emoji_fallback_keeps_brackets_and_shortens_action" condition:emojiOK detail:[NSString stringWithFormat:@"e1=%@ e2=%@ e3=%@ e4=%@", e1, e2, e3, e4]];
+        PPBKLog(@"V120_EMOJI e1=%@ e2=%@ e3=%@ e4=%@", e1, e2, e3, e4);
+
+        // ---------- 6. Avatars: pre-clipped circular bitmap, no layer cornerRadius/masksToBounds ----------
+        PPImageCache *imageCache = [PPImageCache sharedCache];
+        UIImage *sample = nil;
+        NSString *faceURL = (portraitView != nil && [portraitView.ownerFace length] > 0) ? portraitView.ownerFace : nil;
+        if ([faceURL length] > 0) sample = [imageCache avatarImageForURLString:faceURL diameter:56.0];
+        if (sample == nil) {
+            // Deterministic fallback: synthetic source bitmap (still CPU pre-clipped).
+            __block UIImage *synthetic = nil;
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                UIGraphicsBeginImageContextWithOptions(CGSizeMake(112.0, 112.0), YES, 0.0);
+                [[UIColor orangeColor] setFill];
+                UIRectFill(CGRectMake(0.0, 0.0, 112.0, 112.0));
+                synthetic = UIGraphicsGetImageFromCurrentImageContext();
+                UIGraphicsEndImageContext();
+            });
+            sample = [imageCache circularAvatarFromImage:synthetic diameter:56.0];
+        }
+        BOOL roundOK = NO;
+        if (sample != nil && sample.CGImage != NULL) {
+            CGImageRef cg = sample.CGImage;
+            NSUInteger w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
+            unsigned char *buf = (unsigned char *)calloc(w * h * 4, 1);
+            CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+            CGContextRef c = CGBitmapContextCreate(buf, w, h, 8, w * 4, cs, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+            CGContextDrawImage(c, CGRectMake(0, 0, w, h), cg);
+            CGContextRelease(c); CGColorSpaceRelease(cs);
+            NSUInteger cornersTransparent = (buf[3] == 0) + (buf[(w - 1) * 4 + 3] == 0) + (buf[((h - 1) * w) * 4 + 3] == 0) + (buf[((h - 1) * w + w - 1) * 4 + 3] == 0);
+            NSUInteger centerAlpha = buf[((h / 2) * w + (w / 2)) * 4 + 3];
+            NSUInteger edgeMidAlpha = buf[((h / 2) * w + 1) * 4 + 3];
+            roundOK = (cornersTransparent == 4 && centerAlpha > 200 && edgeMidAlpha > 200 && w == h && w > 0);
+            PPBKLog(@"V120_AVATAR_BITMAP pixels=%lux%lu cornersTransparent=%lu centerAlpha=%lu edgeMidAlpha=%lu", (unsigned long)w, (unsigned long)h, (unsigned long)cornersTransparent, (unsigned long)centerAlpha, (unsigned long)edgeMidAlpha);
+            free(buf);
+        }
+        [runner check:@"v120_avatar_preclipped_round_bitmap" condition:roundOK detail:[NSString stringWithFormat:@"image=%@ size=%.0fx%.0f", sample != nil ? @"ok" : @"nil", sample.size.width, sample.size.height]];
+        __block BOOL zeroCornerViews = YES; __block NSInteger checkedViews = 0; __block NSInteger avatarViewCount = 0; __block NSString *cornerDetail = @"";
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            NSMutableArray *views = [NSMutableArray array];
+            // dynamics visible cells
+            UINavigationController *dynNav = (UINavigationController *)[root.viewControllers objectAtIndex:2];
+            UIView *dynView = dynNav.topViewController.view;
+            [views addObject:dynView];
+            // me page avatar
+            [views addObject:meView];
+            // comment cell avatar
+            PPCommentCell *commentCell = [[PPCommentCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+            [views addObject:commentCell];
+            // space header avatar
+            PPSpaceViewController *space = [[PPSpaceViewController alloc] initWithMid:1];
+            [views addObject:space.view];
+            // detail info avatar
+            [views addObject:[detail valueForKey:@"_infoScrollView"]];
+            for (UIView *rootView in views) {
+                NSMutableArray *queue = [NSMutableArray arrayWithObject:rootView];
+                while ([queue count] > 0) {
+                    UIView *v = [queue lastObject]; [queue removeLastObject];
+                    if ([v isKindOfClass:[PPImageView class]]) {
+                        // Only avatar views (avatarDiameter > 0) must avoid layer
+                        // cornerRadius/masksToBounds. Rectangular covers keep a
+                        // plain rectangular masksToBounds=YES with cornerRadius 0.
+                        if ([(PPImageView *)v avatarDiameter] <= 0.0) { [queue addObjectsFromArray:v.subviews]; continue; }
+                        avatarViewCount += 1;
+                        checkedViews += 1;
+                        if (v.layer.cornerRadius != 0.0 || v.layer.masksToBounds) { zeroCornerViews = NO; cornerDetail = [cornerDetail stringByAppendingFormat:@"%@:r=%.1f,m=%d ", NSStringFromClass([v.superview class]), v.layer.cornerRadius, v.layer.masksToBounds ? 1 : 0]; }
+                    }
+                    [queue addObjectsFromArray:v.subviews];
+                }
+            }
+        });
+        [runner check:@"v120_avatar_views_zero_layer_corner_offscreen" condition:(zeroCornerViews && checkedViews > 0) detail:[NSString stringWithFormat:@"checked=%ld allClear=%d %@", (long)checkedViews, zeroCornerViews ? 1 : 0, cornerDetail]];
+
+        // ---------- 7. Cache accounting + lock-free I/O ----------
+        [self ppRunCacheChecksWithRunner:runner];
+
+        // Restore user layout prefs + saved defaults.
+        for (NSInteger ch = 0; ch < 5; ch++) [prefs setDoubleColumn:savedLayout[ch] forChannel:(PPLayoutChannel)ch];
+        for (NSString *k in savedDefaults) [ud setObject:[savedDefaults objectForKey:k] forKey:k];
+        [ud synchronize];
+        [imageCache setMaxDiskBytes:(unsigned long long)prefs.imageCacheLimitMB * 1024ULL * 1024ULL];
+        [[PPVideoAccelCache sharedCache] setMaxDiskBytes:(unsigned long long)prefs.videoCacheLimitMB * 1024ULL * 1024ULL];
+        dispatch_sync(dispatch_get_main_queue(), ^{ [homeNav popToRootViewControllerAnimated:NO]; root.selectedIndex = 0; });
+        [NSThread sleepForTimeInterval:0.5];
+        PPBKLog(@"=== v1.2.0 targeted checks done ===");
+    } @catch (NSException *exception) {
+        [runner check:@"v120_uncaught_exception" condition:NO detail:[NSString stringWithFormat:@"%@ %@", [exception name], [exception reason]]];
+        PPBKLog(@"V120_EXCEPTION %@ %@", [exception name], [exception reason]);
     }
 }
 

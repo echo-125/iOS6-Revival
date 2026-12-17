@@ -20,14 +20,8 @@
 - (instancetype)initWithDictionary:(NSDictionary *)raw;
 @end
 
-@interface PPUnreadSummary : NSObject
-@property (nonatomic, assign, readonly) NSInteger replyCount;
-@property (nonatomic, assign, readonly) NSInteger mentionCount;
-@property (nonatomic, assign, readonly) NSInteger likeCount;
-@property (nonatomic, assign, readonly) NSInteger systemCount;
-- (NSString *)summaryText;
-- (instancetype)initWithData:(NSDictionary *)data;
-@end
+// v1.2.0: unread-notification support was removed (PPUnreadSummary and
+// -unreadSummaryWithError: deleted); the app no longer calls /x/msgfeed/unread.
 
 @interface PPPersonalAPI : NSObject
 + (instancetype)sharedAPI;
@@ -35,7 +29,6 @@
 - (NSArray *)toViewItemsWithError:(NSError **)error;
 - (NSArray *)favFoldersWithMid:(long long)mid error:(NSError **)error;
 - (NSArray *)favResourcesInFolder:(long long)folderID page:(NSInteger)page hasMore:(BOOL *)hasMore error:(NSError **)error;
-- (PPUnreadSummary *)unreadSummaryWithError:(NSError **)error;
 - (NSDictionary *)validateCookieHeader:(NSString *)cookieHeader error:(NSError **)error;
 - (NSTimeInterval)cloudProgressForBvid:(NSString *)bvid cid:(long long)cid error:(NSError **)error;
 @end

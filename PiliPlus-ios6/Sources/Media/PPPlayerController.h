@@ -22,6 +22,8 @@ typedef void (^PPPlayerCompletionBlock)(void);
 @property (nonatomic, assign, readonly) NSTimeInterval lastStartupMilliseconds;
 @property (nonatomic, assign, readonly) NSTimeInterval lastSeekMilliseconds;
 @property (nonatomic, assign, readonly) float playbackRate;
+// v1.2.0: YES while an AVPlayer seek is in flight (watchdog must not re-play).
+@property (nonatomic, assign, readonly) BOOL seeking;
 @property (nonatomic, copy) NSString *mediaTag;
 @property (nonatomic, copy) PPPlayerReadyBlock readyHandler;
 @property (nonatomic, copy) PPPlayerTimeBlock timeHandler;
@@ -39,6 +41,8 @@ typedef void (^PPPlayerCompletionBlock)(void);
 - (void)play;
 - (void)pause;
 - (void)togglePlayPause;
+// v1.2.0: playback speed is fixed at 1.0x; this selector is retained for
+// source compatibility and always enforces the normal rate.
 - (void)setPlaybackRateValue:(float)rate;
 - (void)seekToTime:(NSTimeInterval)time completion:(PPPlayerSeekBlock)completion;
 - (void)stop;

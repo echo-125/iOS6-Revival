@@ -20,7 +20,6 @@
 
 // UI actions are exposed for both target/action wiring and in-app autotests.
 - (void)toggleFullscreen:(id)sender;
-- (void)cycleSpeed:(id)sender;
 - (void)selectQuality:(id)sender;
 - (void)togglePlayPause:(id)sender;
 - (void)seekBy:(NSTimeInterval)delta;

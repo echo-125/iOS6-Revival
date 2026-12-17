@@ -8,4 +8,6 @@
 @property (nonatomic, assign, readonly) BOOL isShowingLivePlaceholder;
 - (void)selectChannel:(NSInteger)channel;
 - (void)reloadForLayoutChange;
+- (void)syncLayoutFromPreferences;
+- (BOOL)isDoubleColumnForChannel:(NSInteger)channel;
 @end

@@ -140,6 +140,7 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 - (void)runFailoverChecks;
 - (void)runP1Checks;
 - (void)runV111Checks;
+- (void)runV120Checks;
 
 @end
 
@@ -238,6 +239,8 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
                     [weakSelf runP1Checks];
                 } else if ([mode isEqualToString:@"v111"]) {
                     [weakSelf runV111Checks];
+                } else if ([mode isEqualToString:@"v120"]) {
+                    [weakSelf runV120Checks];
                 } else {
                     [weakSelf check:@"known_mode" condition:NO detail:mode];
                 }
@@ -717,6 +720,9 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 
 - (void)runP1Checks {
     [[PPBugfixTester sharedTester] runP1WithRunner:self];
+}
+- (void)runV120Checks {
+    [[PPBugfixTester sharedTester] runV120WithRunner:self];
 }
 - (void)runV111SpeedProbe:(NSString *)sample {
     __weak LNKMediaStream *weakStream = nil;

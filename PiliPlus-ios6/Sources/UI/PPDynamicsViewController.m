@@ -41,8 +41,7 @@
         self.contentView.layer.borderWidth = 0.5;
         self.selectionStyle = UITableViewCellSelectionStyleNone;
         _avatar = [[PPImageView alloc] initWithFrame:CGRectMake(8.0, 8.0, 32.0, 32.0)];
-        _avatar.layer.cornerRadius = 16.0;
-        _avatar.layer.masksToBounds = YES;
+        // v1.2.0 (P2-4): circular avatar is a pre-clipped bitmap; no layer cornerRadius/masksToBounds.
         [self.contentView addSubview:_avatar];
         _nameLabel = [PPTheme labelWithFrame:CGRectMake(48.0, 6.0, 180.0, 18.0)
                                         font:[PPTheme boldFontOfSize:13.0]
@@ -98,7 +97,7 @@
     BOOL hasText = ([item.text length] > 0);
     _textLabel.text = item.text;
     _textLabel.hidden = !hasText;
-    [_avatar setImageURLString:item.authorFace width:96 height:96];
+    [_avatar setAvatarURLString:item.authorFace diameter:32.0];
     _imageURLs = [item.imageURLs copy] ?: @[];
     BOOL video = (item.kind == 1);
     BOOL images = (item.kind == 2);

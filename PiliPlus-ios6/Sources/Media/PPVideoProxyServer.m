@@ -722,22 +722,38 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
                 if (![self headersSent]) {
                     // Worst-case startup budget: abandon a candidate that has not
                     // delivered headers within ~9 s and immediately try the next.
-                    if (now - _attemptStart >= 6.5) {
+                    NSTimeInterval attemptStart;
+                    @synchronized (self) { attemptStart = _attemptStart; }
+                    if (now - attemptStart >= 6.5) {
                         [self abortAttempt:@"startup timeout"];
                         break;
                     }
-                } else if (now - _attemptStart < 15.0) {
+                } else {
                     // Effective low-speed guard: libcurl's low-speed limit is rate
                     // based; the proxy additionally requires >=16 KB/s averaged
                     // over a 5 s window during startup/seek tail.
-                    if (now - _windowStart >= 5.0) {
-                        unsigned long long delta = _upstreamBytesReceived - _windowBytes;
+                    // v1.2.0 (audit P2-6): counters are snapshotted under the lock.
+                    NSTimeInterval attemptStart = 0.0;
+                    NSTimeInterval windowStart = 0.0;
+                    unsigned long long received = 0;
+                    unsigned long long windowBytes = 0;
+                    @synchronized (self) {
+                        attemptStart = _attemptStart;
+                        windowStart = _windowStart;
+                        received = _upstreamBytesReceived;
+                        windowBytes = _windowBytes;
+                    }
+                    if (now - attemptStart >= 15.0) continue;
+                    if (now - windowStart >= 5.0) {
+                        unsigned long long delta = received >= windowBytes ? (received - windowBytes) : 0;
                         if (delta < 16ULL * 1024ULL * 5ULL) {
                             [self cancelUpstream:@"low speed"];
                             break;
                         }
-                        _windowBytes = _upstreamBytesReceived;
-                        _windowStart = now;
+                        @synchronized (self) {
+                            _windowBytes = received;
+                            _windowStart = now;
+                        }
                     }
                 }
             }
@@ -842,16 +858,33 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
 }
 
 - (BOOL)writeHeadersForResponse:(LNKMediaResponse *)response noBody:(BOOL)noBody {
-    (void)noBody;
     NSMutableString *header = [NSMutableString string];
     [header appendFormat:@"HTTP/1.1 %ld %@\r\n", (long)response.statusCode, PPProxyReason((int)response.statusCode)];
     NSString *contentType = [_session.contentType length] > 0 ? _session.contentType : @"video/mp4";
     [header appendFormat:@"Content-Type: %@\r\n", contentType];
-    if (response.contentLength >= 0) {
-        [header appendFormat:@"Content-Length: %lld\r\n", response.contentLength];
-    }
-    if ([response.contentRange length] > 0) {
-        [header appendFormat:@"Content-Range: %@\r\n", response.contentRange];
+    // v1.2.0 (audit P2-5): noBody responses (416/204 and HEAD) never forward a
+    // body. Declare Content-Length: 0 for 416/204 so the client does not wait
+    // for bytes that never arrive; HEAD keeps the resource length it describes.
+    // A 416 also carries "Content-Range: bytes */total" when the total is known.
+    BOOL headRequest = [_method isEqualToString:@"HEAD"];
+    if (noBody && !headRequest) {
+        [header appendString:@"Content-Length: 0\r\n"];
+        if (response.statusCode == 416) {
+            long long total = _upstreamTotalLength;
+            if (total < 0 && [response.contentRange length] > 0) {
+                PPProxyParseContentRange(response.contentRange, NULL, &total);
+            }
+            if (total >= 0) {
+                [header appendFormat:@"Content-Range: bytes */%lld\r\n", total];
+            }
+        }
+    } else {
+        if (response.contentLength >= 0) {
+            [header appendFormat:@"Content-Length: %lld\r\n", response.contentLength];
+        }
+        if ([response.contentRange length] > 0) {
+            [header appendFormat:@"Content-Range: %@\r\n", response.contentRange];
+        }
     }
     [header appendString:@"Accept-Ranges: bytes\r\n"];
     [header appendString:@"Connection: close\r\n\r\n"];

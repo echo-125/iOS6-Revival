@@ -11,5 +11,6 @@
 - (void)runHotStartWithRunner:(PPAutotestRunner *)runner;
 - (void)runFailoverWithRunner:(PPAutotestRunner *)runner;
 - (void)runP1WithRunner:(PPAutotestRunner *)runner;
+- (void)runV120WithRunner:(PPAutotestRunner *)runner;
 @end
 #endif

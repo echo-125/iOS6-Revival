@@ -1,15 +1,24 @@
 #import "PPPreferences.h"
 
-static NSString * const PPLayoutDoubleKey = @"PPLayoutDoubleColumn";
+// Legacy global layout key (pre-v1.2.0). Read once as a migration fallback for
+// channels that have no explicit per-channel value yet; never written again.
+static NSString * const PPLegacyLayoutDoubleKey = @"PPLayoutDoubleColumn";
+static NSString * const PPLayoutChannelKeyPrefix = @"PPLayoutDoubleColumn.";
 static NSString * const PPCDNModeKey = @"PPVideoCDNMode";
 static NSString * const PPDefaultQualityKey = @"PPVideoDefaultQuality";
 static NSString * const PPAutoPlayNextKey = @"PPVideoAutoPlayNext";
 static NSString * const PPAutoResumeKey = @"PPVideoAutoResume";
 static NSString * const PPRoutePreferenceKey = @"PPVideoRoutePreference";
-static NSString * const PPDefaultSpeedKey = @"PPVideoDefaultSpeed";
+// Retired keys (variable-speed playback removed in v1.2.0). Only cleaned up.
+static NSString * const PPLegacyDefaultSpeedKey = @"PPVideoDefaultSpeed";
 static NSString * const PPDoubleTapSeekKey = @"PPVideoDoubleTapSeek";
 static NSString * const PPImageCacheLimitKey = @"PPImageCacheLimitMB";
 static NSString * const PPVideoCacheLimitKey = @"PPVideoAccelCacheLimitMB";
+
+// v1.2.0 factory defaults.
+static const NSInteger PPDefaultQualityValue = 16;          // 360P
+static const NSInteger PPDefaultImageCacheLimitMB = 128;
+static const NSInteger PPDefaultVideoCacheLimitMB = 256;
 
 static BOOL PPCaseContains(NSString *value, NSString *needle) {
     return [value rangeOfString:needle options:NSCaseInsensitiveSearch].location != NSNotFound;
@@ -25,14 +34,40 @@ static BOOL PPCaseContains(NSString *value, NSString *needle) {
     return shared;
 }
 
-- (BOOL)doubleColumn {
-    return [[NSUserDefaults standardUserDefaults] boolForKey:PPLayoutDoubleKey];
+#pragma mark - Per-channel layout (v1.2.0)
+
++ (NSString *)displayNameForLayoutChannel:(PPLayoutChannel)channel {
+    switch (channel) {
+        case PPLayoutChannelRecommend: return @"推荐";
+        case PPLayoutChannelHot: return @"热门";
+        case PPLayoutChannelRanking: return @"排行";
+        case PPLayoutChannelWeekly: return @"每周必看";
+        case PPLayoutChannelSearch: return @"搜索结果";
+        default: return @"";
+    }
 }
 
-- (void)setDoubleColumn:(BOOL)doubleColumn {
-    [[NSUserDefaults standardUserDefaults] setBool:doubleColumn forKey:PPLayoutDoubleKey];
-    [[NSUserDefaults standardUserDefaults] synchronize];
+- (BOOL)isDoubleColumnForChannel:(PPLayoutChannel)channel {
+    if (channel < PPLayoutChannelRecommend || channel >= PPLayoutChannelCount) return NO;
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    NSString *key = [PPLayoutChannelKeyPrefix stringByAppendingFormat:@"%ld", (long)channel];
+    id explicitValue = [d objectForKey:key];
+    if (explicitValue != nil) return [d boolForKey:key];
+    // Migration: an old install that only had the global switch keeps its choice.
+    id legacy = [d objectForKey:PPLegacyLayoutDoubleKey];
+    if (legacy != nil) return [d boolForKey:PPLegacyLayoutDoubleKey];
+    return NO;
 }
+
+- (void)setDoubleColumn:(BOOL)doubleColumn forChannel:(PPLayoutChannel)channel {
+    if (channel < PPLayoutChannelRecommend || channel >= PPLayoutChannelCount) return;
+    NSString *key = [PPLayoutChannelKeyPrefix stringByAppendingFormat:@"%ld", (long)channel];
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    [d setBool:doubleColumn forKey:key];
+    [d synchronize];
+}
+
+#pragma mark - CDN
 
 - (PPCDNMode)cdnMode {
     NSInteger value = [[NSUserDefaults standardUserDefaults] integerForKey:PPCDNModeKey];
@@ -123,15 +158,16 @@ static BOOL PPCaseContains(NSString *value, NSString *needle) {
     return [result copy];
 }
 
+#pragma mark - Playback
 
 - (NSInteger)defaultQuality {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    if ([d objectForKey:PPDefaultQualityKey] == nil) return 64;
+    if ([d objectForKey:PPDefaultQualityKey] == nil) return PPDefaultQualityValue;
     NSInteger v = [d integerForKey:PPDefaultQualityKey];
-    return (v == 16) ? 16 : 64;
+    return (v == 64) ? 64 : PPDefaultQualityValue;
 }
 - (void)setDefaultQuality:(NSInteger)defaultQuality {
-    [[NSUserDefaults standardUserDefaults] setInteger:(defaultQuality == 16 ? 16 : 64) forKey:PPDefaultQualityKey];
+    [[NSUserDefaults standardUserDefaults] setInteger:(defaultQuality == 64 ? 64 : PPDefaultQualityValue) forKey:PPDefaultQualityKey];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 - (BOOL)autoPlayNext {
@@ -163,17 +199,6 @@ static BOOL PPCaseContains(NSString *value, NSString *needle) {
     [[NSUserDefaults standardUserDefaults] setInteger:routePreference forKey:PPRoutePreferenceKey];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
-- (float)defaultSpeed {
-    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    if ([d objectForKey:PPDefaultSpeedKey] == nil) return 1.0f;
-    float v = [d floatForKey:PPDefaultSpeedKey];
-    return (v >= 0.75f && v <= 1.5f) ? v : 1.0f;
-}
-- (void)setDefaultSpeed:(float)defaultSpeed {
-    if (defaultSpeed < 0.75f || defaultSpeed > 1.5f) defaultSpeed = 1.0f;
-    [[NSUserDefaults standardUserDefaults] setFloat:defaultSpeed forKey:PPDefaultSpeedKey];
-    [[NSUserDefaults standardUserDefaults] synchronize];
-}
 - (NSInteger)doubleTapSeekSeconds {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     if ([d objectForKey:PPDoubleTapSeekKey] == nil) return 10;
@@ -185,21 +210,28 @@ static BOOL PPCaseContains(NSString *value, NSString *needle) {
     [[NSUserDefaults standardUserDefaults] setInteger:doubleTapSeekSeconds forKey:PPDoubleTapSeekKey];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
+
+#pragma mark - Cache limits (v1.2.0 defaults: image 128 MB, video 256 MB)
+
 - (NSInteger)imageCacheLimitMB {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    if ([d objectForKey:PPImageCacheLimitKey] == nil) return 64;
-    return [d integerForKey:PPImageCacheLimitKey];
+    if ([d objectForKey:PPImageCacheLimitKey] == nil) return PPDefaultImageCacheLimitMB;
+    NSInteger v = [d integerForKey:PPImageCacheLimitKey];
+    return (v == 32 || v == 64 || v == 128 || v == 256) ? v : PPDefaultImageCacheLimitMB;
 }
 - (void)setImageCacheLimitMB:(NSInteger)imageCacheLimitMB {
+    if (!(imageCacheLimitMB == 32 || imageCacheLimitMB == 64 || imageCacheLimitMB == 128 || imageCacheLimitMB == 256)) imageCacheLimitMB = PPDefaultImageCacheLimitMB;
     [[NSUserDefaults standardUserDefaults] setInteger:imageCacheLimitMB forKey:PPImageCacheLimitKey];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 - (NSInteger)videoCacheLimitMB {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    if ([d objectForKey:PPVideoCacheLimitKey] == nil) return 128;
-    return [d integerForKey:PPVideoCacheLimitKey];
+    if ([d objectForKey:PPVideoCacheLimitKey] == nil) return PPDefaultVideoCacheLimitMB;
+    NSInteger v = [d integerForKey:PPVideoCacheLimitKey];
+    return (v == 64 || v == 128 || v == 256 || v == 512) ? v : PPDefaultVideoCacheLimitMB;
 }
 - (void)setVideoCacheLimitMB:(NSInteger)videoCacheLimitMB {
+    if (!(videoCacheLimitMB == 64 || videoCacheLimitMB == 128 || videoCacheLimitMB == 256 || videoCacheLimitMB == 512)) videoCacheLimitMB = PPDefaultVideoCacheLimitMB;
     [[NSUserDefaults standardUserDefaults] setInteger:videoCacheLimitMB forKey:PPVideoCacheLimitKey];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }

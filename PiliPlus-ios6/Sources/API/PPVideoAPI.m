@@ -58,6 +58,26 @@ static NSArray *PPQualityArray(id value) {
 
 @implementation PPVideoPageInfo
 
+// v1.2.0: dimension {width,height,rotate}. rotate==1 means the stored frame is
+// rotated 90 degrees, so display width/height are swapped. Valid portrait iff
+// effective height > effective width (both > 0).
+- (void)applyDimensionDictionary:(NSDictionary *)dimension {
+    if (![dimension isKindOfClass:[NSDictionary class]]) return;
+    NSInteger w = PPIntegerValue([dimension objectForKey:@"width"]);
+    NSInteger h = PPIntegerValue([dimension objectForKey:@"height"]);
+    NSInteger r = PPIntegerValue([dimension objectForKey:@"rotate"]);
+    if (r != 0) {
+        NSInteger t = w; w = h; h = t;
+    }
+    _dimensionWidth = w > 0 ? w : 0;
+    _dimensionHeight = h > 0 ? h : 0;
+    _dimensionRotate = r;
+}
+
+- (BOOL)isPortrait {
+    return (_dimensionWidth > 0 && _dimensionHeight > 0 && _dimensionHeight > _dimensionWidth);
+}
+
 - (instancetype)initWithDictionary:(NSDictionary *)dictionary {
     self = [super init];
     if (self) {
@@ -65,6 +85,7 @@ static NSArray *PPQualityArray(id value) {
         _cid = PPLongLongValue([dictionary objectForKey:@"cid"]);
         _duration = PPLongLongValue([dictionary objectForKey:@"duration"]);
         _part = [[dictionary objectForKey:@"part"] isKindOfClass:[NSString class]] ? [dictionary objectForKey:@"part"] : @"";
+        [self applyDimensionDictionary:[dictionary objectForKey:@"dimension"]];
     }
     return self;
 }
@@ -72,6 +93,19 @@ static NSArray *PPQualityArray(id value) {
 @end
 
 @implementation PPVideoViewInfo
+
+- (void)applyDimensionDictionary:(NSDictionary *)dimension {
+    if (![dimension isKindOfClass:[NSDictionary class]]) return;
+    NSInteger w = PPIntegerValue([dimension objectForKey:@"width"]);
+    NSInteger h = PPIntegerValue([dimension objectForKey:@"height"]);
+    NSInteger r = PPIntegerValue([dimension objectForKey:@"rotate"]);
+    if (r != 0) {
+        NSInteger t = w; w = h; h = t;
+    }
+    _dimensionWidth = w > 0 ? w : 0;
+    _dimensionHeight = h > 0 ? h : 0;
+    _dimensionRotate = r;
+}
 
 - (instancetype)initWithDictionary:(NSDictionary *)dictionary bvid:(NSString *)bvid {
     self = [super init];
@@ -114,8 +148,41 @@ static NSArray *PPQualityArray(id value) {
             }
         }
         _pages = [parsedPages copy];
+        [self applyDimensionDictionary:[dictionary objectForKey:@"dimension"]];
+        // Some responses only carry dimension on pages[i]; inherit the first
+        // valid page dimension for the video-level fallback.
+        if (_dimensionWidth <= 0 || _dimensionHeight <= 0) {
+            for (PPVideoPageInfo *page in _pages) {
+                if (page.dimensionWidth > 0 && page.dimensionHeight > 0) {
+                    _dimensionWidth = page.dimensionWidth;
+                    _dimensionHeight = page.dimensionHeight;
+                    _dimensionRotate = page.dimensionRotate;
+                    break;
+                }
+            }
+        }
     }
     return self;
+}
+
+- (BOOL)isPortrait {
+    return (_dimensionWidth > 0 && _dimensionHeight > 0 && _dimensionHeight > _dimensionWidth);
+}
+
+- (PPVideoPageInfo *)pageInfoForCID:(long long)cid {
+    if (cid <= 0) return nil;
+    for (PPVideoPageInfo *page in _pages) {
+        if (page.cid == cid) return page;
+    }
+    return nil;
+}
+
+- (BOOL)isPagePortraitAtIndex:(NSInteger)index {
+    if (index >= 0 && index < (NSInteger)[_pages count]) {
+        PPVideoPageInfo *page = [_pages objectAtIndex:index];
+        if (page.dimensionWidth > 0 && page.dimensionHeight > 0) return page.isPortrait;
+    }
+    return self.isPortrait;
 }
 
 @end

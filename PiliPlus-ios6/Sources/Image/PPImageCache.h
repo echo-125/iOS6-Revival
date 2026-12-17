@@ -32,6 +32,14 @@
 
 - (UIImage *)imageForURLString:(NSString *)urlString;
 - (void)storeImage:(UIImage *)image forURLString:(NSString *)urlString;
+// v1.2.0 (audit P2-4): CPU pre-clipped circular avatar bitmap rendered once on
+// the background fetch queue. Returned image is already round, so views never
+// need layer.cornerRadius + masksToBounds (no on-screen offscreen rendering).
+- (UIImage *)circularAvatarFromImage:(UIImage *)image diameter:(CGFloat)diameter;
+// Same as above, but memoized in the memory cache by (url, diameter).
+- (UIImage *)circularAvatarForURLString:(NSString *)urlString diameter:(CGFloat)diameter;
+// Fetches (or reuses) the image and returns the pre-clipped circular bitmap.
+- (UIImage *)avatarImageForURLString:(NSString *)urlString diameter:(CGFloat)diameter;
 - (NSString *)diskCachePathForURLString:(NSString *)urlString;
 - (void)clearMemoryCache;
 - (void)clearDiskCache;

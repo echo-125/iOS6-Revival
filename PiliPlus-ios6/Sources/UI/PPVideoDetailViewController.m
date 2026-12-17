@@ -56,13 +56,10 @@ static NSString *PPQualityLabel(NSInteger quality) {
     }
 }
 
-static NSString *PPSpeedLabel(float rate) {
-    if (fabsf(rate - 1.0f) < 0.01f) return @"1.0x";
-    if (fabsf(rate - 2.0f) < 0.01f) return @"2.0x";
-    if (fabsf(rate - 1.5f) < 0.01f) return @"1.5x";
-    if (fabsf(rate - 0.5f) < 0.01f) return @"0.5x";
-    return [NSString stringWithFormat:@"%.2fx", rate];
-}
+// v1.2.0: player container heights. Landscape videos keep the 16:9 (320x180)
+// box; portrait videos get a taller 320x250 box (250 pt within the 240-260 pt
+// target) so the vertical picture is readable with AVLayerVideoGravityResizeAspect.
+static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
 
 @interface PPVideoDetailViewController () {
     NSString *_bvid;
@@ -87,22 +84,18 @@ static NSString *PPSpeedLabel(float rate) {
     UIButton *_backButton;
     UILabel *_overlayTitleLabel;
     UIButton *_qualityButton;
-    UIButton *_speedButton;
     UIButton *_playButton;
     UISlider *_slider;
     UILabel *_currentLabel;
     UILabel *_durationLabel;
     UIButton *_fullscreenButton;
-    UILabel *_statusOverlayLabel;
     PPPlayerStatusHUD *_statusHUD;
     UILabel *_toastLabel;
     NSTimer *_hideTimer;
     NSTimer *_fallbackTimer;
     NSTimer *_toastTimer;
     BOOL _sliderDragging;
-    float _playbackRate;
-    float _rateBeforeLongPress;
-    BOOL _longPressActive;
+    BOOL _isPortraitVideo;
 
     UISegmentedControl *_segment;
     UIView *_infoContainer;
@@ -167,7 +160,6 @@ static NSString *PPSpeedLabel(float rate) {
         _hasCloudProgress = NO;
         _selectedQN = [[PPPreferences sharedPreferences] defaultQuality]; // 720P default; label reflects server quality.
         _displayedQualityLabel = @"";
-        _playbackRate = [[PPPreferences sharedPreferences] defaultSpeed];
         _pages = @[];
         _related = @[];
         _routes = @[];
@@ -209,6 +201,7 @@ static NSString *PPSpeedLabel(float rate) {
     CGRect bounds = self.view.bounds;
     CGFloat width = bounds.size.width > 0.0 ? bounds.size.width : 320.0;
     CGFloat playerHeight = floor(width * 9.0 / 16.0);
+    _isPortraitVideo = NO;
     _portraitPlayerSize = CGSizeMake(width, playerHeight);
 
     _playerContainer = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, playerHeight)];
@@ -219,13 +212,9 @@ static NSString *PPSpeedLabel(float rate) {
     [_player attachToView:_playerContainer];
     [self buildPlayerControls];
 
-    _statusOverlayLabel = [PPTheme labelWithFrame:CGRectMake(0.0, 0.0, width, playerHeight)
-                                             font:[PPTheme fontOfSize:12.0]
-                                            color:[UIColor lightGrayColor]];
-    _statusOverlayLabel.textAlignment = NSTextAlignmentCenter;
-    _statusOverlayLabel.numberOfLines = 2;
-    _statusOverlayLabel.hidden = YES;
-    [_playerContainer addSubview:_statusOverlayLabel];
+    // v1.2.0: the old grey _statusOverlayLabel (iOS 6 UILabel default white
+    // background) was the solid white rectangle over the loading spinner. All
+    // loading/error text now goes through PPPlayerStatusHUD (clear labels).
     _statusHUD = [[PPPlayerStatusHUD alloc] initWithFrame:_playerContainer.bounds];
     _statusHUD.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     __weak PPVideoDetailViewController *hudSelf = self;
@@ -249,19 +238,13 @@ static NSString *PPSpeedLabel(float rate) {
     UITapGestureRecognizer *singleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(singleTapped:)];
     UITapGestureRecognizer *doubleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(doubleTapped:)];
     doubleTap.numberOfTapsRequired = 2;
-    UILongPressGestureRecognizer *longPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(longPressed:)];
-    longPress.minimumPressDuration = 0.45;
     singleTap.cancelsTouchesInView = NO;
     doubleTap.cancelsTouchesInView = NO;
-    longPress.cancelsTouchesInView = NO;
     singleTap.delegate = self;
     doubleTap.delegate = self;
-    longPress.delegate = self;
     [singleTap requireGestureRecognizerToFail:doubleTap];
-    [singleTap requireGestureRecognizerToFail:longPress];
     [_playerContainer addGestureRecognizer:singleTap];
     [_playerContainer addGestureRecognizer:doubleTap];
-    [_playerContainer addGestureRecognizer:longPress];
 
     _segment = [[UISegmentedControl alloc] initWithItems:@[@"简介", @"评论"]];
     _segment.frame = CGRectMake(8.0, playerHeight + 3.0, width - 16.0, 28.0);
@@ -368,24 +351,14 @@ static NSString *PPSpeedLabel(float rate) {
     _qualityButton.backgroundColor = [UIColor clearColor];
     [_qualityButton addTarget:self action:@selector(selectQuality:) forControlEvents:UIControlEventTouchUpInside];
     // 44 pt hit area; the visible pill is drawn by an inset background view.
-    UIView *qualityPill = [[UIView alloc] initWithFrame:CGRectMake(0.0, 9.0, 58.0, 26.0)];
+    UIView *qualityPill = [[UIView alloc] initWithFrame:CGRectMake(0.0, 9.0, 64.0, 26.0)];
     qualityPill.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.5];
     qualityPill.userInteractionEnabled = NO;
     qualityPill.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [_qualityButton addSubview:qualityPill];
     [_topBar addSubview:_qualityButton];
-    _speedButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    [_speedButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    _speedButton.titleLabel.font = [PPTheme fontOfSize:11.0];
-    _speedButton.backgroundColor = [UIColor clearColor];
-    UIView *speedPill = [[UIView alloc] initWithFrame:CGRectMake(0.0, 9.0, 56.0, 26.0)];
-    speedPill.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.5];
-    speedPill.userInteractionEnabled = NO;
-    speedPill.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    [_speedButton addSubview:speedPill];
-    [_speedButton setTitle:@"1.0x" forState:UIControlStateNormal];
-    [_speedButton addTarget:self action:@selector(cycleSpeed:) forControlEvents:UIControlEventTouchUpInside];
-    [_topBar addSubview:_speedButton];
+    // v1.2.0: the 1.0x speed button was removed entirely; the freed top-right
+    // width goes to the video title and the quality pill.
 
     _playButton = [UIButton buttonWithType:UIButtonTypeCustom];
     [_playButton setImage:[UIImage imageNamed:@"player_play_white"] forState:UIControlStateNormal];
@@ -429,16 +402,15 @@ static NSString *PPSpeedLabel(float rate) {
     _scrimTop.frame = CGRectMake(0.0, 0.0, w, 44.0);
     _scrimBottom.frame = CGRectMake(0.0, h - 44.0, w, 44.0);
     _backButton.frame = CGRectMake(2.0, 0.0, 44.0, 44.0);
-    _overlayTitleLabel.frame = CGRectMake(50.0, 11.0, w - 50.0 - 124.0, 22.0);
+    // v1.2.0: no speed button - title gets the width up to the quality pill.
+    _overlayTitleLabel.frame = CGRectMake(50.0, 11.0, w - 50.0 - 72.0, 22.0);
     // v1.2.0: 44 pt tall hit areas (visual pill stays 26 pt via background view inset).
-    _qualityButton.frame = CGRectMake(w - 122.0, 0.0, 58.0, 44.0);
-    _speedButton.frame = CGRectMake(w - 60.0, 0.0, 56.0, 44.0);
+    _qualityButton.frame = CGRectMake(w - 68.0, 0.0, 64.0, 44.0);
     _playButton.frame = CGRectMake(2.0, 0.0, 44.0, 44.0);
     _currentLabel.frame = CGRectMake(50.0, 14.0, 34.0, 16.0);
     _slider.frame = CGRectMake(86.0, 10.0, w - 86.0 - 122.0, 24.0);
     _durationLabel.frame = CGRectMake(w - 122.0, 14.0, 64.0, 16.0);
     _fullscreenButton.frame = CGRectMake(w - 46.0, 0.0, 44.0, 44.0);
-    _statusOverlayLabel.frame = CGRectMake(8.0, (h - 40.0) / 2.0, w - 16.0, 40.0);
     _toastLabel.frame = CGRectMake((w - 170.0) / 2.0, h - 62.0, 170.0, 24.0);
     _backButton.titleEdgeInsets = UIEdgeInsetsZero;
 }
@@ -458,7 +430,6 @@ static NSString *PPSpeedLabel(float rate) {
                 if (view == nil) {
                     // v1.2.0 (P1-5): no grey-text dead end - the HUD error state is tappable
                     // and its onRetry re-runs loadInitialVideo when _viewInfo is still nil.
-                    strongSelf->_statusOverlayLabel.hidden = YES;
                     strongSelf->_overlayTitleLabel.text = @"加载失败";
                     [strongSelf->_statusHUD showErrorText:@"视频信息加载失败，点击重试"];
                     return;
@@ -468,6 +439,7 @@ static NSString *PPSpeedLabel(float rate) {
                 strongSelf->_pageIndex = 0;
                 strongSelf->_currentCid = [strongSelf currentPageCID];
                 strongSelf->_overlayTitleLabel.text = [strongSelf currentPageTitle];
+                [strongSelf applyPortraitLayoutForCurrentPage];
                 [strongSelf rebuildInfoContent];
                 [strongSelf updateSegmentTitles];
                 [strongSelf reloadComments];
@@ -600,8 +572,7 @@ static NSString *PPSpeedLabel(float rate) {
     PPDetailATLog(@"DETAIL_START qn=%ld cid=%lld resume=%d pending=%.1f autoPlay=%d", (long)_selectedQN, _currentCid, _pendingSeekPending ? 1 : 0, _pendingSeekTime, _autoPlayOnReady ? 1 : 0);
     if (_currentCid <= 0) {
         _loadingPlayback = NO;
-        _statusOverlayLabel.text = @"没有可播放的分P";
-        _statusOverlayLabel.hidden = NO;
+        [_statusHUD showErrorText:@"没有可播放的分P，点击重试"];
         return;
     }
     if (useResume && [[PPPreferences sharedPreferences] autoResume]) {
@@ -617,8 +588,6 @@ static NSString *PPSpeedLabel(float rate) {
     long long cid = _currentCid;
     NSInteger qn = _selectedQN;
     NSString *bvid = _bvid;
-    _statusOverlayLabel.text = [NSString stringWithFormat:@"正在解析 %@ 播放线路...", PPQualityLabel(qn)];
-    _statusOverlayLabel.hidden = YES;
     [_statusHUD showText:@"正在解析线路…"];
     __weak PPVideoDetailViewController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
@@ -643,7 +612,6 @@ static NSString *PPSpeedLabel(float rate) {
                 strongSelf->_loadingPlayback = NO;
                 PPDetailATLog(@"DETAIL_ROUTES count=%lu names=%@", (unsigned long)[ordered count], [[ordered valueForKey:@"routeName"] componentsJoinedByString:@","]);
                 if ([ordered count] == 0) {
-                    strongSelf->_statusOverlayLabel.hidden = YES;
                     [strongSelf->_statusHUD showErrorText:@"网络异常，点击重试"];
                     return;
                 }
@@ -657,7 +625,6 @@ static NSString *PPSpeedLabel(float rate) {
     if (_routeCursor >= [_routes count]) {
         _handlingFailure = NO;
         _switchingRoute = NO;
-        _statusOverlayLabel.hidden = YES;
         [_statusHUD showErrorText:@"网络异常，点击重试"];
         [_player pause];
         return;
@@ -690,8 +657,7 @@ static NSString *PPSpeedLabel(float rate) {
         [self handlePlaybackFailure];
         return;
     }
-    _statusOverlayLabel.text = [NSString stringWithFormat:@"正在起播 %@（Route %@）...", _displayedQualityLabel, route.routeName];
-    _statusOverlayLabel.hidden = NO;
+    [_statusHUD showText:[NSString stringWithFormat:@"正在起播 %@（Route %@）…", _displayedQualityLabel, route.routeName]];
     PPVideoProxyServer *diagProxy = [PPVideoProxyServer sharedServer];
     PPDetailATLog(@"DETAIL_PREPARE route=%@ local_url_len=%lu active_before=%lu rejected=%lu", route.routeName, (unsigned long)[localURL length], (unsigned long)diagProxy.activeConnectionCount, (unsigned long)diagProxy.rejectedConnectionCount);
     (void)diagProxy;
@@ -731,15 +697,23 @@ static NSString *PPSpeedLabel(float rate) {
 - (void)handlePlayerReady:(NSTimeInterval)startupMilliseconds {
     (void)startupMilliseconds;
     if (![[_player mediaTag] isEqualToString:[self mediaKey]]) return;
+    // v1.2.0: secondary validation from the ready AVPlayerItem's video track
+    // (naturalSize + preferredTransform) for older videos without `dimension`.
+    BOOL trackKnown = NO;
+    BOOL trackPortrait = [self playerTrackIndicatesPortrait:&trackKnown];
+    if (trackKnown && trackPortrait != _isPortraitVideo) {
+        PPDetailATLog(@"DETAIL_TRACK_ORIENTATION api_portrait=%d track_portrait=%d", _isPortraitVideo ? 1 : 0, trackPortrait ? 1 : 0);
+        [self applyPortraitState:trackPortrait];
+        if (_viewInfo != nil) [self rebuildInfoContent];
+    }
     [self invalidateFallbackTimer];
     [_statusHUD hide];
     _switchingRoute = NO;
     PPDetailATLog(@"DETAIL_READY route=%@ label=%@ pending=%d seek=%.1f startup_ms=%.0f", _currentRoute.routeName, _displayedQualityLabel, _pendingSeekPending ? 1 : 0, _pendingSeekTime, startupMilliseconds);
-    _statusOverlayLabel.hidden = YES;
     [self applyCloudProgressIfPossible];
     _displayedQualityLabel = PPQualityLabel(_currentRoute.quality);
     [_qualityButton setTitle:_displayedQualityLabel forState:UIControlStateNormal];
-    [_player setPlaybackRateValue:_playbackRate];
+    [_player setPlaybackRateValue:1.0f];
     _lastHeartbeatTime = CFAbsoluteTimeGetCurrent();
     [self reportHeartbeatWithEvent:@"play"];
     NSTimeInterval target = _pendingSeekTime;
@@ -856,6 +830,7 @@ static NSString *PPSpeedLabel(float rate) {
         _pendingSeekPending = NO;
         _autoPlayOnReady = YES;
         _overlayTitleLabel.text = [self currentPageTitle];
+        [self applyPortraitLayoutForCurrentPage];
         [self rebuildInfoContent];
         __weak PPVideoDetailViewController *weakSelf = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -928,7 +903,6 @@ static NSString *PPSpeedLabel(float rate) {
     _bottomBar.alpha = 1.0;
     _scrimTop.alpha = 1.0;
     _scrimBottom.alpha = 1.0;
-    _statusOverlayLabel.alpha = 1.0;
     if (_hideTimer != nil) [_hideTimer invalidate];
     _hideTimer = [NSTimer scheduledTimerWithTimeInterval:4.0 target:self selector:@selector(hideControlsTimerFired:) userInfo:nil repeats:NO];
 }
@@ -950,7 +924,7 @@ static NSString *PPSpeedLabel(float rate) {
 - (void)hideControlsTimerFired:(NSTimer *)timer {
     (void)timer;
     _hideTimer = nil;
-    if (_sliderDragging || _longPressActive) {
+    if (_sliderDragging) {
         [self showControls];
         return;
     }
@@ -958,7 +932,6 @@ static NSString *PPSpeedLabel(float rate) {
     _bottomBar.alpha = 0.0;
     _scrimTop.alpha = 0.0;
     _scrimBottom.alpha = 0.0;
-    _statusOverlayLabel.alpha = 0.0;
 }
 
 - (void)hideControlsNow {
@@ -966,7 +939,6 @@ static NSString *PPSpeedLabel(float rate) {
     _bottomBar.alpha = 0.0;
     _scrimTop.alpha = 0.0;
     _scrimBottom.alpha = 0.0;
-    _statusOverlayLabel.alpha = 0.0;
 }
 
 - (void)singleTapped:(UITapGestureRecognizer *)recognizer {
@@ -986,23 +958,8 @@ static NSString *PPSpeedLabel(float rate) {
     [self showControls];
 }
 
-- (void)longPressed:(UILongPressGestureRecognizer *)recognizer {
-    if (recognizer.state == UIGestureRecognizerStateBegan) {
-        if (!_player.playing) return;
-        [self showControls];
-        _longPressActive = YES;
-        _rateBeforeLongPress = _player.playbackRate;
-        [_player setPlaybackRateValue:2.0f];
-        [self showToast:@"长按 2.0x"];
-    } else if (recognizer.state == UIGestureRecognizerStateEnded ||
-               recognizer.state == UIGestureRecognizerStateCancelled ||
-               recognizer.state == UIGestureRecognizerStateFailed) {
-        if (_longPressActive) {
-            _longPressActive = NO;
-            [_player setPlaybackRateValue:_rateBeforeLongPress > 0.0f ? _rateBeforeLongPress : _playbackRate];
-        }
-    }
-}
+// v1.2.0: the long-press 2.0x speed gesture was removed. Gestures are now only
+// single tap (toggle controls) and double tap (left/right seek, center play/pause).
 
 - (void)backTapped:(id)sender {
     (void)sender;
@@ -1066,19 +1023,89 @@ static NSString *PPSpeedLabel(float rate) {
     [self showControls];
 }
 
-- (void)cycleSpeed:(id)sender {
-    (void)sender;
-    NSArray *rates = @[@0.5f, @0.75f, @1.0f, @1.25f, @1.5f, @2.0f];
-    NSUInteger current = 2;
-    for (NSUInteger i = 0; i < [rates count]; i++) {
-        if (fabsf(_playbackRate - [[rates objectAtIndex:i] floatValue]) < 0.01f) { current = i; break; }
+// v1.2.0: cycleSpeed: and the 1.0x top-bar button were removed entirely.
+
+#pragma mark - Portrait video layout (v1.2.0)
+
+- (BOOL)isPortraitVideo { return _isPortraitVideo; }
+
+// Reads the video track's naturalSize combined with preferredTransform as a
+// fallback for older videos that carry no `dimension` field.
+- (BOOL)playerTrackIndicatesPortrait:(BOOL *)outKnown {
+    if (outKnown) *outKnown = NO;
+    AVPlayerItem *item = _player.player.currentItem;
+    if (item == nil) return NO;
+    // iOS 6: item.tracks contains AVPlayerItemTrack objects; the underlying
+    // AVAssetTrack (with naturalSize / preferredTransform) is `.assetTrack`.
+    @try {
+        AVAssetTrack *videoTrack = nil;
+        for (id rawTrack in item.tracks) {
+            AVAssetTrack *track = nil;
+            if ([rawTrack isKindOfClass:[AVPlayerItemTrack class]]) {
+                AVPlayerItemTrack *itemTrack = (AVPlayerItemTrack *)rawTrack;
+                if ([itemTrack respondsToSelector:@selector(assetTrack)]) track = [itemTrack performSelector:@selector(assetTrack)];
+            } else if ([rawTrack isKindOfClass:[AVAssetTrack class]]) {
+                track = (AVAssetTrack *)rawTrack;
+            }
+            if (track == nil) continue;
+            if ([track.mediaType isEqualToString:AVMediaTypeVideo]) { videoTrack = track; break; }
+        }
+        if (videoTrack == nil) return NO;
+        CGSize natural = videoTrack.naturalSize;
+        if (natural.width <= 0.0 || natural.height <= 0.0) return NO;
+        CGAffineTransform transform = videoTrack.preferredTransform;
+        CGRect box = CGRectApplyAffineTransform(CGRectMake(0.0, 0.0, natural.width, natural.height), transform);
+        CGFloat w = fabs(box.size.width);
+        CGFloat h = fabs(box.size.height);
+        if (w <= 0.0 || h <= 0.0) return NO;
+        if (outKnown) *outKnown = YES;
+        return (h > w);
+    } @catch (NSException *exception) {
+        (void)exception;
+        return NO;
     }
-    NSUInteger next = (current + 1) % [rates count];
-    _playbackRate = [[rates objectAtIndex:next] floatValue];
-    [_player setPlaybackRateValue:_playbackRate];
-    [_speedButton setTitle:PPSpeedLabel(_playbackRate) forState:UIControlStateNormal];
-    [self showToast:[NSString stringWithFormat:@"倍速 %@", PPSpeedLabel(_playbackRate)]];
-    [self showControls];
+}
+
+- (void)applyPortraitLayoutForCurrentPage {
+    BOOL portrait = (_viewInfo != nil) ? [_viewInfo isPagePortraitAtIndex:_pageIndex] : NO;
+    [self applyPortraitState:portrait];
+}
+
+// Recomputes the player container height and every dependent frame (segment,
+// info container/scroll view, comments container/table, HUD) for the given
+// orientation. Safe to call at any time, including while playing and in-place
+// auto-next.
+- (void)applyPortraitState:(BOOL)portrait {
+    _isPortraitVideo = portrait;
+    if (_isFullscreenMode) {
+        CGSize fullSize = _fullscreenOverlay != nil ? _fullscreenOverlay.bounds.size : CGSizeMake(320.0, 480.0);
+        [self layoutPlayerControlsForSize:fullSize];
+        [_player layoutPlayerLayerInView:_playerContainer];
+        return;
+    }
+    CGRect bounds = self.view.bounds;
+    CGFloat width = bounds.size.width > 0.0 ? bounds.size.width : 320.0;
+    CGFloat playerHeight = portrait ? PPDetailPortraitPlayerHeight : floor(width * 9.0 / 16.0);
+    _portraitPlayerSize = CGSizeMake(width, playerHeight);
+    _playerContainer.transform = CGAffineTransformIdentity;
+    _playerContainer.frame = CGRectMake(0.0, 0.0, width, playerHeight);
+    _statusHUD.frame = _playerContainer.bounds;
+    _segment.frame = CGRectMake(8.0, playerHeight + 3.0, width - 16.0, 28.0);
+    CGFloat contentY = playerHeight + 36.0;
+    CGFloat contentHeight = MAX(0.0, bounds.size.height - contentY);
+    _infoContainer.frame = CGRectMake(0.0, contentY, width, contentHeight);
+    _infoScrollView.frame = _infoContainer.bounds;
+    _commentsContainer.frame = CGRectMake(0.0, contentY, width, contentHeight);
+    _commentsTable.frame = CGRectMake(0.0, 30.0, width, MAX(0.0, contentHeight - 30.0));
+    [self layoutPlayerControlsForSize:_portraitPlayerSize];
+    [_player layoutPlayerLayerInView:_playerContainer];
+    [_playerContainer bringSubviewToFront:_scrimTop];
+    [_playerContainer bringSubviewToFront:_scrimBottom];
+    [_playerContainer bringSubviewToFront:_topBar];
+    [_playerContainer bringSubviewToFront:_bottomBar];
+    [_playerContainer bringSubviewToFront:_toastLabel];
+    [_playerContainer bringSubviewToFront:_statusHUD];
+    [self.view setNeedsLayout];
 }
 
 - (void)selectQuality:(id)sender {
@@ -1142,9 +1169,17 @@ static NSString *PPSpeedLabel(float rate) {
     if (window == nil) return;
     _fullscreenOverlay = [[UIView alloc] initWithFrame:CGRectZero];
     _fullscreenOverlay.backgroundColor = [PPTheme playerBackground];
-    _fullscreenOverlay.bounds = CGRectMake(0.0, 0.0, 480.0, 320.0);
-    _fullscreenOverlay.center = window.center;
-    _fullscreenOverlay.transform = CGAffineTransformMakeRotation(M_PI_2);
+    if (_isPortraitVideo) {
+        // v1.2.0: portrait videos expand to an upright PORTRAIT fullscreen
+        // (320x480) directly - never rotated 90 degrees.
+        _fullscreenOverlay.transform = CGAffineTransformIdentity;
+        _fullscreenOverlay.frame = window.bounds;
+    } else {
+        // Landscape videos keep the rotated landscape fullscreen (480x320).
+        _fullscreenOverlay.bounds = CGRectMake(0.0, 0.0, 480.0, 320.0);
+        _fullscreenOverlay.center = window.center;
+        _fullscreenOverlay.transform = CGAffineTransformMakeRotation(M_PI_2);
+    }
     [window addSubview:_fullscreenOverlay];
     [_playerContainer removeFromSuperview];
     _playerContainer.transform = CGAffineTransformIdentity;
@@ -1155,6 +1190,8 @@ static NSString *PPSpeedLabel(float rate) {
     [_playerContainer bringSubviewToFront:_scrimBottom];
     [_playerContainer bringSubviewToFront:_topBar];
     [_playerContainer bringSubviewToFront:_bottomBar];
+    [_playerContainer bringSubviewToFront:_toastLabel];
+    [_playerContainer bringSubviewToFront:_statusHUD];
     _isFullscreenMode = YES;
     [self layoutPlayerControlsForSize:_fullscreenOverlay.bounds.size];
     [_player layoutPlayerLayerInView:_playerContainer];
@@ -1168,13 +1205,13 @@ static NSString *PPSpeedLabel(float rate) {
     if (!_isFullscreenMode) return;
     [_playerContainer removeFromSuperview];
     _playerContainer.transform = CGAffineTransformIdentity;
-    _playerContainer.frame = CGRectMake(0.0, 0.0, _portraitPlayerSize.width, _portraitPlayerSize.height);
     [self.view addSubview:_playerContainer];
     [_fullscreenOverlay removeFromSuperview];
     _fullscreenOverlay = nil;
     _isFullscreenMode = NO;
-    [self layoutPlayerControlsForSize:_portraitPlayerSize];
-    [_player layoutPlayerLayerInView:_playerContainer];
+    // v1.2.0: restore the detail container height for the current orientation
+    // (portrait 320x250 or landscape 320x180) and all dependent frames.
+    [self applyPortraitState:_isPortraitVideo];
     // iOS 6: the navigation bar's y depends on status-bar visibility at layout
     // time. Restore the status bar FIRST, then the nav bar, then force a layout
     // pass; otherwise the nav bar stays at y=0 and the status bar overlaps its
@@ -1215,9 +1252,8 @@ static NSString *PPSpeedLabel(float rate) {
     CGFloat labelWidth = width - 16.0;
 
     PPImageView *avatar = [[PPImageView alloc] initWithFrame:CGRectMake(8.0, y + 5.0, 36.0, 36.0)];
-    avatar.layer.cornerRadius = 18.0;
-    avatar.layer.masksToBounds = YES;
-    [avatar setImageURLString:_viewInfo.ownerFace width:96 height:96];
+    // v1.2.0 (P2-4): circular avatar is a pre-clipped bitmap; no layer cornerRadius/masksToBounds.
+    [avatar setAvatarURLString:_viewInfo.ownerFace diameter:36.0];
     [_infoScrollView addSubview:avatar];
     UILabel *upName = [PPTheme labelWithFrame:CGRectMake(52.0, y + 4.0, width - 60.0, 18.0)
                                          font:[PPTheme boldFontOfSize:13.5]
@@ -1386,6 +1422,7 @@ static NSString *PPSpeedLabel(float rate) {
     _pendingSeekPending = NO;
     _autoPlayOnReady = YES;
     _overlayTitleLabel.text = [self currentPageTitle];
+    [self applyPortraitLayoutForCurrentPage];
     [_player pause];
     [_player stop];
     [self rebuildInfoContent];
@@ -1746,6 +1783,9 @@ static NSString *PPSpeedLabel(float rate) {
     _commentsEmptyLabel.hidden = NO;
     _commentsTable.hidden = YES;
     [_statusHUD hide];
+    // v1.2.0: reset to the landscape 16:9 container until the new video's
+    // dimension arrives, then recompute for its orientation.
+    [self applyPortraitState:NO];
     _overlayTitleLabel.text = @"正在加载...";
     [self rebuildInfoContent];
     [self loadInitialVideo];

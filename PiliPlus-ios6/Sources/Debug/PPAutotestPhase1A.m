@@ -7,6 +7,7 @@
 #import "PPReplyAPI.h"
 #import "PPVideoDetailViewController.h"
 #import "PPVideoProxyServer.h"
+#import "PPPlayerController.h"
 #import "PPVideoAccelCache.h"
 #import "PPPreferences.h"
 #import "PPProgressStore.h"
@@ -178,23 +179,14 @@ static void PPAT1ALog(NSString *format, ...) {
         }
     }
 
-    NSMutableArray *observedRates = [NSMutableArray array];
-    for (int i = 0; i < 6; i++) {
-        dispatch_sync(dispatch_get_main_queue(), ^{ [detail cycleSpeed:nil]; });
-        [NSThread sleepForTimeInterval:0.2];
-        [observedRates addObject:@([detail playbackRate])];
-    }
-    NSArray *requiredRates = @[@0.5f, @0.75f, @1.0f, @1.25f, @1.5f, @2.0f];
-    BOOL allRates = YES;
-    for (NSNumber *required in requiredRates) {
-        BOOL found = NO;
-        for (NSNumber *observed in observedRates) {
-            if (fabsf([observed floatValue] - [required floatValue]) < 0.02f) { found = YES; break; }
-        }
-        if (!found) allRates = NO;
-    }
-    [_runner check:@"player_speed_0_5_to_2_0" condition:(allRates && fabsf([detail playbackRate] - 1.0f) < 0.02f) detail:[observedRates componentsJoinedByString:@","]];
-    PPAT1ALog(@"PHASE1A_SPEED rates=%@ final=%.2f", [observedRates componentsJoinedByString:@","], [detail playbackRate]);
+    // v1.2.0: variable-speed playback was removed. The player must stay at 1.0x;
+    // even a programmatic rate request is clamped back to normal speed and the
+    // old speed button / cycleSpeed: selector no longer exist.
+    dispatch_sync(dispatch_get_main_queue(), ^{ [[PPPlayerController sharedController] setPlaybackRateValue:2.0f]; });
+    [NSThread sleepForTimeInterval:0.5];
+    BOOL fixedRate = (fabsf([detail playbackRate] - 1.0f) < 0.02f && ![detail respondsToSelector:@selector(cycleSpeed:)]);
+    [_runner check:@"player_fixed_1x_no_speed_control" condition:fixedRate detail:[NSString stringWithFormat:@"rate=%.2f cycleSpeedSelector=%d", [detail playbackRate], [detail respondsToSelector:@selector(cycleSpeed:)] ? 1 : 0]];
+    PPAT1ALog(@"PHASE1A_SPEED_REMOVED rate=%.2f", [detail playbackRate]);
 
     NSTimeInterval beforeSeek = [detail playbackTime];
     dispatch_sync(dispatch_get_main_queue(), ^{ [detail seekBy:15.0]; });

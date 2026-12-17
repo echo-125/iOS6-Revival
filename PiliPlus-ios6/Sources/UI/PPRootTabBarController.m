@@ -162,13 +162,21 @@ static BOOL PPNavBarHiddenForViewController(UIViewController *controller) {
 
 - (void)layoutPreferenceChanged:(NSNotification *)notification {
     (void)notification;
-    // Home and Search pick up the layout preference in viewWillAppear. Also
-    // refresh the currently visible root table immediately if applicable.
-    if ([[self selectedViewController] isKindOfClass:[UINavigationController class]]) {
-        UINavigationController *nav = (UINavigationController *)self.selectedViewController;
-        if ([nav.topViewController isKindOfClass:[PPHomeViewController class]]) {
-            [(PPHomeViewController *)nav.topViewController reloadForLayoutChange];
+    // v1.2.0: per-channel layout switches. Home and Search re-read their own
+    // channel preference immediately (also picked up in viewWillAppear when
+    // returning from Settings).
+    for (UIViewController *controller in self.viewControllers) {
+        if (![controller isKindOfClass:[UINavigationController class]]) continue;
+        UINavigationController *nav = (UINavigationController *)controller;
+        for (UIViewController *vc in nav.viewControllers) {
+            if ([vc isKindOfClass:[PPHomeViewController class]]) {
+                [(PPHomeViewController *)vc syncLayoutFromPreferences];
+            }
         }
+    }
+    UINavigationController *searchNav = [self navigationControllerAtIndex:1];
+    if ([searchNav.topViewController isKindOfClass:[PPSearchViewController class]]) {
+        [searchNav.topViewController viewWillAppear:NO];
     }
 }
 

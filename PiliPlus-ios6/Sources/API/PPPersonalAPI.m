@@ -93,29 +93,7 @@ static NSTimeInterval PPPersonalDouble(id value) {
 }
 @end
 
-@interface PPUnreadSummary ()
-@property (nonatomic, assign, readwrite) NSInteger replyCount;
-@property (nonatomic, assign, readwrite) NSInteger mentionCount;
-@property (nonatomic, assign, readwrite) NSInteger likeCount;
-@property (nonatomic, assign, readwrite) NSInteger systemCount;
-@end
-
-@implementation PPUnreadSummary
-- (instancetype)initWithData:(NSDictionary *)data {
-    self = [super init];
-    if (self) {
-        _replyCount = PPPersonalInteger([data objectForKey:@"reply"]);
-        _mentionCount = PPPersonalInteger([data objectForKey:@"at"]);
-        _likeCount = PPPersonalInteger([data objectForKey:@"like"]);
-        _systemCount = PPPersonalInteger([data objectForKey:@"sys_msg"]);
-    }
-    return self;
-}
-- (NSString *)summaryText {
-    return [NSString stringWithFormat:@"回复: %ld条 · @我: %ld条 · 赞: %ld条 · 系统: %ld条",
-            (long)_replyCount, (long)_mentionCount, (long)_likeCount, (long)_systemCount];
-}
-@end
+// v1.2.0: PPUnreadSummary removed (unread notifications cut).
 
 @implementation PPPersonalAPI
 + (instancetype)sharedAPI {
@@ -215,12 +193,7 @@ static NSTimeInterval PPPersonalDouble(id value) {
     return [items copy];
 }
 
-- (PPUnreadSummary *)unreadSummaryWithError:(NSError **)error {
-    id json = [self getJSONPath:@"/x/msgfeed/unread" params:nil wbi:NO extraHeaders:nil error:error];
-    NSDictionary *data = ([json isKindOfClass:[NSDictionary class]]) ? [json objectForKey:@"data"] : nil;
-    if (![data isKindOfClass:[NSDictionary class]]) return nil;
-    return [[PPUnreadSummary alloc] initWithData:data];
-}
+// v1.2.0: -unreadSummaryWithError: removed; no /x/msgfeed/unread call remains.
 
 - (NSDictionary *)validateCookieHeader:(NSString *)cookieHeader error:(NSError **)error {
     if ([cookieHeader length] == 0) return nil;

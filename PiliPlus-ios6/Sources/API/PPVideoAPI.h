@@ -5,6 +5,11 @@
 @property (nonatomic, assign, readonly) long long cid;
 @property (nonatomic, assign, readonly) long long duration;
 @property (nonatomic, copy, readonly) NSString *part;
+// v1.2.0: per-page dimension from /x/web-interface/wbi/view pages[i].dimension.
+@property (nonatomic, assign, readonly) NSInteger dimensionWidth;
+@property (nonatomic, assign, readonly) NSInteger dimensionHeight;
+@property (nonatomic, assign, readonly) NSInteger dimensionRotate;
+@property (nonatomic, assign, readonly) BOOL isPortrait;
 @end
 
 @interface PPVideoViewInfo : NSObject
@@ -26,6 +31,13 @@
 @property (nonatomic, assign, readonly) long long favoriteCount;
 @property (nonatomic, assign, readonly) long long replyCount;
 @property (nonatomic, copy, readonly) NSArray *pages;
+// v1.2.0: data.dimension (width/height/rotate; rotate==1 swaps width & height).
+@property (nonatomic, assign, readonly) NSInteger dimensionWidth;
+@property (nonatomic, assign, readonly) NSInteger dimensionHeight;
+@property (nonatomic, assign, readonly) NSInteger dimensionRotate;
+@property (nonatomic, assign, readonly) BOOL isPortrait;
+- (BOOL)isPagePortraitAtIndex:(NSInteger)index;
+- (PPVideoPageInfo *)pageInfoForCID:(long long)cid;
 @end
 
 @interface PPVideoPlayRouteResult : NSObject
