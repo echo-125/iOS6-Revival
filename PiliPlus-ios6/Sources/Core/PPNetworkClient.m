@@ -95,7 +95,7 @@ static BOOL PPWaitForSemaphore(dispatch_semaphore_t semaphore, NSTimeInterval ti
 
         _controlClient = [LNKClient clientWithCABundlePath:_caBundlePath];
         _mediaClient = [LNKClient clientWithCABundlePath:_caBundlePath];
-        [LNKClient setLogEnabled:NO];
+        [LNKClient setLogEnabled:[[NSFileManager defaultManager] fileExistsAtPath:@"/var/mobile/LNK.timing.on"]]; // timing log gated by marker file (no creds)
         [_controlClient start];
         [_mediaClient start];
         _legacyNetworkKitLinked = (_controlClient != nil && _mediaClient != nil);

@@ -510,7 +510,7 @@ static NSString *PPSpeedLabel(float rate) {
         @autoreleasepool {
             NSArray *probed = [[PPVideoAPI sharedAPI] probePlayUrlsWithAid:aid bvid:bvid cid:cid qn:qn error:NULL];
             NSMutableArray *ordered = [NSMutableArray array];
-            NSArray *names = @[@"A", @"C", @"B"]; // Route A -> Route C -> Route B
+            NSArray *names = @[@"C", @"A", @"B"]; // P0: Route C (TV, fastest ~1.5s) first, then A, then B
             for (NSString *name in names) {
                 for (PPVideoPlayRouteResult *r in probed) {
                     if ([r.routeName isEqualToString:name] && [[PPVideoAPI class] isPlayableRoute:r]) {
@@ -554,7 +554,7 @@ static NSString *PPSpeedLabel(float rate) {
     _displayedQualityLabel = PPQualityLabel(route.quality);
     [_qualityButton setTitle:_displayedQualityLabel forState:UIControlStateNormal];
     [self invalidateFallbackTimer];
-    _fallbackTimer = [NSTimer scheduledTimerWithTimeInterval:16.0 target:self selector:@selector(routeTimeoutFired:) userInfo:nil repeats:NO];
+    _fallbackTimer = [NSTimer scheduledTimerWithTimeInterval:5.0 target:self selector:@selector(routeTimeoutFired:) userInfo:nil repeats:NO];
     _switchingRoute = YES;
     _handlingFailure = NO;
     [self installPlayerCallbacks];
