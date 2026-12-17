@@ -16,6 +16,8 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
     unsigned long long _bytesServed;
     unsigned long long _bytesStored;
     unsigned long long _generation;
+    unsigned long long _cachedBytes;
+    BOOL _usageInitialized;
 }
 
 + (instancetype)sharedCache {
@@ -36,6 +38,8 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
         _lock = [[NSLock alloc] init];
         _maxDiskBytes = PPVideoDefaultMaxBytes;
         _generation = 1;
+        _cachedBytes = 0;
+        _usageInitialized = NO;
         _totals = [[NSMutableDictionary alloc] init];
         NSArray *directories = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
         if ([directories count] > 0) {
@@ -122,7 +126,7 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
 }
 
 - (void)evictLocked {
-    unsigned long long usage = [self diskUsageLocked];
+    unsigned long long usage = _cachedBytes;
     unsigned long long limit = _maxDiskBytes > 0 ? _maxDiskBytes : PPVideoDefaultMaxBytes;
     if (usage <= limit) return;
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -144,6 +148,7 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
         unsigned long long size = [[entry objectAtIndex:2] unsignedLongLongValue];
         if ([fm removeItemAtPath:fullPath error:NULL]) {
             if (size <= usage) usage -= size; else usage = 0;
+            if (size <= _cachedBytes) _cachedBytes -= size; else _cachedBytes = 0;
         }
     }
     // Remove metadata left behind without any chunk files.
@@ -189,6 +194,10 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
     NSString *hash = PPMD5Hex(mediaKey);
     [_lock lock];
     if (generation != _generation) { [_lock unlock]; return; }
+    if (!_usageInitialized) {
+        _cachedBytes = [self diskUsageLocked];
+        _usageInitialized = YES;
+    }
     if (![self ensureDirectoryLocked]) { [_lock unlock]; return; }
     if (totalLength > 0) [self saveTotalLength:totalLength hash:hash];
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -265,6 +274,7 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
             (void)[fm removeItemAtPath:chunkPath error:NULL];
             if ([fm moveItemAtPath:partPath toPath:chunkPath error:NULL]) {
                 _bytesStored += partSize;
+                _cachedBytes += partSize;
                 // Touch LRU timestamp on write.
                 (void)[fm setAttributes:@{NSFileModificationDate: [NSDate date]} ofItemAtPath:chunkPath error:NULL];
             }
@@ -376,6 +386,8 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
     _missCount = 0;
     _bytesServed = 0;
     _bytesStored = 0;
+    _cachedBytes = 0;
+    _usageInitialized = YES;
     [_lock unlock];
 }
 

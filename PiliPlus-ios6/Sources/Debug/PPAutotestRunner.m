@@ -25,6 +25,7 @@
 #import "PPAutotestPhase1B.h"
 #import "PPAutotestPhase2.h"
 #import "PPAutotestPhase3.h"
+#import "PPAutotestBugfix.h"
 #import <stdarg.h>
 
 static NSString * const PPATLogPath = @"/var/mobile/PiliPlusIOS6.log";
@@ -105,6 +106,8 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 - (void)runPhase1BChecks;
 - (void)runPhase2Checks;
 - (void)runPhase3Checks;
+- (void)runBugfixChecks;
+- (void)runScreensMode;
 
 @end
 
@@ -187,6 +190,10 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
                     [weakSelf runPhase2Checks];
                 } else if ([mode isEqualToString:@"phase3"]) {
                     [weakSelf runPhase3Checks];
+                } else if ([mode isEqualToString:@"bugfix"]) {
+                    [weakSelf runBugfixChecks];
+                } else if ([mode isEqualToString:@"screens"]) {
+                    [weakSelf runScreensMode];
                 } else {
                     [weakSelf check:@"known_mode" condition:NO detail:mode];
                 }
@@ -633,6 +640,14 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 
 - (void)runPhase3Checks {
     [[PPPhase3Tester sharedTester] runWithRunner:self];
+}
+
+- (void)runBugfixChecks {
+    [[PPBugfixTester sharedTester] runWithRunner:self];
+}
+
+- (void)runScreensMode {
+    [[PPBugfixTester sharedTester] runScreensWithRunner:self];
 }
 
 @end

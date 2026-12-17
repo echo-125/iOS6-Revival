@@ -112,7 +112,7 @@ static NSTimeInterval PPPersonalDouble(id value) {
     return self;
 }
 - (NSString *)summaryText {
-    return [NSString stringWithFormat:@"回复: %ld条 · @我: %ld条 · 收到的赞: %ld条 · 系统通知: %ld条",
+    return [NSString stringWithFormat:@"回复: %ld条 · @我: %ld条 · 赞: %ld条 · 系统: %ld条",
             (long)_replyCount, (long)_mentionCount, (long)_likeCount, (long)_systemCount];
 }
 @end

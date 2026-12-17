@@ -3,6 +3,15 @@
 static NSString * const PPProgressPIDKey = @"PiliPlusIOS6";
 static const NSUInteger PPProgressMaxEntries = 200;
 
+static dispatch_queue_t PPProgressSaveQueue(void) {
+    static dispatch_queue_t queue = NULL;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        queue = dispatch_queue_create("com.piliplus.ios6.progress.save", DISPATCH_QUEUE_SERIAL);
+    });
+    return queue;
+}
+
 @implementation PPProgressStore {
     NSMutableDictionary *_entries;
     NSString *_path;
@@ -117,7 +126,15 @@ static const NSUInteger PPProgressMaxEntries = 200;
 
 - (void)saveLocked {
     NSString *path = [self path];
-    if (path != nil) (void)[[_entries copy] writeToFile:path atomically:YES];
+    if (path == nil) return;
+    NSDictionary *snapshot = [_entries copy];
+    // Never write the progress plist on the main thread from a periodic time
+    // callback; a slow flash write could otherwise stall playback controls.
+    dispatch_async(PPProgressSaveQueue(), ^{
+        @autoreleasepool {
+            (void)[snapshot writeToFile:path atomically:YES];
+        }
+    });
 }
 
 @end

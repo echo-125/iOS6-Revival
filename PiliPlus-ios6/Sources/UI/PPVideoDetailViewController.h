@@ -1,7 +1,7 @@
 #import <UIKit/UIKit.h>
 
 // Video detail + player + read-only comments + related/auto-next.
-@interface PPVideoDetailViewController : UIViewController <UITableViewDataSource, UITableViewDelegate>
+@interface PPVideoDetailViewController : UIViewController <UITableViewDataSource, UITableViewDelegate, UIGestureRecognizerDelegate>
 
 @property (nonatomic, copy, readonly) NSString *bvid;
 @property (nonatomic, assign) NSTimeInterval cloudProgress;

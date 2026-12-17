@@ -59,13 +59,16 @@ static NSString *PPDurationString(NSTimeInterval duration) {
 - (void)configureWithUserVideo:(PPUserVideoItem *)item {
     _titleLabel.text = item.title;
     _ownerLabel.text = [NSString stringWithFormat:@"UP主  %@", item.ownerName.length > 0 ? item.ownerName : @"未知"];
-    NSMutableString *meta = [NSMutableString stringWithFormat:@"%@ 播放", [PPTheme countString:item.viewCount]];
+    NSMutableString *meta = [NSMutableString string];
+    if (item.viewCount > 0) [meta appendFormat:@"%@ 播放", [PPTheme countString:item.viewCount]];
     if (item.duration > 0.0) {
-        [meta appendFormat:@" · %@", [PPTheme durationString:item.duration]];
+        if ([meta length] > 0) [meta appendString:@" · "];
+        [meta appendFormat:@"%@", [PPTheme durationString:item.duration]];
         if (item.progress >= 3.0 && (item.duration <= 0.0 || item.progress < item.duration - 3.0)) {
             [meta appendFormat:@" · 看到 %@", [PPTheme durationString:item.progress]];
         }
     }
+    if ([meta length] == 0) [meta setString:@"视频"];
     _metaLabel.text = meta;
     _durationLabel.text = [PPTheme durationString:item.duration];
     [_cover setImageURLString:item.cover width:320 height:200];

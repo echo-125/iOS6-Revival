@@ -12,7 +12,9 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
     id _timeObserver;
     BOOL _ready;
     BOOL _playing;
+    BOOL _wantsPlayback;
     BOOL _autoplay;
+    NSTimer *_playbackWatchdog;
     BOOL _startupRecorded;
     NSTimeInterval _startupStart;
     NSTimeInterval _lastStartupMilliseconds;
@@ -45,6 +47,8 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
         _lastSeekMilliseconds = 0.0;
         _loadedFraction = 0.0;
         _playbackRate = 1.0f;
+        _wantsPlayback = NO;
+        _playbackWatchdog = nil;
         _mediaTag = nil;
         _completionHandler = nil;
         [self configureAudioSession];
@@ -60,6 +64,10 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
 }
 
 - (void)dealloc {
+    if (_playbackWatchdog != nil) {
+        [_playbackWatchdog invalidate];
+        _playbackWatchdog = nil;
+    }
     if (_timeObserver != nil) {
         [_player removeTimeObserver:_timeObserver];
         _timeObserver = nil;
@@ -117,6 +125,7 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
     [self removeItemObservers];
     _ready = NO;
     _playing = NO;
+    _wantsPlayback = autoplay;
     _mediaTag = [mediaTag copy];
     _autoplay = autoplay;
     _startupRecorded = NO;
@@ -175,6 +184,10 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
                 if (_autoplay) [self play];
             }
         } else if (status == AVPlayerItemStatusFailed) {
+            _wantsPlayback = NO;
+            _playing = NO;
+            _ready = NO;
+            [self stopPlaybackWatchdog];
             NSError *error = _item.error ?: [NSError errorWithDomain:@"com.piliplus.ios6.player"
                                                                 code:1
                                                             userInfo:@{NSLocalizedDescriptionKey: @"AVPlayerItem failed"}];
@@ -203,6 +216,7 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
 
 - (void)reportPeriodicTime {
     [self refreshLoadedFraction];
+    _playing = (_player.rate > 0.01f);
     PPPlayerTimeBlock handler = self.timeHandler;
     NSTimeInterval current = [self currentTime];
     NSTimeInterval total = [self duration];
@@ -218,6 +232,9 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
 }
 
 - (void)playerItemFailedToPlayToEnd:(NSNotification *)notification {
+    _wantsPlayback = NO;
+    _playing = NO;
+    [self stopPlaybackWatchdog];
     NSError *error = [[notification userInfo] objectForKey:AVPlayerItemFailedToPlayToEndTimeErrorKey];
     if (error == nil) {
         error = [NSError errorWithDomain:@"com.piliplus.ios6.player"
@@ -229,7 +246,9 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
 
 - (void)playerItemDidPlayToEnd:(NSNotification *)notification {
     (void)notification;
+    _wantsPlayback = NO;
     _playing = NO;
+    [self stopPlaybackWatchdog];
     PPPlayerCompletionBlock handler = _completionHandler;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (handler) handler();
@@ -238,12 +257,16 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
 
 - (void)play {
     if (_item == nil) return;
+    _wantsPlayback = YES;
     [_player play];
     if (_playbackRate > 0.0f) _player.rate = _playbackRate;
     _playing = YES;
+    [self ensurePlaybackWatchdog];
 }
 
 - (void)pause {
+    _wantsPlayback = NO;
+    [self stopPlaybackWatchdog];
     [_player pause];
     _playing = NO;
 }
@@ -256,7 +279,57 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
     if (rate < 0.5f) rate = 0.5f;
     if (rate > 2.0f) rate = 2.0f;
     _playbackRate = rate;
-    if (_playing) _player.rate = rate;
+    if (_wantsPlayback) _player.rate = rate;
+}
+
+- (void)ensurePlaybackWatchdog {
+    if (![NSThread isMainThread]) {
+        __weak PPPlayerController *weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf ensurePlaybackWatchdog]; });
+        return;
+    }
+    if (_playbackWatchdog == nil) {
+        _playbackWatchdog = [NSTimer scheduledTimerWithTimeInterval:0.5
+                                                             target:self
+                                                           selector:@selector(playbackWatchdogFired:)
+                                                           userInfo:nil
+                                                            repeats:YES];
+    }
+}
+
+- (void)stopPlaybackWatchdog {
+    if (![NSThread isMainThread]) {
+        __weak PPPlayerController *weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf stopPlaybackWatchdog]; });
+        return;
+    }
+    if (_playbackWatchdog != nil) {
+        [_playbackWatchdog invalidate];
+        _playbackWatchdog = nil;
+    }
+}
+
+// A stalled AVPlayer can drop rate to 0 without ever producing another time
+// callback. The run-loop watchdog keeps the user's playback intent alive and
+// re-arms play/rate while the current item is still ReadyToPlay.
+- (void)playbackWatchdogFired:(NSTimer *)timer {
+    (void)timer;
+    if (!_wantsPlayback || _item == nil) return;
+    BOOL wasPlaying = _playing;
+    NSTimeInterval current = [self currentTime];
+    NSTimeInterval total = [self duration];
+    if (_item.status == AVPlayerItemStatusReadyToPlay) {
+        BOOL atEnd = (total > 0.0 && isfinite(current) && current >= total - 0.2);
+        if (!atEnd && _player.rate < 0.01f) {
+            [_player play];
+            if (_playbackRate > 0.0f) _player.rate = _playbackRate;
+        }
+    }
+    _playing = (_player.rate > 0.01f);
+    if (wasPlaying != _playing) {
+        PPPlayerTimeBlock handler = self.timeHandler;
+        if (handler) handler(current, total, _loadedFraction);
+    }
 }
 
 - (void)seekToTime:(NSTimeInterval)time completion:(PPPlayerSeekBlock)completion {
@@ -281,6 +354,8 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
 }
 
 - (void)stop {
+    _wantsPlayback = NO;
+    [self stopPlaybackWatchdog];
     [_player pause];
     _playing = NO;
     [self removeItemObservers];
@@ -292,6 +367,8 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
 }
 
 - (void)resetPlayerInstance {
+    _wantsPlayback = NO;
+    [self stopPlaybackWatchdog];
     [self removeItemObservers];
     if (_timeObserver != nil) {
         @try { [_player removeTimeObserver:_timeObserver]; } @catch (NSException *exception) { (void)exception; }

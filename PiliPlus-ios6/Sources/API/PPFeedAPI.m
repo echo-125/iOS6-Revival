@@ -38,6 +38,27 @@ static BOOL PPFeedHasVVoucher(NSDictionary *root) {
     return NO;
 }
 
+static NSString *PPFeedCleanTitle(NSString *rawTitle) {
+    if (![rawTitle isKindOfClass:[NSString class]] || [rawTitle length] == 0) return @"";
+    NSMutableString *title = [rawTitle mutableCopy];
+    // Search results highlight matched terms with literal <em class="keyword">
+    // markup; strip the tags and common entities before showing titles.
+    while (YES) {
+        NSRange open = [title rangeOfString:@"<em"];
+        if (open.location == NSNotFound) break;
+        NSRange close = [title rangeOfString:@">" options:0 range:NSMakeRange(open.location, [title length] - open.location)];
+        if (close.location == NSNotFound) break;
+        [title deleteCharactersInRange:NSMakeRange(open.location, close.location - open.location + 1)];
+    }
+    [title replaceOccurrencesOfString:@"</em>" withString:@"" options:0 range:NSMakeRange(0, [title length])];
+    [title replaceOccurrencesOfString:@"&amp;" withString:@"&" options:0 range:NSMakeRange(0, [title length])];
+    [title replaceOccurrencesOfString:@"&quot;" withString:@"\"" options:0 range:NSMakeRange(0, [title length])];
+    [title replaceOccurrencesOfString:@"&#39;" withString:@"'" options:0 range:NSMakeRange(0, [title length])];
+    [title replaceOccurrencesOfString:@"&lt;" withString:@"<" options:0 range:NSMakeRange(0, [title length])];
+    [title replaceOccurrencesOfString:@"&gt;" withString:@">" options:0 range:NSMakeRange(0, [title length])];
+    return [title copy];
+}
+
 @interface PPFeedVideoItem ()
 @property (nonatomic, copy, readwrite) NSString *bvid;
 @property (nonatomic, assign, readwrite) long long aid;
@@ -59,7 +80,7 @@ static BOOL PPFeedHasVVoucher(NSDictionary *root) {
         self.aid = PPFeedLongLong([raw objectForKey:@"aid"]);
         if (self.aid == 0) self.aid = PPFeedLongLong([raw objectForKey:@"id"]);
         self.cid = PPFeedLongLong([raw objectForKey:@"cid"]);
-        self.title = PPFeedString([raw objectForKey:@"title"]) ?: @"";
+        self.title = PPFeedCleanTitle(PPFeedString([raw objectForKey:@"title"]) ?: @"");
         self.pic = PPFeedString([raw objectForKey:@"pic"]) ?: @"";
         NSDictionary *owner = [raw objectForKey:@"owner"];
         if ([owner isKindOfClass:[NSDictionary class]]) {

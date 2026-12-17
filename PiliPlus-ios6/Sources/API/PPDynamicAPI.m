@@ -75,6 +75,7 @@ static BOOL PPDynHasVoucher(NSDictionary *root) {
         if ([major isKindOfClass:[NSDictionary class]]) {
             NSDictionary *archive = [major objectForKey:@"archive"];
             NSDictionary *opus = [major objectForKey:@"opus"];
+            NSDictionary *draw = [major objectForKey:@"draw"];
             if ([archive isKindOfClass:[NSDictionary class]]) {
                 if ([text length] == 0) text = PPDynString([archive objectForKey:@"title"]);
                 self.bvid = PPDynString([archive objectForKey:@"bvid"]) ?: @"";
@@ -82,21 +83,23 @@ static BOOL PPDynHasVoucher(NSDictionary *root) {
                 self.duration = PPDynDurationFromText([archive objectForKey:@"duration_text"]);
                 if (self.duration <= 0.0) self.duration = PPDynDurationFromText([archive objectForKey:@"duration"]);
                 if ([self.bvid length] > 0) self.kind = 1;
-            } else if ([major objectForKey:@"draw"] != nil) {
-                NSDictionary *draw = [major objectForKey:@"draw"];
-                if ([draw isKindOfClass:[NSDictionary class]]) {
-                    NSMutableArray *urls = [NSMutableArray array];
-                    NSArray *items = [draw objectForKey:@"items"];
-                    if (![items isKindOfClass:[NSArray class]]) items = [draw objectForKey:@"pics"];
+            } else if ([draw isKindOfClass:[NSDictionary class]]) {
+                NSMutableArray *urls = [NSMutableArray array];
+                NSArray *items = [draw objectForKey:@"items"];
+                if (![items isKindOfClass:[NSArray class]]) items = [draw objectForKey:@"pics"];
+                if ([items isKindOfClass:[NSArray class]]) {
                     for (id image in items) {
                         if (![image isKindOfClass:[NSDictionary class]]) continue;
                         NSString *url = PPDynString([image objectForKey:@"src"]) ?: PPDynString([image objectForKey:@"url"]);
                         if ([url length] > 0 && ![urls containsObject:url]) [urls addObject:url];
                     }
-                    self.imageURLs = [urls copy];
-                    if ([urls count] > 0) self.kind = 2;
                 }
-                if ([text length] == 0) text = PPDynString([draw objectForKey:@"title"]);
+                self.imageURLs = [urls copy];
+                if ([urls count] > 0) self.kind = 2;
+                if ([text length] == 0) {
+                    NSString *drawTitle = PPDynString([draw objectForKey:@"title"]);
+                    if ([drawTitle length] > 0) text = drawTitle;
+                }
             } else if ([opus isKindOfClass:[NSDictionary class]]) {
                 if ([text length] == 0) text = PPDynString([opus objectForKey:@"title"]);
                 self.bvid = @"";
@@ -161,7 +164,16 @@ static BOOL PPDynHasVoucher(NSDictionary *root) {
         NSMutableArray *items = [NSMutableArray array];
         if ([rawItems isKindOfClass:[NSArray class]]) {
             for (id raw in rawItems) {
-                if ([raw isKindOfClass:[NSDictionary class]]) [items addObject:[[PPDynamicItem alloc] initWithDictionary:raw]];
+                if (![raw isKindOfClass:[NSDictionary class]]) continue;
+                // Feed items include Opus/article/vote cards whose major keys
+                // can be NSNull (e.g. {"archive":null,"draw":null}). A single
+                // unexpected shape must skip that item, never crash the feed.
+                @try {
+                    PPDynamicItem *item = [[PPDynamicItem alloc] initWithDictionary:raw];
+                    [items addObject:item];
+                } @catch (NSException *exception) {
+                    (void)exception;
+                }
             }
         }
         result.items = items;

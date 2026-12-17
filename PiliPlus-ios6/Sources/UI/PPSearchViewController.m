@@ -139,7 +139,7 @@ typedef NS_ENUM(NSInteger, PPSearchState) {
     _modeControl.tintColor = [PPTheme pinkColor];
     [_modeControl addTarget:self action:@selector(modeChanged:) forControlEvents:UIControlEventValueChanged];
     [_controls addSubview:_modeControl];
-    _sortControl = [[UISegmentedControl alloc] initWithItems:@[@"综合", @"最多播放", @"最新发布"]];
+    _sortControl = [[UISegmentedControl alloc] initWithItems:@[@"综合", @"最多播放", @"最新"]];
     _sortControl.frame = CGRectMake(116.0, 4.0, width - 124.0, 28.0);
     _sortControl.selectedSegmentIndex = 0;
     _sortControl.tintColor = [PPTheme pinkColor];

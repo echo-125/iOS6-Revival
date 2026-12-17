@@ -223,6 +223,9 @@ static NSString *PPSpeedLabel(float rate) {
     singleTap.cancelsTouchesInView = NO;
     doubleTap.cancelsTouchesInView = NO;
     longPress.cancelsTouchesInView = NO;
+    singleTap.delegate = self;
+    doubleTap.delegate = self;
+    longPress.delegate = self;
     [singleTap requireGestureRecognizerToFail:doubleTap];
     [singleTap requireGestureRecognizerToFail:longPress];
     [_playerContainer addGestureRecognizer:singleTap];
@@ -580,10 +583,12 @@ static NSString *PPSpeedLabel(float rate) {
 }
 
 - (void)invalidateFallbackTimer {
+    PPDetailATLog(@"DETAIL_INVALIDATE_TIMER enter self=%p timer=%p", self, _fallbackTimer);
     if (_fallbackTimer != nil) {
         [_fallbackTimer invalidate];
         _fallbackTimer = nil;
     }
+    PPDetailATLog(@"DETAIL_INVALIDATE_TIMER done self=%p", self);
 }
 
 - (void)routeTimeoutFired:(NSTimer *)timer {
@@ -695,6 +700,16 @@ static NSString *PPSpeedLabel(float rate) {
 
 - (void)handlePlayerEnd {
     if (_handlingEnd) return;
+    // AVPlayer may deliver DidPlayToEnd for the old end position after a
+    // backward seek. Only auto-advance when playback actually sits at the end.
+    NSTimeInterval endCurrent = _player.currentTime;
+    NSTimeInterval endDuration = _player.duration;
+    if (endDuration > 5.0 && endCurrent < endDuration - 2.0) {
+        PPDetailATLog(@"DETAIL_END_STALE_IGNORED time=%.1f duration=%.1f", endCurrent, endDuration);
+        [_player play];
+        [self updatePlayButton];
+        return;
+    }
     _handlingEnd = YES;
     PPDetailATLog(@"DETAIL_END route=%@ time=%.1f", _currentRoute.routeName, _player.currentTime);
     [self saveProgress];
@@ -731,11 +746,15 @@ static NSString *PPSpeedLabel(float rate) {
 }
 
 - (void)saveProgress {
+    PPDetailATLog(@"DETAIL_SAVE_PROGRESS enter self=%p viewInfo=%p cid=%lld player=%p", self, _viewInfo, _currentCid, _player);
     if (_viewInfo == nil || _currentCid <= 0) return;
     NSTimeInterval current = _player.currentTime;
+    PPDetailATLog(@"DETAIL_SAVE_PROGRESS after_current current=%.1f player=%p", current, _player);
     NSTimeInterval duration = _player.duration;
     if (current <= 0.0) return;
+    PPDetailATLog(@"DETAIL_SAVE_PROGRESS calling_store duration=%.1f", duration);
     [[PPProgressStore sharedStore] setPosition:current duration:duration bvid:_bvid cid:_currentCid];
+    PPDetailATLog(@"DETAIL_SAVE_PROGRESS done");
 }
 
 - (void)reportHeartbeatWithEvent:(NSString *)event {
@@ -776,6 +795,20 @@ static NSString *PPSpeedLabel(float rate) {
     _hideTimer = [NSTimer scheduledTimerWithTimeInterval:4.0 target:self selector:@selector(hideControlsTimerFired:) userInfo:nil repeats:NO];
 }
 
+// Touch gestures on the video surface must never compete with native controls.
+// Without this, tapping Play/Speed/Fullscreen also triggered the surface's
+// single-tap handler and could immediately hide the control bars (or visibly
+// swallow the tap), which made the buttons feel unresponsive.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    (void)gestureRecognizer;
+    UIView *view = touch.view;
+    while (view != nil && view != _playerContainer) {
+        if ([view isKindOfClass:[UIControl class]]) return NO;
+        view = view.superview;
+    }
+    return YES;
+}
+
 - (void)hideControlsTimerFired:(NSTimer *)timer {
     (void)timer;
     _hideTimer = nil;
@@ -813,6 +846,7 @@ static NSString *PPSpeedLabel(float rate) {
 - (void)longPressed:(UILongPressGestureRecognizer *)recognizer {
     if (recognizer.state == UIGestureRecognizerStateBegan) {
         if (!_player.playing) return;
+        [self showControls];
         _longPressActive = YES;
         _rateBeforeLongPress = _player.playbackRate;
         [_player setPlaybackRateValue:2.0f];
@@ -836,6 +870,7 @@ static NSString *PPSpeedLabel(float rate) {
 - (void)togglePlayPause:(id)sender {
     (void)sender;
     if (!_player.ready) return;
+    [self showControls];
     if (_player.playing) {
         [_player pause];
         [self saveProgress];
@@ -895,6 +930,7 @@ static NSString *PPSpeedLabel(float rate) {
     NSInteger nextQN = (_selectedQN == 64) ? 16 : 64;
     NSTimeInterval position = _player.currentTime;
     BOOL wasPlaying = _player.playing;
+    [self showControls];
     [self saveProgress];
     [self reportHeartbeatWithEvent:@"quality_switch"];
     _selectedQN = nextQN;
@@ -1296,14 +1332,21 @@ static NSString *PPSpeedLabel(float rate) {
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
+    PPDetailATLog(@"DETAIL_WILL_DISAPPEAR begin self=%p hide=%p fallback=%p", self, _hideTimer, _fallbackTimer);
     [super viewWillDisappear:animated];
+    PPDetailATLog(@"DETAIL_WILL_DISAPPEAR after_super self=%p", self);
     if (_isFullscreenMode) [self exitFullscreen];
     if (_hideTimer != nil) { [_hideTimer invalidate]; _hideTimer = nil; }
+    PPDetailATLog(@"DETAIL_WILL_DISAPPEAR after_hide_timer");
     [self invalidateFallbackTimer];
+    PPDetailATLog(@"DETAIL_WILL_DISAPPEAR after_fallback_timer");
     [self saveProgress];
+    PPDetailATLog(@"DETAIL_WILL_DISAPPEAR after_save_progress");
     BOOL popping = self.isMovingFromParentViewController ||
                    ![self.navigationController.viewControllers containsObject:self];
+    PPDetailATLog(@"DETAIL_WILL_DISAPPEAR popping=%d", popping ? 1 : 0);
     [self reportHeartbeatWithEvent:popping ? @"exit" : @"pause"];
+    PPDetailATLog(@"DETAIL_WILL_DISAPPEAR after_heartbeat");
     _wasPlayingBeforeDisappear = _player.playing;
     if (popping) {
         [_player pause];
@@ -1320,13 +1363,14 @@ static NSString *PPSpeedLabel(float rate) {
         [_player pause];
     }
     [self updatePlayButton];
+    PPDetailATLog(@"DETAIL_WILL_DISAPPEAR done self=%p", self);
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
-    // A pushed detail reuses the shared player; never pause its new item when
-    // the previous detail finishes disappearing.
-    if ([[_player mediaTag] isEqualToString:[self mediaKey]]) [_player pause];
+    // viewWillDisappear already pauses intentionally. Do not pause here: a
+    // pushed detail for the same (bvid,cid,qn) reuses the shared player and
+    // its mediaTag equals ours, so pausing here froze the new video.
 }
 
 - (void)dealloc {
