@@ -16,6 +16,7 @@
 #import "PPPreferences.h"
 #import "LegacyNetworkKit.h"
 #import <stdarg.h>
+#import "PPAutotestLog.h"
 
 #ifdef ENABLE_AUTOTEST
 static void PPProxyATLog(NSString *format, ...) {
@@ -24,21 +25,15 @@ static void PPProxyATLog(NSString *format, ...) {
     NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
     NSString *line = [NSString stringWithFormat:@"[%.3f] %@\n", [[NSDate date] timeIntervalSince1970], message];
-    NSString *path = @"/var/mobile/PiliPlusIOS6.log";
-    NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
-    if (handle == nil) {
-        [[line dataUsingEncoding:NSUTF8StringEncoding] writeToFile:path atomically:YES];
-    } else {
-        @try {
-            [handle seekToEndOfFile];
-            [handle writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
-        } @finally {
-            [handle closeFile];
-        }
-    }
+    PPATLogAppend(line);
 }
 #else
 #define PPProxyATLog(...) ((void)0)
+#endif
+
+#ifdef ENABLE_AUTOTEST
+static volatile long gPPProxyConnCreated = 0;
+static volatile long gPPProxyConnDealloced = 0;
 #endif
 
 static const int PPProxyMaxConnections = 12;
@@ -448,6 +443,10 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
 - (void)noteBytesForwarded:(unsigned long long)bytes { [_lock lock]; _bytesForwarded += bytes; [_lock unlock]; }
 - (void)connectionFinished:(PPVideoProxyConnection *)connection { [_lock lock]; [_connections removeObject:connection]; [_lock unlock]; }
 
+#ifdef ENABLE_AUTOTEST
++ (long)ppConnectionsCreated { return __sync_add_and_fetch(&gPPProxyConnCreated, 0); }
++ (long)ppConnectionsDealloced { return __sync_add_and_fetch(&gPPProxyConnDealloced, 0); }
+#endif
 @end
 
 @implementation PPVideoProxyConnection
@@ -455,6 +454,9 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
 - (instancetype)initWithFD:(int)fd connectionID:(NSUInteger)connectionID proxy:(PPVideoProxyServer *)proxy {
     self = [super init];
     if (self) {
+#ifdef ENABLE_AUTOTEST
+        __sync_add_and_fetch(&gPPProxyConnCreated, 1);
+#endif
         _fd = fd;
         _connectionID = connectionID;
         _proxy = proxy;
@@ -467,6 +469,9 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
 - (NSString *)token { return _token; }
 
 - (void)dealloc {
+#ifdef ENABLE_AUTOTEST
+    __sync_add_and_fetch(&gPPProxyConnDealloced, 1);
+#endif
     int fdToClose = -1;
     @synchronized (self) {
         if (_fd >= 0 && _fdUsers == 0) {
@@ -670,6 +675,7 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
             _attemptSemaphore = semaphore;
             dispatch_semaphore_t attemptSemaphore = semaphore;
             NSString *candidate = [candidates objectAtIndex:index];
+            __weak PPVideoProxyConnection *weakConn = self;
             LNKMediaStream *stream = [[PPNetworkClient sharedClient]
                 mediaStreamRequestWithURL:candidate
                                     method:_method
@@ -678,17 +684,22 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
                                bufferBytes:256 * 1024
                             connectTimeout:2.5
                                 onResponse:^(LNKMediaResponse *response) {
-                                    [self handleResponse:response];
+                                    PPVideoProxyConnection *ss = weakConn;
+                                    if (ss != nil) [ss handleResponse:response];
                                 }
-                                    onData:^(NSData *chunk) {
-                                    [self handleData:chunk];
+                                onData:^(NSData *chunk) {
+                                    PPVideoProxyConnection *ss = weakConn;
+                                    if (ss != nil) [ss handleData:chunk];
                                 }
                                 onComplete:^(NSError *error) {
                                     (void)error;
-                                    @synchronized (self) {
-                                        _done = YES;
-                                        dispatch_semaphore_signal(attemptSemaphore);
+                                    PPVideoProxyConnection *ss = weakConn;
+                                    if (ss != nil) {
+                                        @synchronized (ss) {
+                                            ss->_done = YES;
+                                        }
                                     }
+                                    dispatch_semaphore_signal(attemptSemaphore);
                                 }];
             @synchronized (self) { _stream = stream; }
             if (stream == nil) {
@@ -962,6 +973,9 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
         if (_finished) return;
         _finished = YES;
     }
+    LNKMediaStream *streamToCancel = _stream;
+    _stream = nil;
+    [streamToCancel cancel];
     [self closeSocket];
     [_proxy connectionFinished:self];
 }

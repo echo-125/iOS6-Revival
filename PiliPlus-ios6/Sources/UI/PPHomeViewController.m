@@ -7,6 +7,7 @@
 #import "PPVideoDetailViewController.h"
 #import "PPPreferences.h"
 #import "PPImageCache.h"
+#import "PPCookieStore.h"
 
 static NSString *PPHomeChannelTitle(NSInteger channel) {
     switch (channel) {
@@ -38,6 +39,8 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     NSInteger _freshIdx;
     NSInteger _brush;
     NSUInteger _loadToken;
+    BOOL _accountDirty;
+    NSString *_accountKey;
 }
 @end
 
@@ -114,14 +117,24 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     _channel = 0;
     _doubleColumn = [[PPPreferences sharedPreferences] doubleColumn];
     [self updateChannelHighlight];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(pp_accountChanged:) name:PPAccountChangedNotification object:nil];
+    _accountKey = [[PPCookieStore sharedStore] activeAccountKey];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    NSString *key = [[PPCookieStore sharedStore] activeAccountKey];
+    if (![key isEqualToString:_accountKey]) { _accountKey = key; _accountDirty = YES; }
     BOOL wantedDouble = [[PPPreferences sharedPreferences] doubleColumn];
     if (wantedDouble != _doubleColumn) {
         _doubleColumn = wantedDouble;
         [_tableView reloadData];
+    }
+    if (_accountDirty) {
+        _accountDirty = NO;
+        [_items removeAllObjects];
+        if (_channel != 4) [self reloadForLayoutChange];
+        return;
     }
     if ([_items count] == 0 && !_loading && _channel != 4) {
         [self reloadForLayoutChange];
@@ -321,4 +334,20 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     [[PPImageCache sharedCache] clearMemoryCache];
 }
 
+
+- (void)pp_accountChanged:(NSNotification *)note {
+    (void)note;
+    _accountDirty = YES;
+    _accountKey = [[PPCookieStore sharedStore] activeAccountKey];
+    [_items removeAllObjects];
+    [_tableView reloadData];
+    if (self.view.window != nil && _channel != 4) {
+        _accountDirty = NO;
+        [self reloadForLayoutChange];
+    }
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
 @end

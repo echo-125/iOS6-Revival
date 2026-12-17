@@ -10,6 +10,7 @@ APP=PiliPlusIOS6
 SCHEME=piliplus
 LOG=/var/mobile/PiliPlusIOS6.log
 TRIG=/var/mobile/piliplus_autotest.trigger
+RESULT=/var/mobile/PiliPlusIOS6.autotest.result
 MAX_WAIT="${AUTOTEST_MAX_WAIT:-600}"
 
 SSH_OPTS="-oConnectTimeout=25 -oStrictHostKeyChecking=no -oKexAlgorithms=+diffie-hellman-group1-sha1,diffie-hellman-group14-sha1 -oHostKeyAlgorithms=+ssh-rsa -oPubkeyAcceptedAlgorithms=+ssh-rsa"
@@ -19,7 +20,7 @@ mkdir -p evidence
 R 'ls -1 /var/mobile/Library/Logs/CrashReporter 2>/dev/null' > evidence/crash-before.txt
 
 R "killall -9 $APP 2>/dev/null || true"
-R "rm -f $LOG; printf '%s\n' '$MODE' > $TRIG; chmod 0644 $TRIG"
+R "rm -f $LOG $RESULT; printf '%s\n' '$MODE' > $TRIG; chmod 0644 $TRIG"
 R "/usr/bin/uiopen '$SCHEME://' 2>&1 || true"
 
 echo "=== waiting for autotest: DONE (max ${MAX_WAIT}s) ==="
@@ -28,7 +29,9 @@ while [ "$elapsed" -lt "$MAX_WAIT" ]; do
     sleep 4
     elapsed=$((elapsed + 4))
     R "cat $LOG 2>/dev/null" > evidence/autotest.log
-    if grep -q 'autotest: DONE' evidence/autotest.log 2>/dev/null; then
+    R "cat $RESULT 2>/dev/null" > evidence/autotest.result
+    if grep -q 'autotest: DONE' evidence/autotest.result 2>/dev/null \
+       || grep -q 'autotest: DONE' evidence/autotest.log 2>/dev/null; then
         break
     fi
     printf '.'
@@ -48,8 +51,15 @@ else
     echo "none"
 fi
 
-if grep -Eq 'summary: checks=[0-9]+ failures=0' evidence/autotest.log 2>/dev/null \
+pass=0
+if grep -Eq 'summary: checks=[0-9]+ failures=0' evidence/autotest.result 2>/dev/null \
+   && grep -q 'autotest: DONE' evidence/autotest.result 2>/dev/null; then
+    pass=1
+elif grep -Eq 'summary: checks=[0-9]+ failures=0' evidence/autotest.log 2>/dev/null \
    && grep -q 'autotest: DONE' evidence/autotest.log 2>/dev/null; then
+    pass=1
+fi
+if [ "$pass" -eq 1 ]; then
     echo "=== RESULT: PASS ==="
     R "rm -f $TRIG"
     exit 0

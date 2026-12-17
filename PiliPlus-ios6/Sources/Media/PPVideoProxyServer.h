@@ -29,4 +29,8 @@
 - (void)invalidateToken:(NSString *)token;
 - (void)invalidateAll;
 
+#ifdef ENABLE_AUTOTEST
++ (long)ppConnectionsCreated;
++ (long)ppConnectionsDealloced;
+#endif
 @end

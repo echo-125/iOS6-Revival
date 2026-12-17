@@ -533,6 +533,7 @@ static BOOL PPWaitForSemaphore(dispatch_semaphore_t semaphore, NSTimeInterval ti
     __block NSInteger status = -1;
     __block BOOL finished = NO;
     __block LNKMediaStream *stream = nil;
+    __weak LNKMediaStream *weakStream = nil;
     NSString *range = [NSString stringWithFormat:@"bytes=0-%lu", (unsigned long)(cap - 1)];
     stream = [self mediaStreamRequestWithURL:url
                                       method:@"GET"
@@ -544,7 +545,8 @@ static BOOL PPWaitForSemaphore(dispatch_semaphore_t semaphore, NSTimeInterval ti
                                       onData:^(NSData *chunk) {
         if (firstByteAt <= 0.0) firstByteAt = CFAbsoluteTimeGetCurrent();
         received += (long long)[chunk length];
-        if (received >= (long long)cap && stream != nil) [stream cancel];
+        LNKMediaStream *s = weakStream;
+        if (received >= (long long)cap && s != nil) [s cancel];
     }
                                   onComplete:^(NSError *error) {
         if (finished) return;
@@ -555,6 +557,7 @@ static BOOL PPWaitForSemaphore(dispatch_semaphore_t semaphore, NSTimeInterval ti
         double mbps = throughput / (1024.0 * 1024.0);
         if (completion) completion(status, ttfb, mbps, received, error);
     }];
+    weakStream = stream;
     return stream;
 }
 

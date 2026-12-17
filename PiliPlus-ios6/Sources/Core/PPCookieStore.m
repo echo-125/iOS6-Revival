@@ -7,6 +7,7 @@ NSString * const PPCookieKeySESSDATA = @"SESSDATA";
 NSString * const PPCookieKeyBiliJct = @"bili_jct";
 NSString * const PPCookieKeyAccessKey = @"access_key";
 NSString * const PPCookieKeyRefreshToken = @"refresh_token";
+NSString * const PPAccountChangedNotification = @"PPAccountChangedNotification";
 
 static NSString * const PPPoCAuthPath = @"/var/mobile/piliplus_poc_auth.plist";
 static NSString * const PPDirectoryName = @"PiliPlusIOS6";
@@ -35,6 +36,7 @@ static NSString *PPTrim(NSString *value) {
 - (NSMutableDictionary *)activeAccountLocked;
 - (NSMutableDictionary *)activeValuesLocked;
 - (BOOL)storeAccountLocked:(NSDictionary *)account active:(BOOL)makeActive;
+- (void)pp_postAccountChanged;
 @end
 
 @implementation PPCookieStore
@@ -259,6 +261,19 @@ static NSString *PPTrim(NSString *value) {
     @synchronized (self) { return [_activeUID copy]; }
 }
 
+- (NSString *)activeAccountKey {
+    @synchronized (self) {
+        NSString *uid = _activeUID;
+        return (uid != nil && [uid length] > 0) ? [uid copy] : @"@anonymous";
+    }
+}
+
+- (void)pp_postAccountChanged {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:PPAccountChangedNotification object:nil];
+    });
+}
+
 - (NSString *)activeName {
     NSString *name = nil;
     @synchronized (self) {
@@ -454,28 +469,41 @@ static NSString *PPTrim(NSString *value) {
 }
 
 - (BOOL)switchToAccountWithUID:(NSString *)uid {
+    BOOL ok = NO;
+    BOOL changed = NO;
     @synchronized (self) {
         if ([self findAccountLocked:uid] == nil) return NO;
+        changed = ![_activeUID isEqualToString:uid];
         _activeUID = [uid copy];
-        return [self saveLocked];
+        ok = [self saveLocked];
     }
+    if (changed) [self pp_postAccountChanged];
+    return ok;
 }
 
 - (void)switchToAnonymous {
+    BOOL wasLogged = NO;
     @synchronized (self) {
+        wasLogged = (_activeUID != nil);
         _activeUID = nil;
         [self saveLocked];
     }
+    if (wasLogged) [self pp_postAccountChanged];
 }
 
 - (BOOL)removeAccountWithUID:(NSString *)uid {
+    BOOL ok = NO;
+    BOOL wasActive = NO;
     @synchronized (self) {
         NSMutableDictionary *account = [self findAccountLocked:uid];
         if (account == nil) return NO;
-        if ([_activeUID isEqualToString:uid]) _activeUID = nil;
+        wasActive = [_activeUID isEqualToString:uid];
+        if (wasActive) _activeUID = nil;
         [_accounts removeObject:account];
-        return [self saveLocked];
+        ok = [self saveLocked];
     }
+    if (wasActive) [self pp_postAccountChanged];
+    return ok;
 }
 
 - (BOOL)addAccountWithUID:(NSString *)uid
@@ -513,9 +541,12 @@ static NSString *PPTrim(NSString *value) {
                               @"name": [name length] > 0 ? name : @"",
                               @"face": [face length] > 0 ? face : @"",
                               @"values": clean};
+    BOOL ok = NO;
     @synchronized (self) {
-        return [self storeAccountLocked:account active:YES];
+        ok = [self storeAccountLocked:account active:YES];
     }
+    if (ok) [self pp_postAccountChanged];
+    return ok;
 }
 
 - (void)updateActiveIdentityName:(NSString *)name face:(NSString *)face {

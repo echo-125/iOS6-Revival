@@ -3,10 +3,10 @@
 ## 1. 五项硬门禁
 | # | 门禁 | 要求 |
 |---|---|---|
-| 1 | Mach-O | `ARM V7 EXECUTE PIE`（仅 armv7） |
+| 1 | Mach-O | 全部架构段均为 `ARM V7 EXECUTE PIE`（仅 armv7） |
 | 2 | 最低系统/SDK | `LC_VERSION_MIN_IPHONEOS = 6.0`，`sdk 6.1` |
 | 3 | 签名 | `ldid` 输出 `Hash choices=sha1` |
-| 4 | 禁用符号 | `NSURLSession`、`MPRemoteCommandCenter`、`UIVisualEffectView`、`NSLayoutConstraint`、`CIQRCodeGenerator`、`UIAlertController` 计数全 0 |
+| 4 | 禁用符号 | `NSURLSession`、`MPRemoteCommandCenter`、`UIVisualEffectView`、`NSLayoutConstraint`、`CIQRCodeGenerator`、`UIAlertController`、`WKWebView`、`NSProgress` 计数全 0 |
 | 5 | 包格式 | `.deb` 的 `data.tar.gz` 为 gzip；`ca-bundle.crt` 随包；`LegacyNetworkKit` 静态链接 |
 - 额外：`ENABLE_AUTOTEST=0` 时无测试符号；`8` 个 `player_*` 图标随包。
 
@@ -55,3 +55,11 @@
 ### 2.9 画质真相与原地复用内存
 - 现象/事实：登录态 Route C 请求 `qn=80`，两样本实际 `quality=64`（720P），`durl=1/mp4/codecid:7`；单文件 MP4 只有 720P/360P。
 - 防护：清晰度浮层仅列 720P/360P，禁止虚标 1080P/480P；自动连播用 `-loadVideoWithBVID:` 原地复用（停旧播、`invalidateToken`、`_routeGeneration++`、清 lists/images/HUD），`switch5` 峰值 66.7MB、增量 9.8MB、栈深 2/1、active=0。
+
+
+## 3. v1.1.1 新增防回归
+- **代理/流生命周期**：`PPVideoProxyConnection` 的 `LNKMediaStream` 回调改 `__weak self`，`finishOnce` 显式 `[_stream cancel]; _stream = nil;`；`LNKMediaStream` 完成/取消后清空全部回调 block。`v111` 断言 created==dealloc。
+- **测速主线程**：`PPSettingsViewController` 的 `speedTestURL` completion 统一 `dispatch_async(main)` 后再动 UIKit，退页 `viewWillDisappear/dealloc` 取消。
+- **切号隔离**：`PPCookieStore` 切换/匿名/删除/新增激活账号时主线程发 `PPAccountChangedNotification`；`activeAccountKey` 匿名态返回 `@anonymous`；动态/首页/我的监听并清空重载。
+- **日志串行化/轮转**：`PPATLogAppend` 单一串行队列写入 `PiliPlusIOS6.log`；超 512KB 保留尾部；测试结束写独立 `PiliPlusIOS6.autotest.result` 标记，`autotest.sh` 优先核验，杜绝 DONE/summary 撕裂。
+- **门禁加固**：verify 增加 control↔Info.plist 版本一致性、GATE1 全架构段、禁用符号 +WKWebView/NSProgress（`UICollectionView`/`UIActivityViewController` 为 iOS6 原生，禁止误加）。

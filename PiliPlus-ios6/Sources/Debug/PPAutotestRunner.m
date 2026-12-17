@@ -21,36 +21,51 @@
 #import "PPProgressStore.h"
 #import "PPVideoDetailViewController.h"
 #import "PPSpaceViewController.h"
+#import "LNKMediaStream.h"
 #import "PPAutotestPhase1A.h"
 #import "PPAutotestPhase1B.h"
 #import "PPAutotestPhase2.h"
 #import "PPAutotestPhase3.h"
 #import "PPAutotestBugfix.h"
 #import <stdarg.h>
+#import "PPAutotestLog.h"
 
 static NSString * const PPATLogPath = @"/var/mobile/PiliPlusIOS6.log";
 static NSString * const PPATTriggerPath = @"/var/mobile/piliplus_autotest.trigger";
 static const unsigned long long PPATMaxLogBytes = 512 * 1024;
 
-static void PPATAppendLog(NSString *format, ...) {
-    va_list arguments;
-    va_start(arguments, format);
-    NSString *message = [[NSString alloc] initWithFormat:format arguments:arguments];
-    va_end(arguments);
-    @synchronized (@"PiliPlusIOS6AutotestLog") {
-        NSTimeInterval timestamp = [[NSDate date] timeIntervalSince1970];
-        NSString *line = [NSString stringWithFormat:@"[%.3f] %@\n", timestamp, message];
-        NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
-        @try {
-            NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:PPATLogPath error:NULL];
-            unsigned long long size = [[attributes objectForKey:NSFileSize] unsignedLongLongValue];
+static dispatch_queue_t PPATLogQueue(void) {
+    static dispatch_queue_t q;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        q = dispatch_queue_create("com.piliplus.ios6.autotest.log", DISPATCH_QUEUE_SERIAL);
+    });
+    return q;
+}
+
+void PPATLogAppend(NSString *line) {
+    if ([line length] == 0) return;
+    NSString *p = PPATLogPath;
+    NSString *text = [line copy];
+    dispatch_async(PPATLogQueue(), ^{
+        @autoreleasepool {
+            NSFileManager *fm = [NSFileManager defaultManager];
+            NSDictionary *attrs = [fm attributesOfItemAtPath:p error:NULL];
+            unsigned long long size = [[attrs objectForKey:NSFileSize] unsignedLongLongValue];
             if (size >= PPATMaxLogBytes) {
-                [data writeToFile:PPATLogPath atomically:YES];
-                return;
+                NSData *existing = [NSData dataWithContentsOfFile:p];
+                if ([existing length] > (NSUInteger)(PPATMaxLogBytes / 2)) {
+                    NSUInteger keep = (NSUInteger)(PPATMaxLogBytes / 2);
+                    NSData *tail = [existing subdataWithRange:NSMakeRange([existing length] - keep, keep)];
+                    [tail writeToFile:p atomically:YES];
+                } else {
+                    [[NSData data] writeToFile:p atomically:YES];
+                }
             }
-            NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:PPATLogPath];
+            NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+            NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:p];
             if (handle == nil) {
-                [data writeToFile:PPATLogPath atomically:YES];
+                [data writeToFile:p atomically:YES];
             } else {
                 @try {
                     [handle seekToEndOfFile];
@@ -59,10 +74,21 @@ static void PPATAppendLog(NSString *format, ...) {
                     [handle closeFile];
                 }
             }
-        } @catch (NSException *exception) {
-            (void)exception;
         }
-    }
+    });
+}
+
+void PPATLogFlush(void) {
+    dispatch_sync(PPATLogQueue(), ^{});
+}
+
+static void PPATAppendLog(NSString *format, ...) {
+    va_list arguments;
+    va_start(arguments, format);
+    NSString *message = [[NSString alloc] initWithFormat:format arguments:arguments];
+    va_end(arguments);
+    NSString *line = [NSString stringWithFormat:@"[%.3f] %@\n", [[NSDate date] timeIntervalSince1970], message];
+    PPATLogAppend(line);
 }
 
 static BOOL PPATWaitSemaphore(dispatch_semaphore_t semaphore, NSTimeInterval timeout) {
@@ -113,6 +139,7 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 - (void)runHotStartChecks;
 - (void)runFailoverChecks;
 - (void)runP1Checks;
+- (void)runV111Checks;
 
 @end
 
@@ -209,6 +236,8 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
                     [weakSelf runFailoverChecks];
                 } else if ([mode isEqualToString:@"p1"]) {
                     [weakSelf runP1Checks];
+                } else if ([mode isEqualToString:@"v111"]) {
+                    [weakSelf runV111Checks];
                 } else {
                     [weakSelf check:@"known_mode" condition:NO detail:mode];
                 }
@@ -217,6 +246,11 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
             }
             PPATAppendLog(@"=== SUMMARY === summary: checks=%ld failures=%ld", (long)_checks, (long)_failures);
             PPATAppendLog(@"autotest: DONE");
+            PPATLogFlush();
+            {
+                NSString *ppatMarker = [NSString stringWithFormat:@"summary: checks=%ld failures=%ld\nautotest: DONE\n", (long)_checks, (long)_failures];
+                [ppatMarker writeToFile:@"/var/mobile/PiliPlusIOS6.autotest.result" atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+            }
         }
     });
 }
@@ -684,6 +718,100 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 - (void)runP1Checks {
     [[PPBugfixTester sharedTester] runP1WithRunner:self];
 }
+- (void)runV111SpeedProbe:(NSString *)sample {
+    __weak LNKMediaStream *weakStream = nil;
+    __block BOOL speedDone = NO;
+    @autoreleasepool {
+        LNKMediaStream *st = [[PPNetworkClient sharedClient] speedTestURL:sample maxBytes:256 * 1024 connectTimeout:3.0 timeout:7.0 completion:^(NSInteger status, double ttfb, double mbps, long long bytes, NSError *error) {
+            (void)status; (void)ttfb; (void)mbps; (void)bytes; (void)error; speedDone = YES;
+        }];
+        weakStream = st;
+        st = nil;
+        int waited = 0;
+        while (!speedDone && waited < 50) { [NSThread sleepForTimeInterval:0.2]; waited++; }
+        [self check:@"p1_10_speedtest_completed" condition:speedDone detail:[NSString stringWithFormat:@"waited=%.1fs", waited * 0.2]];
+        // Let the media transfer drop its own strong ref before the pool drains.
+        [NSThread sleepForTimeInterval:0.6];
+    }
+    // The pool above releases the +0 return value held by the caller.
+    [NSThread sleepForTimeInterval:0.5];
+    BOOL released = (weakStream == nil);
+    [self check:@"p1_10_stream_released" condition:released detail:(released ? @"stream dealloced" : @"stream still alive")];
+    PPATAppendLog(@"P1_10_STREAM done=%d released=%d", speedDone ? 1 : 0, released ? 1 : 0);
+}
+
+- (void)runV111Checks {
+    PPATAppendLog(@"=== v1.1.1 targeted checks ===");
+    // Acquire one live route without running the broader online probe suite.
+    PPVideoPlayRouteResult *best = nil;
+    NSString *bvid = @"BV16EmUz3EH1";
+    PPVideoViewInfo *view = [[PPVideoAPI sharedAPI] viewInfoForBVID:bvid error:NULL];
+    if (view != nil) {
+        long long cid = view.cid;
+        if ([view.pages count] > 0) cid = [(PPVideoPageInfo *)[view.pages objectAtIndex:0] cid];
+        NSArray *routes = [[PPVideoAPI sharedAPI] probePlayUrlsWithAid:view.aid bvid:bvid cid:cid qn:64 error:NULL];
+        for (PPVideoPlayRouteResult *r in routes) { if ([r.routeName isEqualToString:@"C"] && [[PPVideoAPI class] isPlayableRoute:r]) { best = r; break; } }
+        if (best == nil) { for (PPVideoPlayRouteResult *r in routes) { if ([[PPVideoAPI class] isPlayableRoute:r]) { best = r; break; } } }
+    }
+    [self check:@"v111_have_route" condition:(best != nil) detail:(best != nil ? best.routeName : @"no route")];
+
+    // ---- P0-1: proxy connection object lifecycle (created == dealloced) ----
+    long created0 = [PPVideoProxyServer ppConnectionsCreated];
+    if (best != nil) {
+        PPVideoProxyServer *proxy = [PPVideoProxyServer sharedServer];
+        NSDictionary *reg = [proxy registerURLs:best.candidateURLs headers:nil contentType:@"video/mp4"];
+        NSString *localURL = [reg objectForKey:@"localURL"];
+        NSString *token = [reg objectForKey:@"token"];
+        if ([localURL length] > 0) {
+            NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:localURL]];
+            [req setValue:@"bytes=0-1023" forHTTPHeaderField:@"Range"];
+            [req setTimeoutInterval:20.0];
+            NSHTTPURLResponse *resp = nil; NSError *reqErr = nil;
+            NSData *d = [NSURLConnection sendSynchronousRequest:req returningResponse:&resp error:&reqErr];
+            PPATAppendLog(@"V111_PROXY_FETCH status=%ld bytes=%lu", (long)resp.statusCode, (unsigned long)[d length]);
+        }
+        if ([token length] > 0) [proxy invalidateToken:token];
+    }
+    [NSThread sleepForTimeInterval:2.0];
+    long created = [PPVideoProxyServer ppConnectionsCreated];
+    long dealloced = [PPVideoProxyServer ppConnectionsDealloced];
+    long live = created - dealloced;
+    [self check:@"p0_1_proxy_conn_no_leak"
+        condition:(created > created0 && live == 0)
+           detail:[NSString stringWithFormat:@"createdDelta=%ld created=%ld dealloc=%ld live=%ld", created - created0, created, dealloced, live]];
+    PPATAppendLog(@"P0_1_PROXY_CONN created=%ld dealloc=%ld live=%ld", created, dealloced, live);
+
+    // ---- P1-10: speedTest LNKMediaStream release ----
+    if (best != nil && [best.candidateURLs count] > 0) {
+        [self runV111SpeedProbe:[best.candidateURLs objectAtIndex:0]];
+    } else {
+        [self check:@"p1_10_have_sample" condition:NO detail:@"no sample url"];
+    }
+
+    // ---- P0-3: account-change notification plumbing + activeAccountKey sentinel (isolated store) ----
+    __block NSInteger notifCount = 0;
+    id obs = [[NSNotificationCenter defaultCenter] addObserverForName:PPAccountChangedNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) { (void)note; notifCount += 1; }];
+    NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:@"pp_v111_acct.plist"];
+    [[NSFileManager defaultManager] removeItemAtPath:tmp error:NULL];
+    PPCookieStore *iso = [[PPCookieStore alloc] initWithStorePath:tmp];
+    BOOL added = [iso addAccountWithUID:@"1001" name:@"A" face:@"" values:@{@"SESSDATA": @"x"} accessKey:@"" refreshToken:@""];
+    [iso switchToAnonymous];
+    [iso switchToAccountWithUID:@"1001"];
+    [iso switchToAnonymous];
+    [NSThread sleepForTimeInterval:1.0];
+    NSString *anonKey = [iso activeAccountKey];
+    [self check:@"p0_3_activeAccountKey_sentinel" condition:[anonKey isEqualToString:@"@anonymous"] detail:anonKey ?: @"nil"];
+    [iso switchToAccountWithUID:@"1001"];
+    NSString *uidKey = [iso activeAccountKey];
+    [self check:@"p0_3_activeAccountKey_uid" condition:[uidKey isEqualToString:@"1001"] detail:uidKey ?: @"nil"];
+    [self check:@"p0_3_account_notifications" condition:(added && notifCount >= 2) detail:[NSString stringWithFormat:@"added=%d notifs=%ld", added ? 1 : 0, (long)notifCount]];
+    PPATAppendLog(@"P0_3_ACCOUNT notifs=%ld anon=%@ uid=%@", (long)notifCount, anonKey ?: @"-", uidKey ?: @"-");
+    [[NSNotificationCenter defaultCenter] removeObserver:obs];
+    [[NSFileManager defaultManager] removeItemAtPath:tmp error:NULL];
+    PPATAppendLog(@"V111_DONE");
+}
+
+
 
 @end
 

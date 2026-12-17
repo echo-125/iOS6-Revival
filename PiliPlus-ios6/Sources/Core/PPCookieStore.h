@@ -7,6 +7,7 @@ extern NSString * const PPCookieKeySESSDATA;
 extern NSString * const PPCookieKeyBiliJct;
 extern NSString * const PPCookieKeyAccessKey;
 extern NSString * const PPCookieKeyRefreshToken;
+extern NSString * const PPAccountChangedNotification;
 
 // Multi-account cookie store. Cookie values are private and are never logged.
 @interface PPCookieStore : NSObject
@@ -30,6 +31,7 @@ extern NSString * const PPCookieKeyRefreshToken;
 - (void)removeValueForKey:(NSString *)key;
 - (void)save;
 - (NSDictionary *)snapshot;
+- (NSString *)activeAccountKey;
 
 // Returns nil for image CDNs (hdslb.com / biliimg.com) and non-Bilibili hosts.
 - (NSString *)cookieHeaderForURL:(NSString *)urlString;

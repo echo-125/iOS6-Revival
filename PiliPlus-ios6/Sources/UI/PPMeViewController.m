@@ -19,6 +19,8 @@
     PPUnreadSummary *_unread;
     BOOL _requestInFlight;
     NSUInteger _profileGeneration;
+    BOOL _accountDirty;
+    NSString *_accountKey;
 }
 
 - (BOOL)showsLoggedOutState { return ![[PPCookieStore sharedStore] isLoggedIn]; }
@@ -41,10 +43,21 @@
     footer.text = @"PiliPlus-ios6 · 只读个人生态 · 专职前台看片终端";
     _tableView.tableFooterView = footer;
     [self rebuildProfileHeader];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(pp_accountChanged:) name:PPAccountChangedNotification object:nil];
+    _accountKey = [[PPCookieStore sharedStore] activeAccountKey];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    NSString *key = [[PPCookieStore sharedStore] activeAccountKey];
+    if (![key isEqualToString:_accountKey]) { _accountKey = key; _accountDirty = YES; }
+    if (_accountDirty) {
+        _accountDirty = NO;
+        _profile = nil;
+        _unread = nil;
+        _requestInFlight = NO;
+        _profileGeneration += 1;
+    }
     [self reloadAccountUI];
     if ([[PPCookieStore sharedStore] isLoggedIn]) [self refreshProfileAndUnread];
 }
@@ -255,4 +268,23 @@
     [[PPImageCache sharedCache] clearMemoryCache];
 }
 
+
+- (void)pp_accountChanged:(NSNotification *)note {
+    (void)note;
+    _accountDirty = YES;
+    _accountKey = [[PPCookieStore sharedStore] activeAccountKey];
+    _profile = nil;
+    _unread = nil;
+    _requestInFlight = NO;
+    _profileGeneration += 1;
+    [self reloadAccountUI];
+    if (self.view.window != nil) {
+        _accountDirty = NO;
+        if ([[PPCookieStore sharedStore] isLoggedIn]) [self refreshProfileAndUnread];
+    }
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
 @end

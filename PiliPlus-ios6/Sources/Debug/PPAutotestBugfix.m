@@ -28,6 +28,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <dlfcn.h>
 #import <stdarg.h>
+#import "PPAutotestLog.h"
 
 @interface PPVideoDetailViewController (P0Test)
 - (void)replaceWithVideoBVID:(NSString *)bvid;
@@ -38,7 +39,6 @@
 + (void)setForceFirstRouteFailure:(BOOL)value;
 @end
 
-static NSString * const PPBKLogPath = @"/var/mobile/PiliPlusIOS6.log";
 static NSString * const PPShotDirectory = @"/var/mobile/piliplus_shots";
 
 static void PPBKLog(NSString *format, ...) {
@@ -47,17 +47,7 @@ static void PPBKLog(NSString *format, ...) {
     NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
     NSString *line = [NSString stringWithFormat:@"[%.3f] %@\n", [[NSDate date] timeIntervalSince1970], message];
-    NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:PPBKLogPath];
-    if (handle == nil) {
-        [[line dataUsingEncoding:NSUTF8StringEncoding] writeToFile:PPBKLogPath atomically:YES];
-    } else {
-        @try {
-            [handle seekToEndOfFile];
-            [handle writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
-        } @finally {
-            [handle closeFile];
-        }
-    }
+    PPATLogAppend(line);
 }
 
 typedef CGImageRef (*PPBKScreenImageFn)(void);

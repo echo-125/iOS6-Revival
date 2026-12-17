@@ -14,8 +14,8 @@
 #import "PPTheme.h"
 #import <UIKit/UIKit.h>
 #import <stdarg.h>
+#import "PPAutotestLog.h"
 
-static NSString * const PPAT1BLogPath = @"/var/mobile/PiliPlusIOS6.log";
 
 static void PPAT1BLog(NSString *format, ...) {
     va_list args;
@@ -23,17 +23,7 @@ static void PPAT1BLog(NSString *format, ...) {
     NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
     NSString *line = [NSString stringWithFormat:@"[%.3f] %@\n", [[NSDate date] timeIntervalSince1970], message];
-    NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:PPAT1BLogPath];
-    if (handle == nil) {
-        [[line dataUsingEncoding:NSUTF8StringEncoding] writeToFile:PPAT1BLogPath atomically:YES];
-    } else {
-        @try {
-            [handle seekToEndOfFile];
-            [handle writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
-        } @finally {
-            [handle closeFile];
-        }
-    }
+    PPATLogAppend(line);
 }
 
 @interface PPPhase1BTester () {

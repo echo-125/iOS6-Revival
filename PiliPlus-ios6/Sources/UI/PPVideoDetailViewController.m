@@ -26,6 +26,7 @@
 #import "PPCookieStore.h"
 #import <stdarg.h>
 #import <malloc/malloc.h>
+#import "PPAutotestLog.h"
 
 #ifdef ENABLE_AUTOTEST
 static BOOL PPForceFirstRouteFailureOnce = NO;
@@ -38,18 +39,7 @@ static void PPDetailATLog(NSString *format, ...) {
     NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
     NSString *line = [NSString stringWithFormat:@"[%.3f] %@\n", [[NSDate date] timeIntervalSince1970], message];
-    NSString *path = @"/var/mobile/PiliPlusIOS6.log";
-    NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
-    if (handle == nil) {
-        [[line dataUsingEncoding:NSUTF8StringEncoding] writeToFile:path atomically:YES];
-    } else {
-        @try {
-            [handle seekToEndOfFile];
-            [handle writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
-        } @finally {
-            [handle closeFile];
-        }
-    }
+    PPATLogAppend(line);
 }
 #else
 #define PPDetailATLog(...) ((void)0)
@@ -1569,19 +1559,8 @@ static NSString *PPSpeedLabel(float rate) {
     PPDetailATLog(@"DETAIL_WILL_DISAPPEAR after_heartbeat");
     _wasPlayingBeforeDisappear = _player.playing;
     if (popping) {
-        NSString *deadToken = _sessionToken;
-        _sessionToken = nil;
-        if ([deadToken length] > 0) [[PPVideoProxyServer sharedServer] invalidateToken:deadToken];
-        PPDetailATLog(@"DETAIL_POP_INVALIDATE token_len=%lu", (unsigned long)[deadToken length]);
         [_player pause];
-        if ([[_player mediaTag] isEqualToString:[self mediaKey]] || _player.mediaTag == nil) {
-            [_player stop];
-            [_player detachPlayerLayer];
-            _player.readyHandler = nil;
-            _player.timeHandler = nil;
-            _player.errorHandler = nil;
-            _player.completionHandler = nil;
-        }
+        [self cleanupPlaybackResources];
         [UIApplication sharedApplication].idleTimerDisabled = NO;
     } else {
         [_player pause];
@@ -1636,10 +1615,35 @@ static NSString *PPSpeedLabel(float rate) {
     }
 }
 
+- (void)cleanupPlaybackResources {
+    // Idempotent teardown shared by the pop path and dealloc so a non-standard
+    // stack replacement cannot leak the proxy session, KVO observers, or timers.
+    NSString *deadToken = _sessionToken;
+    _sessionToken = nil;
+    if ([deadToken length] > 0) [[PPVideoProxyServer sharedServer] invalidateToken:deadToken];
+    _routeGeneration += 1;
+    if (_hideTimer != nil) { [_hideTimer invalidate]; _hideTimer = nil; }
+    if (_fallbackTimer != nil) { [_fallbackTimer invalidate]; _fallbackTimer = nil; }
+    if (_toastTimer != nil) { [_toastTimer invalidate]; _toastTimer = nil; }
+    if (_commentSortDebounce != nil) { [_commentSortDebounce invalidate]; _commentSortDebounce = nil; }
+    // Only stop the shared singleton player if we are still its current owner;
+    // otherwise a newer detail controller now drives it.
+    BOOL owner = ([[_player mediaTag] isEqualToString:[self mediaKey]] || _player.mediaTag == nil);
+    if (owner) {
+        [_player stop];
+        [_player detachPlayerLayer];
+        _player.readyHandler = nil;
+        _player.timeHandler = nil;
+        _player.errorHandler = nil;
+        _player.completionHandler = nil;
+    }
+}
+
 - (void)dealloc {
 #ifdef ENABLE_AUTOTEST
     PPDetailATLog(@"DETAIL_DEALLOC bvid=%@", _bvid);
 #endif
+    [self cleanupPlaybackResources];
     if (_hideTimer != nil) [_hideTimer invalidate];
     if (_fallbackTimer != nil) [_fallbackTimer invalidate];
     if (_toastTimer != nil) [_toastTimer invalidate];

@@ -39,12 +39,21 @@ PLIST="$APP/Info.plist"
 
 echo
 echo "=== GATE 1/5: Mach-O ARM V7 EXECUTE PIE ==="
-HDR=$($OTOOL -hv "$BIN" | tail -1)
-echo "  $HDR"
-if echo "$HDR" | grep -qE 'ARM +V7' && echo "$HDR" | grep -q 'EXECUTE' && echo "$HDR" | grep -q 'PIE'; then
-    echo "  PASS"
+HDR_ALL=$($OTOOL -hv "$BIN")
+echo "$HDR_ALL" | sed 's/^/  /'
+ARCH_LINES=$(echo "$HDR_ALL" | grep -E 'EXECUTE' || true)
+ARCH_OK=1
+if [ -z "$ARCH_LINES" ]; then ARCH_OK=0; fi
+while IFS= read -r aarch; do
+    [ -z "$aarch" ] && continue
+    echo "$aarch" | grep -qE 'ARM +V7' || ARCH_OK=0
+    echo "$aarch" | grep -q 'EXECUTE' || ARCH_OK=0
+    echo "$aarch" | grep -q 'PIE' || ARCH_OK=0
+done <<< "$ARCH_LINES"
+if [ "$ARCH_OK" -eq 1 ]; then
+    echo "  PASS (all arch slices: ARM V7 EXECUTE PIE)"
 else
-    fail_check "Mach-O header is not ARM V7 EXECUTE PIE"
+    fail_check "Mach-O header is not all-slices ARM V7 EXECUTE PIE"
 fi
 
 echo
@@ -69,7 +78,7 @@ fi
 
 echo
 echo "=== GATE 4/5: forbidden iOS 7+ symbols ==="
-for sym in NSURLSession MPRemoteCommandCenter UIVisualEffectView NSLayoutConstraint CIQRCodeGenerator UIAlertController; do
+for sym in NSURLSession MPRemoteCommandCenter UIVisualEffectView NSLayoutConstraint CIQRCodeGenerator UIAlertController WKWebView NSProgress; do
     CO=$($OTOOL -oV "$BIN" 2>/dev/null | grep -c "$sym" || true)
     CS=$($STRINGS -a "$BIN" 2>/dev/null | grep -c "$sym" || true)
     CN=$($NM -u "$BIN" 2>/dev/null | grep -c "$sym" || true)
@@ -160,6 +169,17 @@ else
 fi
 
 echo
+echo
+echo "=== EXTRA: control / Info.plist version consistency ==="
+CONTROL_VERSION=$(awk -F': ' '/^Version:/{print $2; exit}' "$R/control" | tr -d '\r')
+PLIST_VERSION=$(xmllint --xpath "string(//key[text()='CFBundleShortVersionString']/following-sibling::string[1])" "$PLIST" 2>/dev/null | tr -d '\r')
+echo "  control Version=$CONTROL_VERSION  Info.plist CFBundleShortVersionString=$PLIST_VERSION"
+if [ -n "$CONTROL_VERSION" ] && [ "$CONTROL_VERSION" = "$PLIST_VERSION" ]; then
+    echo "  PASS"
+else
+    fail_check "control Version ($CONTROL_VERSION) != Info.plist CFBundleShortVersionString ($PLIST_VERSION)"
+fi
+
 if [ "$FAILED" -ne 0 ]; then
     echo "=== VERIFY FAILED ==="
     exit 1

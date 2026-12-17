@@ -1,7 +1,7 @@
 # PiliPlus-ios6
 
 > 原生 Objective-C 第三方 B 站客户端，面向 **iOS 6.1.3 / armv7 / iPhone 4s**；定位为**专职前台看片终端**，流畅播放优先。
-> 当前版本：**v1.1.0**。依赖基线：`LegacyNetworkKit` 冻结在 `b88ca7d`。
+> 当前版本：**v1.1.1**。依赖基线：`LegacyNetworkKit` `b88ca7d` + v1.1.1 防御性补丁（timing log 轮转、LNKMediaStream 完成清回调）。
 
 ## 核心特性
 - 4-Tab 浅色原生 UI（首页/搜索/动态/我的）；早期 B 站白底 + 粉 `#FB7299` / 蓝 `#00A1D6`。
@@ -23,9 +23,9 @@ bash scripts/deploy.sh
 | 文档 | 内容 |
 |---|---|
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 目录职责、网络/播放数据流、协议与媒体红线。 |
-| [`docs/FEATURE_SCOPE.md`](docs/FEATURE_SCOPE.md) | 视觉/布局规范、v1.1.0 已实现、永久裁剪、预留入口。 |
+| [`docs/FEATURE_SCOPE.md`](docs/FEATURE_SCOPE.md) | 视觉/布局规范、v1.1.1 已实现、永久裁剪、预留入口。 |
 | [`docs/LESSONS_AND_GUARDRAILS.md`](docs/LESSONS_AND_GUARDRAILS.md) | 五项门禁、6 类禁用符号、9 条防回归铁律。 |
-| [`docs/BENCHMARKS_AND_RELEASE.md`](docs/BENCHMARKS_AND_RELEASE.md) | 版本演进、v1.1.0 包元数据、真机性能基线。 |
+| [`docs/BENCHMARKS_AND_RELEASE.md`](docs/BENCHMARKS_AND_RELEASE.md) | 版本演进、v1.1.1 包元数据、真机性能基线。 |
 | [`docs/DEV_AND_TESTING.md`](docs/DEV_AND_TESTING.md) | 构建/部署/自测模式/URL Scheme/排查。 |
 | [`HANDOFF.md`](HANDOFF.md) | 下一轮对话接手快照。 |
 

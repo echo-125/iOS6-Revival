@@ -322,19 +322,23 @@
                                                   connectTimeout:3.0
                                                          timeout:7.0
                                                       completion:^(NSInteger status, double ttfb, double mbps, long long bytes, NSError *error) {
-        PPSettingsViewController *ss = weakSelf; if (ss == nil) return;
-        if (ss->_speedCancelled) return;
-        if (error == nil && bytes > 0 && ttfb >= 0.0) {
-            [ss->_speedSummary appendFormat:@"%@ TTFB %.0fms %.2fMB/s\n", name, ttfb, mbps];
-            if (ttfb < ss->_fastestTTFB) { ss->_fastestTTFB = ttfb; ss->_fastestMode = mode; }
-        } else {
-            [ss->_speedSummary appendFormat:@"%@ 失败\n", name];
-        }
-        ss->_speedModeIndex += 1;
-        ss->_footerLabel.text = [ss->_speedSummary copy];
-        [ss->_tableView reloadData];
-        [ss runNextCDNSpeedMode];
-    }];
+        // Runs on the LNK consumer (background) thread: hop to main before UIKit.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            PPSettingsViewController *strongSelf = weakSelf;
+            if (strongSelf == nil) return;
+            if (!strongSelf->_speedTesting || strongSelf->_speedCancelled) return;
+            if (error == nil && bytes > 0 && ttfb >= 0.0) {
+                [strongSelf->_speedSummary appendFormat:@"%@ TTFB %.0fms %.2fMB/s\n", name, ttfb, mbps];
+                if (ttfb < strongSelf->_fastestTTFB) { strongSelf->_fastestTTFB = ttfb; strongSelf->_fastestMode = mode; }
+            } else {
+                [strongSelf->_speedSummary appendFormat:@"%@ 失败\n", name];
+            }
+            strongSelf->_speedModeIndex += 1;
+            strongSelf->_footerLabel.text = [strongSelf->_speedSummary copy];
+            [strongSelf->_tableView reloadData];
+            [strongSelf runNextCDNSpeedMode];
+        });
+                                                      }];
 }
 
 - (void)applyFastestCDN {
@@ -344,4 +348,25 @@
     [_tableView reloadData];
 }
 
+
+- (void)cancelCDNSpeedTestIfNeeded {
+    _speedCancelled = YES;
+    _speedTesting = NO;
+    LNKMediaStream *s = _speedStream;
+    _speedStream = nil;
+    [s cancel];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    BOOL popping = self.isMovingFromParentViewController ||
+                   ![self.navigationController.viewControllers containsObject:self];
+    if (popping) {
+        [self cancelCDNSpeedTestIfNeeded];
+    }
+}
+
+- (void)dealloc {
+    [self cancelCDNSpeedTestIfNeeded];
+}
 @end

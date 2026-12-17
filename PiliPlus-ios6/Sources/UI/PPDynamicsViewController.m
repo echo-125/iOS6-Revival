@@ -151,6 +151,8 @@
     BOOL _loading;
     BOOL _wasLoggedIn;
     NSUInteger _loadToken;
+    BOOL _accountDirty;
+    NSString *_accountKey;
 }
 
 - (BOOL)showsLoginPrompt { return !_promptView.hidden; }
@@ -202,12 +204,25 @@
     [loginButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [loginButton addTarget:self action:@selector(openLogin) forControlEvents:UIControlEventTouchUpInside];
     [_promptView addSubview:loginButton];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(pp_accountChanged:) name:PPAccountChangedNotification object:nil];
+    _accountKey = [[PPCookieStore sharedStore] activeAccountKey];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    NSString *key = [[PPCookieStore sharedStore] activeAccountKey];
+    if (![key isEqualToString:_accountKey]) { _accountKey = key; _accountDirty = YES; }
     BOOL loggedIn = [[PPCookieStore sharedStore] isLoggedIn];
     _wasLoggedIn = loggedIn;
+    if (_accountDirty) {
+        _accountDirty = NO;
+        _loadToken += 1;
+        _loading = NO;
+        [_items removeAllObjects];
+        _nextOffset = @"";
+        _hasMore = YES;
+        [_tableView reloadData];
+    }
     if (!loggedIn) {
         _loadToken += 1;
         _loading = NO;
@@ -320,4 +335,35 @@
     [[PPImageCache sharedCache] clearMemoryCache];
 }
 
+
+- (void)pp_accountChanged:(NSNotification *)note {
+    (void)note;
+    _accountDirty = YES;
+    _accountKey = [[PPCookieStore sharedStore] activeAccountKey];
+    _loadToken += 1;
+    _loading = NO;
+    [_items removeAllObjects];
+    _nextOffset = @"";
+    _hasMore = YES;
+    [_tableView reloadData];
+    if (self.view.window != nil) {
+        _accountDirty = NO;
+        BOOL loggedIn = [[PPCookieStore sharedStore] isLoggedIn];
+        if (loggedIn) {
+            _promptView.hidden = YES;
+            _tableView.hidden = NO;
+            [self reloadFeedReplace:YES];
+        } else {
+            _promptView.hidden = NO;
+            _tableView.hidden = YES;
+            _emptyLabel.hidden = YES;
+            [_loadingOverlay hide];
+            [_stateFooter setState:PPStateFooterIdle text:@""];
+        }
+    }
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
 @end
