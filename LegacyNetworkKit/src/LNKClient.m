@@ -21,6 +21,8 @@
 #include <strings.h>
 #include <stdarg.h>
 #include <unistd.h>
+#include <stdio.h>
+#include <sys/stat.h>
 
 #include <curl/curl.h>
 #include <curl/multi.h>
@@ -32,6 +34,18 @@ static const long kLNKMaxRedirects = 20;
 static const NSTimeInterval kLNKDefaultConnect = 15.0;
 static const NSTimeInterval kLNKDefaultTotal = 60.0;
 static const size_t kLNKMaxBody = 32u * 1024u * 1024u;
+
+// Keep /var/mobile/LNK.timing.log bounded on old devices: when it grows
+// past the cap, roll it to .1 (overwriting any previous .1). Gated by the
+// same marker file that enables the timing log, so a normal build stays quiet.
+static const long long kLNKTtLogRotationBytes = 512 * 1024;
+static void lnk_timing_rotate_if_needed(void) {
+	struct stat stbuf;
+	if (stat("/var/mobile/LNK.timing.log", &stbuf) == 0 && stbuf.st_size >= kLNKTtLogRotationBytes) {
+		unlink("/var/mobile/LNK.timing.log.1");
+		rename("/var/mobile/LNK.timing.log", "/var/mobile/LNK.timing.log.1");
+	}
+}
 
 static BOOL gLNKLogEnabled = NO;
 
@@ -1420,6 +1434,7 @@ static BOOL LNKParseContentRange(NSString *cr, long long *start, long long *end,
 	[self lnk_finishTransfer:t];
 
 	if (gLNKLogEnabled) {
+		lnk_timing_rotate_if_needed();
 		FILE *lnk_tf = fopen("/var/mobile/LNK.timing.log", "a");
 		if (lnk_tf) {
 			NSString *lnk_host = @"";

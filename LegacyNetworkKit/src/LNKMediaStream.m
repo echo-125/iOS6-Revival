@@ -270,6 +270,16 @@ static long sGlobalMax = 2 * 1024 * 1024; // 2 MB
 		if (_onComplete) {
 			_onComplete(err);
 		}
+		// Release caller-captured blocks so the stream (and any object they
+		// retain, e.g. the proxy connection) can be deallocated. This runs on
+		// the consumer thread after every callback has been delivered, so it can
+		// never race a callback that is still executing.
+		[_cond lock];
+		_onResponse = nil;
+		_onData = nil;
+		_onComplete = nil;
+		_wakeup = nil;
+		[_cond unlock];
 	}
 }
 
