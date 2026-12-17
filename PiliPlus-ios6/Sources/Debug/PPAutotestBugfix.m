@@ -17,6 +17,10 @@
 #import "PPImageCache.h"
 #import "PPVideoAccelCache.h"
 #import "PPVideoAPI.h"
+#import "PPNetworkClient.h"
+#import "LNKMediaStream.h"
+#import "PPQualityMenuView.h"
+#import "PPVideoCell.h"
 #import "PPVideoProxyServer.h"
 #import "PPPlayerController.h"
 #import <UIKit/UIKit.h>
@@ -28,6 +32,9 @@
 @interface PPVideoDetailViewController (P0Test)
 - (void)replaceWithVideoBVID:(NSString *)bvid;
 - (void)loadVideoWithBVID:(NSString *)bvid;
+- (void)enterFullscreen;
+- (void)exitFullscreen;
+- (void)selectQuality:(id)sender;
 + (void)setForceFirstRouteFailure:(BOOL)value;
 @end
 
@@ -691,6 +698,125 @@ static BOOL PPBKSaveScreen(NSString *name) {
     [_runner check:@"failover_ready_le_8s" condition:(ready && ms <= 8000.0) detail:[NSString stringWithFormat:@"ready=%d ms=%.0f route=%@ attempts=%lu", ready?1:0, ms, detail.currentRouteName, (unsigned long)detail.currentRouteAttempts]];
     dispatch_async(dispatch_get_main_queue(), ^{ [nav popToRootViewControllerAnimated:NO]; });
     PPBKLog(@"=== Failover done ===");
+}
+
+
+- (PPQualityMenuView *)ppFindQualityMenuInWindow:(UIWindow *)window {
+    for (UIView *v in window.subviews) if ([v isKindOfClass:[PPQualityMenuView class]]) return (PPQualityMenuView *)v;
+    return nil;
+}
+- (NSArray *)ppButtonTitlesInView:(UIView *)view {
+    NSMutableArray *titles = [NSMutableArray array];
+    for (UIView *v in view.subviews) {
+        if ([v isKindOfClass:[UIButton class]]) { NSString *t = [(UIButton *)v titleForState:UIControlStateNormal]; if ([t length]) [titles addObject:t]; }
+        [titles addObjectsFromArray:[self ppButtonTitlesInView:v]];
+    }
+    return titles;
+}
+
+- (void)runP1WithRunner:(PPAutotestRunner *)runner {
+    _runner = runner;
+    PPBKLog(@"=== P1 checks start ===");
+    @try {
+        PPPreferences *p = [PPPreferences sharedPreferences];
+        NSInteger oq = p.defaultQuality; BOOL opn = p.autoPlayNext; BOOL oar = p.autoResume;
+        NSInteger orp = p.routePreference; float osp = p.defaultSpeed; NSInteger ods = p.doubleTapSeekSeconds;
+        p.defaultQuality = 16; p.autoPlayNext = NO; p.autoResume = NO; p.routePreference = 2; p.defaultSpeed = 1.5f; p.doubleTapSeekSeconds = 20;
+        BOOL persist = (p.defaultQuality == 16 && !p.autoPlayNext && !p.autoResume && p.routePreference == 2 && fabsf(p.defaultSpeed - 1.5f) < 0.01f && p.doubleTapSeekSeconds == 20);
+        [_runner check:@"p1_settings_persist" condition:persist detail:[NSString stringWithFormat:@"q=%ld ap=%d ar=%d route=%ld speed=%.2f seek=%ld", (long)p.defaultQuality, p.autoPlayNext?1:0, p.autoResume?1:0, (long)p.routePreference, p.defaultSpeed, (long)p.doubleTapSeekSeconds]];
+        [[PPVideoAccelCache sharedCache] setMaxDiskBytes:64ULL * 1024ULL * 1024ULL];
+        unsigned long long vused = [[PPVideoAccelCache sharedCache] currentDiskUsageBytes];
+        [_runner check:@"p1_video_cache_limit_evict" condition:(vused <= 64ULL * 1024ULL * 1024ULL) detail:[NSString stringWithFormat:@"%.1fMB", (double)vused/(1024.0*1024.0)]];
+        [[PPImageCache sharedCache] setMaxDiskBytes:32ULL * 1024ULL * 1024ULL];
+        unsigned long long iused = [[PPImageCache sharedCache] currentDiskUsageBytes];
+        [_runner check:@"p1_image_cache_limit_evict" condition:(iused <= 32ULL * 1024ULL * 1024ULL) detail:[NSString stringWithFormat:@"%.1fMB", (double)iused/(1024.0*1024.0)]];
+        NSDictionary *dict = @{@"bvid":@"BV1test", @"title":@"标题", @"owner":@{@"name":@"UP主"}, @"stat":@{@"view":@12345}};
+        PPFeedVideoItem *item = [[PPFeedVideoItem alloc] initWithDictionary:dict searchShape:NO];
+        PPVideoRowCell *cell = [[PPVideoRowCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        [cell configureWithItem:item];
+        UILabel *meta = [cell valueForKey:@"_metaLabel"];
+        BOOL metaOK = ([meta.text rangeOfString:@"UP主"].location != NSNotFound && [meta.text rangeOfString:@"BV1test"].location == NSNotFound);
+        [_runner check:@"p1_card_meta_no_bvid" condition:metaOK detail:meta.text ?: @"nil"];
+        UIWindow *window = [[UIApplication sharedApplication] keyWindow];
+        __block UINavigationController *nav = nil;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            if ([window.rootViewController isKindOfClass:[PPRootTabBarController class]]) {
+                PPRootTabBarController *rt = (PPRootTabBarController *)window.rootViewController;
+                for (UIViewController *c in rt.viewControllers) if ([c isKindOfClass:[UINavigationController class]]) [(UINavigationController *)c popToRootViewControllerAnimated:NO];
+                rt.selectedIndex = 0; nav = (UINavigationController *)[rt.viewControllers objectAtIndex:0];
+            }
+        });
+        if (nav == nil) { [_runner check:@"p1_nav" condition:NO detail:@"no nav"]; return; }
+        __block PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:@"BV16EmUz3EH1"];
+        dispatch_sync(dispatch_get_main_queue(), ^{ [nav pushViewController:detail animated:NO]; });
+        BOOL ready = [self waitUntil:^BOOL{ return detail.playerReady; } timeout:48.0];
+        [_runner check:@"p1_detail_ready" condition:ready detail:detail.displayedQualityLabel];
+        if (ready) {
+            UIScrollView *info = [detail valueForKey:@"_infoScrollView"];
+            UILabel *dateLabel = nil;
+            for (UIView *v in info.subviews) if ([v isKindOfClass:[UILabel class]] && [((UILabel *)v).text rangeOfString:@"发布"].location != NSNotFound && [((UILabel *)v).text rangeOfString:@"时长"].location != NSNotFound) { dateLabel = (UILabel *)v; break; }
+            [_runner check:@"p1_upload_date_line" condition:(dateLabel != nil) detail:dateLabel.text ?: @"nil"];
+            UILabel *header = [detail valueForKey:@"_commentsHeaderLabel"];
+            UIButton *sortBtn = [detail valueForKey:@"_commentSortButton"];
+            BOOL headerOK = (header != nil && sortBtn != nil && [header.text rangeOfString:@"全部评论"].location != NSNotFound);
+            [_runner check:@"p1_compact_comment_header" condition:headerOK detail:[NSString stringWithFormat:@"h=%@ btn=%@", header.text, [sortBtn titleForState:UIControlStateNormal]]];
+            if (sortBtn != nil) {
+                [sortBtn sendActionsForControlEvents:UIControlEventTouchUpInside];
+                [sortBtn sendActionsForControlEvents:UIControlEventTouchUpInside];
+                NSTimer *deb = [detail valueForKey:@"_commentSortDebounce"];
+                [_runner check:@"p1_comment_sort_debounce" condition:(deb != nil) detail:(deb ? @"timer-active" : @"no-timer")];
+            }
+            dispatch_sync(dispatch_get_main_queue(), ^{ [detail selectQuality:nil]; });
+            PPQualityMenuView *menu = [self ppFindQualityMenuInWindow:window];
+            NSArray *titles = menu ? [self ppButtonTitlesInView:menu] : @[];
+            BOOL only = ([titles containsObject:@"720P"] && [titles containsObject:@"360P"] && ![titles containsObject:@"1080P"] && ![titles containsObject:@"480P"]);
+            [_runner check:@"p1_quality_menu_portrait" condition:(menu != nil && only) detail:[titles componentsJoinedByString:@","]];
+            if (menu != nil) [menu performSelector:@selector(dismiss)];
+            dispatch_sync(dispatch_get_main_queue(), ^{ [detail enterFullscreen]; });
+            dispatch_sync(dispatch_get_main_queue(), ^{ [detail selectQuality:nil]; });
+            PPQualityMenuView *menu2 = [self ppFindQualityMenuInWindow:window];
+            NSArray *titles2 = menu2 ? [self ppButtonTitlesInView:menu2] : @[];
+            BOOL upright = (menu2 != nil && CGAffineTransformIsIdentity(menu2.transform) && [titles2 containsObject:@"720P"] && [titles2 containsObject:@"360P"]);
+            [_runner check:@"p1_quality_menu_fullscreen_upright" condition:upright detail:[NSString stringWithFormat:@"transform=%@ titles=%@", NSStringFromCGAffineTransform(menu2.transform), [titles2 componentsJoinedByString:@","]]];
+            if (menu2 != nil) [menu2 performSelector:@selector(dismiss)];
+            dispatch_sync(dispatch_get_main_queue(), ^{ [detail exitFullscreen]; });
+        }
+        // CDN speed test: one node + cancel
+        PPVideoViewInfo *view = [[PPVideoAPI sharedAPI] viewInfoForBVID:@"BV16EmUz3EH1" error:NULL];
+        PPVideoPlayRouteResult *pick = nil;
+        if (view != nil) {
+            long long cid = view.cid; if ([view.pages count] > 0) cid = [(PPVideoPageInfo *)[view.pages objectAtIndex:0] cid];
+            NSArray *routes = [[PPVideoAPI sharedAPI] probePlayUrlsWithAid:view.aid bvid:@"BV16EmUz3EH1" cid:cid qn:64 error:NULL];
+            for (PPVideoPlayRouteResult *r in routes) if ([[PPVideoAPI class] isPlayableRoute:r]) { pick = r; break; }
+        }
+        if (pick != nil && [pick.candidateURLs count] > 0) {
+            NSString *u = [PPPreferences applyCDNPreferenceToURLString:[pick.candidateURLs objectAtIndex:0] mode:PPCDNModeAli];
+            __block BOOL done = NO; __block double ttfb = -1, mbps = 0; __block long long bytes = 0; __block NSInteger st = -1;
+            [[PPNetworkClient sharedClient] speedTestURL:u maxBytes:1024*1024 connectTimeout:3.0 timeout:7.0 completion:^(NSInteger status, double t, double m, long long b, NSError *e) {
+                st = status; ttfb = t; mbps = m; bytes = b; done = YES; (void)e;
+            }];
+            [self waitUntil:^BOOL{ return done; } timeout:12.0];
+            [_runner check:@"p1_cdn_speedtest_one_node" condition:(done && bytes > 0 && ttfb >= 0) detail:[NSString stringWithFormat:@"status=%ld ttfb=%.0fms %.2fMB/s bytes=%lld", (long)st, ttfb, mbps, bytes]];
+            PPBKLog(@"P1_CDN_SPEED status=%ld ttfb=%.0fms mbps=%.2f bytes=%lld", (long)st, ttfb, mbps, bytes);
+            __block BOOL cancelDone = NO;
+            LNKMediaStream *cancelStream = [[PPNetworkClient sharedClient] speedTestURL:u maxBytes:1024*1024 connectTimeout:3.0 timeout:7.0 completion:^(NSInteger status, double t, double m, long long b, NSError *e) { (void)status;(void)t;(void)m;(void)b;(void)e; cancelDone = YES; }];
+            [NSThread sleepForTimeInterval:0.3];
+            [cancelStream cancel];
+            PPBKLog(@"P1_CDN_CANCEL requested=1");
+        } else {
+            [_runner check:@"p1_cdn_speedtest_one_node" condition:NO detail:@"no sample url"];
+        }
+        // Leave the device on clean defaults for the release screenshots.
+        p.defaultQuality = 64; p.autoPlayNext = YES; p.autoResume = YES; p.routePreference = 0;
+        p.defaultSpeed = 1.0f; p.doubleTapSeekSeconds = 10; p.imageCacheLimitMB = 64; p.videoCacheLimitMB = 128;
+        p.cdnMode = PPCDNModeAuto;
+        (void)oq; (void)opn; (void)oar; (void)orp; (void)osp; (void)ods;
+        dispatch_sync(dispatch_get_main_queue(), ^{ [nav popToRootViewControllerAnimated:NO]; });
+        PPBKLog(@"=== P1 checks done ===");
+    } @catch (NSException *exception) {
+        [_runner check:@"p1_uncaught_exception" condition:NO detail:[exception name]];
+        PPBKLog(@"P1_EXCEPTION %@", [exception name]);
+    }
 }
 
 @end

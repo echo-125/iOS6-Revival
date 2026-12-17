@@ -112,6 +112,7 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 - (void)runSwitch5Checks;
 - (void)runHotStartChecks;
 - (void)runFailoverChecks;
+- (void)runP1Checks;
 
 @end
 
@@ -206,6 +207,8 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
                     [weakSelf runHotStartChecks];
                 } else if ([mode isEqualToString:@"failover"]) {
                     [weakSelf runFailoverChecks];
+                } else if ([mode isEqualToString:@"p1"]) {
+                    [weakSelf runP1Checks];
                 } else {
                     [weakSelf check:@"known_mode" condition:NO detail:mode];
                 }
@@ -676,6 +679,10 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 
 - (void)runFailoverChecks {
     [[PPBugfixTester sharedTester] runFailoverWithRunner:self];
+}
+
+- (void)runP1Checks {
+    [[PPBugfixTester sharedTester] runP1WithRunner:self];
 }
 
 @end

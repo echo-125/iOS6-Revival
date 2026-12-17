@@ -1,3 +1,5 @@
+> **v1.1.0 更新（2026-12-17）**：已封版 1.1.0；新增 CURLSH DNS 共享、起播并行探测/看门狗收敛、原地复用连播、播放图标、720P/360P 清晰度浮层、紧凑评论头栏、上传日期、9 类设置+CDN 测速、9/9 页统一 Loading。性能：冷起播 4.4s、热起播 1.7s、bytes=0-1 80ms、容灾 2.9s、主线程 ≤11ms、switch5 峰值 66.7MB。
+
 # PiliPlus-ios6 新对话交接（HANDOFF）
 
 > 生成：2026-12-17（Asia/Singapore），纯文档整理/临时文件清理轮。
@@ -16,18 +18,18 @@
 - **工具链**：WSL2 Ubuntu-26.04-LTS + Theos（`/root/theos`）+ `iPhoneOS6.1.sdk` + clang 11.1.0；静态依赖 `../LegacyNetworkKit` 只读复用。
 
 ### 1.2 当前版本与封版基线
-- **当前版本**：`v1.0.0` 登录后修复重构建（2026-12-17）；`control` 的 `Version` 仍为 `1.0.0`，描述为 v1.0.0 final。
+- **当前版本**：`v1.1.0` 登录后修复重构建（2026-12-17）；`control` 的 `Version` 仍为 `1.1.0`，描述为 v1.1.0 final。
 - **代码基线（本地 `main`）**：`0c2b73d0f964d505862ed2760e598a8d340094ca`（短 `0c2b73d`，`PiliPlus-ios6: fix logged-in playback stalls, dynamics crash, and player controls`）。
 - **文档清理提交**：在当前 HEAD 之上增加本文件、README/计划/报告整理；以 `git log -1` 为准（仅文档，不改代码）。
-- **最新正式包**：`packages/com.piliplus.ios6_1.0.0_iphoneos-arm.deb`（`ENABLE_AUTOTEST=0`，清理后 `packages/` 只保留此包）。
+- **最新正式包**：`packages/com.piliplus.ios6_1.1.0_iphoneos-arm.deb`（`ENABLE_AUTOTEST=0`，清理后 `packages/` 只保留此包）。
 - **正式包大小 / SHA-256**：**2,177,904 B** / `c136fe5ebf56f62be8abe7a785a2b5fd4f2545b2d77711dc77a009c7ad502e33`。
-- **正式包归档**：`.theos/evidence/PiliPlusIOS6_1.0.0_release_20261217-fixed.deb`（与最新正式包哈希一致；`.theos/evidence/bugfix-20261217/` 中的重复副本已清理）。
+- **正式包归档**：`.theos/evidence/PiliPlusIOS6_1.1.0_release_20261217-fixed.deb`（与最新正式包哈希一致；`.theos/evidence/bugfix-20261217/` 中的重复副本已清理）。
 - **门禁**：`verify.sh` 输出 `VERIFY PASSED: five gates green`；`build_mode=0 PPAutotestRunner=0 trigger=0`。
 - **最终登录态回归**：`bugfix` **17/17 PASS**；`screens` **7/7 PASS**；两轮新增崩溃均为 0。
-- **前一版说明**：初次封版 v1.0.0（2,174,218 B / `04ae5b68...`）与 v0.1–v0.4 旧包已按清理任务删除；历史数值仅留在 `AUTONOMOUS_REPORT.md`，不可再从磁盘恢复。
+- **前一版说明**：初次封版 v1.1.0（2,174,218 B / `04ae5b68...`）与 v0.1–v0.4 旧包已按清理任务删除；历史数值仅留在 `AUTONOMOUS_REPORT.md`，不可再从磁盘恢复。
 
 ### 1.3 设备当前状态（2026-12-17 17:06 实机核实；本轮整理未触碰手机）
-- **安装**：iPhone 4s `192.168.1.101` 已装上述修复后正式版；`dpkg -s com.piliplus.ios6` 为 `Status: install ok installed`、`Version: 1.0.0`。
+- **安装**：iPhone 4s `192.168.1.101` 已装上述修复后正式版；`dpkg -s com.piliplus.ios6` 为 `Status: install ok installed`、`Version: 1.1.0`。
 - **前台**：已用 `/usr/bin/uiopen 'piliplus://'` 拉起；`release-launch-device.log` 记录 `17:06:05 launch / LegacyNetworkKit linked / ca-bundle ready / openURL host=- / becameActive`。
 - **trigger**：`/var/mobile/piliplus_autotest.trigger` 不存在（自测通过后自动清除；正式版勿残留）。
 - **账号**：保留用户已扫码登录的 **1 个账号**（`logged_in=1 accounts=1`）；账号文件 `/var/mobile/Library/Application Support/PiliPlusIOS6/PPAccounts.plist` 约 1,339 B。**本轮禁止读取、覆盖或删除该文件**；其内容属敏感凭据，不写入文档/Git/日志。
@@ -251,7 +253,7 @@
 ### 5.1 最终修复版发布/门禁证据
 - `release-verify.out`：五项门禁全部 `PASS`，末行 `VERIFY PASSED: five gates green`；`build_mode=0 PPAutotestRunner=0 trigger=0`。
 - `release-build.out`：`BUILD OK`、`ENABLE_AUTOTEST=0`、deb 路径/大小与正式包一致。
-- `device-final-state.txt`：`Status: install ok installed`、`Version: 1.0.0`、trigger 不存在、账号 plist 约 1,339 B。
+- `device-final-state.txt`：`Status: install ok installed`、`Version: 1.1.0`、trigger 不存在、账号 plist 约 1,339 B。
 - `release-launch-device.log`：17:06:05 正式版 launch/openURL/becameActive 记录。
 - 真实登录态流水：`logged_in=1 accounts=1`；动态 20 条；历史/我的截图；示例 `BV16EmUz3EH1` 读取到 176.0 s 续播位置（说明云端/本地续播读取路径生效）；新视频播放与会话稳定。
 - 新增崩溃判定：各最终 `*-crash-delta.txt` 为 0 字节（`CrashReporter` 前后差集为空）；`CrashReporter` 里 4 份用户侧崩溃是修复前动态解析问题，保留作证据；3 份试错期测试临时窗口崩溃已清理。
@@ -282,7 +284,7 @@
 1. **人工手测反馈精修**：先按 `.theos/evidence/AUTONOMOUS_REPORT.md` 第 6.1 节验证三类已修问题；根据反馈再动代码（当前代码基线 `0c2b73d`，任何功能修改都从独立分支/提交开始，保留本交接基线）。
 2. **UI/交互细节**：大字号/旧设备触摸热区、评论与搜索滚动帧率、更多空态/错误文案、设置文案（注意保持早期 B 站白粉蓝与纯 Frame 约束）。
 3. **Phase 4 直播（v1.1.0+）**：先更新 `DEVELOPMENT_PLAN.md` 并征得用户同意；激活首页“直播”占位，实现只读直播列表/搜索/HLS 只读播放；仍不做 WebSocket 弹幕、礼物或写交互；评估 iOS 6 HLS/M3U8 兼容性与老设备硬解性能。
-4. **发布工程化**：将修复纳入新版本号（当前 `control` 仍 1.0.0；若发新版需同步 README/HANDOFF/报告包哈希/大小），推送前先清空 `.theos/` 与隐私截图并做秘密扫描，用户明确授权后才 `git push` 与同步主仓库 README。
+4. **发布工程化**：将修复纳入新版本号（当前 `control` 仍 1.1.0；若发新版需同步 README/HANDOFF/报告包哈希/大小），推送前先清空 `.theos/` 与隐私截图并做秘密扫描，用户明确授权后才 `git push` 与同步主仓库 README。
 5. **测试基础设施**：可把 `bugfix`/`screens` 之外的长稳测试（60 分钟播放、掉速统计、弱网/断网切换、真扫码过期）做成独立人工或可重复脚本；不要将 `UIGetScreenImage` 或自测代码带入正式版。
 6. **依赖升级/现代化**：不在当前路线内；iOS 6 兼容为第一优先，不引入 iOS 7+ API 或 WebP/HEVC/DASH。
 

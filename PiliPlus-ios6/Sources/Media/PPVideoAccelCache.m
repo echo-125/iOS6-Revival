@@ -411,6 +411,10 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
 - (void)setMaxDiskBytes:(unsigned long long)maxDiskBytes {
     [_lock lock];
     _maxDiskBytes = maxDiskBytes > 0 ? maxDiskBytes : PPVideoDefaultMaxBytes;
+    if (!_usageInitialized) {
+        _cachedBytes = [self diskUsageLocked];
+        _usageInitialized = YES;
+    }
     if (_cachedBytes > _maxDiskBytes) [self evictLocked];
     [_lock unlock];
 }

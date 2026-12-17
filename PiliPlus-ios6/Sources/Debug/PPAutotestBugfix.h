@@ -10,5 +10,6 @@
 - (void)runSwitch5WithRunner:(PPAutotestRunner *)runner;
 - (void)runHotStartWithRunner:(PPAutotestRunner *)runner;
 - (void)runFailoverWithRunner:(PPAutotestRunner *)runner;
+- (void)runP1WithRunner:(PPAutotestRunner *)runner;
 @end
 #endif

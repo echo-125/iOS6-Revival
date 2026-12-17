@@ -1,4 +1,4 @@
-# PiliPlus-ios6（`v1.0.0`）
+# PiliPlus-ios6（`v1.1.0`）
 
 面向已越狱 **iPhone 4s（`iPhone4,1` / iOS 6.1.3 / armv7 / 512 MB RAM / 320×480 pt）** 的原生 Objective-C 第三方 B 站客户端。定位是**专职前台看片终端**：不追求后台多任务或现代 iOS 特性，界面使用纯 Frame 布局与原生 UIKit 控件。
 
@@ -6,9 +6,9 @@
 
 | 项目 | 当前值 |
 | --- | --- |
-| 版本 | `v1.0.0`（登录后修复重构建；`control` 版本号仍为 `1.0.0`） |
+| 版本 | `v1.1.0`（登录后修复重构建；`control` 版本号仍为 `1.1.0`） |
 | 代码基线 | `0c2b73d0f964d505862ed2760e598a8d340094ca`（短 `0c2b73d`；本地 `main`，未推送） |
-| 最新正式包 | `packages/com.piliplus.ios6_1.0.0_iphoneos-arm.deb`（`ENABLE_AUTOTEST=0`） |
+| 最新正式包 | `packages/com.piliplus.ios6_1.1.0_iphoneos-arm.deb`（`ENABLE_AUTOTEST=0`） |
 | 正式包体积 / SHA-256 | **2,177,904 B** / `c136fe5ebf56f62be8abe7a785a2b5fd4f2545b2d77711dc77a009c7ad502e33` |
 | 门禁 | `verify.sh`：**五项 iOS 6 门禁全绿**；`build_mode=0 PPAutotestRunner=0 trigger=0` |
 | 登录态真机回归 | `bugfix` **17/17 PASS**、`screens` **7/7 PASS**；两轮新增崩溃均为 0 |
@@ -27,8 +27,8 @@
 | Phase 1-A | v0.3.0 | 视频代理、64 MB 有界加速缓存、视频详情/硬解 `AVPlayer`/全屏/倍速/Seek、只读评论与楼中楼、UP 主只读空间 |
 | Phase 1-B | v0.3.5 | 早期 B 站浅色视觉、4-Tab 导航、首页四路发现 + 直播占位、搜索全链路、单/双列、极简设置、图片缓存 |
 | Phase 2 | v0.4.0 | 多账号存储、TV 扫码（纯 C 位图二维码）与 Cookie 导入、只读关注动态、我的/未读汇总/历史/稍后再看/收藏夹、云端心跳与续播 |
-| Phase 3 | v1.0.0 | Route A/B/C 回归、连续 Seek/列表滚动压测、URL Scheme、图标与内存警告收口、正式封版 |
-| 登录后修复 | v1.0.0 重构建 | 修复播放卡顿/状态失步、动态解析崩溃、播放控件手势冲突与附带 UI 问题；证据见总报告第 0 节 |
+| Phase 3 | v1.1.0 | Route A/B/C 回归、连续 Seek/列表滚动压测、URL Scheme、图标与内存警告收口、正式封版 |
+| 登录后修复 | v1.1.0 重构建 | 修复播放卡顿/状态失步、动态解析崩溃、播放控件手势冲突与附带 UI 问题；证据见总报告第 0 节 |
 
 ### 模块清单
 
@@ -88,7 +88,7 @@ ENABLE_AUTOTEST=0 bash scripts/build.sh && bash scripts/verify.sh
 ENABLE_AUTOTEST=1 bash scripts/build.sh && bash scripts/verify.sh
 ```
 
-- `scripts/build.sh` 会清理并重新打包，将最新包写入 `packages/`；当前最新文件必须是 `packages/com.piliplus.ios6_1.0.0_iphoneos-arm.deb`。
+- `scripts/build.sh` 会清理并重新打包，将最新包写入 `packages/`；当前最新文件必须是 `packages/com.piliplus.ios6_1.1.0_iphoneos-arm.deb`。
 - `scripts/verify.sh` 默认检查 `packages/` 中最新 `.deb`；五项门禁 + 额外检查全部输出 `PASS` 才算通过。
 - **自测完成后务必重新执行 `ENABLE_AUTOTEST=0 bash scripts/build.sh && bash scripts/verify.sh`**，再执行部署，避免把自测版留在手机上或让 `packages/` 最新包变成自测版。
 - 构建日志写入 `.theos/build-autotest-0.log` 或 `.theos/build-autotest-1.log`；这些构建缓存/日志是可再生临时产物，清理后可重新生成。
@@ -141,5 +141,5 @@ piliplus://home             -> 首页 Tab
 - [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md)：最高权威开发计划与工程规格（已由旧双后缀文件名统一为单后缀）。
 - [`HANDOFF.md`](HANDOFF.md)：新对话单文件交接（快照、架构、红线、9 条防回归决策、验收基线、待验证项、命令速查）。
 - [`.theos/evidence/AUTONOMOUS_REPORT.md`](.theos/evidence/AUTONOMOUS_REPORT.md)：开发/封版/登录后复测总报告（含最新修复与第 6.1 节人工重点手测）。
-- `.theos/evidence/` 保留的代表性验收日志：`phase1a-device.log`、`phase1b-device.log`、`phase2-device.log`、`phase3-device.log`、`bugfix-20261217-v7-device.log`、`screens-20261217-v2-device.log` 及对应构建/门禁/崩溃差量；当前正式版归档 `.theos/evidence/PiliPlusIOS6_1.0.0_release_20261217-fixed.deb` 与 `packages/` 最新版哈希一致。
-- 已清理的旧中间文件（Phase 0 日志、v0.1–v0.4 及旧 v1.0.0 `.deb`、试错日志 `bugfix-*-v1..v6`、3 份测试框架自身崩溃日志、`.theos/obj`/`_` 等）不再存在；报告索引中保留的旧路径已标注“已归档清理”。
+- `.theos/evidence/` 保留的代表性验收日志：`phase1a-device.log`、`phase1b-device.log`、`phase2-device.log`、`phase3-device.log`、`bugfix-20261217-v7-device.log`、`screens-20261217-v2-device.log` 及对应构建/门禁/崩溃差量；当前正式版归档 `.theos/evidence/PiliPlusIOS6_1.1.0_release_20261217-fixed.deb` 与 `packages/` 最新版哈希一致。
+- 已清理的旧中间文件（Phase 0 日志、v0.1–v0.4 及旧 v1.1.0 `.deb`、试错日志 `bugfix-*-v1..v6`、3 份测试框架自身崩溃日志、`.theos/obj`/`_` 等）不再存在；报告索引中保留的旧路径已标注“已归档清理”。

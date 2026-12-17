@@ -1,8 +1,8 @@
 Package: com.piliplus.ios6
 Name: PiliPlusIOS6
-Version: 1.0.0
+Version: 1.1.0
 Architecture: iphoneos-arm
-Description: PiliPlus native iOS 6.1.3 client (v1.0.0 final: light native UI, feeds, search, hard-decode player, read-only comments/space, multi-account, dynamics, personal read-only ecosystem, cloud heartbeat)
+Description: PiliPlus native iOS 6.1.3 client (v1.1.0: light native UI, feeds, search, hard-decode player, read-only comments/space, multi-account, dynamics, personal read-only ecosystem, cloud heartbeat)
 Maintainer: iOS6-Revival
 Author: iOS6-Revival
 Section: Multimedia
