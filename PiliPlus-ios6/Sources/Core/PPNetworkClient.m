@@ -515,4 +515,47 @@ static BOOL PPWaitForSemaphore(dispatch_semaphore_t semaphore, NSTimeInterval ti
     }];
 }
 
+
+- (LNKMediaStream *)speedTestURL:(NSString *)url
+                        maxBytes:(NSUInteger)maxBytes
+                  connectTimeout:(NSTimeInterval)connectTimeout
+                         timeout:(NSTimeInterval)timeout
+                      completion:(void (^)(NSInteger, double, double, long long, NSError *))completion {
+    [self prepare];
+    if (![url isKindOfClass:[NSString class]] || [url length] == 0) {
+        if (completion) completion(-1, -1, 0, 0, [NSError errorWithDomain:@"com.piliplus.ios6.network" code:-1 userInfo:@{NSLocalizedDescriptionKey: @"empty url"}]);
+        return nil;
+    }
+    NSUInteger cap = maxBytes > 0 ? maxBytes : (1024 * 1024);
+    NSTimeInterval start = CFAbsoluteTimeGetCurrent();
+    __block double firstByteAt = 0.0;
+    __block long long received = 0;
+    __block NSInteger status = -1;
+    __block BOOL finished = NO;
+    __block LNKMediaStream *stream = nil;
+    NSString *range = [NSString stringWithFormat:@"bytes=0-%lu", (unsigned long)(cap - 1)];
+    stream = [self mediaStreamRequestWithURL:url
+                                      method:@"GET"
+                                 rangeHeader:range
+                                     timeout:timeout > 0 ? timeout : 7.0
+                                 bufferBytes:128 * 1024
+                                connectTimeout:connectTimeout > 0 ? connectTimeout : 3.0
+                                  onResponse:^(LNKMediaResponse *response) { status = response.statusCode; }
+                                      onData:^(NSData *chunk) {
+        if (firstByteAt <= 0.0) firstByteAt = CFAbsoluteTimeGetCurrent();
+        received += (long long)[chunk length];
+        if (received >= (long long)cap && stream != nil) [stream cancel];
+    }
+                                  onComplete:^(NSError *error) {
+        if (finished) return;
+        finished = YES;
+        double now = CFAbsoluteTimeGetCurrent();
+        double ttfb = firstByteAt > 0.0 ? (firstByteAt - start) * 1000.0 : -1.0;
+        double throughput = (firstByteAt > 0.0 && now > firstByteAt) ? (double)received / (now - firstByteAt) : 0.0;
+        double mbps = throughput / (1024.0 * 1024.0);
+        if (completion) completion(status, ttfb, mbps, received, error);
+    }];
+    return stream;
+}
+
 @end

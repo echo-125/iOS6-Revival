@@ -114,4 +114,10 @@ typedef void (^PPNetworkMediaCompleteBlock)(NSError *error);
                               timeout:(NSTimeInterval)timeout
                            completion:(void (^)(NSData *data, NSDictionary *responseHeaders, NSInteger statusCode, NSError *error))completion;
 
+- (LNKMediaStream *)speedTestURL:(NSString *)url
+                        maxBytes:(NSUInteger)maxBytes
+                  connectTimeout:(NSTimeInterval)connectTimeout
+                         timeout:(NSTimeInterval)timeout
+                      completion:(void (^)(NSInteger statusCode, double ttfbMilliseconds, double speedMBps, long long bytes, NSError *error))completion;
+
 @end

@@ -13,6 +13,9 @@
 #import "PPNetworkClient.h"
 #import "PPPreferences.h"
 #import "PPQualityMenuView.h"
+#import "PPPlayerStatusHUD.h"
+#import "PPLoadingOverlayView.h"
+#import "PPStateFooterView.h"
 #import "PPImageView.h"
 #import "PPImageCache.h"
 #import "PPVideoCell.h"
@@ -94,6 +97,7 @@ static NSString *PPSpeedLabel(float rate) {
     UILabel *_durationLabel;
     UIButton *_fullscreenButton;
     UILabel *_statusOverlayLabel;
+    PPPlayerStatusHUD *_statusHUD;
     UILabel *_toastLabel;
     NSTimer *_hideTimer;
     NSTimer *_fallbackTimer;
@@ -114,6 +118,8 @@ static NSString *PPSpeedLabel(float rate) {
     NSTimer *_commentSortDebounce;
     UIButton *_commentsMoreButton;
     UILabel *_commentsEmptyLabel;
+    PPLoadingOverlayView *_commentsLoadingView;
+    PPStateFooterView *_commentsFooter;
     NSMutableArray *_comments;
     NSMutableArray *_commentHeights;
     NSInteger _commentsPage;
@@ -215,6 +221,11 @@ static NSString *PPSpeedLabel(float rate) {
     _statusOverlayLabel.numberOfLines = 2;
     _statusOverlayLabel.hidden = YES;
     [_playerContainer addSubview:_statusOverlayLabel];
+    _statusHUD = [[PPPlayerStatusHUD alloc] initWithFrame:_playerContainer.bounds];
+    _statusHUD.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    __weak PPVideoDetailViewController *hudSelf = self;
+    _statusHUD.onRetry = ^{ [hudSelf startPlaybackForCurrentPageUsingResume:YES]; };
+    [_playerContainer addSubview:_statusHUD];
     _toastLabel = [PPTheme labelWithFrame:CGRectMake((width - 170.0) / 2.0, playerHeight - 62.0, 170.0, 24.0)
                                      font:[PPTheme fontOfSize:11.0]
                                     color:[UIColor whiteColor]];
@@ -292,7 +303,11 @@ static NSString *PPSpeedLabel(float rate) {
     [_commentsMoreButton addTarget:self action:@selector(loadMoreCommentsTapped:) forControlEvents:UIControlEventTouchUpInside];
     _commentsMoreButton.titleLabel.font = [PPTheme fontOfSize:12.5];
     _commentsMoreButton.hidden = YES;
-    _commentsTable.tableFooterView = _commentsMoreButton;
+    _commentsFooter = [[PPStateFooterView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, 44.0)];
+    __weak PPVideoDetailViewController *commentsFooterSelf = self;
+    _commentsFooter.onRetry = ^{ [commentsFooterSelf loadMoreCommentsTapped:nil]; };
+    _commentsTable.tableFooterView = _commentsFooter;
+    [_commentsFooter setState:PPStateFooterIdle text:@"点击加载更多评论"];
     _commentsEmptyLabel = [PPTheme labelWithFrame:CGRectMake(0.0, 60.0, width, 40.0)
                                              font:[PPTheme fontOfSize:12.5]
                                             color:[PPTheme weakTextColor]];
@@ -300,6 +315,7 @@ static NSString *PPSpeedLabel(float rate) {
     _commentsEmptyLabel.text = @"评论加载中...";
     _commentsEmptyLabel.hidden = YES;
     [_commentsContainer addSubview:_commentsEmptyLabel];
+    _commentsLoadingView = [[PPLoadingOverlayView alloc] initWithFrame:CGRectZero];
 
     [self showControls];
     [self loadInitialVideo];
@@ -562,7 +578,8 @@ static NSString *PPSpeedLabel(float rate) {
     NSInteger qn = _selectedQN;
     NSString *bvid = _bvid;
     _statusOverlayLabel.text = [NSString stringWithFormat:@"正在解析 %@ 播放线路...", PPQualityLabel(qn)];
-    _statusOverlayLabel.hidden = NO;
+    _statusOverlayLabel.hidden = YES;
+    [_statusHUD showText:@"正在解析线路…"];
     __weak PPVideoDetailViewController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         @autoreleasepool {
@@ -586,8 +603,8 @@ static NSString *PPSpeedLabel(float rate) {
                 strongSelf->_loadingPlayback = NO;
                 PPDetailATLog(@"DETAIL_ROUTES count=%lu names=%@", (unsigned long)[ordered count], [[ordered valueForKey:@"routeName"] componentsJoinedByString:@","]);
                 if ([ordered count] == 0) {
-                    strongSelf->_statusOverlayLabel.text = @"没有可用的单文件 MP4 线路\n（已拒绝多段 durl 与非 MP4）";
-                    strongSelf->_statusOverlayLabel.hidden = NO;
+                    strongSelf->_statusOverlayLabel.hidden = YES;
+                    [strongSelf->_statusHUD showErrorText:@"网络异常，点击重试"];
                     return;
                 }
                 [strongSelf tryNextRoute];
@@ -600,8 +617,8 @@ static NSString *PPSpeedLabel(float rate) {
     if (_routeCursor >= [_routes count]) {
         _handlingFailure = NO;
         _switchingRoute = NO;
-        _statusOverlayLabel.text = @"播放失败，请检查网络后返回重试";
-        _statusOverlayLabel.hidden = NO;
+        _statusOverlayLabel.hidden = YES;
+        [_statusHUD showErrorText:@"网络异常，点击重试"];
         [_player pause];
         return;
     }
@@ -755,6 +772,7 @@ static NSString *PPSpeedLabel(float rate) {
     }
     _autoPlayOnReady = YES;
     [_player pause];
+    [_statusHUD showText:@"线路较慢，正在切换…"];
     __weak PPVideoDetailViewController *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         PPVideoDetailViewController *strongSelf = weakSelf;
@@ -805,7 +823,7 @@ static NSString *PPSpeedLabel(float rate) {
             if (strongSelf == nil) return;
             strongSelf->_handlingEnd = NO;
             if ([next.bvid length] > 0 && strongSelf.navigationController != nil) {
-                [strongSelf replaceWithVideoBVID:next.bvid];
+                [strongSelf loadVideoWithBVID:next.bvid];
             }
         });
     } else {
@@ -985,7 +1003,11 @@ static NSString *PPSpeedLabel(float rate) {
 - (void)sliderReleased:(UISlider *)sender {
     _sliderDragging = NO;
     NSTimeInterval target = (NSTimeInterval)sender.value;
-    [_player seekToTime:target completion:nil];
+    [_statusHUD showText:@"正在定位…"];
+    [_player seekToTime:target completion:^(BOOL finished, NSTimeInterval ms) {
+        (void)finished; (void)ms;
+        [_statusHUD hide];
+    }];
     [self showControls];
 }
 
@@ -1040,6 +1062,7 @@ static NSString *PPSpeedLabel(float rate) {
     _pendingSeekPending = (position >= 1.0);
     _autoPlayOnReady = wasPlaying;
     [self showToast:[NSString stringWithFormat:@"正在切换至 %@…", PPQualityLabel(qn)]];
+    [_statusHUD showText:@"正在切换清晰度…"];
     [self startPlaybackForCurrentPageUsingResume:NO];
 }
 
@@ -1315,6 +1338,7 @@ static NSString *PPSpeedLabel(float rate) {
     _commentsEmptyLabel.hidden = NO;
     _commentsTable.hidden = YES;
     _commentsMoreButton.hidden = YES;
+    [_commentsLoadingView showWithText:@"正在加载评论..." inView:_commentsContainer];
     [self loadMoreCommentsTapped:nil];
 }
 
@@ -1396,6 +1420,15 @@ static NSString *PPSpeedLabel(float rate) {
                 [strongSelf->_commentsMoreButton setTitle:strongSelf->_commentsHasMore ? @"加载更多评论" : @"没有更多评论" forState:UIControlStateNormal];
                 strongSelf->_commentsMoreButton.hidden = !strongSelf->_commentsHasMore;
                 [strongSelf->_commentsTable reloadData];
+                [strongSelf->_commentsLoadingView hide];
+                if (result.apiCode != 0 || [items count] == 0) {
+                    if ([strongSelf->_comments count] > 0) [strongSelf->_commentsFooter setState:PPStateFooterNoMore text:@"没有更多评论了"];
+                    else [strongSelf->_commentsFooter setState:PPStateFooterFailed text:@"暂无评论或加载失败，点击重试"];
+                } else if (strongSelf->_commentsHasMore) {
+                    [strongSelf->_commentsFooter setState:PPStateFooterIdle text:@"点击加载更多评论"];
+                } else {
+                    [strongSelf->_commentsFooter setState:PPStateFooterNoMore text:@"没有更多评论了"];
+                }
             });
         }
     });
@@ -1582,6 +1615,36 @@ static NSString *PPSpeedLabel(float rate) {
 - (void)didReceiveMemoryWarning {
     [super didReceiveMemoryWarning];
     [[PPImageCache sharedCache] clearMemoryCache];
+}
+
+
+- (void)loadVideoWithBVID:(NSString *)bvid {
+    if ([bvid length] == 0) return;
+    // Step A tail: in-place reuse. Stop old playback, drop the old proxy session,
+    // bump generation to discard late callbacks, clear old lists/images, then load.
+    [_player pause];
+    [_player resetPlayerInstance];
+    if ([_sessionToken length] > 0) { [[PPVideoProxyServer sharedServer] invalidateToken:_sessionToken]; _sessionToken = nil; }
+    _routeGeneration += 1;
+    _loadingPlayback = NO; _switchingRoute = NO; _handlingFailure = NO; _handlingEnd = NO;
+    _currentRoute = nil; _routes = @[]; _routeCursor = 0; _currentRouteAttempts = 0;
+    [_comments removeAllObjects];
+    [_commentHeights removeAllObjects];
+    _commentSortMode = 0;
+    _related = @[]; _pages = @[]; _viewInfo = nil; _pageIndex = 0; _currentCid = 0;
+    _displayedQualityLabel = @""; _hasCloudProgress = NO; _cloudProgress = 0.0; _cloudResumeApplied = NO;
+    _descExpanded = NO;
+    _bvid = [bvid copy];
+    [self releaseImageReferences];
+    [_commentsTable reloadData];
+    [_infoScrollView setContentOffset:CGPointZero animated:NO];
+    _commentsEmptyLabel.text = @"评论加载中...";
+    _commentsEmptyLabel.hidden = NO;
+    _commentsTable.hidden = YES;
+    [_statusHUD hide];
+    _overlayTitleLabel.text = @"正在加载...";
+    [self rebuildInfoContent];
+    [self loadInitialVideo];
 }
 
 @end

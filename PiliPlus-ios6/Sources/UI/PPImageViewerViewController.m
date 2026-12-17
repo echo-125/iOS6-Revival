@@ -6,6 +6,7 @@
     UIScrollView *_scrollView;
     PPImageView *_imageView;
     NSString *_imageURL;
+    UIActivityIndicatorView *_spinner;
 }
 
 - (instancetype)initWithImageURLStrings:(NSArray *)urlStrings startIndex:(NSInteger)startIndex {
@@ -41,6 +42,17 @@
     _imageView.clipsToBounds = NO;
     [_scrollView addSubview:_imageView];
     _scrollView.contentSize = bounds.size;
+    _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhiteLarge];
+    _spinner.center = CGPointMake(bounds.size.width/2.0, bounds.size.height/2.0);
+    _spinner.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+    [_spinner startAnimating];
+    [self.view addSubview:_spinner];
+    __weak PPImageViewerViewController *weakSelf = self;
+    _imageView.onLoadingStateChanged = ^(BOOL loading) {
+        PPImageViewerViewController *ss = weakSelf;
+        if (ss == nil) return;
+        if (loading) [ss->_spinner startAnimating]; else [ss->_spinner stopAnimating];
+    };
     [_imageView setImageURLString:_imageURL width:640 height:0];
 
     UITapGestureRecognizer *single = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(singleTapped:)];

@@ -5,6 +5,7 @@
 @interface PPImageView : UIImageView
 
 @property (nonatomic, copy, readonly) NSString *requestedURLString;
+@property (nonatomic, copy) void (^onLoadingStateChanged)(BOOL loading);
 
 - (void)setImageURLString:(NSString *)urlString width:(NSInteger)width height:(NSInteger)height;
 - (void)cancelLoading;

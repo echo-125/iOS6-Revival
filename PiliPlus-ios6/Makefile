@@ -54,6 +54,9 @@ PP_SOURCES = \
 	Sources/UI/PPVideoCell.m \
 	Sources/UI/PPVideoDetailViewController.m \
 	Sources/UI/PPQualityMenuView.m \
+	Sources/UI/PPPlayerStatusHUD.m \
+	Sources/UI/PPStateFooterView.m \
+	Sources/UI/PPLoadingOverlayView.m \
 	Sources/UI/PPReplyThreadViewController.m \
 	Sources/UI/PPSpaceViewController.m \
 	Sources/UI/PPTVLoginViewController.m \

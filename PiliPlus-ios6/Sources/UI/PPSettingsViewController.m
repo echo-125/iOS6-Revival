@@ -3,6 +3,9 @@
 #import "PPPreferences.h"
 #import "PPImageCache.h"
 #import "PPVideoAccelCache.h"
+#import "PPNetworkClient.h"
+#import "PPVideoAPI.h"
+#import "LNKMediaStream.h"
 
 @interface PPSettingsViewController () {
     UITableView *_tableView;
@@ -10,6 +13,14 @@
     UISwitch *_autoPlayNextSwitch;
     UISwitch *_autoResumeSwitch;
     UILabel *_footerLabel;
+    BOOL _speedTesting;
+    BOOL _speedCancelled;
+    LNKMediaStream *_speedStream;
+    NSInteger _speedModeIndex;
+    NSInteger _fastestMode;
+    double _fastestTTFB;
+    NSString *_speedSampleURL;
+    NSMutableString *_speedSummary;
 }
 @end
 
@@ -69,7 +80,7 @@
     if (section == 1) return 1;
     if (section == 2) return (NSInteger)[[PPPreferences orderedCDNModes] count];
     if (section == 3) return 2;
-    if (section == 4) return 4;
+    if (section == 4) return 6;
     return 1;
 }
 
@@ -160,9 +171,17 @@
             cell.textLabel.text = @"一键清空全部临时缓存";
             cell.textLabel.textColor = [PPTheme pinkColor];
             cell.textLabel.textAlignment = NSTextAlignmentCenter;
-        } else {
+        } else if (indexPath.row == 3) {
             cell.textLabel.text = @"清空搜索历史";
             cell.textLabel.textColor = [PPTheme blueColor];
+        } else if (indexPath.row == 4) {
+            cell.textLabel.text = @"CDN 节点测速（1MB/节点，顺序）";
+            cell.detailTextLabel.text = _speedTesting ? @"测速中…（点按取消）" : @"点按开始";
+            cell.textLabel.textColor = [PPTheme blueColor];
+        } else {
+            cell.textLabel.text = @"应用最快节点";
+            cell.textLabel.textColor = [PPTheme blueColor];
+            cell.detailTextLabel.text = (_fastestMode >= 0) ? [PPPreferences displayNameForCDNMode:(PPCDNMode)_fastestMode] : @"请先测速";
         }
     } else {
         NSString *version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"-";
@@ -227,13 +246,102 @@
             [imageCache clearDiskCache];
             [videoCache clearAllCache];
             _footerLabel.text = @"图片与视频临时缓存已全部清空";
-        } else {
+        } else if (indexPath.row == 3) {
             [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"PPSearchHistory"];
             [[NSUserDefaults standardUserDefaults] synchronize];
             _footerLabel.text = @"搜索历史已清空";
+        } else if (indexPath.row == 4) {
+            [self startOrCancelCDNSpeedTest];
+        } else {
+            [self applyFastestCDN];
         }
     }
     [tableView reloadData];
+}
+
+
+- (void)startOrCancelCDNSpeedTest {
+    if (_speedTesting) {
+        _speedCancelled = YES;
+        _speedTesting = NO;
+        [_speedStream cancel];
+        _speedStream = nil;
+        _footerLabel.text = @"CDN 测速已取消";
+        [_tableView reloadData];
+        return;
+    }
+    _speedTesting = YES; _speedCancelled = NO; _speedModeIndex = 0; _fastestMode = -1; _fastestTTFB = 1.0e9;
+    _speedSummary = [NSMutableString string];
+    _footerLabel.text = @"正在获取测速样本…";
+    __weak PPSettingsViewController *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @autoreleasepool {
+            NSString *bvid = @"BV16EmUz3EH1";
+            PPVideoViewInfo *view = [[PPVideoAPI sharedAPI] viewInfoForBVID:bvid error:NULL];
+            PPVideoPlayRouteResult *pick = nil;
+            if (view != nil) {
+                long long cid = view.cid;
+                if ([view.pages count] > 0) cid = [(PPVideoPageInfo *)[view.pages objectAtIndex:0] cid];
+                NSArray *routes = [[PPVideoAPI sharedAPI] probePlayUrlsWithAid:view.aid bvid:bvid cid:cid qn:64 error:NULL];
+                for (PPVideoPlayRouteResult *r in routes) if ([r.routeName isEqualToString:@"C"] && [[PPVideoAPI class] isPlayableRoute:r]) { pick = r; break; }
+                if (pick == nil) for (PPVideoPlayRouteResult *r in routes) if ([[PPVideoAPI class] isPlayableRoute:r]) { pick = r; break; }
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                PPSettingsViewController *ss = weakSelf; if (ss == nil) return;
+                if (!ss->_speedTesting || ss->_speedCancelled) return;
+                if (pick == nil || [pick.candidateURLs count] == 0) {
+                    ss->_speedTesting = NO; ss->_footerLabel.text = @"无法获取 CDN 测速样本"; [ss->_tableView reloadData]; return;
+                }
+                ss->_speedSampleURL = [pick.candidateURLs objectAtIndex:0];
+                [ss runNextCDNSpeedMode];
+            });
+        }
+    });
+}
+
+- (void)runNextCDNSpeedMode {
+    if (!_speedTesting || _speedCancelled) return;
+    NSArray *modes = [PPPreferences orderedCDNModes];
+    if (_speedModeIndex >= (NSInteger)[modes count]) {
+        _speedTesting = NO;
+        if (_fastestMode >= 0) {
+            _footerLabel.text = [NSString stringWithFormat:@"测速完成，最快：%@ (TTFB %.0fms)", [PPPreferences displayNameForCDNMode:(PPCDNMode)_fastestMode], _fastestTTFB];
+        } else {
+            _footerLabel.text = @"测速完成：全部节点失败";
+        }
+        [_tableView reloadData];
+        return;
+    }
+    NSInteger mode = [[modes objectAtIndex:_speedModeIndex] integerValue];
+    NSString *name = [PPPreferences displayNameForCDNMode:(PPCDNMode)mode];
+    NSString *url = [PPPreferences applyCDNPreferenceToURLString:_speedSampleURL mode:(PPCDNMode)mode];
+    _footerLabel.text = [NSString stringWithFormat:@"测速中：%@ …", name];
+    __weak PPSettingsViewController *weakSelf = self;
+    _speedStream = [[PPNetworkClient sharedClient] speedTestURL:url
+                                                        maxBytes:1024 * 1024
+                                                  connectTimeout:3.0
+                                                         timeout:7.0
+                                                      completion:^(NSInteger status, double ttfb, double mbps, long long bytes, NSError *error) {
+        PPSettingsViewController *ss = weakSelf; if (ss == nil) return;
+        if (ss->_speedCancelled) return;
+        if (error == nil && bytes > 0 && ttfb >= 0.0) {
+            [ss->_speedSummary appendFormat:@"%@ TTFB %.0fms %.2fMB/s\n", name, ttfb, mbps];
+            if (ttfb < ss->_fastestTTFB) { ss->_fastestTTFB = ttfb; ss->_fastestMode = mode; }
+        } else {
+            [ss->_speedSummary appendFormat:@"%@ 失败\n", name];
+        }
+        ss->_speedModeIndex += 1;
+        ss->_footerLabel.text = [ss->_speedSummary copy];
+        [ss->_tableView reloadData];
+        [ss runNextCDNSpeedMode];
+    }];
+}
+
+- (void)applyFastestCDN {
+    if (_fastestMode < 0) { _footerLabel.text = @"请先完成 CDN 测速"; return; }
+    [PPPreferences sharedPreferences].cdnMode = (PPCDNMode)_fastestMode;
+    _footerLabel.text = [NSString stringWithFormat:@"已应用最快节点：%@", [PPPreferences displayNameForCDNMode:(PPCDNMode)_fastestMode]];
+    [_tableView reloadData];
 }
 
 @end

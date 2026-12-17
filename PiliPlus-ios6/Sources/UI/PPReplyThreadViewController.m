@@ -2,6 +2,7 @@
 #import "PPReplyAPI.h"
 #import "PPVideoCell.h"
 #import "PPTheme.h"
+#import "PPStateFooterView.h"
 
 @implementation PPReplyThreadViewController {
     long long _aid;
@@ -9,7 +10,7 @@
     UITableView *_tableView;
     NSMutableArray *_items;
     NSMutableArray *_heights;
-    UIButton *_loadMoreButton;
+    PPStateFooterView *_footerView;
     NSInteger _page;
     BOOL _loading;
     BOOL _hasMore;
@@ -40,12 +41,11 @@
     _heights = [[NSMutableArray alloc] init];
     _page = 0;
     _hasMore = YES;
-    _loadMoreButton = [UIButton buttonWithType:UIButtonTypeRoundedRect];
-    _loadMoreButton.frame = CGRectMake(0.0, 0.0, bounds.size.width, 40.0);
-    [_loadMoreButton setTitle:@"加载更多回复" forState:UIControlStateNormal];
-    [_loadMoreButton addTarget:self action:@selector(loadMore) forControlEvents:UIControlEventTouchUpInside];
-    _tableView.tableFooterView = _loadMoreButton;
-    _loadMoreButton.hidden = YES;
+    _footerView = [[PPStateFooterView alloc] initWithFrame:CGRectMake(0.0, 0.0, bounds.size.width, 44.0)];
+    __weak PPReplyThreadViewController *footerSelf = self;
+    _footerView.onRetry = ^{ [footerSelf loadMore]; };
+    _tableView.tableFooterView = _footerView;
+    [_footerView setState:PPStateFooterIdle text:@"点击加载更多回复"];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -78,11 +78,12 @@
                     strongSelf->_hasMore = NO;
                 }
                 [strongSelf->_tableView reloadData];
-                strongSelf->_loadMoreButton.hidden = !strongSelf->_hasMore;
-                if ([strongSelf->_items count] == 0) {
-                    [strongSelf->_loadMoreButton setTitle:@"暂无回复或加载失败" forState:UIControlStateNormal];
-                    strongSelf->_loadMoreButton.hidden = NO;
-                    strongSelf->_loadMoreButton.enabled = NO;
+                if (result.apiCode != 0 || [strongSelf->_items count] == 0) {
+                    [strongSelf->_footerView setState:PPStateFooterFailed text:@"暂无回复或加载失败，点击重试"];
+                } else if (strongSelf->_hasMore) {
+                    [strongSelf->_footerView setState:PPStateFooterIdle text:@"点击加载更多回复"];
+                } else {
+                    [strongSelf->_footerView setState:PPStateFooterNoMore text:@"没有更多回复了"];
                 }
             });
         }
