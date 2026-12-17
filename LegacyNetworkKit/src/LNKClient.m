@@ -23,6 +23,7 @@
 #include <unistd.h>
 
 #include <curl/curl.h>
+#include <curl/multi.h>
 #include <openssl/x509_vfy.h>
 
 #include "lnk_tls.h"
@@ -58,6 +59,34 @@ static void lnk_debug(const char *fmt, ...)
 #else
 static inline void lnk_debug(const char *fmt, ...) { (void)fmt; }
 #endif
+
+#pragma mark - shared DNS / SSL-session cache (CURLSH)
+
+// Per-share mutex array indexed by curl_lock_data. CURLSHOPT_LOCKFUNC/UNLOCKFUNC
+// callbacks are invoked on the network thread today, but the mutexes make the
+// shared DNS and TLS session caches safe regardless of caller thread.
+typedef struct {
+	pthread_mutex_t locks[CURL_LOCK_DATA_LAST];
+} lnk_share_locks;
+
+static void lnk_share_lock_cb(CURL *handle, curl_lock_data data, curl_lock_access access, void *userptr)
+{
+	(void)handle; (void)access;
+	lnk_share_locks *sl = (lnk_share_locks *)userptr;
+	int d = (int)data;
+	if (sl && d >= 0 && d < CURL_LOCK_DATA_LAST)
+		pthread_mutex_lock(&sl->locks[d]);
+}
+
+static void lnk_share_unlock_cb(CURL *handle, curl_lock_data data, curl_lock_access access, void *userptr)
+{
+	(void)handle; (void)access;
+	lnk_share_locks *sl = (lnk_share_locks *)userptr;
+	int d = (int)data;
+	if (sl && d >= 0 && d < CURL_LOCK_DATA_LAST)
+		pthread_mutex_unlock(&sl->locks[d]);
+}
+
 
 #pragma mark - transfer object
 
@@ -409,6 +438,8 @@ static void *lnk_thread_main(void *arg);
 	BOOL _stop;
 	NSMutableArray *_queue;
 	NSMutableArray *_active;
+	CURLSH *_share;
+	void *_shareLocks;
 	CURLM *_multi;
 	BOOL _curlReady;
 }
@@ -472,6 +503,16 @@ static void *lnk_thread_main(void *arg);
 		curl_multi_cleanup(_multi);
 		_multi = NULL;
 	}
+	if (_share) {
+		curl_share_cleanup(_share);
+		_share = NULL;
+	}
+	if (_shareLocks) {
+		lnk_share_locks *sl = (lnk_share_locks *)_shareLocks;
+		for (int _i = 0; _i < CURL_LOCK_DATA_LAST; _i++) pthread_mutex_destroy(&sl->locks[_i]);
+		free(sl);
+		_shareLocks = NULL;
+	}
 	pthread_mutex_destroy(&_lock);
 	pthread_cond_destroy(&_cond);
 }
@@ -490,8 +531,34 @@ static void *lnk_thread_main(void *arg);
 		curl_global_init(CURL_GLOBAL_DEFAULT);
 		_curlReady = YES;
 	}
-	if (!_multi)
+	if (!_multi) {
 		_multi = curl_multi_init();
+	}
+	if (!_share) {
+		lnk_share_locks *sl = (lnk_share_locks *)calloc(1, sizeof(lnk_share_locks));
+		if (sl) {
+			pthread_mutexattr_t _lattr;
+			pthread_mutexattr_init(&_lattr);
+			pthread_mutexattr_settype(&_lattr, PTHREAD_MUTEX_RECURSIVE);
+			for (int _i = 0; _i < CURL_LOCK_DATA_LAST; _i++) pthread_mutex_init(&sl->locks[_i], &_lattr);
+			pthread_mutexattr_destroy(&_lattr);
+			_shareLocks = sl;
+			_share = curl_share_init();
+			if (_share) {
+				curl_share_setopt(_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
+				// SSL_SESSION sharing intentionally NOT enabled: lnk_tls.c installs a per-handle
+				// CURLOPT_SSL_CTX_FUNCTION (fresh SSL_CTX per easy handle) for cert-error capture;
+				// reusing an SSL_SESSION created under a different SSL_CTX deadlocks/aborts the
+				// handshake on this OpenSSL 3.5.8 build. DNS sharing + curl_multi keep-alive reuse
+				curl_share_setopt(_share, CURLSHOPT_LOCKFUNC, lnk_share_lock_cb);
+				curl_share_setopt(_share, CURLSHOPT_UNLOCKFUNC, lnk_share_unlock_cb);
+				curl_share_setopt(_share, CURLSHOPT_USERDATA, sl);
+			}
+		}
+	}
+	if (_multi) {
+		curl_multi_setopt(_multi, CURLMOPT_MAXCONNECTS, 8L);
+	}
 
 	if (pthread_create(&_thread, NULL, lnk_thread_main, (__bridge void *)self) == 0)
 		_started = YES;
@@ -780,6 +847,7 @@ static void *lnk_thread_main(void *arg)
 	// the pump finds the transfer that owns it. Without this the completed
 	// transfer is invisible and the loop would spin until the timeout.
 	curl_easy_setopt(easy, CURLOPT_PRIVATE, st);
+	if (_share) curl_easy_setopt(easy, CURLOPT_SHARE, _share);
 
 	if (t.mode == LNKModeDownload) {
 		FILE *f = fopen([t.downloadPath fileSystemRepresentation],
@@ -1352,6 +1420,17 @@ static BOOL LNKParseContentRange(NSString *cr, long long *start, long long *end,
 	[self lnk_finishTransfer:t];
 
 	if (gLNKLogEnabled) {
+		FILE *lnk_tf = fopen("/var/mobile/LNK.timing.log", "a");
+		if (lnk_tf) {
+			NSString *lnk_host = @"";
+			if (response.finalURL) { NSURL *lnk_u = [NSURL URLWithString:response.finalURL]; if (lnk_u.host) lnk_host = lnk_u.host; }
+			fprintf(lnk_tf, "lnk %ld total=%.0f dns=%.0f connect=%.0f tls=%.0f firstByte=%.0f rx=%lld host=%s\n",
+				(long)response.statusCode, (response.metrics.total) * 1000.0,
+				dns_t < 0 ? -1.0 : dns_t * 1000.0, conn_t < 0 ? -1.0 : conn_t * 1000.0,
+				tls_t < 0 ? -1.0 : tls_t * 1000.0, start_t < 0 ? -1.0 : start_t * 1000.0,
+				(long long)rx, [lnk_host UTF8String]);
+			fclose(lnk_tf);
+		}
 		fprintf(stderr, "lnk: %ld %s %.0fms total dns=%.0f connect=%.0f tls=%.0f firstByte=%.0f rx=%lld %s\n",
 			(long)response.statusCode,
 			response.httpVersion ? [response.httpVersion UTF8String] : "?",
