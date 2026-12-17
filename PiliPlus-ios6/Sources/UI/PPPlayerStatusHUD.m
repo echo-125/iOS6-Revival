@@ -28,6 +28,7 @@
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)];
         [self addGestureRecognizer:tap];
         self.hidden = YES;
+        self.userInteractionEnabled = NO;
     }
     return self;
 }
@@ -41,6 +42,7 @@
 }
 - (void)showText:(NSString *)text {
     _errorMode = NO;
+    self.userInteractionEnabled = NO;
     _label.text = text;
     [_spinner startAnimating];
     _spinner.hidden = NO;
@@ -49,12 +51,14 @@
 }
 - (void)showErrorText:(NSString *)text {
     _errorMode = YES;
+    self.userInteractionEnabled = YES;
     _label.text = text;
     [_spinner stopAnimating];
     _spinner.hidden = YES;
     self.hidden = NO;
     [self setNeedsLayout];
 }
-- (void)hide { [_spinner stopAnimating]; self.hidden = YES; }
+- (void)hide { [_spinner stopAnimating]; self.hidden = YES; self.userInteractionEnabled = NO; }
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event { (void)point; (void)event; return _errorMode; }
 - (void)tapped { if (_errorMode && self.onRetry) self.onRetry(); }
 @end

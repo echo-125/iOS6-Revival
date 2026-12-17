@@ -684,6 +684,7 @@ static NSString *PPSpeedLabel(float rate) {
     (void)startupMilliseconds;
     if (![[_player mediaTag] isEqualToString:[self mediaKey]]) return;
     [self invalidateFallbackTimer];
+    [_statusHUD hide];
     _switchingRoute = NO;
     PPDetailATLog(@"DETAIL_READY route=%@ label=%@ pending=%d seek=%.1f startup_ms=%.0f", _currentRoute.routeName, _displayedQualityLabel, _pendingSeekPending ? 1 : 0, _pendingSeekTime, startupMilliseconds);
     _statusOverlayLabel.hidden = YES;
