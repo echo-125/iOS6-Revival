@@ -967,8 +967,8 @@ static NSString *PPSpeedLabel(float rate) {
     _isFullscreenMode = YES;
     [self layoutPlayerControlsForSize:_fullscreenOverlay.bounds.size];
     [_player layoutPlayerLayerInView:_playerContainer];
-    if (self.navigationController != nil) [self.navigationController setNavigationBarHidden:YES animated:NO];
     [[UIApplication sharedApplication] setStatusBarHidden:YES withAnimation:UIStatusBarAnimationNone];
+    if (self.navigationController != nil) [self.navigationController setNavigationBarHidden:YES animated:NO];
     [_fullscreenButton setTitle:@"退出" forState:UIControlStateNormal];
     [self showControls];
 }
@@ -984,8 +984,18 @@ static NSString *PPSpeedLabel(float rate) {
     _isFullscreenMode = NO;
     [self layoutPlayerControlsForSize:_portraitPlayerSize];
     [_player layoutPlayerLayerInView:_playerContainer];
-    if (self.navigationController != nil) [self.navigationController setNavigationBarHidden:NO animated:NO];
+    // iOS 6: the navigation bar's y depends on status-bar visibility at layout
+    // time. Restore the status bar FIRST, then the nav bar, then force a layout
+    // pass; otherwise the nav bar stays at y=0 and the status bar overlaps its
+    // top (the whole screen looks shifted up by ~20pt and titles get clipped).
     [[UIApplication sharedApplication] setStatusBarHidden:NO withAnimation:UIStatusBarAnimationNone];
+    if (self.navigationController != nil) {
+        [self.navigationController setNavigationBarHidden:NO animated:NO];
+        [self.navigationController.view setNeedsLayout];
+        [self.navigationController.view layoutIfNeeded];
+    }
+    [self.view setNeedsLayout];
+    [self.view layoutIfNeeded];
     [_fullscreenButton setTitle:@"全屏" forState:UIControlStateNormal];
     [self showControls];
 }
@@ -1333,9 +1343,11 @@ static NSString *PPSpeedLabel(float rate) {
 
 - (void)viewWillDisappear:(BOOL)animated {
     PPDetailATLog(@"DETAIL_WILL_DISAPPEAR begin self=%p hide=%p fallback=%p", self, _hideTimer, _fallbackTimer);
+    // Restore system chrome BEFORE the pop transition starts; doing it during
+    // the transition leaves the nav bar at y=0 (status bar overlaps its top).
+    if (_isFullscreenMode) [self exitFullscreen];
     [super viewWillDisappear:animated];
     PPDetailATLog(@"DETAIL_WILL_DISAPPEAR after_super self=%p", self);
-    if (_isFullscreenMode) [self exitFullscreen];
     if (_hideTimer != nil) { [_hideTimer invalidate]; _hideTimer = nil; }
     PPDetailATLog(@"DETAIL_WILL_DISAPPEAR after_hide_timer");
     [self invalidateFallbackTimer];
@@ -1378,6 +1390,10 @@ static NSString *PPSpeedLabel(float rate) {
     if (_fallbackTimer != nil) [_fallbackTimer invalidate];
     if (_toastTimer != nil) [_toastTimer invalidate];
     if (_fullscreenOverlay != nil) [_fullscreenOverlay removeFromSuperview];
+    if (_isFullscreenMode) {
+        _isFullscreenMode = NO;
+        [[UIApplication sharedApplication] setStatusBarHidden:NO withAnimation:UIStatusBarAnimationNone];
+    }
     [UIApplication sharedApplication].idleTimerDisabled = NO;
 }
 

@@ -308,6 +308,14 @@ static BOOL PPBKSaveScreen(NSString *name) {
     BOOL restored = ![[UIApplication sharedApplication] isStatusBarHidden];
     [_runner check:@"fullscreen_button_action" condition:(entered && hidden && exited && restored) detail:[NSString stringWithFormat:@"entered=%d hidden=%d exited=%d status_restored=%d", entered ? 1 : 0, hidden ? 1 : 0, exited ? 1 : 0, restored ? 1 : 0]];
     PPBKLog(@"BUGFIX_FULLSCREEN_BUTTON entered=%d hidden=%d exited=%d restored=%d", entered ? 1 : 0, hidden ? 1 : 0, exited ? 1 : 0, restored ? 1 : 0);
+    // iOS 6 regression: status bar must be restored BEFORE the nav bar, else the
+    // nav bar stays at y=0 and the status bar clips its top (screen looks shifted up).
+    CGFloat exitNavY = detail.navigationController.navigationBar.frame.origin.y;
+    BOOL exitNavOK = (!detail.navigationController.navigationBarHidden &&
+                      ![[UIApplication sharedApplication] isStatusBarHidden] &&
+                      exitNavY >= 19.0 && exitNavY <= 21.0);
+    [_runner check:@"fullscreen_exit_navbar_below_statusbar" condition:exitNavOK detail:[NSString stringWithFormat:@"navY=%.1f statusHidden=%d", exitNavY, [[UIApplication sharedApplication] isStatusBarHidden] ? 1 : 0]];
+    PPBKLog(@"BUGFIX_FULLSCREEN_EXIT_NAVY navY=%.1f statusHidden=%d", exitNavY, [[UIApplication sharedApplication] isStatusBarHidden] ? 1 : 0);
 
     // 5. Simulate an AVPlayer stall by dropping its rate without calling pause:
     //    the run-loop watchdog must re-arm playback and the UI must not stick.
@@ -353,6 +361,13 @@ static BOOL PPBKSaveScreen(NSString *name) {
         root.selectedIndex = 0;
     });
     [NSThread sleepForTimeInterval:0.8];
+    // Verify the exact user scenario: after returning to the root list the nav bar
+    // must still sit below the status bar (no persistent 20pt upward shift).
+    CGFloat rootNavY = homeNav.navigationBar.frame.origin.y;
+    BOOL rootNavOK = (!homeNav.navigationBarHidden && ![[UIApplication sharedApplication] isStatusBarHidden] &&
+                      rootNavY >= 19.0 && rootNavY <= 21.0);
+    [_runner check:@"return_to_root_navbar_below_statusbar" condition:rootNavOK detail:[NSString stringWithFormat:@"navY=%.1f hidden=%d statusHidden=%d", rootNavY, homeNav.navigationBarHidden ? 1 : 0, [[UIApplication sharedApplication] isStatusBarHidden] ? 1 : 0]];
+    PPBKLog(@"BUGFIX_RETURN_ROOT_NAVY navY=%.1f hidden=%d statusHidden=%d", rootNavY, homeNav.navigationBarHidden ? 1 : 0, [[UIApplication sharedApplication] isStatusBarHidden] ? 1 : 0);
     [UIApplication sharedApplication].idleTimerDisabled = NO;
 }
 
