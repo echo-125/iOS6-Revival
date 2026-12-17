@@ -14,6 +14,8 @@
 #import "PPUserVideoListViewController.h"
 #import "PPPreferences.h"
 #import "PPProcessMetrics.h"
+#import "PPImageCache.h"
+#import "PPVideoAccelCache.h"
 #import "PPVideoAPI.h"
 #import "PPVideoProxyServer.h"
 #import "PPPlayerController.h"
@@ -25,6 +27,8 @@
 
 @interface PPVideoDetailViewController (P0Test)
 - (void)replaceWithVideoBVID:(NSString *)bvid;
+- (void)loadVideoWithBVID:(NSString *)bvid;
++ (void)setForceFirstRouteFailure:(BOOL)value;
 @end
 
 static NSString * const PPBKLogPath = @"/var/mobile/PiliPlusIOS6.log";
@@ -568,7 +572,7 @@ static BOOL PPBKSaveScreen(NSString *name) {
 
 - (void)runSwitch5WithRunner:(PPAutotestRunner *)runner {
     _runner = runner;
-    PPBKLog(@"=== Switch5 start ===");
+    PPBKLog(@"=== Switch5 (in-place loadVideoWithBVID) start ===");
     UIWindow *window = [[UIApplication sharedApplication] keyWindow];
     __block PPRootTabBarController *root = nil; __block UINavigationController *nav = nil;
     dispatch_sync(dispatch_get_main_queue(), ^{
@@ -587,34 +591,106 @@ static BOOL PPBKSaveScreen(NSString *name) {
     [self waitUntil:^BOOL{ return (detail.playerReady); } timeout:48.0];
     NSTimeInterval rss0 = [PPProcessMetrics residentMegabytes];
     NSUInteger depth0 = nav.viewControllers.count;
-    PPBKLog(@"SWITCH5_STEP index=0 bvid=%@ rss=%.1f depth=%lu ready=%d", bvid, rss0, (unsigned long)depth0, detail.playerReady?1:0);
+    PPBKLog(@"SWITCH5_STEP index=0 bvid=%@ rss=%.1f img=%.2f vcache=%.1f active=%lu depth=%lu", bvid, rss0,
+            (double)[[PPImageCache sharedCache] currentMemoryUsageBytes]/(1024.0*1024.0),
+            (double)[[PPVideoAccelCache sharedCache] currentDiskUsageBytes]/(1024.0*1024.0),
+            (unsigned long)[[PPVideoProxyServer sharedServer] activeConnectionCount], (unsigned long)depth0);
+    NSTimeInterval rss2 = rss0; NSTimeInterval peak = rss0;
     for (NSInteger i = 1; i < 5; i++) {
         NSArray *rel = [[PPVideoAPI sharedAPI] relatedVideosForBVID:detail.bvid error:NULL];
         NSString *next = nil;
         for (PPFeedVideoItem *it in rel) { if ([it.bvid length] > 0 && ![used containsObject:it.bvid]) { next = it.bvid; break; } }
         if (next == nil) { PPBKLog(@"SWITCH5_NO_NEXT index=%ld", (long)i); break; }
         [used addObject:next];
-        dispatch_sync(dispatch_get_main_queue(), ^{ [detail replaceWithVideoBVID:next]; });
-        __block PPVideoDetailViewController *nextDetail = nil;
-        dispatch_sync(dispatch_get_main_queue(), ^{ nextDetail = (PPVideoDetailViewController *)nav.topViewController; });
-        detail = nextDetail;
+        NSTimeInterval before = [PPProcessMetrics residentMegabytes];
+        dispatch_sync(dispatch_get_main_queue(), ^{ [detail loadVideoWithBVID:next]; });
         [self waitUntil:^BOOL{ return (detail.playerReady); } timeout:48.0];
         NSTimeInterval rss = [PPProcessMetrics residentMegabytes];
+        if (rss > peak) peak = rss;
+        if (i == 2) rss2 = rss;
         NSUInteger depth = nav.viewControllers.count;
-        PPBKLog(@"SWITCH5_STEP index=%ld bvid=%@ rss=%.1f depth=%lu ready=%d", (long)i, next, rss, (unsigned long)depth, detail.playerReady?1:0);
+        PPBKLog(@"SWITCH5_STEP index=%ld bvid=%@ before=%.1f rss=%.1f img=%.2f vcache=%.1f active=%lu depth=%lu",
+                (long)i, next, before, rss,
+                (double)[[PPImageCache sharedCache] currentMemoryUsageBytes]/(1024.0*1024.0),
+                (double)[[PPVideoAccelCache sharedCache] currentDiskUsageBytes]/(1024.0*1024.0),
+                (unsigned long)[[PPVideoProxyServer sharedServer] activeConnectionCount], (unsigned long)depth);
     }
     NSTimeInterval rssLast = [PPProcessMetrics residentMegabytes];
     NSUInteger depthLast = nav.viewControllers.count;
     dispatch_sync(dispatch_get_main_queue(), ^{ [nav popToRootViewControllerAnimated:NO]; });
     [NSThread sleepForTimeInterval:1.0];
     NSUInteger active = [PPVideoProxyServer sharedServer].activeConnectionCount;
-    NSTimeInterval rssAfterPop = [PPProcessMetrics residentMegabytes];
     NSUInteger depthAfter = nav.viewControllers.count;
-    PPBKLog(@"SWITCH5_FINAL rss_first=%.1f rss_last=%.1f delta=%.1f depth_last=%lu depth_after=%lu active_after_pop=%lu rss_after_pop=%.1f", rss0, rssLast, rssLast-rss0, (unsigned long)depthLast, (unsigned long)depthAfter, (unsigned long)active, rssAfterPop);
-    [_runner check:@"switch5_nav_stack_bounded" condition:(depth0 <= 2 && depthLast <= 2) detail:[NSString stringWithFormat:@"depth0=%lu depthLast=%lu", (unsigned long)depth0, (unsigned long)depthLast]];
-    [_runner check:@"switch5_rss_delta_le_20mb" condition:((rssLast - rss0) <= 20.0) detail:[NSString stringWithFormat:@"first=%.1f last=%.1f delta=%.1f", rss0, rssLast, rssLast-rss0]];
+    PPBKLog(@"SWITCH5_FINAL first=%.1f second=%.1f last=%.1f peak=%.1f delta2to5=%.1f depth_last=%lu depth_after=%lu active=%lu",
+            rss0, rss2, rssLast, peak, (rssLast - rss2), (unsigned long)depthLast, (unsigned long)depthAfter, (unsigned long)active);
+    [_runner check:@"switch5_nav_stack_bounded" condition:(depth0 <= 2 && depthLast <= 2 && depthAfter == 1) detail:[NSString stringWithFormat:@"d0=%lu dl=%lu da=%lu", (unsigned long)depth0, (unsigned long)depthLast, (unsigned long)depthAfter]];
+    [_runner check:@"switch5_peak_rss_le_130mb" condition:(peak <= 130.0) detail:[NSString stringWithFormat:@"peak=%.1f", peak]];
+    [_runner check:@"switch5_rss_delta_2to5_le_15mb" condition:((rssLast - rss2) <= 15.0) detail:[NSString stringWithFormat:@"rss2=%.1f rss5=%.1f delta=%.1f", rss2, rssLast, rssLast - rss2]];
     [_runner check:@"switch5_proxy_active_zero_after_pop" condition:(active == 0) detail:[NSString stringWithFormat:@"active=%lu", (unsigned long)active]];
     PPBKLog(@"=== Switch5 done ===");
+}
+
+- (void)runHotStartWithRunner:(PPAutotestRunner *)runner {
+    _runner = runner;
+    PPBKLog(@"=== HotStart start ===");
+    UIWindow *window = [[UIApplication sharedApplication] keyWindow];
+    __block UINavigationController *nav = nil;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        if ([window.rootViewController isKindOfClass:[PPRootTabBarController class]]) {
+            PPRootTabBarController *root = (PPRootTabBarController *)window.rootViewController;
+            for (UIViewController *c in root.viewControllers) if ([c isKindOfClass:[UINavigationController class]]) [(UINavigationController *)c popToRootViewControllerAnimated:NO];
+            root.selectedIndex = 0;
+            nav = (UINavigationController *)[root.viewControllers objectAtIndex:0];
+        }
+    });
+    if (nav == nil) { [_runner check:@"hotstart_nav" condition:NO detail:@"no nav"]; return; }
+    NSString *bvid = @"BV16EmUz3EH1";
+    CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+    __block PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:bvid];
+    dispatch_sync(dispatch_get_main_queue(), ^{ [nav pushViewController:detail animated:NO]; });
+    BOOL firstReady = [self waitUntil:^BOOL{ return detail.playerReady; } timeout:48.0];
+    double coldMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
+    PPBKLog(@"HOTSTART_FIRST ready=%d ms=%.0f", firstReady?1:0, coldMs);
+    [NSThread sleepForTimeInterval:3.0];
+    dispatch_sync(dispatch_get_main_queue(), ^{ [nav popToRootViewControllerAnimated:NO]; });
+    [NSThread sleepForTimeInterval:1.0];
+    t0 = CFAbsoluteTimeGetCurrent();
+    detail = [[PPVideoDetailViewController alloc] initWithBVID:bvid];
+    dispatch_sync(dispatch_get_main_queue(), ^{ [nav pushViewController:detail animated:NO]; });
+    BOOL hotReady = [self waitUntil:^BOOL{ return detail.playerReady; } timeout:20.0];
+    double hotMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
+    PPBKLog(@"HOTSTART_SECOND ready=%d ms=%.0f", hotReady?1:0, hotMs);
+    [_runner check:@"hotstart_ready" condition:(firstReady && hotReady) detail:[NSString stringWithFormat:@"cold=%.0f hot=%.0f", coldMs, hotMs]];
+    [_runner check:@"hotstart_le_2s" condition:(hotMs <= 2000.0) detail:[NSString stringWithFormat:@"hot=%.0fms", hotMs]];
+    dispatch_sync(dispatch_get_main_queue(), ^{ [nav popToRootViewControllerAnimated:NO]; });
+    PPBKLog(@"=== HotStart done ===");
+}
+
+- (void)runFailoverWithRunner:(PPAutotestRunner *)runner {
+    _runner = runner;
+    PPBKLog(@"=== Failover start (inject first route failure) ===");
+    UIWindow *window = [[UIApplication sharedApplication] keyWindow];
+    __block UINavigationController *nav = nil;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        if ([window.rootViewController isKindOfClass:[PPRootTabBarController class]]) {
+            PPRootTabBarController *root = (PPRootTabBarController *)window.rootViewController;
+            for (UIViewController *c in root.viewControllers) if ([c isKindOfClass:[UINavigationController class]]) [(UINavigationController *)c popToRootViewControllerAnimated:NO];
+            root.selectedIndex = 0;
+            nav = (UINavigationController *)[root.viewControllers objectAtIndex:0];
+        }
+    });
+    if (nav == nil) { [_runner check:@"failover_nav" condition:NO detail:@"no nav"]; return; }
+    [PPVideoDetailViewController setForceFirstRouteFailure:YES];
+    NSString *bvid = @"BV16EmUz3EH1";
+    CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+    __block PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:bvid];
+    dispatch_sync(dispatch_get_main_queue(), ^{ [nav pushViewController:detail animated:NO]; });
+    BOOL ready = [self waitUntil:^BOOL{ return detail.playerReady; } timeout:20.0];
+    double ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
+    PPBKLog(@"FAILOVER_READY ready=%d ms=%.0f route=%@ attempts=%lu", ready?1:0, ms, detail.currentRouteName, (unsigned long)detail.currentRouteAttempts);
+    [_runner check:@"failover_ready_le_8s" condition:(ready && ms <= 8000.0) detail:[NSString stringWithFormat:@"ready=%d ms=%.0f route=%@ attempts=%lu", ready?1:0, ms, detail.currentRouteName, (unsigned long)detail.currentRouteAttempts]];
+    dispatch_async(dispatch_get_main_queue(), ^{ [nav popToRootViewControllerAnimated:NO]; });
+    PPBKLog(@"=== Failover done ===");
 }
 
 @end

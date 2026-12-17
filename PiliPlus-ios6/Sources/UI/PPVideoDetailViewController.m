@@ -28,6 +28,10 @@
 #import <malloc/malloc.h>
 
 #ifdef ENABLE_AUTOTEST
+static BOOL PPForceFirstRouteFailureOnce = NO;
+#endif
+
+#ifdef ENABLE_AUTOTEST
 static void PPDetailATLog(NSString *format, ...) {
     va_list args;
     va_start(args, format);
@@ -152,10 +156,15 @@ static NSString *PPSpeedLabel(float rate) {
     BOOL _wasPlayingBeforeDisappear;
     BOOL _cloudResumeApplied;
     BOOL _ended;
+    NSUInteger _infoBuildGeneration;
 }
 @end
 
 @implementation PPVideoDetailViewController
+
+#ifdef ENABLE_AUTOTEST
++ (void)setForceFirstRouteFailure:(BOOL)value { PPForceFirstRouteFailureOnce = value; }
+#endif
 
 - (instancetype)initWithBVID:(NSString *)bvid {
     self = [super initWithNibName:nil bundle:nil];
@@ -626,6 +635,14 @@ static NSString *PPSpeedLabel(float rate) {
     _routeCursor += 1;
     _currentRoute = route;
     _currentRouteAttempts += 1;
+#ifdef ENABLE_AUTOTEST
+    if (PPForceFirstRouteFailureOnce) {
+        PPForceFirstRouteFailureOnce = NO;
+        PPDetailATLog(@"DETAIL_INJECTED_FAILURE route=%@", route.routeName);
+        [self handlePlaybackFailure];
+        return;
+    }
+#endif
     PPDetailATLog(@"DETAIL_TRY route=%@ attempts=%lu/%lu label=%@ candidates=%lu cursor=%lu pending=%d seek=%.1f", route.routeName, (unsigned long)_currentRouteAttempts, (unsigned long)[_routes count], PPQualityLabel(route.quality), (unsigned long)[route.candidateURLs count], (unsigned long)_routeCursor, _pendingSeekPending ? 1 : 0, _pendingSeekTime);
     _displayedQualityLabel = PPQualityLabel(route.quality);
     [_qualityButton setTitle:_displayedQualityLabel forState:UIControlStateNormal];
@@ -1135,6 +1152,10 @@ static NSString *PPSpeedLabel(float rate) {
 #pragma mark - Info page
 
 - (void)rebuildInfoContent {
+    _infoBuildGeneration += 1;
+    NSUInteger buildGen = _infoBuildGeneration;
+    CFAbsoluteTime _ppRebuildStart = CFAbsoluteTimeGetCurrent();
+    (void)_ppRebuildStart;
     if (_viewInfo == nil) return;
     for (UIView *sub in [_infoScrollView.subviews copy]) [sub removeFromSuperview];
     CGFloat width = _infoContainer.bounds.size.width;
@@ -1256,29 +1277,45 @@ static NSString *PPSpeedLabel(float rate) {
     relatedTitle.text = @"相关推荐";
     [_infoScrollView addSubview:relatedTitle];
     y += 22.0;
-    for (NSUInteger i = 0; i < [_related count]; i++) {
-        PPFeedVideoItem *item = [_related objectAtIndex:i];
-        PPVideoRowCell *cell = [[PPVideoRowCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        cell.frame = CGRectMake(0.0, y, width, 88.0);
-        [cell configureWithItem:item];
-        [_infoScrollView addSubview:cell];
-        UIButton *overlay = [UIButton buttonWithType:UIButtonTypeCustom];
-        overlay.frame = CGRectMake(0.0, y, width, 88.0);
-        overlay.tag = (NSInteger)i;
-        overlay.backgroundColor = [UIColor clearColor];
-        [overlay addTarget:self action:@selector(relatedTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [_infoScrollView addSubview:overlay];
-        y += 88.0;
-    }
-    if ([_related count] == 0) {
+    NSUInteger relatedTotal = MIN([_related count], (NSUInteger)20);
+    if (relatedTotal == 0) {
         UILabel *none = [PPTheme labelWithFrame:CGRectMake(labelX, y, labelWidth, 24.0)
                                            font:[PPTheme fontOfSize:12.0]
                                           color:[PPTheme weakTextColor]];
         none.text = @"暂无相关推荐";
         [_infoScrollView addSubview:none];
         y += 26.0;
+        _infoScrollView.contentSize = CGSizeMake(width, y + 8.0);
+    } else {
+        _infoScrollView.contentSize = CGSizeMake(width, y + (CGFloat)relatedTotal * 88.0 + 8.0);
+        [self renderRelatedBatchFromIndex:0 startY:y generation:buildGen];
     }
-    _infoScrollView.contentSize = CGSizeMake(width, y + 8.0);
+    PPDetailATLog(@"DETAIL_REBUILD_MS %.1f related=%lu", (CFAbsoluteTimeGetCurrent() - _ppRebuildStart) * 1000.0, (unsigned long)[_related count]);
+}
+
+- (void)renderRelatedBatchFromIndex:(NSUInteger)start startY:(CGFloat)startY generation:(NSUInteger)generation {
+    if (generation != _infoBuildGeneration || _viewInfo == nil) return;
+    CGFloat width = _infoContainer.bounds.size.width;
+    if (width <= 0.0) width = 320.0;
+    NSUInteger total = MIN([_related count], (NSUInteger)20);
+    NSUInteger end = MIN(start + 2, total);
+    for (NSUInteger i = start; i < end; i++) {
+        PPFeedVideoItem *item = [_related objectAtIndex:i];
+        CGFloat yy = startY + (CGFloat)i * 88.0;
+        PPVideoRowCell *cell = [[PPVideoRowCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        cell.frame = CGRectMake(0.0, yy, width, 88.0);
+        [cell configureWithItem:item];
+        [_infoScrollView addSubview:cell];
+        UIButton *overlay = [UIButton buttonWithType:UIButtonTypeCustom];
+        overlay.frame = CGRectMake(0.0, yy, width, 88.0);
+        overlay.tag = (NSInteger)i;
+        overlay.backgroundColor = [UIColor clearColor];
+        [overlay addTarget:self action:@selector(relatedTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [_infoScrollView addSubview:overlay];
+    }
+    if (end < total) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self renderRelatedBatchFromIndex:end startY:startY generation:generation]; });
+    }
 }
 
 - (void)descToggleTapped:(id)sender {
@@ -1388,6 +1425,8 @@ static NSString *PPSpeedLabel(float rate) {
                     if (wbi.apiCode == 0 && [wbi.items count] > 0) { result = wbi; fallbackUsed = YES; }
                 }
             }
+            NSMutableArray *heights = [NSMutableArray array];
+            for (PPReplyItem *item in result.items) { [heights addObject:@([[PPCommentCell class] heightForReply:item width:264.0])]; }
             dispatch_async(dispatch_get_main_queue(), ^{
                 PPVideoDetailViewController *strongSelf = weakSelf;
                 if (strongSelf == nil) return;
@@ -1396,9 +1435,9 @@ static NSString *PPSpeedLabel(float rate) {
                 NSArray *items = result.items;
                 if (result.apiCode == 0 && [items count] > 0) {
                     strongSelf->_commentsPage = nextPage;
-                    for (PPReplyItem *item in items) {
-                        [strongSelf->_comments addObject:item];
-                        [strongSelf->_commentHeights addObject:@([[PPCommentCell class] heightForReply:item width:264.0])];
+                    for (NSUInteger _ci = 0; _ci < [items count]; _ci++) {
+                        [strongSelf->_comments addObject:[items objectAtIndex:_ci]];
+                        if (_ci < [heights count]) [strongSelf->_commentHeights addObject:[heights objectAtIndex:_ci]];
                     }
                     if (mainPaged) {
                         NSString *nextOffset = result.nextOffset;

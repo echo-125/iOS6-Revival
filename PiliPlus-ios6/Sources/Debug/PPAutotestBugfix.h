@@ -8,5 +8,7 @@
 - (void)runScreensWithRunner:(PPAutotestRunner *)runner;
 - (void)runQn80WithRunner:(PPAutotestRunner *)runner;
 - (void)runSwitch5WithRunner:(PPAutotestRunner *)runner;
+- (void)runHotStartWithRunner:(PPAutotestRunner *)runner;
+- (void)runFailoverWithRunner:(PPAutotestRunner *)runner;
 @end
 #endif

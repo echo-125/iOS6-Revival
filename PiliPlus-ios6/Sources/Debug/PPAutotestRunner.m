@@ -110,6 +110,8 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 - (void)runScreensMode;
 - (void)runQn80Checks;
 - (void)runSwitch5Checks;
+- (void)runHotStartChecks;
+- (void)runFailoverChecks;
 
 @end
 
@@ -200,6 +202,10 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
                     [weakSelf runQn80Checks];
                 } else if ([mode isEqualToString:@"switch5"]) {
                     [weakSelf runSwitch5Checks];
+                } else if ([mode isEqualToString:@"hotstart"]) {
+                    [weakSelf runHotStartChecks];
+                } else if ([mode isEqualToString:@"failover"]) {
+                    [weakSelf runFailoverChecks];
                 } else {
                     [weakSelf check:@"known_mode" condition:NO detail:mode];
                 }
@@ -662,6 +668,14 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 
 - (void)runSwitch5Checks {
     [[PPBugfixTester sharedTester] runSwitch5WithRunner:self];
+}
+
+- (void)runHotStartChecks {
+    [[PPBugfixTester sharedTester] runHotStartWithRunner:self];
+}
+
+- (void)runFailoverChecks {
+    [[PPBugfixTester sharedTester] runFailoverWithRunner:self];
 }
 
 @end
