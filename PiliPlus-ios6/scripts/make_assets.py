@@ -7,6 +7,24 @@ RES = os.path.join(ROOT, 'Resources')
 
 
 def app_icon(size):
+    """App icon from the project's logo.png (restored source asset).
+
+    logo.png is a 512x512 RGBA rounded pink tile; iOS applies its own rounded
+    mask to app icons, so the transparent corners are flattened onto the
+    full-bleed brand pink (#FB7299) first.  The result is an opaque, full-square
+    icon (no alpha), then downsampled to each required @1x/@2x size.
+    Falls back to the legacy hand-drawn TV glyph if logo.png is missing.
+    """
+    logo_path = os.path.join(ROOT, 'logo.png')
+    if os.path.exists(logo_path):
+        logo = Image.open(logo_path).convert('RGBA').resize((512, 512), Image.LANCZOS)
+        flat = Image.new('RGBA', (512, 512), (251, 114, 153, 255))
+        flat.alpha_composite(logo)
+        return flat.convert('RGB').resize((size, size), Image.LANCZOS)
+    return legacy_app_icon(size)
+
+
+def legacy_app_icon(size):
     s = size * 4
     img = Image.new('RGBA', (s, s), '#FB7299')
     d = ImageDraw.Draw(img)
