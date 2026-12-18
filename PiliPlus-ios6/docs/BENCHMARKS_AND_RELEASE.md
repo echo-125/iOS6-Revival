@@ -173,6 +173,6 @@
 `live_home 30/30`、`live_poc 16/16`、`live_ui 16/16`、`live_settings 8/8`、`bugfix 19/19`、`switch5 9/9`、`v132 20/20`、`v121 34/34`、`v120 41/41`；CrashReporter 新增 **0**。
 
 ### 12.4 发布物
-- `com.piliplus.ios6_1.4.0_iphoneos-arm.deb`，2,397,254 B，SHA-256 `1477792a874c6c76accbdba95f71314ba4ff771ea149c28711e3b904971fc163`；
-- 自测包 SHA-256 `1f66145a11fed11249acc067fb8bd503e1bb437eb71df7a68bcec49eb8402d5d`（按保留规则不进 v1.4.0 证据目录）；
+- `com.piliplus.ios6_1.4.0_iphoneos-arm.deb`，2,397,262 B，SHA-256 `bcf0d0cdd381c7e7b0a09c9e03d111c99c98f69eadbff62f41dfe7bf4aa859eb`；
+- 自测包 SHA-256 `0cbe9810e5fbfa1a5b74158f9f362476065ac674e25040087fa4f020f98472ac`（按保留规则不进 v1.4.0 证据目录）；
 - 装机二进制 SHA-256 `a795c339a04f2911b023450b844814b6eccdf4a7b83b833d317d286920489ad5`（4,158,688 B）。

@@ -16,7 +16,7 @@
 - **防叠音/防串台（本轮修复）**：全进程只允许 1 个 `AVPlayer`（每次 prepare 前先 `pause + rate=0 + replaceCurrentItem(nil)`，旧回调按 `_startGeneration` 拦截）；`seedPlaylistCache` 一次性；`#EXT-X-MEDIA-SEQUENCE` 单调性监控（回退会计数 `playlistSequenceRegressionCount`，不重播旧窗口）。真机断言 `avplayer_layers=1`、`seed_hits=1`、`seq_regress=0`。
 - **点标签进错房（本轮修复）**：根因是双列卡片在 cell 创建时把 `indexPath` 捕获进点击闭包，cell 复用后旧行号残留；已改为每次配置都以当前行重绑闭包（首页 + 子分类页），并在真机断言左卡/右卡/单列三种点击的 `roomID + 标题` 与被点卡片 100% 一致。
 - **实测（iPhone 4s / iOS 6.1.3）**：`live_home` 30/30、`live_poc` 16/16、`live_ui` 16/16、`live_settings` 8/8；60 s 稳态 `stalls=0`、主线程峰值 ≤3.1 ms、RSS 走平、退出 `active=0 live=0 map=0`；点播回归 `bugfix 19/19`、`switch5 9/9`、`v132 20/20`、`v121 34/34`、`v120 41/41`，CrashReporter 新增 **0**。
-- **正式包**：`packages/com.piliplus.ios6_1.4.0_iphoneos-arm.deb`，**2,397,254 B**，SHA-256 `1477792a874c6c76accbdba95f71314ba4ff771ea149c28711e3b904971fc163`；`CFBundleVersion=9`。
+- **正式包**：`packages/com.piliplus.ios6_1.4.0_iphoneos-arm.deb`，**2,397,262 B**，SHA-256 `bcf0d0cdd381c7e7b0a09c9e03d111c99c98f69eadbff62f41dfe7bf4aa859eb`；`CFBundleVersion=9`。
 
 ### v1.3.2：搜索页打磨 + 新图标
 - **搜索初始页卡片化**：页面底 `#F4F4F4`，每个区块为白色直角卡片（左右内缩 12 pt、1 物理像素 `#E5E5E5` 边线、区块间隔 10 pt）；顶部 48 pt 纯白搜索栏（y=0 置顶 + 底部 1 px 分隔线），`#F2F3F5` 可拉伸胶囊输入框 + 自绘放大镜 + 粉色粗体 `搜索` 按钮（58×44 pt，空输入仍自动使用默认词）。`UISearchBar` 实例与返回键/占位符契约保持不变。

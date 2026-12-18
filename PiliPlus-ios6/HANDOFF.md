@@ -5,7 +5,7 @@
 
 ## 0. v1.4.0 速览（最近一轮）
 - 版本 **1.4.0**：`control` / `Resources/Info.plist` 同步，`CFBundleShortVersionString=1.4.0`、`CFBundleVersion=9`。
-- 正式包 `packages/com.piliplus.ios6_1.4.0_iphoneos-arm.deb`，**2,397,254 B**，SHA-256 `1477792a874c6c76accbdba95f71314ba4ff771ea149c28711e3b904971fc163`；归档副本 `.theos/evidence/v1.4.0/com.piliplus.ios6_1.4.0_iphoneos-arm.deb`（同哈希）。
+- 正式包 `packages/com.piliplus.ios6_1.4.0_iphoneos-arm.deb`，**2,397,262 B**，SHA-256 `bcf0d0cdd381c7e7b0a09c9e03d111c99c98f69eadbff62f41dfe7bf4aa859eb`；归档副本 `.theos/evidence/v1.4.0/com.piliplus.ios6_1.4.0_iphoneos-arm.deb`（同哈希）。
 - 装机校验：设备 `/Applications/PiliPlusIOS6.app/PiliPlusIOS6` SHA-256 `a795c339…89ad5`（4,158,688 B）= 正式 deb 内二进制。
 - 双模式 `verify.sh` 均 PASS（`build_mode=0 PPAutotestRunner=0 trigger=0` / `build_mode=1 PPAutotestRunner=2 trigger=1`），新增直播 4 组预渲染位图门禁与 1.4.0 版本一致性门禁。
 - 真机验收：`live_home 30/30`、`live_poc 16/16`、`live_ui 16/16`、`live_settings 8/8`、`bugfix 19/19`、`switch5 9/9`、`v132 20/20`、`v121 34/34`、`v120 41/41`；CrashReporter 新增 **0**（本轮修复了自测脚本 KVC 缺陷造成的 3 次崩溃，之后全绿）。
