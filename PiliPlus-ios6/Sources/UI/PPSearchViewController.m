@@ -8,6 +8,7 @@
 #import "PPVideoDetailViewController.h"
 #import "PPSpaceViewController.h"
 #import "PPImageCache.h"
+#import "PPVideoAccelCache.h"
 #import "PPImageView.h"
 #import "PPPreferences.h"
 #import "PPHotSearchRankViewController.h"
@@ -562,6 +563,15 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
                     strongSelf->_hasMore = NO;
                 }
                 [strongSelf reloadData];
+                NSInteger pcount = MIN((NSInteger)[strongSelf->_items count], 8);
+                for (NSInteger pi = 0; pi < pcount; pi++) {
+                    PPFeedVideoItem *pitem = [strongSelf->_items objectAtIndex:pi];
+                    if ([pitem.pic length] > 0) {
+                        [[PPImageCache sharedCache] prefetchImageURLString:pitem.pic
+                            width:(strongSelf->_doubleColumn ? 300 : 240)
+                           height:(strongSelf->_doubleColumn ? 188 : 150)];
+                    }
+                }
                 if (result.apiCode != 0) {
                     [strongSelf->_stateFooter setState:PPStateFooterFailed text:@"搜索失败，点击重试"];
                 } else if (strongSelf->_hasMore) {
@@ -966,6 +976,8 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
 - (void)didReceiveMemoryWarning {
     [super didReceiveMemoryWarning];
     [[PPImageCache sharedCache] clearMemoryCache];
+    [[PPVideoAccelCache sharedCache] clearRAMCache];
+    [[PPVideoAccelCache sharedCache] cancelPrefetches];
 }
 
 @end

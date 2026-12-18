@@ -4,6 +4,7 @@
 #import "PPImageCache.h"
 #import "PPPreferences.h"
 #import "PPVideoAccelCache.h"
+#include <malloc/malloc.h>
 
 #ifdef ENABLE_AUTOTEST
 #import "PPAutotestRunner.h"
@@ -83,6 +84,9 @@ static void PPAppendLogLine(NSString *line) {
 - (void)applicationDidReceiveMemoryWarning:(UIApplication *)application {
     (void)application;
     [[PPImageCache sharedCache] clearMemoryCache];
+    [[PPVideoAccelCache sharedCache] clearRAMCache];
+    [[PPVideoAccelCache sharedCache] cancelPrefetches];
+    malloc_zone_pressure_relief(malloc_default_zone(), 0);
 }
 
 @end

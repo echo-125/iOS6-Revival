@@ -8,6 +8,7 @@
 @property (nonatomic, assign, readonly) NSUInteger byteLength;
 @property (nonatomic, assign, readonly) BOOL jpegMagicOK;
 @property (nonatomic, strong, readonly) UIImage *image;
+@property (nonatomic, strong, readonly) NSData *rawData;
 @property (nonatomic, assign, readonly) NSTimeInterval decodeMilliseconds;
 @property (nonatomic, assign, readonly) BOOL memoryCacheHit;
 @property (nonatomic, assign, readonly) BOOL diskCacheHit;
@@ -30,7 +31,20 @@
                                     forceReload:(BOOL)forceReload
                                          error:(NSError **)error;
 
+- (PPImageFetchResult *)fetchImageDataFromSourceURL:(NSString *)sourceURL
+                                         width:(NSInteger)width
+                                        height:(NSInteger)height
+                                    forceReload:(BOOL)forceReload
+                                         error:(NSError **)error;
+- (UIImage *)decodeImageResult:(PPImageFetchResult *)result width:(NSInteger)width height:(NSInteger)height;
 - (UIImage *)imageForURLString:(NSString *)urlString;
+// v1.3.1: low-priority prefetch (JSON arrival / scroll-ahead).
+- (void)prefetchImageURLString:(NSString *)urlString width:(NSInteger)width height:(NSInteger)height;
+- (void)prefetchAvatarURLString:(NSString *)urlString diameter:(CGFloat)diameter;
+- (void)cancelPrefetches;
+- (BOOL)beginInFlightForNormalizedURL:(NSString *)normalizedURL;
+- (void)endInFlightForNormalizedURL:(NSString *)normalizedURL;
+- (BOOL)isInFlightForNormalizedURL:(NSString *)normalizedURL;
 - (void)storeImage:(UIImage *)image forURLString:(NSString *)urlString;
 // v1.2.0 (audit P2-4): CPU pre-clipped circular avatar bitmap rendered once on
 // the background fetch queue. Returned image is already round, so views never

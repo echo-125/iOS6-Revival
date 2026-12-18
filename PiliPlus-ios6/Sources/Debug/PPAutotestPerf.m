@@ -4,12 +4,14 @@
 #import "PPAutotestLog.h"
 #import "PPFeedAPI.h"
 #import "PPImageCache.h"
+#import "PPImageView.h"
 #import "PPNetworkClient.h"
 #import "LegacyNetworkKit.h"
 #import "PPPlayerController.h"
 #import "PPPreferences.h"
 #import "PPProcessMetrics.h"
 #import "PPRootTabBarController.h"
+#import "PPHomeViewController.h"
 #import "PPVideoAPI.h"
 #import "PPVideoAccelCache.h"
 #import "PPVideoDetailViewController.h"
@@ -71,6 +73,10 @@ void PPPerfTraceEnd(void) {
 
 @interface PPVideoDetailViewController (PPPerfPrivate)
 - (void)loadVideoWithBVID:(NSString *)bvid aid:(long long)aid cid:(long long)cid;
+@end
+
+@interface PPVideoAccelCache (PPPerfRAMCompat)
+- (unsigned long long)currentRAMUsageBytes;
 @end
 
 @interface PPAutotestPerf () {
@@ -405,6 +411,119 @@ void PPPerfTraceEnd(void) {
     preferences.autoPlayNext = oldNext;
 }
 
+- (void)runSwitchAfterWatch4sBenchmark {
+    UINavigationController *nav = [self homeNavigationController];
+    if (nav == nil) return;
+    PPPreferences *prefs = [PPPreferences sharedPreferences];
+    BOOL oldResume = prefs.autoResume;
+    BOOL oldNext = prefs.autoPlayNext;
+    prefs.autoResume = NO;
+    prefs.autoPlayNext = YES;
+    NSString *bvid = @"BV16EmUz3EH1";
+    PPVideoViewInfo *seed = [[PPVideoAPI sharedAPI] viewInfoForBVID:bvid error:NULL];
+    double firstTotal = 0.0;
+    PPVideoDetailViewController *detail = [self startupWithBVID:bvid aid:seed.aid cid:seed.cid qn:64 cacheCold:NO nav:nav totalMsOut:&firstTotal];
+    if (detail != nil) {
+        PPPlayerController *player = [detail valueForKey:@"_player"];
+        dispatch_sync(dispatch_get_main_queue(), ^{ [player play]; });
+        [NSThread sleepForTimeInterval:4.0];
+        NSArray *related = [[PPVideoAPI sharedAPI] relatedVideosForBVID:bvid error:NULL];
+        PPFeedVideoItem *nextItem = nil;
+        for (PPFeedVideoItem *item in related) {
+            if ([item.bvid length] > 0 && ![item.bvid isEqualToString:bvid]) { nextItem = item; break; }
+        }
+        if (nextItem != nil) {
+            PPPerfTraceBegin(@"switch_watch4s_qn64");
+            CFAbsoluteTime st = CFAbsoluteTimeGetCurrent();
+            dispatch_sync(dispatch_get_main_queue(), ^{ [detail loadVideoWithBVID:nextItem.bvid aid:nextItem.aid cid:nextItem.cid]; });
+            BOOL ok = [self waitUntil:^BOOL{ return [detail.bvid isEqualToString:nextItem.bvid] && detail.playerReady; } timeout:48.0];
+            double ms = (CFAbsoluteTimeGetCurrent() - st) * 1000.0;
+            PPPerfLog(@"PERF_SWITCH_WATCH4 qn=64 ready=%d total_ms=%.1f route=%@ quality=%@ rss_mb=%.1f", ok?1:0, ms, detail.currentRouteName, detail.displayedQualityLabel, [PPProcessMetrics residentMegabytes]);
+            PPPerfTraceEnd();
+            [_runner check:@"perf_switch_watch4" condition:ok detail:[NSString stringWithFormat:@"ms=%.1f", ms]];
+        }
+    }
+    [self popDetail:nav];
+    prefs.autoResume = oldResume;
+    prefs.autoPlayNext = oldNext;
+}
+
+- (void)runHomeFirstScreenBenchmark {
+    UINavigationController *nav = [self homeNavigationController];
+    if (nav == nil) return;
+    PPHomeViewController *home = [nav.viewControllers objectAtIndex:0];
+    PPPreferences *prefs = [PPPreferences sharedPreferences];
+    BOOL oldDouble = [prefs isDoubleColumnForChannel:PPLayoutChannelRecommend];
+    [prefs setDoubleColumn:YES forChannel:PPLayoutChannelRecommend];
+    [[PPImageCache sharedCache] clearMemoryCache];
+    [[PPImageCache sharedCache] clearDiskCache];
+    [NSThread sleepForTimeInterval:0.8];
+    PPPerfTraceBegin(@"home_firstscreen");
+    CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [home selectChannel:0];
+        [home reloadForLayoutChange];
+    });
+    __block NSInteger loaded = 0;
+    BOOL done = [self waitUntil:^BOOL{
+        __block NSInteger count = 0;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UITableView *table = [home valueForKey:@"_tableView"];
+            [table layoutIfNeeded];
+            NSArray *cells = [table visibleCells];
+            for (UITableViewCell *cell in cells) {
+                if ([cell isKindOfClass:NSClassFromString(@"PPVideoGridCell")]) {
+                    PPImageView *left = [cell valueForKey:@"_leftCover"];
+                    PPImageView *right = [cell valueForKey:@"_rightCover"];
+                    if (left.image != nil) count += 1;
+                    if (right.image != nil) count += 1;
+                    if (count >= 6) break;
+                }
+            }
+        });
+        loaded = count;
+        return count >= 6;
+    } timeout:20.0];
+    double ms = (CFAbsoluteTimeGetCurrent() - start) * 1000.0;
+    PPPerfLog(@"PERF_HOME_FIRSTSCREEN ready=%d loaded=%ld total_ms=%.1f rss_mb=%.1f", done?1:0, (long)loaded, ms, [PPProcessMetrics residentMegabytes]);
+    PPPerfTraceEnd();
+    [_runner check:@"perf_home_firstscreen" condition:done detail:[NSString stringWithFormat:@"ms=%.1f loaded=%ld", ms, (long)loaded]];
+    // Scroll away and back: with a larger RAM pool, returning to the top should be instant.
+    __block double backMs = -1.0;
+    __block BOOL backOK = NO;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        UITableView *table = [home valueForKey:@"_tableView"];
+        [table setContentOffset:CGPointMake(0.0, 900.0) animated:NO];
+        [table layoutIfNeeded];
+    });
+    [NSThread sleepForTimeInterval:0.2];
+    CFAbsoluteTime backStart = CFAbsoluteTimeGetCurrent();
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        UITableView *table = [home valueForKey:@"_tableView"];
+        [table setContentOffset:CGPointZero animated:NO];
+        [table layoutIfNeeded];
+    });
+    backOK = [self waitUntil:^BOOL{
+        __block NSInteger count = 0;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UITableView *table = [home valueForKey:@"_tableView"];
+            for (UITableViewCell *cell in [table visibleCells]) {
+                if ([cell isKindOfClass:NSClassFromString(@"PPVideoGridCell")]) {
+                    PPImageView *left = [cell valueForKey:@"_leftCover"];
+                    PPImageView *right = [cell valueForKey:@"_rightCover"];
+                    if (left.image != nil) count += 1;
+                    if (right.image != nil) count += 1;
+                }
+            }
+        });
+        return count >= 6;
+    } timeout:10.0];
+    backMs = (CFAbsoluteTimeGetCurrent() - backStart) * 1000.0;
+    PPPerfLog(@"PERF_HOME_SCROLLBACK ready=%d ms=%.1f rss_mb=%.1f", backOK?1:0, backMs, [PPProcessMetrics residentMegabytes]);
+    [_runner check:@"perf_home_scrollback" condition:backOK detail:[NSString stringWithFormat:@"ms=%.1f", backMs]];
+    [prefs setDoubleColumn:oldDouble forChannel:PPLayoutChannelRecommend];
+}
+
 - (void)runNetworkProbeWithRunner:(PPAutotestRunner *)runner {
     _runner = runner;
     NSArray *items = [self collectHomeItems];
@@ -470,6 +589,27 @@ void PPPerfTraceEnd(void) {
     PPPerfLog(@"PERF_HOST_SUMMARY ok=%lu/%lu identical_pairs=%lu/20", (unsigned long)successes, (unsigned long)attempts, (unsigned long)identical);
     [_runner check:@"perf_image_host_equivalence" condition:(attempts == 30 && successes == 30 && identical == 20) detail:[NSString stringWithFormat:@"ok=%lu/%lu same=%lu", (unsigned long)successes, (unsigned long)attempts, (unsigned long)identical]];
 }
+- (void)runMemoryWarningBenchmark {
+    UIApplication *app = [UIApplication sharedApplication];
+    id<UIApplicationDelegate> delegate = app.delegate;
+    NSUInteger imageBefore = [[PPImageCache sharedCache] currentMemoryUsageBytes];
+    PPVideoAccelCache *vcache = [PPVideoAccelCache sharedCache];
+    unsigned long long videoBefore = [vcache respondsToSelector:@selector(currentRAMUsageBytes)] ? [vcache currentRAMUsageBytes] : 0;
+    double rssBefore = [PPProcessMetrics residentMegabytes];
+    if ([delegate respondsToSelector:@selector(applicationDidReceiveMemoryWarning:)]) {
+        [delegate applicationDidReceiveMemoryWarning:app];
+    }
+    [NSThread sleepForTimeInterval:0.15];
+    double rssAfter = [PPProcessMetrics residentMegabytes];
+    NSUInteger imageAfter = [[PPImageCache sharedCache] currentMemoryUsageBytes];
+    unsigned long long videoAfter = [vcache respondsToSelector:@selector(currentRAMUsageBytes)] ? [vcache currentRAMUsageBytes] : 0;
+    PPPerfLog(@"PERF_MEMWARN image_before=%lu video_before=%llu rss_before=%.1f image_after=%lu video_after=%llu rss_after=%.1f rss_drop=%.1f",
+              (unsigned long)imageBefore, videoBefore, rssBefore, (unsigned long)imageAfter, videoAfter, rssAfter, rssBefore - rssAfter);
+    [_runner check:@"perf_memwarn_image_cleared" condition:(imageAfter == 0) detail:[NSString stringWithFormat:@"%lu->%lu", (unsigned long)imageBefore, (unsigned long)imageAfter]];
+    [_runner check:@"perf_memwarn_video_ram_cleared" condition:(videoAfter == 0) detail:[NSString stringWithFormat:@"%llu->%llu", videoBefore, videoAfter]];
+    [_runner check:@"perf_memwarn_rss_no_growth" condition:(rssAfter <= rssBefore + 0.5) detail:[NSString stringWithFormat:@"%.1f->%.1f", rssBefore, rssAfter]];
+}
+
 - (void)runWithRunner:(PPAutotestRunner *)runner {
     _runner = runner;
     curl_version_info_data *version = curl_version_info(CURLVERSION_NOW);
@@ -477,7 +617,10 @@ void PPPerfTraceEnd(void) {
     PPPerfLog(@"PERF_RUNTIME curl=%@ http2=%d features=0x%lx", version && version->version ? [NSString stringWithUTF8String:version->version] : @"?",
               (features & CURL_VERSION_HTTP2) ? 1 : 0, features);
     [self runImageBenchmark];
+    [self runHomeFirstScreenBenchmark];
     [self runVideoBenchmark];
+    [self runSwitchAfterWatch4sBenchmark];
+    [self runMemoryWarningBenchmark];
 }
 
 @end

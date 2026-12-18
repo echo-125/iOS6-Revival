@@ -1,49 +1,46 @@
 # HANDOFF — PiliPlus-ios6 接手快照
 
-> 更新：2026-12-18 · 版本 **v1.3.0（真机数据驱动性能优化，正式封版）** · 工作分支 `perf/v1.3.0` · 指定基线 `a9edea9`。
+> 更新：2026-12-18 · 版本 **v1.3.1（以空间换时间加载优化，正式封版）** · 分支 `perf/v1.3.0` · 基线 `49caac48`。
 
 ## 1. 当前状态
-- 版本：**1.3.0**（`control` / `Resources/Info.plist` 同步，CFBundleVersion=6）。
-- 依赖：`LegacyNetworkKit` 保持 **`eb85009`**，本轮最终零改动；共享 CA 实验已回退，未启用 SSL_SESSION 共享。
-- 正式包：`packages/com.piliplus.ios6_1.3.0_iphoneos-arm.deb`，**2,262,222 B**，SHA-256 `3d41979d8d46f49074e45b0326aa1fb7a1d44851b31c02b6e162ae4e2f17659a`。归档 `.theos/evidence/v1.3.0/PiliPlusIOS6_1.3.0_release.deb`。
-- 自测包：`.theos/evidence/v1.3.0/PiliPlusIOS6_1.3.0_autotest.deb`；双模式 verify 五项门禁与 8 类禁用符号全 0。
-- 真机 `192.168.1.101`：已安装正式版 1.3.0，trigger 已清，`uiopen piliplus://` 前台运行（`UIKitApplication:com.piliplus.ios6[0x78f2]`）；账号文件 MD5 `220a53f23b0e1efe0c1cb17f1a925745`、1392 B，与基线一致。
-- 本地提交见 `git log -1`；未 `git push`，未关机。
+- 版本：**1.3.1**（`control` / `Resources/Info.plist` 同步，CFBundleVersion=7）。
+- 依赖：`LegacyNetworkKit` 保持 **`eb85009`**，本轮最终零改动（无独立 LNK Commit）。
+- 正式包：`packages/com.piliplus.ios6_1.3.1_iphoneos-arm.deb`，**2,275,462 B**，SHA-256 `cf870a52b7ca634514dd66c0ffc9852e4166f604d9089eb7205c2c48bc528aa1`。归档 `.theos/evidence/v1.3.1/PiliPlusIOS6_1.3.1_release.deb`。
+- 自测包：`.theos/evidence/v1.3.1/PiliPlusIOS6_1.3.1_autotest.deb`；双模式 verify 五门禁全绿，8 类禁用符号全 0。
+- 真机 `192.168.1.101`：正式版 1.3.1 已安装，trigger 已清，`uiopen piliplus://` 前台（`UIKitApplication:com.piliplus.ios6[0xd93]`）；账号文件 MD5 `220a53f23b0e1efe0c1cb17f1a925745`、1392 B 不变；装机后 CrashReporter 新增 0。
+- 本地提交见 `git log -1`；`git status --short` 为空；未 `git push`，未关机。
 
-## 2. v1.3.0 保留的性能改动
-1. **列表标识透传 + 并行取流**：首页、搜索、动态、历史/稍后再看/收藏、UP 空间、相关推荐把已有 `aid + cid` 传入详情；t=0 并发 `/view` 与 `playurl`，结果按 cid/qn 校验后消费。URL Scheme 或缺 cid 入口走原串行路径。
-2. **热 playurl 缓存**：`PPVideoAPI` 内存缓存 600s，键为 `bvid + cid + 请求 qn + activeAccountKey`，最多 32 项并修剪到 24；仅缓存可播放结果，任何播放失败立即删除对应项。
-3. **图片场景化体积**：单列 120×72pt 使用 `@240w_150h_1c_75q.jpg`，双列 148×92pt 使用 `@300w_188h_1c_75q.jpg`；头像保持 96/160，查看器保持 640 默认质量。
-4. **后台真实解码**：ImageIO 创建图像后在后台位图上下文展开；内存成本按真实位图字节数计算。主线程赋图约 0.8ms/张，头像仍后台圆形预裁剪。
-5. **图片队列**：`PPImageView` 6 并发高优先级 operation，复用先 cancel，URL + diameter + `_requestGeneration` 三重防旧回调。全局 4/6 下载信号量实验负收益，未保留。
-6. **并行初始化安全**：`PPVideoAPI` 与 `PPNetworkClient` 单例初始化加 `@synchronized`。
+## 2. v1.3.1 保留的改动
+1. **视频 RAM LRU**：`PPVideoAccelCache` 新增 24 MB 分块 RAM LRU（256KB 对齐、每 key 最多接收 4 MB、`clearRAMCache`），热起播/Seek 先走内存，磁盘记账/串行 I/O/2MB 在途预算保持。
+2. **2 MB 头部预取 + 代理无缝续流**：`PPVideoDetailViewController` 在当前 Ready 后（及相关到达时）预测下一 P/相关推荐 playurl 并预拉 2 MB 头部；`PPVideoProxyServer` 对完整声明 206 的 Range 先发送缓存前缀，再用 `bytes=(start+served)-end` 续传，永不截断 206。
+3. **预取生命周期**：仅 Ready 后触发；退出详情/Seek/失败/内存警告取消；关闭自动连播时只解析 playurl 不预拉头部。
+4. **图片 48 MB 池**：`PPImageCache` 内存池默认 48MB/300 项，真实位图字节 O(1) 记账；`PPImageView` 拆为 10 并发下载队列 + 3 并发 ImageIO 解码队列，复用取消；JSON 结果与滚动前瞻低优先级预取，in-flight URL 去重。
+5. **内存安全阀**：`PPAppDelegate` 与全部列表/详情控制器 `didReceiveMemoryWarning` 清空图片池、视频 RAM、取消预取并 `malloc_zone_pressure_relief`。
 
-## 3. 3 轮中位数摘要
-- 图片冷前 6：`1539.9 → 1160.3 ms`；P50 `1452.6 → 1035.4 ms`；P90 `1571.3 → 1205.4 ms`；总时长基本持平。
-- 图片磁盘热：P50 `127.1 → 116.1 ms`；主线程累计 `159.4 → 23.6 ms`；冷/热峰值 RSS `29.8/29.6 → 24.2/23.2 MB`。
-- 360P 热起播：`1253.6 → 834.3 ms`（-33.4%）；720P 热起播：`938.7 → 877.3 ms`（-6.5%）。
-- 冷起播端到端未提升（360P 1789.4→1906.0ms、720P 1515.5→1698.7ms），但 playurl 阶段 360P `540.0→315.5ms`、720P `286.8→229.5ms`；后段媒体网络波动已诚实披露。
-- 切集 `3638.1 → 3637.9 ms` 持平；Seek 约 `912.0 → 872.5 ms`（基线一轮超时，取两次有效值）。
+## 3. 最终 3 轮中位数（baseline3 vs final3）
+- 图片冷前 6：`1032.2 → 745.2 ms`（-27.8%）；冷 30 张：`1728.8 → 1660.7 ms`（-3.9%）；冷 P50：`1032.2 → 964.9 ms`（-6.5%）；冷首张：`673.8 → 641.5 ms`（-4.8%）；磁盘热 30 张 `174.2 → 184.4 ms` 持平。
+- 体感双列首页首屏 6 张：`1685.8 → 1459.3 ms`（-13.4%）；滚走回顶 14–15ms。
+- 360P 冷起播：`1889.5 → 1627.7 ms`（-13.9%）；360P 热：`961.2 → 1062.9 ms`（+10.6%，CDN 波动）；720P 冷 `1554.1 → 2450.2 ms`、热 `898.7 → 1212.6 ms`（本轮 CDN 明显变慢，未提升）。
+- 观看 4 秒后预测切集：`3975.6 → 1825.2 ms`（-54.1%）；原生立即切集 `3650.6 → 4743.8 ms`（无预取窗口，CDN 503/慢节点影响，未提升）；Seek `1044.2 → 1102.5 ms` 基本持平。
+- 内存警告：图片 RAM 8.60MB→0、视频 RAM 6.29MB→0、RSS 62.9→55.9MB（-7.0MB）。
 
-## 4. 实验取舍
-- **回退**：共享 X509_STORE（API 握手 43.8→44.8ms，图片 43.0→44.9ms，无收益）；Host 归一（30/30 为 200 但总耗时无显著收益）；回环保活（Range 序列异常且切集退化）；全局 4/6 下载限流；ShouldCache 单用/加位图复制（主线程或热缓存总耗时退化）。
-- **不可行**：运行时 libcurl 8.23.0 `CURL_VERSION_HTTP2=0`，无 HTTP/2 可测路径。
-- **不冒险**：不共享 SSL_SESSION，不改变独立 SSL_CTX + 递归锁 DNS 共享；不做 CDN Host 改写，Akamai/mcdn 红线不变。
-- **原本已有**：回环 TCP_NODELAY、健康 replaceCurrentItemWithPlayerItem、完整 Range 才 206、缓存增量记账和 1MB 在途上限，均未重复改造。
+## 4. 瓶颈与取舍
+- 3,638 ms 切集主因不是 `resetPlayerInstance`（约 4–10ms）或 playurl（缓存命中约 10–200ms），而是 prepare 后 AVPlayer 多段 Range（0-1、0-N、786432-N、1507328-N、196608-1507327 等）逐条等待上游 CDN；预测预取可显著缓解（watch4 -54%），但无预取窗口的立即切集仍受 CDN 主导。
+- 图片瓶颈为下载等待与解码绑在 6 槽 + 10MB 旧内存池 + Cell 上屏才请求；双队列/48MB/预取/in-flight 去重后首屏与 P50 改善，但冷 CDN 首包仍约 640ms。
+- 回退：4 MB 预取（过慢拖慢切换）、起播前预取（抢占媒体线程）、过小缓存前缀续流、mapped 图片 I/O（小文件变慢）；v1.3.0 已淘汰的共享 CA/HTTP2/Host 归一/回环保活/全局限流未重走。
 
-## 5. 最终验收
-- `bugfix` 19/19：drops=0、max_main_wait=5ms、peak_rss=44.6MB。
-- `switch5` 9/9：peak=34.9MB、Δ2→5=1.3MB、active=0。
-- `v121` 34/34、`v120` 41/41、`v111` 12/12、`hotstart` 7/7（2283/948ms）、`failover` 6/6、`screens` 7/7（24 张截图）。
-- 3+3 perf 与上述模式 CrashReporter 新增均 0。
+## 5. 回归
+- `bugfix` 19/19：`drops=0 unrecovered=0 max_main_wait=7ms peak_rss=61.9MB`；
+- `switch5` 9/9：`peak=48.1MB delta2to5=9.1MB depth=2→1 active=0`；
+- `v121` 34/34、`v120` 41/41、`v111` 12/12（live=0）、`hotstart` 7/7、`failover` 6/6、`screens` 7/7（24 张）；
+- `perf` 最终 3 轮各 17/17（含内存警告 3 断言）；所有模式与装机后 CrashReporter 新增 0。
 
 ## 6. 证据与文档
-- 完整报告：`.theos/evidence/v1.3.0/V1_3_0_PERF_REPORT.md`。
-- 基线：`baseline3/perf_run{1,2,3}/`；优化：`optimized/perf_run{1,2,3}/`；逐段统计：`perf_parsed.json`、`perf_median.txt`。
-- 负收益实验日志：netprobe CA、Host 归一、回环保活、4/6 限流、ShouldCache 均保留在 `.theos/evidence/v1.3.0/`。
-- 截图：`optimized/piliplus_shots/`（24 张，已核对无糊图/布局退化）。
+- 完整报告：`.theos/evidence/v1.3.1/V1_3_1_PERF_REPORT.md`。
+- 数据：`baseline3/run{1,2,3}`、`final3/run{1,2,3}`、`perf_medians.json`、`regression/mode_*`、`verify_*.txt`、`device_*.txt`。
+- 文档：`docs/ARCHITECTURE.md`、`docs/FEATURE_SCOPE.md`、`docs/LESSONS_AND_GUARDRAILS.md`、`docs/BENCHMARKS_AND_RELEASE.md`、`docs/DEV_AND_TESTING.md`。
 
-## 7. 红线与下一轮
-- 直播 PoC 继续延后；不改搜索页或其他 UI；不做永久裁剪功能。
-- 不改其他子项目、根 scripts/docs、flutter；不读取/覆盖账号文件内容；不输出 Cookie/Token；不 `git push`，不关机。
-- 若继续优化，优先剖析冷起播后段媒体 Range 与 CDN 波动，不要重新引入已证伪的 CA/Host/回环保活/全局限流方案。
+## 7. 红线
+- 直播 PoC 延后；不改搜索页布局/图标或其他 UI；不做永久裁剪功能；不动其他子项目、根 scripts/docs、flutter。
+- 不读取/覆盖账号文件内容；不输出 Cookie/Token；不 `git push`，不关机。
+- 不得重新引入已证伪实验；代理严格完整 Range 声明 + 无缝续流，禁止截断 206；内存警告必须释放全部新增 RAM。

@@ -6,6 +6,7 @@
 #import "PPPersonalAPI.h"
 #import "PPImageView.h"
 #import "PPImageCache.h"
+#import "PPVideoAccelCache.h"
 #import "PPSettingsViewController.h"
 #import "PPAccountManagerViewController.h"
 #import "PPTVLoginViewController.h"
@@ -263,6 +264,8 @@
 - (void)didReceiveMemoryWarning {
     [super didReceiveMemoryWarning];
     [[PPImageCache sharedCache] clearMemoryCache];
+    [[PPVideoAccelCache sharedCache] clearRAMCache];
+    [[PPVideoAccelCache sharedCache] cancelPrefetches];
 }
 
 

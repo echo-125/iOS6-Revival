@@ -8,7 +8,7 @@
 | 3 | 签名 | `ldid` 输出 `Hash choices=sha1` |
 | 4 | 禁用符号 | `NSURLSession`、`MPRemoteCommandCenter`、`UIVisualEffectView`、`NSLayoutConstraint`、`CIQRCodeGenerator`、`UIAlertController`、`WKWebView`、`NSProgress` 计数全 0 |
 | 5 | 包格式 | `.deb` 的 `data.tar.gz` 为 gzip；`ca-bundle.crt` 随包；`LegacyNetworkKit` 静态链接 |
-- 额外：`ENABLE_AUTOTEST=0` 时无测试符号（`PPAutotestRunner=0`、`trigger=0`）；`player_*` 图标/scrims/占位图/tab_selection 随包；`control` 与 `Info.plist` 版本一致（v1.3.0）；`Info.plist CFBundleVersion=6`。
+- 额外：`ENABLE_AUTOTEST=0` 时无测试符号（`PPAutotestRunner=0`、`trigger=0`）；`player_*` 图标/scrims/占位图/tab_selection 随包；`control` 与 `Info.plist` 版本一致（v1.3.1）；`Info.plist CFBundleVersion=7`。
 - 资源门禁：`python scripts/make_assets.py` 自动 `verify_fullscreen_glyphs()`（四边中点 alpha==0、臂长 25–28%、缺口 ≥40%）；`v120` 真机再读包内图标校验中点像素。
 
 ## 2. 防回归铁律（现象 → 根因 → 现行防护）
@@ -77,3 +77,12 @@
 - **过期任务必须有代际保护**：`PPImageView` 6 并发 operation，复用先 cancel；主线程回调同时核对 URL、avatarDiameter 与 `_requestGeneration`，防止同 URL 快速复用时旧 operation 误清新任务。
 - **Range 与缓存铁律不变**：仍仅完整覆盖请求 Range 才本地 206；`_cachedBytes` 增量记账、私有串行 I/O、1MB 在途上限均未改变。回环保活实验会改变 AVPlayer Range 序列且负收益，响应继续使用 `Connection: close`。
 - **实验回退证据**：共享 CA 微基准无收益；libcurl `CURL_VERSION_HTTP2=0`；Host 归一 30/30 为 200 但总耗时无显著变化；4/6 全局下载信号量均恶化总耗时；上述改动均不得仅凭理论优势重新引入。
+
+## 7. v1.3.1 空间换时间防回归
+- **内存安全阀必做**：48 MB 图片池 + 24 MB 视频 RAM LRU + 预取队列必须在 `applicationDidReceiveMemoryWarning:` 与所有控制器 `didReceiveMemoryWarning` 中立即清空/取消；perf 断言图片 `currentMemoryUsageBytes==0`、视频 `currentRAMUsageBytes==0`（实测 RSS 62.9→55.9MB）。
+- **代理续流不得截断 206**：缓存前缀续流必须声明完整请求 Range 的 `Content-Length` 与 `Content-Range: bytes start-end/total`，先发前缀，再以 `bytes=(start+served)-end` 上游续传；前缀太小（<128KB 且未过半）必须直接走上游，避免额外 Range。
+- **RAM 前缀可被完整预取替换**：`bytes=0-1` 代理先写入 2 字节时，后续 2 MB 预取必须可重置该 key 的顺序前缀，否则会出现 `served=2` 的伪命中。
+- **预取时机**：禁止在当前视频 Ready 前并发拉 2 MB 头部（实测抢占媒体线程使 720P 冷启退化到 3.2s）；必须 Ready 后触发、详情退出/Seek/失败取消；关闭自动连播只解析 playurl。
+- **4 MB 预取已证伪**：完成过慢且拖慢切换（watch4 3507ms），保持 2 MB 窗口；图片 mapped I/O 对小 JPEG 变慢，保持普通读取。
+- **图片 in-flight 去重**：预取与可见 Cell 共用 `_inFlightKeys`，避免重复下载；取消预取必须同时清空 in-flight 标记，防止等待者死锁（超时 5s 兜底）。
+- **禁止重走已淘汰路线**：共享 X509_STORE、回环 Keep-Alive、Host 归一、HTTP/2、全局 4/6 下载限流在 v1.3.0 已证伪，不得仅凭理论再次引入。

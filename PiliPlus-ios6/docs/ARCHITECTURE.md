@@ -1,7 +1,7 @@
 # ARCHITECTURE — 架构与协议设计
 
-> 适用版本：PiliPlus-ios6 **v1.3.0**（armv7 / iOS 6.1.3）。
-> 依赖基线：`LegacyNetworkKit` 保持 `eb85009`（v1.3.0 零改动；共享 CA 实验无收益已回退）。
+> 适用版本：PiliPlus-ios6 **v1.3.1**（armv7 / iOS 6.1.3）。
+> 依赖基线：`LegacyNetworkKit` 保持 `eb85009`（v1.3.0/v1.3.1 零改动；共享 CA 实验无收益已回退）。
 
 ## 1. 目录与模块职责
 | 目录 | 职责 |
@@ -9,8 +9,8 @@
 | `Sources/App/` | `main.m`、`PPAppDelegate`：启动、URL Scheme、内存警告、自测触发、启动时应用缓存上限（读 `PPPreferences` 默认 256 MB / 128 MB）。 |
 | `Sources/Core/` | `PPNetworkClient`（LNK 封装）、`PPCookieStore`、`PPWbiSigner`、`PPAppSigner`、`PPRiskInit`、`PPQueryCodec`、`PPProcessMetrics`、`PPPreferences`（按频道排版 + 新默认值）、`PPProgressStore`、`PPHeartbeatManager`、`PPQRCodeGenerator`。 |
 | `Sources/API/` | `PPAPIConstants`、`PPFeedAPI`（v1.2.1：热搜榜单/搜索发现/默认词真实关键词/空间排序 + 自测请求记录）、`PPReplyAPI`（`PPCleanCommentMessage` 表情码清理）、`PPAuthAPI`、`PPDynamicAPI`、`PPProfileAPI`、`PPPersonalAPI`（v1.2.1：稍后再看 WBI 参数与分页/错误码回传）、`PPVideoAPI`（`dimension`）。 |
-| `Sources/Media/` | `PPVideoProxyServer`、`PPVideoAccelCache`（默认 256 MB，无锁磁盘 I/O）、`PPPlayerController`（固定 1.0x，seek/后台看门狗收敛）。 |
-| `Sources/Image/` | `PPImageCache`（场景化 JPG 75q 裁剪、ImageIO 后台位图解码、真实解码字节记账、磁盘 128 MB、后台圆形头像预裁剪）、`PPImageView`（6 并发 operation、复用取消、URL+generation 防过期、`setAvatarURLString:diameter:` 零 layer 圆角）。 |
+| `Sources/Media/` | `PPVideoProxyServer`（完整 206 + 缓存前缀无缝续流）、`PPVideoAccelCache`（256 MB 磁盘 + 24 MB RAM LRU + 2 MB 首部预取）、`PPPlayerController`（固定 1.0x，seek/后台看门狗收敛）。 |
+| `Sources/Image/` | `PPImageCache`（场景化 JPG 75q、48 MB 内存池/真实位图字节 O(1) 记账、ImageIO 后台解码、磁盘 128 MB、JSON/滚动前瞻预取与 in-flight 去重）、`PPImageView`（10 并发下载队列 + 3 并发解码队列、复用取消、URL+generation 防过期、零 layer 圆角头像）。 |
 | `Sources/UI/` | 4-Tab 根控制器与页面；`PPSearchViewController`（v1.2.1 三段式搜索首页 + 搜索按钮/默认词）；`PPHotSearchRankViewController`（完整热搜榜单二级页）；`PPQualityMenuView`（v1.2.1 回调生命周期修复）；`PPStateFooterView`（空 Idle 隐藏）；`PPSpaceViewController`（投稿排序栏）；`PPUserVideoListViewController`（稍后再看分页/刷新/重试）；`PPTheme`（已移除 emojiText 映射）。 |
 | `Sources/Debug/` | 仅 `ENABLE_AUTOTEST=1` 编译：Runner、Phase1A/1B/2/3、Bugfix（`p1`/`switch5`/`hotstart`/`failover`/`qn80`/`screens`/`v120`/`v121`）。 |
 | `scripts/` | 构建、门禁、部署、自测、打包、资源生成（全屏图标像素校验）。 |
@@ -26,7 +26,8 @@
 ### 2.2 视频播放链路
 `PPVideoDetailViewController`：列表已有 `aid + cid` 时在 t=0 并发 `viewInfoForBVID:` 与 `probePlayUrlsWithAid:`（C、A 并发，B 兜底）；无 cid 入口保留 `/view → playurl` 串行回退。`playurl` 结果按 `bvid + cid + qn + activeAccountKey` 内存缓存 10 分钟，播放失败立即失效。随后 `PPVideoProxyServer.registerURLs:` → `PPPlayerController prepareWithURL:` → AVPlayer。
 - 代理：Range 解析；仅缓存**完整覆盖**请求 Range 时本地 206；否则走上游；416/204/HEAD 由 `writeHeadersForResponse:noBody:` 写 `Content-Length: 0`（HEAD 保留长度；416 回填 `Content-Range: bytes */total`）；看门狗读取计数在 `@synchronized(self)` 内快照。
-- 加速缓存：`Library/Caches/PPVideoAccelCache`，256 KB 分块，默认上限 256 MB；`_cachedBytes` 增量记账（`.part` 当次计入、封块只加差值、冷启动对账、周期清扫孤立 part）；所有磁盘 I/O 在私有串行队列 `com.piliplus.ios6.videoaccelcache.io`，全局 `NSLock` 只保护内存状态；在途 `_queuedStoreBytes` 上限 1 MB + 入队前乱序/已封块过滤。
+- 加速缓存：`Library/Caches/PPVideoAccelCache`，256 KB 分块，磁盘默认 256 MB；`_cachedBytes` 增量记账；所有磁盘 I/O 在私有串行队列，全局 `NSLock` 只保护内存状态；在途 `_queuedStoreBytes` 上限 2 MB。v1.3.1 增加 24 MB RAM LRU（256 KB 对齐，每 key 顺序接收上限 4 MB）和 2 MB 头部预取；`clearRAMCache` 只清内存保留磁盘。
+- 代理续流：当 AVPlayer 请求完整声明的 Range 且本地已有缓存前缀（完整覆盖或 >=128 KB/过半）时，先回完整 206 头并立即发送前缀，再从 `start+served` 发起 Range 上游无缝续传；409/错误/超时仍沿用多候选切换。
 - 播放器：全局单例，固定 1.0x；`_seeking` 期间看门狗跳过补 play；进入后台 `applicationDidEnterBackground:` 主动 pause 并清 `_wantsPlayback`；失败/换线 `resetPlayerInstance`。
 - 竖屏/横屏：`PPVideoViewInfo.isPagePortraitAtIndex:` 按分 P 判定；`handlePlayerReady:` 读取 `AVPlayerItemTrack.assetTrack` 的 `naturalSize`+`preferredTransform` 二次校验；`applyPortraitState:` 重算 `_playerContainer/_segment/_infoContainer/_commentsContainer/_commentsTable`。横屏详情 320×180 / 全屏 480×320（旋转 overlay）；竖屏详情 320×250 / 全屏正向 320×480（不旋转），清晰度菜单内嵌当前宿主（window 或 `_fullscreenOverlay`）。
 
@@ -60,7 +61,7 @@
 - API：`Accept-Encoding: gzip`，禁止 `br`。
 - 视频：仅单文件 H.264(`codecid=7`) + AAC 的 `.mp4`；`durl.count==1`；拒绝 FLV/DASH/HEVC/AV1/多段 durl。
 - 画质：只开放 720P/360P；默认请求 360P（qn=16），可切 720P。
-- 图片：强制 HTTPS + JPG 裁剪（单列 `@240w_150h_1c_75q`、双列 `@300w_188h_1c_75q`、动态 `@320w_180h_1c_75q`、头像 `@96w_96h_1c_75q`/`@160w_160h_1c_75q`、查看器 `@640w.jpg`）；ImageIO 后台解码 + 位图展开，主线程不触发惰性 JPEG 解码；`hdslb.com`/`biliimg.com` 不注入 Cookie。
+- 图片：强制 HTTPS + JPG 裁剪（单列 `@240w_150h_1c_75q`、双列 `@300w_188h_1c_75q`、动态 `@320w_180h_1c_75q`、头像 `@96w_96h_1c_75q`/`@160w_160h_1c_75q`、查看器 `@640w.jpg`）；ImageIO 后台解码 + 位图展开，48 MB 内存池与 in-flight URL 去重，内存警告立即清空；`hdslb.com`/`biliimg.com` 不注入 Cookie。
 - 二维码：纯 C 位图，禁止 `CIQRCodeGenerator`。
 - CDN：手动偏好只改写 `upos-*`；Akamai/mcdn Host 永不改写。
 - 未读通知：不调用 `/x/msgfeed/unread`；倍速：不提供。

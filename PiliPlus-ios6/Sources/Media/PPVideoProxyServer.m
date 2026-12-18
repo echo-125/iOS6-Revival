@@ -208,6 +208,7 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
 - (void)start;
 - (void)shutdown;
 - (void)abortAttempt:(NSString *)reason;
+- (void)serveCachedPrefixData:(NSData *)cached cacheStart:(unsigned long long)start cacheEnd:(unsigned long long)end totalLength:(long long)total requested:(NSUInteger)requested;
 @end
 
 @implementation PPVideoProxyServer
@@ -523,6 +524,137 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
     [NSThread detachNewThreadSelector:@selector(run) toTarget:self withObject:nil];
 }
 
+- (BOOL)sendFullRangeHeaders:(unsigned long long)start end:(unsigned long long)end total:(long long)total requested:(NSUInteger)requested {
+    NSMutableString *header = [NSMutableString string];
+    [header appendString:@"HTTP/1.1 206 Partial Content\r\n"];
+    [header appendFormat:@"Content-Type: %@\r\n", _session.contentType.length > 0 ? _session.contentType : @"video/mp4"];
+    [header appendFormat:@"Content-Length: %lu\r\n", (unsigned long)requested];
+    [header appendFormat:@"Content-Range: bytes %llu-%llu/%lld\r\n", start, end, total];
+    [header appendString:@"Accept-Ranges: bytes\r\nConnection: close\r\n\r\n"];
+    int cfd = [self acquireFD];
+    if (cfd < 0) return NO;
+    BOOL ok = PPProxySendAll(cfd, [header UTF8String], [header lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);
+    [self releaseFD];
+    return ok;
+}
+
+// Serve a fully declared 206 response using cached prefix bytes and continue
+// seamlessly from offset (start+served) via a Range request for the remainder.
+// The client always receives exactly requested bytes, never a truncated 206.
+- (void)serveCachedPrefixData:(NSData *)cached cacheStart:(unsigned long long)start cacheEnd:(unsigned long long)end totalLength:(long long)total requested:(NSUInteger)requested {
+    NSUInteger served = (NSUInteger)[cached length];
+    if (served == 0 || served > requested || total <= 0 || end >= (unsigned long long)total) { [self finishOnce]; return; }
+#ifdef ENABLE_AUTOTEST
+    PPPerfTraceMark(@"cache_prefix", [NSString stringWithFormat:@"conn=%lu start=%llu served=%lu requested=%lu", (unsigned long)_connectionID, start, (unsigned long)served, (unsigned long)requested]);
+#endif
+    if (![self sendFullRangeHeaders:start end:end total:total requested:requested]) { [self finishOnce]; return; }
+    int cfd = [self acquireFD];
+    BOOL sent = (cfd >= 0);
+    if (sent) {
+        sent = PPProxySendAll(cfd, [cached bytes], [cached length]);
+        [self releaseFD];
+    }
+    if (!sent) { [self finishOnce]; return; }
+    [_proxy notePartialResponse];
+    [_proxy noteBytesForwarded:(unsigned long long)served];
+    if (served >= requested) {
+        @synchronized (self) { _headersSent = YES; _done = YES; _bytesSent = served; }
+        [self finishOnce];
+        return;
+    }
+    unsigned long long contStart = start + (unsigned long long)served;
+    @synchronized (self) {
+        _headersSent = YES;
+        _sendBody = NO;
+        _upstreamRangeStart = contStart;
+        _upstreamTotalLength = total;
+        _upstreamBytesReceived = 0;
+        _bytesSent = served;
+    }
+    NSArray *candidates = _session.candidateURLs;
+    for (NSUInteger index = 0; index < [candidates count]; index++) {
+        if ([self isCancelled] || [self forcedStop]) break;
+        if ([self peerClosed]) { [self cancelUpstream:@"downstream closed"]; break; }
+        NSString *candidate = [candidates objectAtIndex:index];
+        NSString *rangeHeader = [NSString stringWithFormat:@"bytes=%llu-%llu", contStart, end];
+        dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+        _attemptSemaphore = semaphore;
+        @synchronized (self) {
+            _attemptStart = CFAbsoluteTimeGetCurrent();
+            _windowStart = _attemptStart;
+            _windowBytes = 0;
+            _upstreamStatus = 0;
+            _sendBody = NO;
+        }
+        __weak PPVideoProxyConnection *weakConn = self;
+        LNKMediaStream *stream = [[PPNetworkClient sharedClient]
+            mediaStreamRequestWithURL:candidate
+                                method:@"GET"
+                           rangeHeader:rangeHeader
+                               timeout:5.0
+                           bufferBytes:256 * 1024
+                        connectTimeout:2.5
+                            onResponse:^(LNKMediaResponse *response) {
+                                PPVideoProxyConnection *ss = weakConn;
+                                if (ss == nil) return;
+                                BOOL ok = NO;
+                                long long respTotal = response.contentLength;
+                                unsigned long long respStart = 0;
+                                if ([response.contentRange length] > 0) {
+                                    PPProxyParseContentRange(response.contentRange, &respStart, &respTotal);
+                                }
+                                if (response.statusCode == 206 && respStart == contStart && respTotal > 0) ok = YES;
+                                if (!ok) {
+                                    [ss abortAttempt:[NSString stringWithFormat:@"continuation status %ld start=%llu", (long)response.statusCode, respStart]];
+                                    return;
+                                }
+                                @synchronized (ss) {
+                                    ss->_upstreamStatus = response.statusCode;
+                                    ss->_contentRange = [response.contentRange copy];
+                                    ss->_contentLength = response.contentLength;
+                                    ss->_acceptsRanges = response.acceptsRanges;
+                                    ss->_upstreamRangeStart = respStart;
+                                    ss->_upstreamTotalLength = respTotal;
+                                    ss->_sendBody = YES;
+                                    ss->_headersSent = YES;
+                                }
+#ifdef ENABLE_AUTOTEST
+                                PPPerfTraceMark(@"continuation_response", [NSString stringWithFormat:@"conn=%lu status=%ld start=%llu", (unsigned long)ss->_connectionID, (long)response.statusCode, respStart]);
+#endif
+                            }
+                                onData:^(NSData *chunk) {
+                                    PPVideoProxyConnection *ss = weakConn;
+                                    if (ss != nil) [ss handleData:chunk];
+                                }
+                                onComplete:^(NSError *error) {
+                                    (void)error;
+                                    PPVideoProxyConnection *ss = weakConn;
+                                    if (ss != nil) { @synchronized (ss) { ss->_done = YES; } }
+                                    dispatch_semaphore_signal(semaphore);
+                                }];
+        @synchronized (self) { _stream = stream; }
+        if (stream == nil) continue;
+        while (YES) {
+            long wr = dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)));
+            if (wr == 0) break;
+            if ([self forcedStop] || [self isCancelled]) { [self cancelUpstream:@"proxy stop"]; break; }
+            if ([self peerClosed]) { [self cancelUpstream:@"downstream closed"]; break; }
+            BOOL body = NO;
+            NSTimeInterval attemptStart = 0.0;
+            @synchronized (self) { body = _sendBody; attemptStart = _attemptStart; }
+            if (!body && CFAbsoluteTimeGetCurrent() - attemptStart >= 6.0) {
+                [self abortAttempt:@"continuation startup timeout"];
+                break;
+            }
+        }
+        if ([self forcedStop] || [self isCancelled] || [self peerClosed]) break;
+        BOOL body = NO;
+        @synchronized (self) { body = _sendBody; }
+        if (body) break;
+    }
+    [self finishOnce];
+}
+
 - (void)run {
     @autoreleasepool {
         NSString *request = [self readRequest];
@@ -625,35 +757,74 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
                                                                                 maxLength:requested
                                                                                 outLength:&servedLength
                                                                               totalLength:&totalLength];
-                    if (cached != nil && servedLength == requested && totalLength > 0 &&
+                    if (cached != nil && servedLength > 0 && servedLength <= requested && totalLength > 0 &&
                         cacheEnd < (unsigned long long)totalLength) {
-                    PPProxyATLog(@"PROXY_CACHE_HIT range=%@ start=%llu requested=%lu served=%lu total=%lld", range, cacheStart, (unsigned long)requested, (unsigned long)servedLength, totalLength);
-                    NSMutableString *header = [NSMutableString string];
-                    [header appendString:@"HTTP/1.1 206 Partial Content\r\n"];
-                    [header appendFormat:@"Content-Type: %@\r\n", _session.contentType.length > 0 ? _session.contentType : @"video/mp4"];
-                    [header appendFormat:@"Content-Length: %lu\r\n", (unsigned long)servedLength];
-                    [header appendFormat:@"Content-Range: bytes %llu-%llu/%lld\r\n",
-                        cacheStart, cacheStart + (unsigned long long)servedLength - 1, totalLength];
-                    [header appendString:@"Accept-Ranges: bytes\r\nConnection: close\r\n\r\n"];
-                    int cfd = [self acquireFD];
-                    BOOL ok = (cfd >= 0);
-                    if (ok) {
-                        ok = PPProxySendAll(cfd, [header UTF8String], [header lengthOfBytesUsingEncoding:NSUTF8StringEncoding]) &&
-                             PPProxySendAll(cfd, [cached bytes], [cached length]);
-                        [self releaseFD];
-                    }
-                    if (ok) {
-                        @synchronized (self) { _headersSent = YES; _done = YES; }
-                        [_proxy notePartialResponse];
-                        [_proxy noteBytesForwarded:(unsigned long long)servedLength];
-                        [self finishOnce];
-                        return;
-                    }
-                    [self finishOnce];
-                    return;
+                        PPProxyATLog(@"PROXY_CACHE_HIT range=%@ start=%llu requested=%lu served=%lu total=%lld", range, cacheStart, (unsigned long)requested, (unsigned long)servedLength, totalLength);
+                        if (servedLength == requested) {
+                            NSMutableString *header = [NSMutableString string];
+                            [header appendString:@"HTTP/1.1 206 Partial Content\r\n"];
+                            [header appendFormat:@"Content-Type: %@\r\n", _session.contentType.length > 0 ? _session.contentType : @"video/mp4"];
+                            [header appendFormat:@"Content-Length: %lu\r\n", (unsigned long)servedLength];
+                            [header appendFormat:@"Content-Range: bytes %llu-%llu/%lld\r\n",
+                                cacheStart, cacheStart + (unsigned long long)servedLength - 1, totalLength];
+                            [header appendString:@"Accept-Ranges: bytes\r\nConnection: close\r\n\r\n"];
+                            int cfd = [self acquireFD];
+                            BOOL ok = (cfd >= 0);
+                            if (ok) {
+                                ok = PPProxySendAll(cfd, [header UTF8String], [header lengthOfBytesUsingEncoding:NSUTF8StringEncoding]) &&
+                                     PPProxySendAll(cfd, [cached bytes], [cached length]);
+                                [self releaseFD];
+                            }
+                            if (ok) {
+                                @synchronized (self) { _headersSent = YES; _done = YES; }
+                                [_proxy notePartialResponse];
+                                [_proxy noteBytesForwarded:(unsigned long long)servedLength];
+                                [self finishOnce];
+                                return;
+                            }
+                            [self finishOnce];
+                            return;
+                        }
+                        if (servedLength >= 131072 || (NSUInteger)servedLength * 2 >= requested) {
+                            [self serveCachedPrefixData:cached cacheStart:cacheStart cacheEnd:cacheEnd totalLength:totalLength requested:requested];
+                            return;
+                        }
+                        // Too little prefix: a single upstream request is cheaper
+                        // than opening a continuation Range for the remainder.
                     }
                 }
                 PPProxyATLog(@"PROXY_CACHE_MISS range=%@ start=%llu", range, cacheStart);
+            }
+        }
+
+        // v1.3.1: large open startup Range (bytes=0-N). Wait briefly for the
+        // 2 MB head prefetch, then send the cached prefix immediately and
+        // continue the remaining bytes from the upstream Range seamlessly.
+        if ([_session.cacheKey length] > 0 && [_method isEqualToString:@"GET"] && [range length] > 0) {
+            unsigned long long ls = 0, le = 0; BOOL lHasEnd = NO;
+            if (PPProxyParseByteRange(range, &ls, &le, &lHasEnd) && lHasEnd && le >= ls &&
+                (le - ls + 1) > (unsigned long long)PPProxyMaxCacheServeBytes) {
+                PPVideoAccelCache *pcache = [PPVideoAccelCache sharedCache];
+                if (ls == 0) {
+                    // Prefetch is started only after the current item is ready, so
+                    // a short start-of-file wait cannot delay another startup.
+                    NSTimeInterval waitDeadline = CFAbsoluteTimeGetCurrent() + 0.45;
+                    while (CFAbsoluteTimeGetCurrent() < waitDeadline) {
+                        if ([pcache ramPrefixBytesForMediaKey:_session.cacheKey] >= 512 * 1024) break;
+                        if (![pcache isPrefetchingMediaKey:_session.cacheKey]) break;
+                        usleep(15000);
+                    }
+                }
+                NSUInteger lRequested = (NSUInteger)(le - ls + 1);
+                NSUInteger lServed = 0; long long lTotal = 0;
+                NSData *lCached = [pcache cachedDataForMediaKey:_session.cacheKey offset:ls
+                                                       maxLength:MIN(lRequested, (NSUInteger)PPProxyMaxCacheServeBytes)
+                                                       outLength:&lServed totalLength:&lTotal];
+                if (lCached != nil && lServed >= 131072 && lTotal > 0 && le < (unsigned long long)lTotal) {
+                    PPProxyATLog(@"PROXY_CACHE_PREFIX range=%@ served=%lu total=%lld", range, (unsigned long)lServed, lTotal);
+                    [self serveCachedPrefixData:lCached cacheStart:ls cacheEnd:le totalLength:lTotal requested:lRequested];
+                    return;
+                }
             }
         }
 

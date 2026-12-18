@@ -7,6 +7,7 @@
 #import "PPVideoDetailViewController.h"
 #import "PPPreferences.h"
 #import "PPImageCache.h"
+#import "PPVideoAccelCache.h"
 #import "PPCookieStore.h"
 
 static NSString *PPHomeChannelTitle(NSInteger channel) {
@@ -293,13 +294,35 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
                 [strongSelf->_stateFooter setState:(strongSelf->_hasMore ? PPStateFooterIdle : PPStateFooterNoMore)
                                               text:(strongSelf->_hasMore ? @"点击加载更多" : @"没有更多了")];
                 [strongSelf->_tableView reloadData];
+                [strongSelf prefetchItemsFromIndex:0 count:8];
             });
         }
     });
 }
 
+- (void)prefetchItemsFromIndex:(NSInteger)start count:(NSInteger)count {
+    NSInteger total = (NSInteger)[_items count];
+    if (start < 0) start = 0;
+    NSInteger end = MIN(total, start + count);
+    NSInteger width = _doubleColumn ? 300 : 240;
+    NSInteger height = _doubleColumn ? 188 : 150;
+    for (NSInteger i = start; i < end; i++) {
+        PPFeedVideoItem *item = [_items objectAtIndex:i];
+        if ([item.pic length] > 0) [[PPImageCache sharedCache] prefetchImageURLString:item.pic width:width height:height];
+    }
+}
+
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
-    if (scrollView != _tableView || _loading || !_hasMore) return;
+    if (scrollView != _tableView) return;
+    NSArray *visible = [_tableView indexPathsForVisibleRows];
+    if ([visible count] > 0) {
+        NSInteger firstRow = [(NSIndexPath *)[visible objectAtIndex:0] row];
+        NSInteger lastRow = [(NSIndexPath *)[visible lastObject] row];
+        NSInteger startItem = _doubleColumn ? firstRow * 2 : firstRow;
+        NSInteger endItem = _doubleColumn ? (lastRow + 3) * 2 + 1 : lastRow + 5;
+        [self prefetchItemsFromIndex:startItem count:MAX(1, endItem - startItem)];
+    }
+    if (_loading || !_hasMore) return;
     if (scrollView.contentOffset.y + scrollView.bounds.size.height > scrollView.contentSize.height - 220.0) {
         [self loadMoreForCurrentChannel:NO];
     }
@@ -352,6 +375,8 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
 - (void)didReceiveMemoryWarning {
     [super didReceiveMemoryWarning];
     [[PPImageCache sharedCache] clearMemoryCache];
+    [[PPVideoAccelCache sharedCache] clearRAMCache];
+    [[PPVideoAccelCache sharedCache] cancelPrefetches];
 }
 
 
