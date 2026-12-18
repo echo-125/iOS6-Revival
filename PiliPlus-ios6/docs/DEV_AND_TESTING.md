@@ -85,3 +85,16 @@ piliplus://home
 - `verify_release.txt`、`verify_autotest.txt`、`release.sha256`、`autotest.sha256`、`V1_3_2_REPORT.md`。
 - `PiliPlusIOS6_1.3.2_release.deb`（与 `packages/` 正式包同哈希 2,312,716 B）。
 - `device_release.log`、`device_after_release.txt`、`device_accounts_before_release.txt`、`device_accounts_after_release.txt`、`device_crash_before_release.txt`、`device_crash_after_release.txt`、`device_app_log.txt`、`device_app/`（从设备拉回的 4 个图标 + `Info.plist`，主机侧校验尺寸/哈希/预渲染标记）。
+
+## 11. v1.4.0 直播自测模式
+
+| 模式 | 断言数 | 覆盖 |
+|---|---:|---|
+| `live_home` | 30 | 默认标签条（21 项/39 pt）、双列默认、设置单/双列开关、标签切换房间归属、**左卡/右卡/单列点击 roomID+标题一致性**、标签 A→B 快切防串台、全部分类 14 大类/502 子分类、子分类列表、播放页无底栏/无 PoC 文案/零离屏圆角、`avplayer_layers=1`、`seed_hits=1`、`seq_regress=0`、默认最低画质、清晰度浮层竖/横屏、退出回收 |
+| `live_poc` | 16 | 起播分段耗时、60 s 稳态、连切 3 房、退出与 VOD 缓存零写入、seed 一次性（=尝试次数）、序列单调、`active=0 live=0 map=0` |
+| `live_ui` | 16 | 旧 UI 流程（列表→播放→清晰度浮层→全屏→后台/前台→返回回收→深链） |
+| `live_settings` | 8 | 设置页「直播默认画质」行与 `UIActionSheet`（最低/超清/蓝光/原画）可视化与持久化 |
+
+运行方式：`bash .theos/live_runmode.sh <mode>`（归档日志）或 `bash .theos/live_runmode2.sh <mode>`（额外抓取设备日志）。截图写入 `/var/mobile/piliplus_shots/`，用 `.theos/live_pull_shots.sh` 拉回。
+
+**验收注意**：`live_home` 会临时把 `PPLiveDoubleColumn` 设为 YES/NO 再复位；`live_ui` 会用单列路径并恢复出厂默认；`live_poc` 每轮会真实切换 3–4 个在线直播间，网络抖动导致的单房失败会计入 `ready`，请以 `stalls / 回收 / VOD 零写入` 三项为硬指标。

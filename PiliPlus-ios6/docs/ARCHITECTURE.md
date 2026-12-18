@@ -79,3 +79,30 @@
 - 二维码：纯 C 位图，禁止 `CIQRCodeGenerator`。
 - CDN：手动偏好只改写 `upos-*`；Akamai/mcdn Host 永不改写。
 - 未读通知：不调用 `/x/msgfeed/unread`；倍速：不提供。
+
+## 13. 只读直播模块（v1.4.0）
+
+### 13.1 文件与职责
+| 文件 | 职责 |
+|---|---|
+| `Sources/API/PPLiveAPI.{h,m}` | 只读 API 封装：`liveFeedPage:` / `defaultTagsWithError:` / `resolvedDefaultTagsWithError:` / `areaGroupsWithError:` / `tagsForParentArea:` / `secondPageForParentArea:area:sortType:page:` / `playInfoForRoom:platform:qn:` / `roomMetadataForRoomId:`。App 签名接口统一携带 `buvid / fp_local / fp_remote / session_id / env / app-key / x-bili-trace-id` 头，缺失时 `second/getList` 会返回 `-352`。 |
+| `Sources/Media/PPLiveProxyServer.{h,m}` | 回环 HLS 代理：`127.0.0.1:<port>/live/<token>/…`；media playlist 实时重写、分片直通、映射窗口 64、token TTL 1 h、只读计数（连接/播放列表/分片/字节/序列回退）。 |
+| `Sources/UI/PPLiveTagBar.{h,m}` | 直播频道 39 pt 默认标签条（横向胶囊 + 右侧「全部」按钮），预渲染 PNG 胶囊。 |
+| `Sources/UI/PPLiveRoomCell.{h,m}` / `PPLiveRoomGridCell.{h,m}` | 单列 100 pt 行卡 / 双列 168 pt 两卡。 |
+| `Sources/UI/PPLiveAreaListViewController.{h,m}` | 全部直播分类（左 84 pt 大类 + 右两列子分类胶囊）。 |
+| `Sources/UI/PPLiveAreaDetailViewController.{h,m}` | 子分类直播列表（`new_tags` 排序 + 刷新 + 分页 + 单/双列）。 |
+| `Sources/UI/PPLivePlayerViewController.{h,m}` | 只读直播播放页（16:9 + HUD + 清晰度浮层 + 房间信息，无弹幕/聊天/礼物）。 |
+
+### 13.2 播放链路
+1. 进入播放页 `t=0` 同时发起 `getRoomPlayInfo(qn=prefs.liveDefaultQuality)` 与 `getH5InfoByRoom`；
+2. 按 `accept_qn` 解析实际 `qn`（最低档 / 指定档 / 向下降级），必要时用该档位再取一次 playurl；
+3. 依次探测最多 3 个 `url_info` 节点，每个 **3 s** 预算（全失败再给首个 12 s 宽限），取回上游 media playlist；
+4. `registerUpstreamPlaylistURL` 建会话 → `seedPlaylistCache`（一次性）→ `prepareWithURL:` 指向本地 `index.m3u8`；
+5. AVPlayer 请求本地 playlist → 代理用种子回放并重写为本地 `sN.ts`；请求分片 → `LNKMediaStream` 直通上游，`Content-Length` 原样透传，`TCP_NODELAY=1`；
+6. 退出/切后台：先 `PPPlayerController stop`（pause + rate 0 + item nil），再 `invalidateToken`，连接与映射表在 100 ms 级归零；点播代理连接数恒为 0。
+
+### 13.3 播放器单实例约束
+`PPPlayerController` 是全进程唯一 `AVPlayer` 持有者；直播的每次起播/重连/切清晰度/容灾换节点都先 `stop` 再 `prepare`，`_startGeneration` 拦截迟到的异步回调（避免旧回调拉起第二个播放器造成叠音）。iOS 6 SDK 的 `AVPlayer` 没有 `volume/muted` 属性，因此静音兜底依赖 `pause + rate=0 + replaceCurrentItem(nil)`，不要写 `player.volume`。
+
+### 13.4 音频连续性
+`PPLiveProxyServer` 只允许种子 playlist 被消费一次（`takeSeededPlaylistForToken:` 原子取走并置空），并解析 `#EXT-X-MEDIA-SEQUENCE:` 做单调性统计；回退会累加 `playlistSequenceRegressionCount` 并在自测中断言为 0，避免 AVPlayer 重播已播窗口造成回声。

@@ -1,9 +1,24 @@
 # HANDOFF — PiliPlus-ios6 接手快照
 
+> 更新：2026-12-19 · 版本 **v1.4.0（只读直播模块成品化）** · 当前分支 **`main`** · 工作区干净。
+> 依赖：`LegacyNetworkKit` 冻结 **`eb85009`**（v1.3.0 → v1.4.0 全程零改动）。
+
+## 0. v1.4.0 速览（最近一轮）
+- 版本 **1.4.0**：`control` / `Resources/Info.plist` 同步，`CFBundleShortVersionString=1.4.0`、`CFBundleVersion=9`。
+- 正式包 `packages/com.piliplus.ios6_1.4.0_iphoneos-arm.deb`，**2,397,254 B**，SHA-256 `1477792a874c6c76accbdba95f71314ba4ff771ea149c28711e3b904971fc163`；归档副本 `.theos/evidence/v1.4.0/com.piliplus.ios6_1.4.0_iphoneos-arm.deb`（同哈希）。
+- 装机校验：设备 `/Applications/PiliPlusIOS6.app/PiliPlusIOS6` SHA-256 `a795c339…89ad5`（4,158,688 B）= 正式 deb 内二进制。
+- 双模式 `verify.sh` 均 PASS（`build_mode=0 PPAutotestRunner=0 trigger=0` / `build_mode=1 PPAutotestRunner=2 trigger=1`），新增直播 4 组预渲染位图门禁与 1.4.0 版本一致性门禁。
+- 真机验收：`live_home 30/30`、`live_poc 16/16`、`live_ui 16/16`、`live_settings 8/8`、`bugfix 19/19`、`switch5 9/9`、`v132 20/20`、`v121 34/34`、`v120 41/41`；CrashReporter 新增 **0**（本轮修复了自测脚本 KVC 缺陷造成的 3 次崩溃，之后全绿）。
+- 直播默认画质：**最低画质（推荐）**（`liveDefaultQuality = 0`，取 `accept_qn` 最小可用档；实测服务端只给 250/400/10000）。
+- 冷起播（3 房 ReadyToPlay）：**中位数 13.3 s → 7.9 s**（本轮实测 2.9 / 7.9 / 12.1 s），60 s 稳态 `stalls=0`、主线程 ≤3.1 ms、RSS 40–44 MB 走平。
+- 本轮 4 个用户问题已修复：默认最低画质 + 设置项、冷起播加速（并发 + 3 s 多 CDN 切换）、点标签进错房（cell 复用闭包）、直播延音（seed 一次性 + 单 AVPlayer 强约束 + MEDIA-SEQUENCE 监控）。
+- 未 push；`.theos/obj`、`_`、`artifacts`、`live-poc`、`live-v140-preview` 已清理，仅保留 `.theos/evidence/v1.4.0/` 与历史报告。
+
+
 > 更新：2026-12-18 · 版本 **v1.3.2（搜索页打磨 + iOS 6 拟物玻璃图标，正式封版并合回 `main`）** · 当前分支 **`main`** · 工作区干净。
 > 依赖：`LegacyNetworkKit` 冻结 **`eb85009`**（v1.3.0/v1.3.1/v1.3.2 均零改动）。
 
-## 1. 当前状态
+## 1. v1.3.2 历史状态（已被 v1.4.0 取代，留档）
 - 版本：**1.3.2**；`control` / `Resources/Info.plist` 同步，`CFBundleShortVersionString=1.3.2`，`CFBundleVersion=8`，`UIPrerenderedIcon=<true/>`，4 个 `CFBundleIconFiles`。
 - 正式包：`packages/com.piliplus.ios6_1.3.2_iphoneos-arm.deb`，**2,312,716 B**，SHA-256 `4f6f87b4f14081fda1bbfdbfe8ef8f3122f0453da3f8ffa5d91aa272199e8f20`。归档副本 `.theos/evidence/v1.3.2/PiliPlusIOS6_1.3.2_release.deb`（同 SHA-256）。
 - 自测包：最终 1.3.2 自测版已跑完全部回归；SHA-256 记录于 `.theos/evidence/v1.3.2/autotest.sha256`（`51005f83…a9539`），**未长期保留 autotest `.deb`**（可随时重编）。

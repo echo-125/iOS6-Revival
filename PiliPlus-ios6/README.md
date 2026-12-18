@@ -1,9 +1,22 @@
 # PiliPlus-ios6
 
 > 原生 Objective-C 第三方 B 站客户端，面向 **iOS 6.1.3 / armv7 / iPhone 4s**；定位为**专职前台看片终端**，流畅播放优先。
-> 当前版本：**v1.3.2**（搜索页打磨 + iOS 6 拟物玻璃图标，已从 `perf/v1.3.0` 合回 `main` 并清理收口）。依赖基线：`LegacyNetworkKit` 保持 `eb85009`（零改动）。
+> 当前版本：**v1.4.0**（只读直播模块：默认标签分类 + 全部分类浏览 + 回环 HLS 代理 + 默认最低画质/可配置清晰度）。依赖基线：`LegacyNetworkKit` 保持 `eb85009`（零改动）。
 
 ## 核心特性
+
+### v1.4.0：只读直播模块（成品级）
+- **直播首页默认标签条**：`直播` 频道在 38 pt 主频道栏下新增 39 pt 白色标签条（横向滚动胶囊 + 右侧 56 pt「全部 ▾」固定入口）。标签来源为 `xlive/app-interface/v2/index/feed` 的 `area_entrance_v3`（匿名态实测 20 项），缺卡时回落到原版 `kAreaEntrance` 14 项；服务端返回 `area_v2_id/parent_id` 为 0 的条目按名称回查 `getAreaList` 定位分区。选中态粉色粗体 + 预渲染浅粉底图，未选中 `#F4F5F7`。
+- **直播卡片双列（出厂默认）**：`PPPreferences.liveDoubleColumn`（默认 YES）+ 设置页「直播 双列宫格」独立粉色开关，即时生效；卡片为 148×156 白卡 + 0.5 pt 边线 + 16:9 封面 + 预渲染「直播中」微标 + 标题/主播/分区·人气。
+- **全部直播分类页**（`PPLiveAreaListViewController`）：左侧 84 pt 大类栏（选中白底 + 3 pt 粉竖条）+ 右侧两列 40 pt 子分类胶囊（预渲染 PNG）；数据来自 `getAreaList`（实测 14 大类 / 502 子分类），点击任意子分类进入 `PPLiveAreaDetailViewController`（服务端 `new_tags` 排序如 热门/最新/萌新，支持下拉刷新、分页、单/双列）。
+- **默认最低画质**：`PPPreferences.liveDefaultQuality`（`0 = 最低画质（推荐，出厂默认）` / 250 超清 / 400 蓝光 / 10000 原画），设置页「播放 → 直播默认画质」iOS 6 原生 `UIActionSheet` 选择并即时持久化。实测 `ts+avc` 的 `accept_qn` 只含 `[250,400,10000]`，`qn=80/150` 请求也会被服务端归一到 250 档，因此「最低画质」严格取 `accept_qn` 最小可用值；指定档位不可用时按「向下就近」降级。
+- **回环 HLS 代理**（`PPLiveProxyServer`）：`127.0.0.1:<随机端口>/live/<32hex token>/index.m3u8`，实时重写 media playlist 为本地分片 URL（映射滑动窗口 64 条），`.ts` 流式直通、`TCP_NODELAY`、退出/切后台连接 100 ms 级归零，**绝不写点播磁盘缓存**；`seedPlaylistCache` 让 AVPlayer 首个 `index.m3u8` 由内存直出，且**消费一次即作废**。
+- **冷起播优化**：`getRoomPlayInfo` 与 `getH5InfoByRoom` 在 `t=0` 完全并发；最多 3 个 `url_info` CDN Host 各 3 s 预算快速切换（失败后再给首个节点一次 12 s 宽限），消除单节点 27 s 卡死。真机 3 房 ReadyToPlay 中位数 **13.3 s → 7.9 s**（实测区间 2.9–12.1 s，随 CDN 波动如实记录）。
+- **播放页成品化**：`hidesBottomBarWhenPushed`（无底栏）、删除全部 PoC 调试文案、白卡信息区（预裁剪圆形头像 / 标题 / UP 主 / 粉色「直播中」微标 + 分区 + 人气）+ 房间信息卡（分区 / 开播时间 / 房间号）、`PPQualityMenuView` 清晰度浮层（超清/蓝光/原画，竖屏与旋转全屏均正向居中）、`PPPlayerStatusHUD` 无白块提示、备用 CDN 容灾、`piliplus://live/<room_id>` 深链。
+- **防叠音/防串台（本轮修复）**：全进程只允许 1 个 `AVPlayer`（每次 prepare 前先 `pause + rate=0 + replaceCurrentItem(nil)`，旧回调按 `_startGeneration` 拦截）；`seedPlaylistCache` 一次性；`#EXT-X-MEDIA-SEQUENCE` 单调性监控（回退会计数 `playlistSequenceRegressionCount`，不重播旧窗口）。真机断言 `avplayer_layers=1`、`seed_hits=1`、`seq_regress=0`。
+- **点标签进错房（本轮修复）**：根因是双列卡片在 cell 创建时把 `indexPath` 捕获进点击闭包，cell 复用后旧行号残留；已改为每次配置都以当前行重绑闭包（首页 + 子分类页），并在真机断言左卡/右卡/单列三种点击的 `roomID + 标题` 与被点卡片 100% 一致。
+- **实测（iPhone 4s / iOS 6.1.3）**：`live_home` 30/30、`live_poc` 16/16、`live_ui` 16/16、`live_settings` 8/8；60 s 稳态 `stalls=0`、主线程峰值 ≤3.1 ms、RSS 走平、退出 `active=0 live=0 map=0`；点播回归 `bugfix 19/19`、`switch5 9/9`、`v132 20/20`、`v121 34/34`、`v120 41/41`，CrashReporter 新增 **0**。
+- **正式包**：`packages/com.piliplus.ios6_1.4.0_iphoneos-arm.deb`，**2,397,254 B**，SHA-256 `1477792a874c6c76accbdba95f71314ba4ff771ea149c28711e3b904971fc163`；`CFBundleVersion=9`。
 
 ### v1.3.2：搜索页打磨 + 新图标
 - **搜索初始页卡片化**：页面底 `#F4F4F4`，每个区块为白色直角卡片（左右内缩 12 pt、1 物理像素 `#E5E5E5` 边线、区块间隔 10 pt）；顶部 48 pt 纯白搜索栏（y=0 置顶 + 底部 1 px 分隔线），`#F2F3F5` 可拉伸胶囊输入框 + 自绘放大镜 + 粉色粗体 `搜索` 按钮（58×44 pt，空输入仍自动使用默认词）。`UISearchBar` 实例与返回键/占位符契约保持不变。

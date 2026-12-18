@@ -151,3 +151,28 @@
 - `PiliPlusIOS6_1.2.1_release.deb`、`PiliPlusIOS6_1.2.1_autotest.deb`
 - `device_accounts_before.txt`、`device_after_release.txt`
 - `V1_2_1_REPORT.md`
+
+## 12. v1.4.0 直播实测与发布数据（iPhone 4s / iOS 6.1.3）
+
+### 12.1 冷起播（默认最低画质，qn=250 实际档）
+| 房间 | PoC（v1.3.2 阶段） | v1.4.0 首轮 | v1.4.0 终轮 |
+|---|---:|---:|---:|
+| #1 | 10436 ms | 4892 ms | 2906 ms |
+| #2 | 13304 ms | 6704 ms | 7897 ms |
+| #3 | 14862 ms | 11973 ms | 12068 ms |
+| 中位数 | **13304 ms** | 6704 ms | **7897 ms** |
+
+- 分段（终轮 #1）：`playinfo 67 ms / warm 828 ms / first_m3u8 1383 ms / first_ts 1703 ms / ready 2906 ms`；
+- 预热 `warm` 0.8–6.7 s（受 CDN 边缘抖动），`seed` 命中后首个 `.m3u8` 由内存直出；
+- 3 s × 最多 3 节点的快速切换把最坏 27.2 s 的单房卡死压到 <13 s；`live_poc` 记录 `failures=0`。
+
+### 12.2 60 s 稳态
+`stalls=0 recovered=0 unrecovered=0`、`max_main_wait_ms=3.1`、`rss=[43.6@0s,43.5@20s,43.5@40s,43.6@60s]`、映射表峰值 18（上限 64）、退出 `active=0 live=0 map=0`、点播缓存零增长。
+
+### 12.3 全量回归
+`live_home 30/30`、`live_poc 16/16`、`live_ui 16/16`、`live_settings 8/8`、`bugfix 19/19`、`switch5 9/9`、`v132 20/20`、`v121 34/34`、`v120 41/41`；CrashReporter 新增 **0**。
+
+### 12.4 发布物
+- `com.piliplus.ios6_1.4.0_iphoneos-arm.deb`，2,397,254 B，SHA-256 `1477792a874c6c76accbdba95f71314ba4ff771ea149c28711e3b904971fc163`；
+- 自测包 SHA-256 `1f66145a11fed11249acc067fb8bd503e1bb437eb71df7a68bcec49eb8402d5d`（按保留规则不进 v1.4.0 证据目录）；
+- 装机二进制 SHA-256 `a795c339a04f2911b023450b844814b6eccdf4a7b83b833d317d286920489ad5`（4,158,688 B）。

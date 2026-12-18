@@ -101,3 +101,14 @@
 - **合并 `main` 的实际基线偏差**：`main` 当时已多出 `1e01b99`（logo.png 作为图标），与任务书的 `a9edea9` 不同。必须 `--no-ff` 合并，保留 `logo.png`；4 个 `Resources/Icon*.png` 与 `make_assets.py` 的冲突采用 v1.3.2 新设计（`git checkout --theirs` → `git add`），再 `git branch -d perf/v1.3.0`。不要 reset/强推/丢弃他人提交；合并后 `main` 相对 `perf/v1.3.0` 只允许 `logo.png` 差异，`LegacyNetworkKit` 对 `eb85009` 零差异。
 - **清理不要误删交付物**：`.theos/evidence/v1.3.2/` 全部证据（合成图、30 张单屏原图、报告、release deb 副本、verify 日志、mode 日志、device_app 图标/plist、图标预览）与 `packages/com.piliplus.ios6_1.3.2_iphoneos-arm.deb` 必留；v1.3.0/v1.3.1 只留两份 `V1_3_x_PERF_REPORT.md`；任何 `autotest.deb`、旧版本 evidence、obj/_/_tmp/swift/LegacyNetworkKit/fakeroot、临时脚本/日志、根残留 `.theos` 与项目 `evidence/` 临时目录全部删除；`git worktree prune`。
 - **v132 自测模式**：编译仅在 `ENABLE_AUTOTEST=1`；Runner 分支 `v132` → `PPBugfixTester runV132WithRunner:`；20 项 = 5 基础 + 15 专项；截图 `20/20b/20c/20d/21/22` 写入 `/var/mobile/piliplus_shots/`；测试会临时覆盖 `PPSearchHistory` 并在 `@finally` 恢复（`screens` 模式本来就会清历史）；重启/重跑前后用 `scripts/autotest.sh v132`。v132 的 `_searchBar` 背景/胶囊断言依赖新增的 12 组 PNG 在 .app 内。
+
+## v1.4.0 直播踩坑与护栏
+
+- **cell 复用把 `indexPath` 捕获进点击闭包 = 点标签进错房**：`PPLiveRoomGridCell` 的 `onSelect` 曾在 cell 创建时绑定行号，复用后仍指向旧行。护栏：任何列表 cell 的点击闭包必须在 `cellForRow` 每次配置时用**当前**行号重绑；`live_home` 固化左卡/右卡/单列三条 `roomID + 标题` 断言。
+- **seed playlist 只能消费一次**：第二次把同一份 `index.m3u8` 回给 AVPlayer 会让 iOS 6 重播已播音频帧（用户反馈的轻微延音/回声）。护栏：`takeSeededPlaylistForToken:` 原子取走并置空；自测断言 `seed_hits == 1`。
+- **iOS 6 的 `AVPlayer` 没有 `volume`/`muted` 属性**（iOS 7+ 才有），静音/销毁必须靠 `pause + rate=0 + replaceCurrentItemWithPlayerItem:nil`；写了 `player.volume` 会编译失败。
+- **`second/getList` 对请求头敏感**：缺 `buvid/fp_local/fp_remote/session_id` 时返回 `-352`，必须用完整 App 头（Cookie 里的 buvid3 也要带上）。
+- **CDN 单节点会卡 27 s**：`url_info` 多节点必须按 3 s 预算快速轮换，并保留一次 12 s 宽限，否则偶发一房卡死会被误判成 App 缺陷。
+- **`area_entrance_v3` 条目可能 id 全 0**：必须按名称回查 `getAreaList` 补 `area_v2_id/parent_id`，否则会退化成「全网混合列表」。
+- **`verify.sh` 的版本/CFBundleVersion 门禁要随版本走**：升 1.4.0 时必须同步 `control`、`Info.plist`、`verify.sh` 的 `CFBundleVersion=9` 和 `v132` 回归里的版本断言，否则门禁会误报。
+- **清理边界**：保留 `packages/com.piliplus.ios6_1.4.0_iphoneos-arm.deb`、`.theos/evidence/v1.4.0/` 与历史 `v1.3.0/v1.3.1/v1.3.2` 报告；删除 `obj/_/artifacts/live-poc/live-v140-preview`、autotest deb、旧 1.3.2 deb 与散落临时脚本。
