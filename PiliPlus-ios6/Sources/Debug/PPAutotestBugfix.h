@@ -13,5 +13,6 @@
 - (void)runP1WithRunner:(PPAutotestRunner *)runner;
 - (void)runV120WithRunner:(PPAutotestRunner *)runner;
 - (void)runV121WithRunner:(PPAutotestRunner *)runner;
+- (void)runV132WithRunner:(PPAutotestRunner *)runner;
 @end
 #endif

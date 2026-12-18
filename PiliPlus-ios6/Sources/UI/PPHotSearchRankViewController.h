@@ -1,8 +1,19 @@
 #import <UIKit/UIKit.h>
 
-// v1.2.1: one hot-search row: [rank] [keyword / show_name] [optional tag text].
+typedef NS_ENUM(NSInteger, PPHotWordStyle) {
+    PPHotWordStyleRank = 0,     // full-width v1.2.1 style (kept as fallback)
+    PPHotWordStyleRankCard = 1, // v1.3.2 ranking page: inset white card rows, arrow on the right
+    PPHotWordStyleLanding = 2   // v1.3.2 search landing: inset card rows, compact 40 pt height
+};
+
+// v1.3.2: one hot-search row with the unified rank palette:
+//   1 = #FB7299 (bold), 2 = #FF6B00 (bold), 3 = #F5A623 (bold), 4-50 = #999999;
+//   pinned rows use a pink "置顶" micro badge; a solid 热/新 micro badge and a
+//   light chevron sit at the right. `_rankLabel` / `_wordLabel` remain the
+//   public KVC entry points used by the v1.2.1 autotest contract.
 @interface PPHotWordCell : UITableViewCell
 - (void)configureWithHotWord:(id)word displayRank:(NSInteger)rank;
+- (void)configureWithHotWord:(id)word displayRank:(NSInteger)rank style:(PPHotWordStyle)style topEdge:(BOOL)topEdge bottomEdge:(BOOL)bottomEdge;
 @end
 
 // v1.2.1: full hot-search ranking page ("热搜榜单"), a secondary page pushed on

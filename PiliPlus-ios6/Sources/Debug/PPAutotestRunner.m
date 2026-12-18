@@ -143,6 +143,7 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 - (void)runV111Checks;
 - (void)runV120Checks;
 - (void)runV121Checks;
+- (void)runV132Checks;
 - (void)runPerfChecks;
 - (void)runNetworkProbeChecks;
 - (void)runHostProbeChecks;
@@ -248,6 +249,8 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
                     [weakSelf runV120Checks];
                 } else if ([mode isEqualToString:@"v121"]) {
                     [weakSelf runV121Checks];
+                } else if ([mode isEqualToString:@"v132"]) {
+                    [weakSelf runV132Checks];
                 } else if ([mode isEqualToString:@"perf"]) {
                     [weakSelf runPerfChecks];
                 } else if ([mode isEqualToString:@"netprobe"]) {
@@ -739,6 +742,9 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 }
 - (void)runV121Checks {
     [[PPBugfixTester sharedTester] runV121WithRunner:self];
+}
+- (void)runV132Checks {
+    [[PPBugfixTester sharedTester] runV132WithRunner:self];
 }
 
 - (void)runPerfChecks {

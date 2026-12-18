@@ -2416,6 +2416,556 @@ static BOOL PPBKSaveRotatedLandscape(NSString *name) {
     }
 }
 
+
+#pragma mark - v1.3.2 search UI / icon targeted acceptance (v132 mode)
+
+static UIColor *PPV132HexColor(unsigned int hex) {
+    return [UIColor colorWithRed:((hex >> 16) & 0xFF) / 255.0
+                           green:((hex >> 8) & 0xFF) / 255.0
+                            blue:(hex & 0xFF) / 255.0
+                           alpha:1.0];
+}
+
+static BOOL PPV132ColorEqual(UIColor *a, UIColor *b) {
+    if (a == nil || b == nil) return NO;
+    CGFloat r1 = 0, g1 = 0, b1 = 0, a1 = 0, r2 = 0, g2 = 0, b2 = 0, a2 = 0;
+    if ([a getRed:&r1 green:&g1 blue:&b1 alpha:&a1] && [b getRed:&r2 green:&g2 blue:&b2 alpha:&a2]) {
+        return (fabs(r1 - r2) < 0.008 && fabs(g1 - g2) < 0.008 && fabs(b1 - b2) < 0.008 && fabs(a1 - a2) < 0.02);
+    }
+    // Grayscale colors ([UIColor whiteColor] etc.) fail getRed:; compare via getWhite:.
+    CGFloat w1 = 0, w2 = 0;
+    if ([a getWhite:&w1 alpha:&a1] && [b getWhite:&w2 alpha:&a2]) {
+        return (fabs(w1 - w2) < 0.008 && fabs(a1 - a2) < 0.02);
+    }
+    return NO;
+}
+
+static void PPV132AuditLayers(UIView *view, NSInteger *checked, NSInteger *bad) {
+    if (view == nil) return;
+    CALayer *layer = view.layer;
+    if (layer.cornerRadius > 0.01 && layer.masksToBounds) (*bad) += 1;
+    (*checked) += 1;
+    for (UIView *sub in view.subviews) PPV132AuditLayers(sub, checked, bad);
+}
+
+static BOOL PPV132HasWhiteCard(UIView *view) {
+    for (UIView *sub in view.subviews) {
+        if (PPV132ColorEqual(sub.backgroundColor, [UIColor whiteColor]) && sub.bounds.size.height >= 38.0) return YES;
+    }
+    return NO;
+}
+
+static NSArray *PPV132VisibleButtons(UIView *view) {
+    NSMutableArray *buttons = [NSMutableArray array];
+    for (UIView *sub in view.subviews) {
+        if ([sub isKindOfClass:[UIButton class]] && !sub.hidden) [buttons addObject:sub];
+    }
+    return buttons;
+}
+
+static BOOL PPV132FontIsBold(UIFont *font) {
+    return (font != nil && [font.fontName rangeOfString:@"Bold"].location != NSNotFound);
+}
+
+- (void)runV132WithRunner:(PPAutotestRunner *)runner {
+    _runner = runner;
+    PPBKLog(@"=== v1.3.2 search UI targeted checks start ===");
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    id originalHistory = [[defaults objectForKey:@"PPSearchHistory"] copy];
+    // First tag is a known-good search keyword (used for the results screenshot);
+    // the long tag proves tail truncation while the flow caps at 3 rows / 10 tags.
+    NSArray *seedHistory = @[@"编程", @"iPhone 4s", @"iOS 6 越狱", @"B站客户端", @"A5 双核", @"性能优化",
+                              @"这是一个非常非常长的搜索历史关键词用来验证胶囊尾部省略效果",
+                              @"搜索页打磨", @"拟物图标", @"真机验收", @"预热缓存", @"冷启动"];
+    __block PPRootTabBarController *root = nil;
+    UINavigationController *searchNav = nil;
+    __block PPSearchViewController *search = nil;
+    __block NSInteger auditedViews = 0;
+    __block NSInteger offscreenHits = 0;
+    @try {
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UIWindow *window = [[UIApplication sharedApplication] keyWindow];
+            if ([window.rootViewController isKindOfClass:[PPRootTabBarController class]]) root = (PPRootTabBarController *)window.rootViewController;
+            if (root != nil) {
+                for (UIViewController *c in root.viewControllers) if ([c isKindOfClass:[UINavigationController class]]) [(UINavigationController *)c popToRootViewControllerAnimated:NO];
+                root.selectedIndex = 1;
+            }
+        });
+        if (root == nil) { [runner check:@"v132_root" condition:NO detail:@"no root"]; return; }
+        searchNav = (UINavigationController *)[root.viewControllers objectAtIndex:1];
+        search = (PPSearchViewController *)[searchNav.viewControllers objectAtIndex:0];
+        [defaults setObject:seedHistory forKey:@"PPSearchHistory"];
+        [defaults synchronize];
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            [search setValue:[seedHistory mutableCopy] forKey:@"_history"];
+            [search searchForIdleState];
+        });
+        BOOL loaded = [self waitUntil:^BOOL{ return ([search defaultQueryKeyword].length > 0 && search.hotWordCount >= 10 && search.discoverWordCount > 0); } timeout:30.0];
+        [runner check:@"v132_search_landing_loaded" condition:loaded detail:[NSString stringWithFormat:@"hot=%ld discover=%ld default=%@", (long)search.hotWordCount, (long)search.discoverWordCount, search.defaultQueryKeyword ?: @"-"]];
+        if (loaded) {
+            [NSThread sleepForTimeInterval:0.5];
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                UITableView *tv = [search valueForKey:@"_tableView"];
+                [tv setContentOffset:CGPointZero animated:NO];
+                [tv layoutIfNeeded];
+            });
+            [NSThread sleepForTimeInterval:0.3];
+            PPBKSaveScreen(@"20_v132_search_landing_history");
+
+            // ---------- 1. top search bar: 48 pt white backdrop, capsule, pink button ----------
+            __block BOOL topbarOK = NO;
+            __block NSString *topbarDetail = @"";
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                UIView *backdrop = [search valueForKey:@"_searchBackdrop"];
+                UISearchBar *bar = [search valueForKey:@"_searchBar"];
+                UIButton *sb = [search valueForKey:@"_searchButton"];
+                UITableView *tv = [search valueForKey:@"_tableView"];
+                BOOL h48 = (fabs(backdrop.frame.size.height - 48.0) < 0.01 && fabs(backdrop.frame.origin.y) < 0.01);
+                BOOL white = PPV132ColorEqual(backdrop.backgroundColor, [UIColor whiteColor]);
+                BOOL barBg = ([bar backgroundImage] != nil);
+                BOOL fieldBg = ([bar searchFieldBackgroundImageForState:UIControlStateNormal] != nil);
+                BOOL title = [[sb titleForState:UIControlStateNormal] isEqualToString:@"搜索"];
+                BOOL size = (sb.bounds.size.width >= 44.0 && sb.bounds.size.height >= 44.0);
+                BOOL btnHit = [self ppV121HitTestOK:sb];
+                CGFloat dy = fabs(CGRectGetMidY(bar.frame) - CGRectGetMidY(sb.frame));
+                BOOL aligned = (dy < 0.6);
+                BOOL pink = PPV132ColorEqual([sb titleColorForState:UIControlStateNormal], [PPTheme pinkColor]);
+                BOOL bold = PPV132FontIsBold(sb.titleLabel.font);
+                BOOL placeholder = ([bar.placeholder rangeOfString:@"大家都在搜"].location != NSNotFound);
+                BOOL tableY = (fabs(tv.frame.origin.y - 48.0) < 0.01);
+                topbarOK = (h48 && white && barBg && fieldBg && title && size && btnHit && aligned && pink && bold && placeholder && tableY);
+                topbarDetail = [NSString stringWithFormat:@"backdrop=%.0fpt@y%.0f white=%d barBg=%d fieldBg=%d button=%.0fx%.0f hit=%d centerDy=%.2f pink=%d bold=%d placeholder=%d tableY=%.0f",
+                                backdrop.frame.size.height, backdrop.frame.origin.y, white ? 1 : 0, barBg ? 1 : 0, fieldBg ? 1 : 0,
+                                sb.bounds.size.width, sb.bounds.size.height, btnHit ? 1 : 0, dy, pink ? 1 : 0, bold ? 1 : 0, placeholder ? 1 : 0, tv.frame.origin.y];
+                PPV132AuditLayers(backdrop, &auditedViews, &offscreenHits);
+                PPV132AuditLayers(sb, &auditedViews, &offscreenHits);
+            });
+            [runner check:@"v132_search_topbar_48_capsule_and_button" condition:topbarOK detail:topbarDetail];
+            PPBKLog(@"V132_TOPBAR %@", topbarDetail);
+
+            // ---------- 2. landing canvas + section headers ----------
+            __block BOOL canvasOK = NO;
+            __block NSString *canvasDetail = @"";
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                UITableView *tv = [search valueForKey:@"_tableView"];
+                NSInteger sections = [tv numberOfSections];
+                BOOL bgOK = PPV132ColorEqual(search.view.backgroundColor, [PPTheme groupBackground]) && PPV132ColorEqual(tv.backgroundColor, [PPTheme groupBackground]);
+                BOOL sepOK = (tv.separatorStyle == UITableViewCellSeparatorStyleNone);
+                BOOL headersOK = (sections >= 3);
+                NSMutableString *hdrText = [NSMutableString string];
+                for (NSInteger s = 0; s < sections; s++) {
+                    UIView *hdr = (UIView *)[(id)search tableView:tv viewForHeaderInSection:s];
+                    CGFloat hh = [tv.delegate tableView:tv heightForHeaderInSection:s];
+                    BOOL ok = (hdr != nil && fabs(hdr.frame.size.height - 54.0) < 0.01 && hh == 54.0 && PPV132HasWhiteCard(hdr));
+                    if (!ok) headersOK = NO;
+                    [hdrText appendFormat:@"s%ld(h=%.0f,card=%d)", (long)s, hdr.frame.size.height, PPV132HasWhiteCard(hdr) ? 1 : 0];
+                    PPV132AuditLayers(hdr, &auditedViews, &offscreenHits);
+                }
+                canvasOK = (bgOK && sepOK && headersOK);
+                canvasDetail = [NSString stringWithFormat:@"viewBg=#F4F4F4=%d tableBg=%d sepNone=%d sections=%ld headers=[%@]", bgOK ? 1 : 0, PPV132ColorEqual(tv.backgroundColor, [PPTheme groupBackground]) ? 1 : 0, sepOK ? 1 : 0, (long)sections, hdrText];
+            });
+            [runner check:@"v132_search_grouped_canvas_and_card_headers" condition:canvasOK detail:canvasDetail];
+            PPBKLog(@"V132_CANVAS %@", canvasDetail);
+
+            // ---------- 3. history: flow pills, <=3 rows / <=10 tags, truncated long tag, 44 pt hit ----------
+            __block BOOL historyOK = NO;
+            __block NSString *historyDetail = @"";
+            __block UIButton *firstPill = nil;
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                UITableView *tv = [search valueForKey:@"_tableView"];
+                UIView *hdr = (UIView *)[(id)search tableView:tv viewForHeaderInSection:0];
+                BOOL hdrOK = (hdr != nil && PPV132HasWhiteCard(hdr) && [self ppViewTree:hdr containsLabelWithText:@"搜索历史"]);
+                UIButton *clear = [self ppV121FindButtonWithTitle:@"清空" inView:hdr];
+                BOOL clearOK = (clear != nil && clear.bounds.size.height >= 44.0 && clear.bounds.size.width >= 44.0);
+                NSInteger rows = [tv.dataSource tableView:tv numberOfRowsInSection:0];
+                CGFloat rowH = [tv.delegate tableView:tv heightForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+                [tv setContentOffset:CGPointZero animated:NO];
+                [tv layoutIfNeeded];
+                UITableViewCell *cell = [tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+                NSArray *buttons = PPV132VisibleButtons(cell.contentView);
+                BOOL layoutOK = YES;
+                NSMutableSet *rowSet = [NSMutableSet set];
+                BOOL sawLong = NO;
+                BOOL longTrunc = NO;
+                for (UIButton *b in buttons) {
+                    if (b.bounds.size.height < 44.0 || b.bounds.size.width < 44.0) layoutOK = NO;
+                    if (![self ppV121HitTestOK:b]) layoutOK = NO;
+                    if (b.frame.origin.x < 23.0 || b.frame.origin.x + b.frame.size.width > 297.0) layoutOK = NO;
+                    NSString *t = [b titleForState:UIControlStateNormal] ?: @"";
+                    if ([t length] == 0) layoutOK = NO;
+                    if (!PPV132ColorEqual([b titleColorForState:UIControlStateNormal], PPV132HexColor(0x333333))) layoutOK = NO;
+                    if (fabs(b.titleLabel.font.pointSize - 13.0) > 0.01) layoutOK = NO;
+                    if (b.titleLabel.lineBreakMode != NSLineBreakByTruncatingTail) layoutOK = NO;
+                    if (b.layer.cornerRadius > 0.01 || b.layer.masksToBounds) layoutOK = NO;
+                    UIView *pill = [b viewWithTag:9921];
+                    if (![pill isKindOfClass:[UIImageView class]] || ((UIImageView *)pill).image == nil) layoutOK = NO;
+                    if (!(pill.frame.size.height >= 29.0 && pill.frame.size.height <= 31.0)) layoutOK = NO;
+                    NSInteger row = (NSInteger)floor(b.frame.origin.y / 44.0 + 0.5);
+                    [rowSet addObject:@(row)];
+                    if ([t length] >= 15) {
+                        sawLong = YES;
+                        if (b.frame.size.width >= 270.0 && b.titleLabel.lineBreakMode == NSLineBreakByTruncatingTail) longTrunc = YES;
+                    }
+                }
+                if ([buttons count] > 0) firstPill = [buttons objectAtIndex:0];
+                NSInteger shown = (NSInteger)[buttons count];
+                NSInteger rowCount = (NSInteger)[rowSet count];
+                BOOL tagsOK = (shown >= 5 && shown <= 10 && rowCount >= 2 && rowCount <= 3 && sawLong && longTrunc);
+                BOOL heightsOK = (rows == 1 && fabs(rowH - rowCount * 44.0) < 0.6);
+                historyOK = (hdrOK && clearOK && layoutOK && tagsOK && heightsOK);
+                NSString *firstName = ([buttons count] > 0) ? [[buttons objectAtIndex:0] titleForState:UIControlStateNormal] : @"-";
+                historyDetail = [NSString stringWithFormat:@"hdr=%d clear44=%d rows=%ld cellH=%.0f tags=%ld lines=%ld longTrunc=%d layoutOK=%d first=%@", hdrOK ? 1 : 0, clearOK ? 1 : 0, (long)rows, rowH, (long)shown, (long)rowCount, longTrunc ? 1 : 0, layoutOK ? 1 : 0, firstName ?: @"-"];
+                PPV132AuditLayers(cell.contentView, &auditedViews, &offscreenHits);
+                PPV132AuditLayers(hdr, &auditedViews, &offscreenHits);
+            });
+            [runner check:@"v132_search_history_flow_pills" condition:historyOK detail:historyDetail];
+            PPBKLog(@"V132_HISTORY %@", historyDetail);
+
+            __block NSString *firstPillTitle = @"";
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                if (firstPill != nil) firstPillTitle = [[firstPill titleForState:UIControlStateNormal] copy] ?: @"";
+                [firstPill sendActionsForControlEvents:UIControlEventTouchUpInside];
+            });
+            BOOL historySearched = [self waitUntil:^BOOL{ return (search.resultCount > 0 && [[search activeKeyword] length] > 0); } timeout:35.0];
+            __block NSString *activeAfterPill = @"";
+            dispatch_sync(dispatch_get_main_queue(), ^{ activeAfterPill = [search.activeKeyword copy] ?: @""; });
+            [runner check:@"v132_search_history_pill_taps_and_searches" condition:(historySearched && [activeAfterPill isEqualToString:firstPillTitle] && [firstPillTitle length] > 0) detail:[NSString stringWithFormat:@"tapped=%@ active=%@ results=%ld", firstPillTitle, activeAfterPill, (long)search.resultCount]];
+            [NSThread sleepForTimeInterval:1.6];
+            PPBKSaveScreen(@"21_v132_search_results");
+            dispatch_sync(dispatch_get_main_queue(), ^{ [search searchForIdleState]; });
+            [NSThread sleepForTimeInterval:0.6];
+
+            // ---------- 4. discover grid: 2 equal columns, 44 pt chips, refresh icon button, tap works ----------
+            __block BOOL discoverOK = NO;
+            __block NSString *discoverDetail = @"";
+            __block UIButton *firstDiscoverButton = nil;
+            __block NSString *firstDiscoverKeyword = @"";
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                UITableView *tv = [search valueForKey:@"_tableView"];
+                NSInteger sections = [tv numberOfSections];
+                NSInteger discoverSection = -1;
+                for (NSInteger s = 0; s < sections; s++) {
+                    UIView *h = (UIView *)[(id)search tableView:tv viewForHeaderInSection:s];
+                    if ([self ppViewTree:h containsLabelWithText:@"搜索发现"]) discoverSection = s;
+                }
+                if (discoverSection >= 0) {
+                    CGRect hdrRect = [tv rectForHeaderInSection:discoverSection];
+                    [tv setContentOffset:CGPointMake(0.0, MAX(0.0, hdrRect.origin.y)) animated:NO];
+                    [tv layoutIfNeeded];
+                    UIView *header = (UIView *)[(id)search tableView:tv viewForHeaderInSection:discoverSection];
+                    UIButton *refresh = [self ppV121FindButtonWithTitle:@"换一换" inView:tv];
+                    BOOL refreshOK = (refresh != nil && refresh.bounds.size.height >= 44.0 && refresh.bounds.size.width >= 44.0 && [self ppV121HitTestOK:refresh] && [[refresh titleForState:UIControlStateNormal] rangeOfString:@"换一换"].location != NSNotFound && [refresh imageForState:UIControlStateNormal] != nil);
+                    BOOL hdrOK = (header != nil && header.frame.size.height >= 44.0 && PPV132HasWhiteCard(header) && [self ppViewTree:header containsLabelWithText:@"搜索发现"]);
+                    UITableViewCell *cell = [tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:discoverSection]];
+                    NSArray *buttons = PPV132VisibleButtons(cell.contentView);
+                    BOOL gridOK = ([buttons count] == 2 && PPV132HasWhiteCard(cell.contentView));
+                    if ([buttons count] == 2) {
+                        UIButton *l = [buttons objectAtIndex:0];
+                        UIButton *r = [buttons objectAtIndex:1];
+                        firstDiscoverButton = l;
+                        NSArray *words = [search displayedDiscoverWords];
+                        if ([words count] > 0) firstDiscoverKeyword = [[(PPFeedDiscoverWord *)[words objectAtIndex:0] keyword] copy] ?: @"";
+                        if (fabs(l.frame.size.width - r.frame.size.width) > 0.6) gridOK = NO;
+                        if (fabs((r.frame.origin.x - (l.frame.origin.x + l.frame.size.width)) - 10.0) > 0.6) gridOK = NO;
+                        if (l.frame.origin.x < 19.0 || r.frame.origin.x + r.frame.size.width > 301.0) gridOK = NO;
+                        for (UIButton *b in buttons) {
+                            if (b.bounds.size.height < 44.0) gridOK = NO;
+                            if (![self ppV121HitTestOK:b]) gridOK = NO;
+                            if ([b backgroundImageForState:UIControlStateNormal] == nil) gridOK = NO;
+                            if (b.layer.cornerRadius > 0.01 || b.layer.masksToBounds) gridOK = NO;
+                            if ([[b titleForState:UIControlStateNormal] length] == 0) gridOK = NO;
+                            if (!PPV132ColorEqual([b titleColorForState:UIControlStateNormal], PPV132HexColor(0x333333))) gridOK = NO;
+                        }
+                    }
+                    discoverOK = (refreshOK && hdrOK && gridOK);
+                    discoverDetail = [NSString stringWithFormat:@"section=%ld hdrOK=%d refresh(title=%@,h=%.0f,img=%d,hit=%d) buttons=%ld equalW=%d", (long)discoverSection, hdrOK ? 1 : 0, [refresh titleForState:UIControlStateNormal] ?: @"-", refresh.bounds.size.height, [refresh imageForState:UIControlStateNormal] != nil ? 1 : 0, [self ppV121HitTestOK:refresh] ? 1 : 0, (long)[buttons count], ([buttons count] == 2 && fabs([(UIButton *)[buttons objectAtIndex:0] frame].size.width - [(UIButton *)[buttons objectAtIndex:1] frame].size.width) < 0.6) ? 1 : 0];
+                    PPV132AuditLayers(header, &auditedViews, &offscreenHits);
+                    PPV132AuditLayers(cell.contentView, &auditedViews, &offscreenHits);
+                }
+            });
+            [runner check:@"v132_search_discover_grid_and_refresh_button" condition:discoverOK detail:discoverDetail];
+            PPBKLog(@"V132_DISCOVER %@", discoverDetail);
+            [NSThread sleepForTimeInterval:0.3];
+            PPBKSaveScreen(@"20b_v132_search_landing_discover");
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                [firstDiscoverButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+            });
+            BOOL discoverSearched = [self waitUntil:^BOOL{ return (search.resultCount > 0 && [[search activeKeyword] length] > 0); } timeout:35.0];
+            __block NSString *activeAfterDiscover = @"";
+            dispatch_sync(dispatch_get_main_queue(), ^{ activeAfterDiscover = [search.activeKeyword copy] ?: @""; });
+            [runner check:@"v132_search_discover_chip_taps_and_searches" condition:(discoverSearched && [firstDiscoverKeyword length] > 0 && [activeAfterDiscover isEqualToString:firstDiscoverKeyword]) detail:[NSString stringWithFormat:@"keyword=%@ active=%@ results=%ld", firstDiscoverKeyword, activeAfterDiscover, (long)search.resultCount]];
+            dispatch_sync(dispatch_get_main_queue(), ^{ [search searchForIdleState]; });
+            [NSThread sleepForTimeInterval:0.6];
+
+            // ---------- 5. hot top-10: compact 40 pt card rows, strict palette, solid badges, aligned right ----------
+            __block BOOL hotOK = NO;
+            __block NSString *hotDetail = @"";
+            __block UIButton *entryButton = nil;
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                UITableView *tv = [search valueForKey:@"_tableView"];
+                NSInteger sections = [tv numberOfSections];
+                NSInteger hotSection = -1;
+                for (NSInteger s = 0; s < sections; s++) {
+                    NSInteger rows = [tv.dataSource tableView:tv numberOfRowsInSection:s];
+                    if (rows == 11) hotSection = s;
+                }
+                if (hotSection >= 0) {
+                    CGRect hdrRect = [tv rectForHeaderInSection:hotSection];
+                    [tv setContentOffset:CGPointMake(0.0, MAX(0.0, hdrRect.origin.y)) animated:NO];
+                    [tv layoutIfNeeded];
+                }
+            });
+            [NSThread sleepForTimeInterval:0.4];
+            PPBKSaveScreen(@"20c_v132_search_landing_hot_top");
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                UITableView *tv = [search valueForKey:@"_tableView"];
+                NSInteger sections = [tv numberOfSections];
+                NSInteger hotSection = -1;
+                for (NSInteger s = 0; s < sections; s++) {
+                    NSInteger rows = [tv.dataSource tableView:tv numberOfRowsInSection:s];
+                    if (rows == 11) hotSection = s;
+                }
+                NSArray *hotWords = [search displayedHotWords];
+                BOOL layoutOK = (hotSection >= 0);
+                BOOL paletteOK = YES;
+                BOOL badgesOK = YES;
+                NSMutableString *rowText = [NSMutableString string];
+                NSInteger badgeRight = -1;
+                for (NSInteger r = 0; r < 10 && hotSection >= 0; r++) {
+                    [tv scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:r inSection:hotSection] atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
+                    [tv layoutIfNeeded];
+                    UITableViewCell *cell = [tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:r inSection:hotSection]];
+                    if (cell == nil) { layoutOK = NO; continue; }
+                    UILabel *rankLabel = [cell valueForKey:@"_rankLabel"];
+                    UILabel *wordLabel = [cell valueForKey:@"_wordLabel"];
+                    UIView *badgeView = [cell valueForKey:@"_badgeView"];
+                    UILabel *badgeLabel = [cell valueForKey:@"_badgeLabel"];
+                    UILabel *arrowLabel = [cell valueForKey:@"_arrowLabel"];
+                    UIView *cardView = [cell valueForKey:@"_cardView"];
+                    if (fabs(cell.frame.size.height - 40.0) > 0.6) layoutOK = NO;
+                    if (!PPV132ColorEqual(cardView.backgroundColor, [UIColor whiteColor])) layoutOK = NO;
+                    if (![[rankLabel text] isEqualToString:[NSString stringWithFormat:@"%ld", (long)(r + 1)]]) layoutOK = NO;
+                    UIColor *want = (r == 0) ? PPV132HexColor(0xFB7299) : (r == 1 ? PPV132HexColor(0xFF6B00) : (r == 2 ? PPV132HexColor(0xF5A623) : PPV132HexColor(0x999999)));
+                    if (!PPV132ColorEqual(rankLabel.textColor, want)) paletteOK = NO;
+                    if (r <= 2) { if (!PPV132FontIsBold(rankLabel.font)) paletteOK = NO; }
+                    else { if (PPV132FontIsBold(rankLabel.font)) paletteOK = NO; }
+                    if (CGRectGetMaxX(rankLabel.frame) > wordLabel.frame.origin.x + 0.01) layoutOK = NO;
+                    if (wordLabel.frame.size.width < 190.0) layoutOK = NO;
+                    if (arrowLabel.hidden == NO) layoutOK = NO; // landing rows have no chevron
+                    PPFeedHotWord *hw = (r < (NSInteger)[hotWords count]) ? [hotWords objectAtIndex:r] : nil;
+                    NSString *tag = [[hw.tagText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] copy] ?: @"";
+                    NSString *glyph = ([tag length] == 0) ? @"" : (([tag rangeOfString:@"新"].location != NSNotFound) ? @"新" : @"热");
+                    BOOL shouldShow = ([glyph length] > 0);
+                    if (badgeView.hidden == shouldShow) badgesOK = NO;
+                    if (shouldShow) {
+                        if (![[badgeLabel text] isEqualToString:glyph]) badgesOK = NO;
+                        UIImageView *iv = (UIImageView *)badgeView;
+                        if (iv.image == nil) badgesOK = NO;
+                        if (fabs(badgeView.frame.size.width - 28.0) > 0.6 || fabs(badgeView.frame.size.height - 18.0) > 0.6) badgesOK = NO;
+                        if (badgeRight < 0) badgeRight = (NSInteger)floor(badgeView.frame.origin.x + 0.5);
+                        else if ((NSInteger)floor(badgeView.frame.origin.x + 0.5) != badgeRight) badgesOK = NO;
+                        if (wordLabel.frame.origin.x + wordLabel.frame.size.width > badgeView.frame.origin.x + 0.6) badgesOK = NO;
+                    }
+                    [rowText appendFormat:@"%ld%@ ", (long)(r + 1), shouldShow ? glyph : @"-"];
+                    PPV132AuditLayers(cell.contentView, &auditedViews, &offscreenHits);
+                }
+                hotOK = (layoutOK && paletteOK && badgesOK);
+                hotDetail = [NSString stringWithFormat:@"layout=%d palette=%d badges=%d badgeX=%ld rows=[%@]", layoutOK ? 1 : 0, paletteOK ? 1 : 0, badgesOK ? 1 : 0, (long)badgeRight, rowText];
+            });
+            [runner check:@"v132_search_hot_top10_palette_badges_layout" condition:hotOK detail:hotDetail];
+            PPBKLog(@"V132_HOT %@", hotDetail);
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                UITableView *tv = [search valueForKey:@"_tableView"];
+                NSInteger sections = [tv numberOfSections];
+                NSInteger hotSection = -1;
+                for (NSInteger s = 0; s < sections; s++) {
+                    NSInteger rows = [tv.dataSource tableView:tv numberOfRowsInSection:s];
+                    if (rows == 11) hotSection = s;
+                }
+                if (hotSection >= 0) {
+                    [tv scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:10 inSection:hotSection] atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
+                    [tv layoutIfNeeded];
+                    UITableViewCell *cell = [tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:10 inSection:hotSection]];
+                    entryButton = [self ppV121FindButtonWithTitle:@"完整榜单" inView:cell];
+                    PPV132AuditLayers(cell.contentView, &auditedViews, &offscreenHits);
+                }
+            });
+            [NSThread sleepForTimeInterval:0.35];
+            PPBKSaveScreen(@"20d_v132_search_landing_hot_bottom");
+            __block BOOL entryOK = NO;
+            __block NSString *entryDetail = @"";
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                BOOL titleOK = ([[entryButton titleForState:UIControlStateNormal] rangeOfString:@"查看完整榜单"].location != NSNotFound);
+                BOOL sizeOK = (entryButton.bounds.size.height >= 44.0 && entryButton.bounds.size.width >= 280.0);
+                BOOL hitOK = [self ppV121HitTestOK:entryButton];
+                BOOL pinkOK = PPV132ColorEqual([entryButton titleColorForState:UIControlStateNormal], [PPTheme pinkColor]);
+                entryOK = (entryButton != nil && titleOK && sizeOK && hitOK && pinkOK);
+                entryDetail = [NSString stringWithFormat:@"title=%@ size=%.0fx%.0f hit=%d pink=%d", [entryButton titleForState:UIControlStateNormal] ?: @"-", entryButton.bounds.size.width, entryButton.bounds.size.height, hitOK ? 1 : 0, pinkOK ? 1 : 0];
+                if (entryButton != nil) [entryButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+            });
+            [runner check:@"v132_search_hot_entry_44pt_full_width" condition:entryOK detail:entryDetail];
+            BOOL rankPushed = [self waitUntil:^BOOL{ return ([searchNav.topViewController isKindOfClass:[PPHotSearchRankViewController class]]); } timeout:5.0];
+            PPHotSearchRankViewController *rank = rankPushed ? (PPHotSearchRankViewController *)searchNav.topViewController : nil;
+            BOOL rankLoaded = rankPushed ? [self waitUntil:^BOOL{ return (rank.loadedItemCount > 10 && [[rank valueForKey:@"_loading"] boolValue] == NO); } timeout:25.0] : NO;
+            [runner check:@"v132_search_hot_entry_pushes_full_rank" condition:(rankPushed && rankLoaded && !searchNav.navigationBarHidden && [[rank title] isEqualToString:@"热搜榜单"]) detail:[NSString stringWithFormat:@"pushed=%d loaded=%d count=%ld navShown=%d", rankPushed ? 1 : 0, rankLoaded ? 1 : 0, (long)rank.loadedItemCount, !searchNav.navigationBarHidden ? 1 : 0]];
+            if (rankLoaded) {
+                [NSThread sleepForTimeInterval:0.6];
+                PPBKSaveScreen(@"22_v132_hot_rank");
+                __block BOOL rankOK = NO;
+                __block NSString *rankDetail = @"";
+                dispatch_sync(dispatch_get_main_queue(), ^{
+                    UITableView *tv = [rank valueForKey:@"_tableView"];
+                    NSArray *items = [rank valueForKey:@"_items"];
+                    NSInteger count = (NSInteger)[items count];
+                    BOOL rowsOK = YES;
+                    BOOL paletteOK = YES;
+                    BOOL badgesOK = YES;
+                    BOOL arrowOK = YES;
+                    NSMutableString *rt = [NSMutableString string];
+                    NSInteger badgeX = -1;
+                    NSInteger arrowX = -1;
+                    NSInteger pinnedCount = 0;
+                    NSArray *sample = ([tv numberOfRowsInSection:0] > 6) ? @[@0, @1, @2, @3, @5, @6] : @[];
+                    for (NSNumber *rn in sample) {
+                        NSInteger r = [rn integerValue];
+                        [tv scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:r inSection:0] atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
+                        [tv layoutIfNeeded];
+                        UITableViewCell *cell = [tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:r inSection:0]];
+                        if (cell == nil) { rowsOK = NO; continue; }
+                        UILabel *rankLabel = [cell valueForKey:@"_rankLabel"];
+                        UILabel *wordLabel = [cell valueForKey:@"_wordLabel"];
+                        UIImageView *rankBadge = [cell valueForKey:@"_rankBadgeView"];
+                        UIImageView *badgeView = [cell valueForKey:@"_badgeView"];
+                        UILabel *badgeLabel = [cell valueForKey:@"_badgeLabel"];
+                        UILabel *arrowLabel = [cell valueForKey:@"_arrowLabel"];
+                        UIView *borderTop = [cell valueForKey:@"_borderTop"];
+                        if (fabs(cell.frame.size.height - 44.0) > 0.6) rowsOK = NO;
+                        if ([wordLabel text].length == 0) rowsOK = NO;
+                        if (arrowLabel.hidden) arrowOK = NO;
+                        if (arrowX < 0) arrowX = (NSInteger)floor(arrowLabel.frame.origin.x + 0.5);
+                        else if ((NSInteger)floor(arrowLabel.frame.origin.x + 0.5) != arrowX) arrowOK = NO;
+                        PPFeedHotWord *hw = (r < count) ? [items objectAtIndex:r] : nil;
+                        BOOL isTop = hw.isTop;
+                        if (r == 0 && borderTop.hidden) rowsOK = NO;
+                        if (isTop) {
+                            pinnedCount += 1;
+                            if (rankBadge.hidden) rowsOK = NO;
+                            if (rankBadge.image == nil) rowsOK = NO;
+                            if (![[rankLabel text] isEqualToString:@"置顶"]) rowsOK = NO;
+                            if (!PPV132ColorEqual(rankLabel.textColor, [UIColor whiteColor])) paletteOK = NO;
+                            [rt appendFormat:@"r%ld=置顶 ", (long)r];
+                        } else {
+                            if (!rankBadge.hidden) rowsOK = NO;
+                            NSInteger shown = [[rankLabel text] integerValue];
+                            if (shown <= 0) rowsOK = NO;
+                            UIColor *want = (shown == 1) ? PPV132HexColor(0xFB7299) : (shown == 2 ? PPV132HexColor(0xFF6B00) : (shown == 3 ? PPV132HexColor(0xF5A623) : PPV132HexColor(0x999999)));
+                            if (!PPV132ColorEqual(rankLabel.textColor, want)) paletteOK = NO;
+                            if (shown <= 3) { if (!PPV132FontIsBold(rankLabel.font)) paletteOK = NO; }
+                            else { if (PPV132FontIsBold(rankLabel.font)) paletteOK = NO; }
+                            [rt appendFormat:@"r%ld=%ld ", (long)r, (long)shown];
+                        }
+                        NSString *tag = [[hw.tagText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] copy] ?: @"";
+                        NSString *glyph = ([tag length] == 0) ? @"" : (([tag rangeOfString:@"新"].location != NSNotFound) ? @"新" : @"热");
+                        BOOL shouldShow = ([glyph length] > 0);
+                        if (badgeView.hidden == shouldShow) badgesOK = NO;
+                        if (shouldShow) {
+                            if (![[badgeLabel text] isEqualToString:glyph]) badgesOK = NO;
+                            if (badgeView.image == nil) badgesOK = NO;
+                            if (badgeX < 0) badgeX = (NSInteger)floor(badgeView.frame.origin.x + 0.5);
+                            else if ((NSInteger)floor(badgeView.frame.origin.x + 0.5) != badgeX) badgesOK = NO;
+                        }
+                        PPV132AuditLayers(cell.contentView, &auditedViews, &offscreenHits);
+                    }
+                    rankOK = (rowsOK && paletteOK && badgesOK && arrowOK && pinnedCount >= 1);
+                    rankDetail = [NSString stringWithFormat:@"count=%ld rowsOK=%d paletteOK=%d badgesOK=%d arrowAlign=%d badgeX=%ld arrowX=%ld pinned=%ld sample=[%@]", (long)count, rowsOK ? 1 : 0, paletteOK ? 1 : 0, badgesOK ? 1 : 0, arrowOK ? 1 : 0, (long)badgeX, (long)arrowX, (long)pinnedCount, rt];
+                });
+                [runner check:@"v132_hot_rank_rows_palette_arrows_badges" condition:rankOK detail:rankDetail];
+                PPBKLog(@"V132_RANK %@", rankDetail);
+                // pull-to-refresh path
+                __block BOOL refreshStarted = NO;
+                dispatch_sync(dispatch_get_main_queue(), ^{
+                    UIRefreshControl *rc = [rank valueForKey:@"_refreshControl"];
+                    [rc beginRefreshing];
+                    [rc sendActionsForControlEvents:UIControlEventValueChanged];
+                    refreshStarted = [[rank valueForKey:@"_loading"] boolValue];
+                });
+                BOOL refreshDone = [self waitUntil:^BOOL{ return ([[rank valueForKey:@"_loading"] boolValue] == NO && rank.loadedItemCount > 10); } timeout:25.0];
+                __block BOOL stillRefreshing = YES;
+                dispatch_sync(dispatch_get_main_queue(), ^{ stillRefreshing = [[rank valueForKey:@"_refreshControl"] isRefreshing]; });
+                [runner check:@"v132_hot_rank_pull_refresh_reloads" condition:(refreshStarted && refreshDone && !stillRefreshing) detail:[NSString stringWithFormat:@"started=%d done=%d stillRefreshing=%d count=%ld", refreshStarted ? 1 : 0, refreshDone ? 1 : 0, stillRefreshing ? 1 : 0, (long)rank.loadedItemCount]];
+            }
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                [searchNav popToRootViewControllerAnimated:NO];
+                [search searchForIdleState];
+            });
+            [NSThread sleepForTimeInterval:0.5];
+            // Final offscreen-render audit over currently composed landing cards.
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                UITableView *tv = [search valueForKey:@"_tableView"];
+                NSInteger sections = [tv numberOfSections];
+                for (NSInteger s = 0; s < sections; s++) {
+                    UIView *hdr = (UIView *)[(id)search tableView:tv viewForHeaderInSection:s];
+                    PPV132AuditLayers(hdr, &auditedViews, &offscreenHits);
+                }
+                for (UITableViewCell *c in [tv visibleCells]) PPV132AuditLayers(c.contentView, &auditedViews, &offscreenHits);
+            });
+            [runner check:@"v132_search_zero_offscreen_corner_masks" condition:(offscreenHits == 0 && auditedViews > 80) detail:[NSString stringWithFormat:@"viewsChecked=%ld cornerRadius+masksToBounds=%ld", (long)auditedViews, (long)offscreenHits]];
+        }
+
+        // ---------- 6. four-size iOS 6 app icon inside the .app bundle + plist gate ----------
+        __block BOOL iconsOK = YES;
+        __block NSString *iconsDetail = @"";
+        NSBundle *bundle = [NSBundle mainBundle];
+        NSArray *names = @[@"Icon.png", @"Icon@2x.png", @"Icon-Small.png", @"Icon-Small@2x.png"];
+        NSArray *wants = @[@[@57, @57], @[@114, @114], @[@29, @29], @[@58, @58]];
+        NSMutableString *idText = [NSMutableString string];
+        for (NSInteger i = 0; i < 4; i++) {
+            NSString *name = [names objectAtIndex:i];
+            NSString *path = [[bundle resourcePath] stringByAppendingPathComponent:name];
+            NSData *d = [NSData dataWithContentsOfFile:path];
+            if ([d length] < 24) { iconsOK = NO; [idText appendFormat:@"%@:missing ", name]; continue; }
+            const unsigned char *b = (const unsigned char *)[d bytes];
+            NSInteger w = ((NSInteger)b[16] << 24) | ((NSInteger)b[17] << 16) | ((NSInteger)b[18] << 8) | (NSInteger)b[19];
+            NSInteger h = ((NSInteger)b[20] << 24) | ((NSInteger)b[21] << 16) | ((NSInteger)b[22] << 8) | (NSInteger)b[23];
+            NSInteger ew = [[[wants objectAtIndex:i] objectAtIndex:0] integerValue];
+            NSInteger eh = [[[wants objectAtIndex:i] objectAtIndex:1] integerValue];
+            if (w != ew || h != eh) iconsOK = NO;
+            [idText appendFormat:@"%@:%ldx%ld ", name, (long)w, (long)h];
+        }
+        iconsDetail = idText;
+        [runner check:@"v132_icon_bundle_four_sizes" condition:iconsOK detail:iconsDetail];
+        PPBKLog(@"V132_ICONS %@", iconsDetail);
+        NSDictionary *info = [bundle infoDictionary];
+        BOOL prerendered = [[info objectForKey:@"UIPrerenderedIcon"] boolValue];
+        NSArray *declared = [info objectForKey:@"CFBundleIconFiles"];
+        BOOL declaredOK = ([declared isKindOfClass:[NSArray class]] && [declared count] >= 4);
+        for (NSString *name in names) if (![declared containsObject:name]) declaredOK = NO;
+        NSString *ver = [info objectForKey:@"CFBundleShortVersionString"];
+        NSString *build = [info objectForKey:@"CFBundleVersion"];
+        BOOL plistOK = (prerendered && declaredOK && [ver isEqualToString:@"1.3.2"] && [build isEqualToString:@"8"]);
+        [runner check:@"v132_icon_plist_prerendered_version" condition:plistOK detail:[NSString stringWithFormat:@"UIPrerenderedIcon=%d declared=%d version=%@ build=%@", prerendered ? 1 : 0, declaredOK ? 1 : 0, ver ?: @"-", build ?: @"-"]];
+    } @catch (NSException *exception) {
+        [runner check:@"v132_uncaught_exception" condition:NO detail:[NSString stringWithFormat:@"%@ %@", [exception name], [exception reason]]];
+        PPBKLog(@"V132_EXCEPTION %@ %@", [exception name], [exception reason]);
+    } @finally {
+        if (originalHistory != nil) [defaults setObject:originalHistory forKey:@"PPSearchHistory"]; else [defaults removeObjectForKey:@"PPSearchHistory"];
+        [defaults synchronize];
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            if (search != nil) {
+                NSArray *restored = [originalHistory isKindOfClass:[NSArray class]] ? (NSArray *)originalHistory : @[];
+                [search setValue:[restored mutableCopy] forKey:@"_history"];
+                [search searchForIdleState];
+            }
+            if (root != nil) {
+                for (UIViewController *c in root.viewControllers) if ([c isKindOfClass:[UINavigationController class]]) [(UINavigationController *)c popToRootViewControllerAnimated:NO];
+                root.selectedIndex = 0;
+            }
+        });
+        PPBKLog(@"=== v1.3.2 search UI targeted checks done ===");
+    }
+}
+
+
 @end
 
 #endif
