@@ -3,6 +3,8 @@
 #import "PPLoadingOverlayView.h"
 #import "PPStateFooterView.h"
 #import "PPPersonalAPI.h"
+#import "PPImageCache.h"
+#import "PPVideoAccelCache.h"
 #import "PPCookieStore.h"
 #import "PPVideoCell.h"
 #import "PPVideoDetailViewController.h"
@@ -143,6 +145,11 @@
                 [strongSelf->_refreshControl endRefreshing];
                 [strongSelf->_loadingOverlay hide];
                 [strongSelf->_items setArray:items ?: @[]];
+                NSInteger upcount = MIN((NSInteger)[items count], 8);
+                for (NSInteger pi = 0; pi < upcount; pi++) {
+                    PPUserVideoItem *upitem = [items objectAtIndex:pi];
+                    if ([upitem.cover length] > 0) [[PPImageCache sharedCache] prefetchImageURLString:upitem.cover width:240 height:150];
+                }
                 strongSelf->_hasMore = (kind != PPUserVideoListKindHistory && hasMore);
                 strongSelf->_page = 1;
                 strongSelf->_emptyLabel.hidden = ([strongSelf->_items count] > 0);
@@ -233,11 +240,18 @@
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     PPUserVideoItem *item = [_items objectAtIndex:indexPath.row];
     if ([item.bvid length] == 0) return;
-    PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:item.bvid];
+    PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:item.bvid aid:item.aid cid:item.cid];
     if (item.progress >= 3.0 && (item.duration <= 0.0 || item.progress < item.duration - 3.0)) {
         detail.cloudProgress = item.progress;
     }
     [self.navigationController pushViewController:detail animated:YES];
+}
+
+- (void)didReceiveMemoryWarning {
+    [super didReceiveMemoryWarning];
+    [[PPImageCache sharedCache] clearMemoryCache];
+    [[PPVideoAccelCache sharedCache] clearRAMCache];
+    [[PPVideoAccelCache sharedCache] cancelPrefetches];
 }
 
 @end

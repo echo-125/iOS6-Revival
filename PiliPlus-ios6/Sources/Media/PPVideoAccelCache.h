@@ -21,6 +21,9 @@
 @property (nonatomic, assign, readonly) unsigned long long bytesStored;
 @property (nonatomic, copy, readonly) NSString *directoryPath;
 @property (nonatomic, assign, readonly) unsigned long long generation;
+// v1.3.1: RAM hot-chunk LRU (default 24 MB) for hot startup and repeat seek.
+@property (nonatomic, assign, readonly) unsigned long long currentRAMUsageBytes;
+@property (nonatomic, assign, readonly) NSUInteger ramHitCount;
 
 + (instancetype)sharedCache;
 + (NSString *)mediaKeyForBvid:(NSString *)bvid cid:(long long)cid qn:(NSInteger)qn;
@@ -43,6 +46,12 @@
                       totalLength:(long long *)outTotalLength;
 - (void)schedulePrefetchWithMediaKey:(NSString *)mediaKey candidates:(NSArray *)candidates;
 - (void)clearAllCache;
+// Releases only RAM buffered chunks/heads; disk cache is kept.
+- (void)clearRAMCache;
+- (BOOL)isPrefetchingMediaKey:(NSString *)mediaKey;
+// Lock-only contiguous RAM prefix length (offset 0) available for a media key.
+- (NSUInteger)ramPrefixBytesForMediaKey:(NSString *)mediaKey;
+- (void)cancelPrefetches;
 
 // Blocks until every queued disk operation has finished (diagnostics/tests).
 - (void)flushDiskOperations;

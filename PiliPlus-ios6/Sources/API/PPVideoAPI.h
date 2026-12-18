@@ -70,6 +70,7 @@
                                 qn:(NSInteger)qn
                              error:(NSError **)error;
 - (NSArray *)relatedVideosForBVID:(NSString *)bvid error:(NSError **)error;
+- (void)invalidatePlayURLCacheForBVID:(NSString *)bvid cid:(long long)cid qn:(NSInteger)qn;
 + (BOOL)isPlayableRoute:(PPVideoPlayRouteResult *)result;
 - (PPVideoPlayRouteResult *)playableRouteFromResults:(NSArray *)results
                                       preferredOrder:(NSArray *)routeNames

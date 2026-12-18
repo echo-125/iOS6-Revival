@@ -3,16 +3,39 @@
 #import "PPImageCache.h"
 #import "PPTheme.h"
 
+static NSOperationQueue *PPImageViewDownloadQueue(void) {
+    static NSOperationQueue *queue = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = [[NSOperationQueue alloc] init];
+        queue.name = @"com.piliplus.ios6.imagedownload";
+        queue.maxConcurrentOperationCount = 10;
+    });
+    return queue;
+}
+
+static NSOperationQueue *PPImageViewDecodeQueue(void) {
+    static NSOperationQueue *queue = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = [[NSOperationQueue alloc] init];
+        queue.name = @"com.piliplus.ios6.imagedecode";
+        queue.maxConcurrentOperationCount = 3;
+    });
+    return queue;
+}
+
 @implementation PPImageView {
     UIImageView *_placeholderView;
     UIImageView *_brokenView;
+    NSBlockOperation *_downloadOperation;
+    NSBlockOperation *_decodeOperation;
+    NSUInteger _requestGeneration;
 }
 
 - (id)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
-        // v1.2.0: light-gray placeholder while loading (static glyph, never a spinner)
-        // and a dark broken glyph on failure so it stays visible on the light fill.
         self.backgroundColor = [PPTheme placeholderBackground];
         self.contentMode = UIViewContentModeScaleAspectFill;
         self.clipsToBounds = YES;
@@ -35,15 +58,26 @@
     return self;
 }
 
+- (void)dealloc {
+    [_downloadOperation cancel];
+    [_decodeOperation cancel];
+}
+
 - (void)cancelLoading {
+    _requestGeneration += 1;
+    [_downloadOperation cancel];
+    [_decodeOperation cancel];
+    _downloadOperation = nil;
+    _decodeOperation = nil;
     _requestedURLString = @"";
     if (self.onLoadingStateChanged) self.onLoadingStateChanged(NO);
 }
 
 - (void)setImageURLString:(NSString *)urlString width:(NSInteger)width height:(NSInteger)height {
+    [self cancelLoading];
     NSString *key = urlString ?: @"";
+    NSUInteger generation = _requestGeneration;
     _avatarDiameter = 0.0;
-    // Regular covers: light-gray fill while loading, rectangular clip.
     self.backgroundColor = [PPTheme placeholderBackground];
     self.opaque = YES;
     self.clipsToBounds = YES;
@@ -53,53 +87,97 @@
     self.image = nil;
     _brokenView.hidden = YES;
     _placeholderView.hidden = ([key length] == 0);
-    if ([key length] == 0) { if (self.onLoadingStateChanged) self.onLoadingStateChanged(NO); return; }
+    if ([key length] == 0) return;
     if (self.onLoadingStateChanged) self.onLoadingStateChanged(YES);
-
-    UIImage *memoryHit = [[PPImageCache sharedCache] imageForURLString:[[PPImageCache normalizedJPEGURLString:key width:width height:height] copy]];
+    NSString *normalized = [PPImageCache normalizedJPEGURLString:key width:width height:height];
+    UIImage *memoryHit = [[PPImageCache sharedCache] imageForURLString:normalized];
     if (memoryHit != nil) {
         self.image = memoryHit;
         _placeholderView.hidden = YES;
+        if (self.onLoadingStateChanged) self.onLoadingStateChanged(NO);
         return;
     }
     NSString *expected = [key copy];
     __weak PPImageView *weakSelf = self;
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+    __weak NSBlockOperation *weakDownload = nil;
+    NSString *normalizedKey = normalized;
+    NSBlockOperation *download = [NSBlockOperation blockOperationWithBlock:^{
         @autoreleasepool {
+            if (weakDownload.isCancelled) return;
             PPImageCache *cache = [PPImageCache sharedCache];
-            PPImageFetchResult *result = [cache fetchImageFromSourceURL:expected width:width height:height forceReload:NO error:NULL];
-            UIImage *image = result.image;
-            if (image == nil) {
+            BOOL owner = [cache beginInFlightForNormalizedURL:normalizedKey];
+            if (!owner) {
+                NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5.0];
+                while (!weakDownload.isCancelled && [cache imageForURLString:normalizedKey] == nil &&
+                       [cache isInFlightForNormalizedURL:normalizedKey] && [deadline timeIntervalSinceNow] > 0.0) {
+                    usleep(15000);
+                }
+            }
+            if (weakDownload.isCancelled) { if (owner) [cache endInFlightForNormalizedURL:normalizedKey]; return; }
+            PPImageFetchResult *result = [cache fetchImageDataFromSourceURL:expected width:width height:height forceReload:NO error:NULL];
+            if (result == nil) { if (owner) [cache endInFlightForNormalizedURL:normalizedKey]; }
+            if (weakDownload.isCancelled || result == nil) return;
+            if (result.image != nil) {
+                if (owner) [cache endInFlightForNormalizedURL:normalizedKey];
+                UIImage *image = result.image;
                 dispatch_async(dispatch_get_main_queue(), ^{
                     PPImageView *strongSelf = weakSelf;
-                    if (strongSelf == nil || strongSelf.avatarDiameter > 0.0 || ![strongSelf.requestedURLString isEqualToString:expected]) return;
+                    if (strongSelf == nil || generation != strongSelf->_requestGeneration || strongSelf.avatarDiameter > 0.0 || ![strongSelf.requestedURLString isEqualToString:expected]) return;
+                    strongSelf->_downloadOperation = nil;
+                    strongSelf->_decodeOperation = nil;
+                    strongSelf.image = image;
                     strongSelf->_placeholderView.hidden = YES;
-                    strongSelf->_brokenView.hidden = NO;
+                    strongSelf->_brokenView.hidden = YES;
                     if (strongSelf.onLoadingStateChanged) strongSelf.onLoadingStateChanged(NO);
                 });
                 return;
             }
+            __weak NSBlockOperation *weakDecode = nil;
+            NSBlockOperation *decode = [NSBlockOperation blockOperationWithBlock:^{
+                @autoreleasepool {
+                    if (weakDecode.isCancelled || weakDownload.isCancelled) return;
+                    UIImage *image = [cache decodeImageResult:result width:width height:height];
+                    if (owner) [cache endInFlightForNormalizedURL:normalizedKey];
+                    if (weakDecode.isCancelled || weakDownload.isCancelled) return;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        PPImageView *strongSelf = weakSelf;
+                        if (strongSelf == nil || generation != strongSelf->_requestGeneration || strongSelf.avatarDiameter > 0.0 || ![strongSelf.requestedURLString isEqualToString:expected]) return;
+                        strongSelf->_downloadOperation = nil;
+                        strongSelf->_decodeOperation = nil;
+                        if (image == nil) {
+                            strongSelf->_placeholderView.hidden = YES;
+                            strongSelf->_brokenView.hidden = NO;
+                        } else {
+                            strongSelf.image = image;
+                            strongSelf->_placeholderView.hidden = YES;
+                            strongSelf->_brokenView.hidden = YES;
+                        }
+                        if (strongSelf.onLoadingStateChanged) strongSelf.onLoadingStateChanged(NO);
+                    });
+                }
+            }];
+            decode.queuePriority = NSOperationQueuePriorityVeryHigh;
+            weakDecode = decode;
             dispatch_async(dispatch_get_main_queue(), ^{
                 PPImageView *strongSelf = weakSelf;
-                if (strongSelf == nil) return;
-                if (strongSelf.avatarDiameter > 0.0 || ![strongSelf.requestedURLString isEqualToString:expected]) return;
-                strongSelf.image = image;
-                strongSelf->_placeholderView.hidden = YES;
-                strongSelf->_brokenView.hidden = YES;
-                if (strongSelf.onLoadingStateChanged) strongSelf.onLoadingStateChanged(NO);
+                if (strongSelf != nil && generation == strongSelf->_requestGeneration && !weakDownload.isCancelled) {
+                    strongSelf->_decodeOperation = decode;
+                }
             });
+            [PPImageViewDecodeQueue() addOperation:decode];
         }
-    });
+    }];
+    download.queuePriority = NSOperationQueuePriorityVeryHigh;
+    _downloadOperation = download;
+    weakDownload = download;
+    [PPImageViewDownloadQueue() addOperation:download];
 }
 
-// v1.2.0 (audit P2-4): circular avatars. The circle is rasterized once by
-// PPImageCache on the background fetch queue; the view just displays that
-// already-round bitmap, so its layer never needs cornerRadius/masksToBounds.
 - (void)setAvatarURLString:(NSString *)urlString diameter:(CGFloat)diameter {
+    [self cancelLoading];
     NSString *key = urlString ?: @"";
+    NSUInteger generation = _requestGeneration;
     _avatarDiameter = diameter > 0.0 ? diameter : 0.0;
-    // v1.2.0: avatars are already-round bitmaps. No layer cornerRadius /
-    // masksToBounds, no opaque gray square behind the transparent corners.
     self.backgroundColor = [UIColor clearColor];
     self.opaque = NO;
     self.clipsToBounds = NO;
@@ -109,10 +187,7 @@
     self.image = nil;
     _brokenView.hidden = YES;
     _placeholderView.hidden = ([key length] == 0);
-    if ([key length] == 0 || _avatarDiameter <= 0.0) {
-        if (self.onLoadingStateChanged) self.onLoadingStateChanged(NO);
-        return;
-    }
+    if ([key length] == 0 || _avatarDiameter <= 0.0) return;
     if (self.onLoadingStateChanged) self.onLoadingStateChanged(YES);
     PPImageCache *cache = [PPImageCache sharedCache];
     NSInteger side = (NSInteger)ceil(_avatarDiameter);
@@ -128,13 +203,16 @@
     NSString *expected = [key copy];
     CGFloat wantedDiameter = _avatarDiameter;
     __weak PPImageView *weakSelf = self;
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+    __weak NSBlockOperation *weakOperation = nil;
+    NSBlockOperation *operation = [NSBlockOperation blockOperationWithBlock:^{
         @autoreleasepool {
+            if (weakOperation.isCancelled) return;
             UIImage *avatar = [cache avatarImageForURLString:expected diameter:wantedDiameter];
+            if (weakOperation.isCancelled) return;
             dispatch_async(dispatch_get_main_queue(), ^{
                 PPImageView *strongSelf = weakSelf;
-                if (strongSelf == nil) return;
-                if (strongSelf.avatarDiameter != wantedDiameter || ![strongSelf.requestedURLString isEqualToString:expected]) return;
+                if (strongSelf == nil || generation != strongSelf->_requestGeneration || strongSelf.avatarDiameter != wantedDiameter || ![strongSelf.requestedURLString isEqualToString:expected]) return;
+                strongSelf->_downloadOperation = nil;
                 if (avatar == nil) {
                     strongSelf->_placeholderView.hidden = YES;
                     strongSelf->_brokenView.hidden = NO;
@@ -146,7 +224,11 @@
                 if (strongSelf.onLoadingStateChanged) strongSelf.onLoadingStateChanged(NO);
             });
         }
-    });
+    }];
+    operation.queuePriority = NSOperationQueuePriorityVeryHigh;
+    _downloadOperation = operation;
+    weakOperation = operation;
+    [PPImageViewDownloadQueue() addOperation:operation];
 }
 
 @end

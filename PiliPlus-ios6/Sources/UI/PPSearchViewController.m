@@ -8,6 +8,7 @@
 #import "PPVideoDetailViewController.h"
 #import "PPSpaceViewController.h"
 #import "PPImageCache.h"
+#import "PPVideoAccelCache.h"
 #import "PPImageView.h"
 #import "PPPreferences.h"
 #import "PPHotSearchRankViewController.h"
@@ -16,6 +17,72 @@ static NSString * const PPSearchHistoryKey = @"PPSearchHistory";
 static const NSInteger PPSearchMaxHistory = 20;
 static const NSInteger PPSearchHotTopCount = 10;
 static const NSInteger PPSearchDiscoverColumns = 2;
+
+// v1.3.2 search landing visual system (pure Frame; rounded shapes are PNGs).
+static const CGFloat PPSearchTopBarHeight = 48.0;
+static const CGFloat PPSearchCardInset = 12.0;
+static const CGFloat PPSearchCardGap = 10.0;
+static const CGFloat PPSearchSectionHeaderHeight = 54.0; // 10 pt gap + 44 pt title row
+static const NSInteger PPSearchHistoryDisplayMax = 10;
+static const NSInteger PPSearchHistoryMaxLines = 3;
+static const CGFloat PPSearchHistorySlotHeight = 44.0; // every tag keeps a 44 pt touch row
+static const CGFloat PPSearchHistoryPillHeight = 30.0; // visible capsule inside that row
+static const CGFloat PPSearchHistoryPillGap = 8.0;
+static const CGFloat PPSearchHistoryPad = 12.0;
+
+static UIColor *PPSearchHex(unsigned int hex) {
+    return [UIColor colorWithRed:((hex >> 16) & 0xFF) / 255.0
+                           green:((hex >> 8) & 0xFF) / 255.0
+                            blue:(hex & 0xFF) / 255.0
+                           alpha:1.0];
+}
+
+// 1 physical pixel on the Retina display (0.5 pt @2x); falls back to 1 pt on 1x.
+static CGFloat PPSearchHairline(void) {
+    CGFloat scale = [[UIScreen mainScreen] scale];
+    return scale > 1.0 ? 1.0 / scale : 1.0;
+}
+
+static UIImage *PPSearchStretchable(NSString *name, UIEdgeInsets caps) {
+    UIImage *img = [UIImage imageNamed:name];
+    return img != nil ? [img resizableImageWithCapInsets:caps] : nil;
+}
+
+// Flow layout for search-history pills. Returns how many tags fit in at most
+// three 44 pt rows (10 tags max); writes the visible capsule frames (relative to
+// the inner content area) and, optionally, the row count.
+static NSInteger PPSearchHistoryLayout(NSArray *words, CGFloat contentWidth, CGRect *outFrames, NSInteger maxCount, NSInteger *outRows) {
+    UIFont *font = [UIFont systemFontOfSize:13.0];
+    CGFloat x = 0.0;
+    NSInteger row = 0;
+    NSInteger shown = 0;
+    NSInteger usedRows = 1;
+    NSInteger limit = MIN((NSInteger)[words count], maxCount);
+    for (NSInteger i = 0; i < limit; i++) {
+        id raw = [words objectAtIndex:i];
+        if (![raw isKindOfClass:[NSString class]] || [(NSString *)raw length] == 0) continue;
+        NSString *text = (NSString *)raw;
+        CGSize sz = [text sizeWithFont:font
+                     constrainedToSize:CGSizeMake(MAX(10.0, contentWidth - 24.0), PPSearchHistoryPillHeight)
+                         lineBreakMode:NSLineBreakByTruncatingTail];
+        CGFloat pillW = MIN(contentWidth, MAX(44.0, ceil(sz.width) + 24.0));
+        if (x > 0.0 && x + pillW > contentWidth + 0.5) {
+            row += 1;
+            x = 0.0;
+        }
+        if (row >= PPSearchHistoryMaxLines) break;
+        if (outFrames != NULL) {
+            outFrames[shown] = CGRectMake(x,
+                                          row * PPSearchHistorySlotHeight + (PPSearchHistorySlotHeight - PPSearchHistoryPillHeight) / 2.0,
+                                          pillW, PPSearchHistoryPillHeight);
+        }
+        x += pillW + PPSearchHistoryPillGap;
+        shown += 1;
+        usedRows = row + 1;
+    }
+    if (outRows != NULL) *outRows = (shown > 0) ? usedRows : 1;
+    return shown;
+}
 
 typedef NS_ENUM(NSInteger, PPSearchState) {
     PPSearchStateIdle = 0,
@@ -73,14 +140,19 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
 }
 @end
 
-// v1.2.1: a compact 2-column text-tag row for 搜索发现. Buttons are 44 pt tall
-// and have a clear background (lightweight text tags, no rounded/offscreen layers).
+// v1.3.2: 搜索发现 — a compact 2-column grid inside the white section card.
+// Each word is a real 44 pt UIButton whose soft rounded background is a
+// pre-rendered stretchable PNG (no layer cornerRadius / masksToBounds).
 @interface PPSearchDiscoverCell : UITableViewCell
 @property (nonatomic, copy) void (^onSelectWord)(NSString *keyword);
 - (void)configureWithLeftWord:(PPFeedDiscoverWord *)left rightWord:(PPFeedDiscoverWord *)right;
 @end
 
 @implementation PPSearchDiscoverCell {
+    UIView *_cardView;
+    UIView *_borderLeft;
+    UIView *_borderRight;
+    UIView *_borderBottom;
     UIButton *_leftButton;
     UIButton *_rightButton;
     PPFeedDiscoverWord *_leftWord;
@@ -90,24 +162,58 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
 - (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
     self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
     if (self) {
-        self.backgroundColor = [PPTheme pageBackground];
+        self.backgroundColor = [UIColor clearColor];
+        self.contentView.backgroundColor = [UIColor clearColor];
         self.selectionStyle = UITableViewCellSelectionStyleNone;
-        CGFloat half = 160.0;
+        _cardView = [[UIView alloc] initWithFrame:CGRectZero];
+        _cardView.backgroundColor = [UIColor whiteColor];
+        [self.contentView addSubview:_cardView];
         _leftButton = [UIButton buttonWithType:UIButtonTypeCustom];
-        _leftButton.frame = CGRectMake(28.0, 0.0, half - 36.0, 44.0);
         _rightButton = [UIButton buttonWithType:UIButtonTypeCustom];
-        _rightButton.frame = CGRectMake(half + 20.0, 0.0, half - 36.0, 44.0);
+        UIImage *normalBg = PPSearchStretchable(@"search_discover_bg", UIEdgeInsetsMake(0.0, 12.0, 0.0, 12.0));
+        UIImage *pressedBg = PPSearchStretchable(@"search_discover_bg_hl", UIEdgeInsetsMake(0.0, 12.0, 0.0, 12.0));
         for (UIButton *b in @[_leftButton, _rightButton]) {
             b.backgroundColor = [UIColor clearColor];
+            if (normalBg != nil) [b setBackgroundImage:normalBg forState:UIControlStateNormal];
+            if (pressedBg != nil) [b setBackgroundImage:pressedBg forState:UIControlStateHighlighted];
             b.titleLabel.font = [PPTheme fontOfSize:13.0];
             b.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
             b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-            [b setTitleColor:[PPTheme textColor] forState:UIControlStateNormal];
+            b.contentEdgeInsets = UIEdgeInsetsMake(0.0, 12.0, 0.0, 8.0);
+            [b setTitleColor:PPSearchHex(0x333333) forState:UIControlStateNormal];
+            [b setTitleColor:PPSearchHex(0x222222) forState:UIControlStateHighlighted];
             [b addTarget:self action:@selector(wordTapped:) forControlEvents:UIControlEventTouchUpInside];
             [self.contentView addSubview:b];
         }
+        _borderLeft = [[UIView alloc] initWithFrame:CGRectZero];
+        _borderRight = [[UIView alloc] initWithFrame:CGRectZero];
+        _borderBottom = [[UIView alloc] initWithFrame:CGRectZero];
+        for (UIView *line in @[_borderLeft, _borderRight, _borderBottom]) {
+            line.backgroundColor = PPSearchHex(0xE5E5E5);
+            line.userInteractionEnabled = NO;
+            [self.contentView addSubview:line];
+        }
     }
     return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat W = self.contentView.bounds.size.width;
+    CGFloat H = self.contentView.bounds.size.height;
+    if (W <= 0.0 || H <= 0.0) return;
+    CGFloat hair = PPSearchHairline();
+    CGFloat cardX = PPSearchCardInset;
+    CGFloat cardW = W - PPSearchCardInset * 2.0;
+    _cardView.frame = CGRectMake(cardX, 0.0, cardW, H);
+    _borderLeft.frame = CGRectMake(cardX, 0.0, hair, H);
+    _borderRight.frame = CGRectMake(cardX + cardW - hair, 0.0, hair, H);
+    _borderBottom.frame = CGRectMake(cardX, H - hair, cardW, hair);
+    CGFloat pad = 8.0;
+    CGFloat gap = 10.0;
+    CGFloat cellW = floor((cardW - pad * 2.0 - gap) / 2.0);
+    _leftButton.frame = CGRectMake(cardX + pad, 0.0, cellW, H);
+    _rightButton.frame = CGRectMake(cardX + pad + cellW + gap, 0.0, cellW, H);
 }
 
 - (void)configureWithLeftWord:(PPFeedDiscoverWord *)left rightWord:(PPFeedDiscoverWord *)right {
@@ -136,9 +242,193 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
 }
 @end
 
+// v1.3.2: 搜索历史 — one flow-layout cell with up to 10 pre-rendered light-gray
+// pill buttons (max three rows). Each pill is visually 30 pt tall inside a 44 pt
+// tall button so the tap target stays >= 44 pt. The capsule background is a
+// stretchable PNG; long labels truncate with an ellipsis.
+@interface PPSearchHistoryTagsCell : UITableViewCell
+@property (nonatomic, copy) void (^onSelectWord)(NSString *keyword);
+- (void)configureWithWords:(NSArray *)words;
+@end
+
+@implementation PPSearchHistoryTagsCell {
+    UIView *_cardView;
+    UIView *_borderLeft;
+    UIView *_borderRight;
+    UIView *_borderBottom;
+    NSMutableArray *_buttons;
+    NSArray *_words;
+}
+
+- (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+    if (self) {
+        self.backgroundColor = [UIColor clearColor];
+        self.contentView.backgroundColor = [UIColor clearColor];
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+        _buttons = [[NSMutableArray alloc] init];
+        _words = @[];
+        _cardView = [[UIView alloc] initWithFrame:CGRectZero];
+        _cardView.backgroundColor = [UIColor whiteColor];
+        [self.contentView addSubview:_cardView];
+        _borderLeft = [[UIView alloc] initWithFrame:CGRectZero];
+        _borderRight = [[UIView alloc] initWithFrame:CGRectZero];
+        _borderBottom = [[UIView alloc] initWithFrame:CGRectZero];
+        for (UIView *line in @[_borderLeft, _borderRight, _borderBottom]) {
+            line.backgroundColor = PPSearchHex(0xE5E5E5);
+            line.userInteractionEnabled = NO;
+            [self.contentView addSubview:line];
+        }
+    }
+    return self;
+}
+
+- (void)configureWithWords:(NSArray *)words {
+    _words = [words copy] ?: @[];
+    [self setNeedsLayout];
+}
+
+- (UIButton *)newTagButton {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    b.backgroundColor = [UIColor clearColor];
+    b.titleLabel.font = [PPTheme fontOfSize:13.0];
+    b.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
+    b.contentEdgeInsets = UIEdgeInsetsMake(0.0, 10.0, 0.0, 10.0);
+    [b setTitleColor:PPSearchHex(0x333333) forState:UIControlStateNormal];
+    [b setTitleColor:PPSearchHex(0x222222) forState:UIControlStateHighlighted];
+    UIImageView *pill = [[UIImageView alloc] initWithFrame:CGRectZero];
+    pill.tag = 9921;
+    pill.userInteractionEnabled = NO;
+    pill.image = PPSearchStretchable(@"search_tag_bg", UIEdgeInsetsMake(0.0, 16.0, 0.0, 16.0));
+    [b insertSubview:pill atIndex:0];
+    [b addTarget:self action:@selector(tagTapped:) forControlEvents:UIControlEventTouchUpInside];
+    return b;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat W = self.contentView.bounds.size.width;
+    CGFloat H = self.contentView.bounds.size.height;
+    if (W <= 0.0 || H <= 0.0) return;
+    CGFloat hair = PPSearchHairline();
+    CGFloat cardX = PPSearchCardInset;
+    CGFloat cardW = W - PPSearchCardInset * 2.0;
+    _cardView.frame = CGRectMake(cardX, 0.0, cardW, H);
+    _borderLeft.frame = CGRectMake(cardX, 0.0, hair, H);
+    _borderRight.frame = CGRectMake(cardX + cardW - hair, 0.0, hair, H);
+    _borderBottom.frame = CGRectMake(cardX, H - hair, cardW, hair);
+
+    CGFloat contentW = cardW - PPSearchHistoryPad * 2.0;
+    CGRect frames[PPSearchHistoryDisplayMax];
+    NSInteger shown = PPSearchHistoryLayout(_words, contentW, frames, PPSearchHistoryDisplayMax, NULL);
+    while ((NSInteger)[_buttons count] < shown) {
+        UIButton *b = [self newTagButton];
+        [_buttons addObject:b];
+        // Append in tag order so subviews / VoiceOver / tests read pills left-to-right.
+        [self.contentView addSubview:b];
+    }
+    for (NSInteger i = 0; i < (NSInteger)[_buttons count]; i++) {
+        UIButton *b = [_buttons objectAtIndex:i];
+        if (i >= shown) { b.hidden = YES; continue; }
+        b.hidden = NO;
+        b.tag = i;
+        [b setTitle:[_words objectAtIndex:i] forState:UIControlStateNormal];
+        CGRect pill = frames[i];
+        b.frame = CGRectMake(cardX + PPSearchHistoryPad + pill.origin.x,
+                             pill.origin.y - (PPSearchHistorySlotHeight - PPSearchHistoryPillHeight) / 2.0,
+                             pill.size.width, PPSearchHistorySlotHeight);
+        UIView *bg = [b viewWithTag:9921];
+        bg.frame = CGRectMake(0.0, (PPSearchHistorySlotHeight - PPSearchHistoryPillHeight) / 2.0,
+                              pill.size.width, PPSearchHistoryPillHeight);
+    }
+}
+
+- (void)tagTapped:(UIButton *)sender {
+    NSInteger idx = sender.tag;
+    if (idx < 0 || idx >= (NSInteger)[_words count]) return;
+    NSString *word = [_words objectAtIndex:idx];
+    if ([word isKindOfClass:[NSString class]] && [word length] > 0 && self.onSelectWord != nil) self.onSelectWord(word);
+}
+
+- (void)prepareForReuse {
+    [super prepareForReuse];
+    self.onSelectWord = nil;
+}
+@end
+
+// v1.3.2: the bottom full-width "查看完整榜单 ›" entry inside the hot-search card.
+@interface PPSearchHotEntryCell : UITableViewCell
+@property (nonatomic, copy) void (^onTap)(void);
+@end
+
+@implementation PPSearchHotEntryCell {
+    UIView *_cardView;
+    UIView *_borderLeft;
+    UIView *_borderRight;
+    UIView *_borderBottom;
+    UIButton *_entryButton;
+}
+
+- (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+    if (self) {
+        self.backgroundColor = [UIColor clearColor];
+        self.contentView.backgroundColor = [UIColor clearColor];
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+        _cardView = [[UIView alloc] initWithFrame:CGRectZero];
+        _cardView.backgroundColor = [UIColor whiteColor];
+        [self.contentView addSubview:_cardView];
+        _entryButton = [UIButton buttonWithType:UIButtonTypeCustom];
+        _entryButton.tag = 7788;
+        _entryButton.backgroundColor = [UIColor clearColor];
+        [_entryButton setTitle:@"查看完整榜单 ›" forState:UIControlStateNormal];
+        [_entryButton setTitleColor:[PPTheme pinkColor] forState:UIControlStateNormal];
+        [_entryButton setTitleColor:PPSearchHex(0xE05580) forState:UIControlStateHighlighted];
+        _entryButton.titleLabel.font = [PPTheme boldFontOfSize:13.5];
+        UIImage *normalBg = PPSearchStretchable(@"search_entry_bg", UIEdgeInsetsZero);
+        UIImage *pressedBg = PPSearchStretchable(@"search_entry_bg_hl", UIEdgeInsetsZero);
+        if (normalBg != nil) [_entryButton setBackgroundImage:normalBg forState:UIControlStateNormal];
+        if (pressedBg != nil) [_entryButton setBackgroundImage:pressedBg forState:UIControlStateHighlighted];
+        [_entryButton addTarget:self action:@selector(entryTapped) forControlEvents:UIControlEventTouchUpInside];
+        [self.contentView addSubview:_entryButton];
+        _borderLeft = [[UIView alloc] initWithFrame:CGRectZero];
+        _borderRight = [[UIView alloc] initWithFrame:CGRectZero];
+        _borderBottom = [[UIView alloc] initWithFrame:CGRectZero];
+        for (UIView *line in @[_borderLeft, _borderRight, _borderBottom]) {
+            line.backgroundColor = PPSearchHex(0xE5E5E5);
+            line.userInteractionEnabled = NO;
+            [self.contentView addSubview:line];
+        }
+    }
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat W = self.contentView.bounds.size.width;
+    CGFloat H = self.contentView.bounds.size.height;
+    if (W <= 0.0 || H <= 0.0) return;
+    CGFloat hair = PPSearchHairline();
+    CGFloat cardX = PPSearchCardInset;
+    CGFloat cardW = W - PPSearchCardInset * 2.0;
+    _cardView.frame = CGRectMake(cardX, 0.0, cardW, H);
+    _entryButton.frame = CGRectMake(cardX, 0.0, cardW, H);
+    _borderLeft.frame = CGRectMake(cardX, 0.0, hair, H);
+    _borderRight.frame = CGRectMake(cardX + cardW - hair, 0.0, hair, H);
+    _borderBottom.frame = CGRectMake(cardX, H - hair, cardW, hair);
+}
+
+- (void)entryTapped {
+    if (self.onTap != nil) self.onTap();
+}
+
+@end
+
 @interface PPSearchViewController () <UISearchBarDelegate, UITableViewDataSource, UITableViewDelegate, UIScrollViewDelegate> {
     UISearchBar *_searchBar;
     UIButton *_searchButton;
+    UIView *_searchBackdrop;
     UIView *_controls;
     UISegmentedControl *_modeControl;
     UIButton *_durationButton;
@@ -197,7 +487,7 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"搜索";
-    self.view.backgroundColor = [PPTheme pageBackground];
+    self.view.backgroundColor = [PPTheme groupBackground];
     // v1.2.0: edge-to-edge tab root (nav bar hidden); "清空" now lives in the
     // search-history section header instead of a permanent nav button.
     CGRect bounds = self.view.bounds;
@@ -212,29 +502,56 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
     _hasMore = NO;
     _doubleColumn = [[PPPreferences sharedPreferences] isDoubleColumnForChannel:PPLayoutChannelSearch];
 
-    _searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(0.0, 0.0, width - 58.0, 44.0)];
+    // v1.3.2: 48 pt white search header pinned at y = 0 with a 1 px #E5E5E5 bottom
+    // line. The white backing and field capsule are pre-rendered PNGs; the
+    // UISearchBar instance is kept so the existing v1.2.1 delegate/return-key
+    // contract and autotest introspection remain intact.
+    _searchBackdrop = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, PPSearchTopBarHeight)];
+    _searchBackdrop.backgroundColor = [UIColor whiteColor];
+    _searchBackdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [self.view addSubview:_searchBackdrop];
+    UIView *searchHairline = [[UIView alloc] initWithFrame:CGRectMake(0.0, PPSearchTopBarHeight - PPSearchHairline(), width, PPSearchHairline())];
+    searchHairline.backgroundColor = [PPTheme separatorColor];
+    searchHairline.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
+    [_searchBackdrop addSubview:searchHairline];
+
+    _searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(0.0, 2.0, width - 58.0, 44.0)];
     _searchBar.delegate = self;
     _searchBar.placeholder = @"搜索视频 / UP主 / UID";
     _searchBar.autocapitalizationType = UITextAutocapitalizationTypeNone;
     _searchBar.autocorrectionType = UITextAutocorrectionTypeNo;
     _searchBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    _searchBar.translucent = NO;
+    UIImage *barBg = PPSearchStretchable(@"search_bar_bg", UIEdgeInsetsZero);
+    if (barBg != nil) [_searchBar setBackgroundImage:barBg];
+    UIImage *fieldBg = PPSearchStretchable(@"search_field_bg", UIEdgeInsetsMake(14.0, 14.0, 14.0, 14.0));
+    if (fieldBg != nil) {
+        [_searchBar setSearchFieldBackgroundImage:fieldBg forState:UIControlStateNormal];
+        [_searchBar setSearchFieldBackgroundImage:fieldBg forState:UIControlStateHighlighted];
+    }
+    UIImage *magnifier = [UIImage imageNamed:@"search_icon"];
+    if (magnifier != nil) {
+        [_searchBar setImage:magnifier forSearchBarIcon:UISearchBarIconSearch state:UIControlStateNormal];
+        [_searchBar setImage:magnifier forSearchBarIcon:UISearchBarIconSearch state:UIControlStateHighlighted];
+    }
     [self.view addSubview:_searchBar];
     // v1.2.1: explicit 搜索 button beside the search bar (>= 44x44 pt). When
     // the field is empty it submits the "大家都在搜" default word.
     _searchButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    _searchButton.frame = CGRectMake(width - 58.0, 0.0, 58.0, 44.0);
+    _searchButton.frame = CGRectMake(width - 58.0, 2.0, 58.0, 44.0);
     _searchButton.backgroundColor = [UIColor clearColor];
     _searchButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
     [_searchButton setTitle:@"搜索" forState:UIControlStateNormal];
     [_searchButton setTitleColor:[PPTheme pinkColor] forState:UIControlStateNormal];
-    _searchButton.titleLabel.font = [PPTheme boldFontOfSize:13.5];
+    [_searchButton setTitleColor:PPSearchHex(0xE05580) forState:UIControlStateHighlighted];
+    _searchButton.titleLabel.font = [UIFont boldSystemFontOfSize:14.5];
     [_searchButton addTarget:self action:@selector(searchButtonTapped:) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:_searchButton];
     // Keyboard return key stays enabled even with an empty field (iOS 6
     // UISearchBar lacks the property; its internal text field exposes it).
     [self setReturnKeyAlwaysEnabledInView:_searchBar];
 
-    _controls = [[UIView alloc] initWithFrame:CGRectMake(0.0, 44.0, width, 42.0)];
+    _controls = [[UIView alloc] initWithFrame:CGRectMake(0.0, PPSearchTopBarHeight, width, 42.0)];
     _controls.backgroundColor = [PPTheme pageBackground];
     _controls.hidden = YES;
     [self.view addSubview:_controls];
@@ -263,16 +580,18 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
     [sortButton addTarget:self action:@selector(sortButtonTapped:) forControlEvents:UIControlEventTouchUpInside];
     [_controls addSubview:sortButton];
 
-    _tableView = [[UITableView alloc] initWithFrame:CGRectMake(0.0, 44.0, width, bounds.size.height - 44.0) style:UITableViewStylePlain];
+    _tableView = [[UITableView alloc] initWithFrame:CGRectMake(0.0, PPSearchTopBarHeight, width, bounds.size.height - PPSearchTopBarHeight) style:UITableViewStylePlain];
     _tableView.dataSource = self;
     _tableView.delegate = self;
-    _tableView.backgroundColor = [PPTheme pageBackground];
+    _tableView.backgroundColor = [PPTheme groupBackground];
+    _tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+    _tableView.backgroundView = nil;
     _tableView.separatorColor = [PPTheme separatorColor];
     _tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     // v1.2.1: keep the last row / 完整榜单 entry clear of the tab bar.
     _tableView.contentInset = UIEdgeInsetsMake(0.0, 0.0, 49.0, 0.0);
     [self.view addSubview:_tableView];
-    _emptyLabel = [PPTheme labelWithFrame:CGRectMake(16.0, 100.0, width - 32.0, 44.0)
+    _emptyLabel = [PPTheme labelWithFrame:CGRectMake(16.0, 150.0, width - 32.0, 44.0)
                                      font:[PPTheme fontOfSize:13.0]
                                     color:[PPTheme weakTextColor]];
     _emptyLabel.textAlignment = NSTextAlignmentCenter;
@@ -562,6 +881,15 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
                     strongSelf->_hasMore = NO;
                 }
                 [strongSelf reloadData];
+                NSInteger pcount = MIN((NSInteger)[strongSelf->_items count], 8);
+                for (NSInteger pi = 0; pi < pcount; pi++) {
+                    PPFeedVideoItem *pitem = [strongSelf->_items objectAtIndex:pi];
+                    if ([pitem.pic length] > 0) {
+                        [[PPImageCache sharedCache] prefetchImageURLString:pitem.pic
+                            width:(strongSelf->_doubleColumn ? 300 : 240)
+                           height:(strongSelf->_doubleColumn ? 188 : 150)];
+                    }
+                }
                 if (result.apiCode != 0) {
                     [strongSelf->_stateFooter setState:PPStateFooterFailed text:@"搜索失败，点击重试"];
                 } else if (strongSelf->_hasMore) {
@@ -642,13 +970,23 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
     BOOL results = (_state == PPSearchStateResults);
     _controls.hidden = !results;
     CGRect bounds = self.view.bounds;
-    _tableView.frame = CGRectMake(0.0, results ? 86.0 : 44.0, bounds.size.width, bounds.size.height - (results ? 86.0 : 44.0));
+    CGFloat tableTop = results ? (PPSearchTopBarHeight + 42.0) : PPSearchTopBarHeight;
+    _tableView.frame = CGRectMake(0.0, tableTop, bounds.size.width, bounds.size.height - tableTop);
     if (results) {
         UIButton *sortBtn = (UIButton *)[_controls viewWithTag:1001];
         sortBtn.hidden = (_mode != 0);
         _durationButton.hidden = (_mode != 0);
     }
-    _tableView.backgroundColor = (results && _mode == 0 && _doubleColumn) ? [PPTheme groupBackground] : [PPTheme pageBackground];
+    if (results) {
+        // Results keep the v1.2.1 white / grouped list and native separators.
+        _tableView.backgroundColor = (_mode == 0 && _doubleColumn) ? [PPTheme groupBackground] : [PPTheme pageBackground];
+        _tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
+    } else {
+        // Landing and suggestions use the #F4F4F4 canvas; landing rows draw
+        // their own white inset cards with hairline borders.
+        _tableView.backgroundColor = [PPTheme groupBackground];
+        _tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+    }
     if (!results) {
         [_loadingOverlay hide];
         // v1.2.1 (bug 7): the pagination footer only belongs to the results
@@ -689,6 +1027,81 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
 
 - (void)openHotRankTapped:(id)sender { (void)sender; [self openHotRank]; }
 
+// v1.3.2 section header: 10 pt gap + a 44 pt white card title row with a pink
+// accent bar, bold title and an optional >=44 pt action on the right.
+- (UIView *)landingHeaderForKind:(PPSearchIdleSection)kind width:(CGFloat)width {
+    CGFloat hair = PPSearchHairline();
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, PPSearchSectionHeaderHeight)];
+    header.backgroundColor = [UIColor clearColor];
+    CGFloat cardX = PPSearchCardInset;
+    CGFloat cardW = width - PPSearchCardInset * 2.0;
+    CGFloat top = PPSearchCardGap;
+    CGFloat titleH = PPSearchSectionHeaderHeight - top;
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(cardX, top, cardW, titleH)];
+    card.backgroundColor = [UIColor whiteColor];
+    [header addSubview:card];
+    UIView *accent = [[UIView alloc] initWithFrame:CGRectMake(cardX + 11.0, top + (titleH - 14.0) / 2.0, 3.0, 14.0)];
+    accent.backgroundColor = [PPTheme pinkColor];
+    [header addSubview:accent];
+    UILabel *label = [PPTheme labelWithFrame:CGRectMake(cardX + 21.0, top, 180.0, titleH)
+                                       font:[UIFont boldSystemFontOfSize:14.5]
+                                      color:[PPTheme textColor]];
+    [header addSubview:label];
+
+    if (kind == PPSearchIdleSectionHistory) {
+        label.text = @"搜索历史";
+        label.frame = CGRectMake(cardX + 21.0, top, cardW - 21.0 - 80.0, titleH);
+        UIButton *clear = [PPTheme buttonWithFrame:CGRectMake(width - cardX - 72.0, top, 72.0, titleH)
+                                            title:@"清空"
+                                           action:@selector(clearHistoryTapped)
+                                           target:self];
+        clear.backgroundColor = [UIColor clearColor];
+        [clear setTitleColor:PPSearchHex(0x666666) forState:UIControlStateNormal];
+        [clear setTitleColor:[PPTheme pinkColor] forState:UIControlStateHighlighted];
+        clear.titleLabel.font = [PPTheme fontOfSize:12.5];
+        [header addSubview:clear];
+    } else if (kind == PPSearchIdleSectionDiscover) {
+        label.text = @"搜索发现";
+        label.frame = CGRectMake(cardX + 21.0, top, cardW - 21.0 - 100.0, titleH);
+        UIButton *refresh = [UIButton buttonWithType:UIButtonTypeCustom];
+        refresh.frame = CGRectMake(width - cardX - 96.0, top, 92.0, titleH);
+        refresh.backgroundColor = [UIColor clearColor];
+        [refresh setTitle:@"换一换" forState:UIControlStateNormal];
+        [refresh setTitleColor:[PPTheme pinkColor] forState:UIControlStateNormal];
+        [refresh setTitleColor:PPSearchHex(0xE05580) forState:UIControlStateHighlighted];
+        refresh.titleLabel.font = [PPTheme fontOfSize:12.5];
+        UIImage *refreshIcon = [UIImage imageNamed:@"search_refresh"];
+        if (refreshIcon != nil) [refresh setImage:refreshIcon forState:UIControlStateNormal];
+        [refresh addTarget:self action:@selector(refreshDiscoverTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [header addSubview:refresh];
+    } else if (kind == PPSearchIdleSectionHot) {
+        label.text = @"热搜";
+        label.frame = CGRectMake(cardX + 21.0, top, cardW - 21.0 - 100.0, titleH);
+        UIButton *shortcut = [UIButton buttonWithType:UIButtonTypeCustom];
+        shortcut.frame = CGRectMake(width - cardX - 96.0, top, 92.0, titleH);
+        shortcut.backgroundColor = [UIColor clearColor];
+        [shortcut setTitle:@"完整榜单 ›" forState:UIControlStateNormal];
+        [shortcut setTitleColor:[PPTheme pinkColor] forState:UIControlStateNormal];
+        [shortcut setTitleColor:PPSearchHex(0xE05580) forState:UIControlStateHighlighted];
+        shortcut.titleLabel.font = [PPTheme fontOfSize:12.5];
+        [shortcut addTarget:self action:@selector(openHotRankTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [header addSubview:shortcut];
+    }
+
+    // Hairline card edges (top / sides / bottom), non-interactive.
+    for (UIView *line in @[
+             [[UIView alloc] initWithFrame:CGRectMake(cardX, top, cardW, hair)],
+             [[UIView alloc] initWithFrame:CGRectMake(cardX, PPSearchSectionHeaderHeight - hair, cardW, hair)],
+             [[UIView alloc] initWithFrame:CGRectMake(cardX, top, hair, titleH)],
+             [[UIView alloc] initWithFrame:CGRectMake(cardX + cardW - hair, top, hair, titleH)],
+         ]) {
+        line.backgroundColor = PPSearchHex(0xE5E5E5);
+        line.userInteractionEnabled = NO;
+        [header addSubview:line];
+    }
+    return header;
+}
+
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
     if (_state == PPSearchStateIdle) {
         NSInteger count = 0;
@@ -703,7 +1116,8 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (_state == PPSearchStateIdle) {
         PPSearchIdleSection kind = [self idleSectionKindAtIndex:section];
-        if (kind == PPSearchIdleSectionHistory) return (NSInteger)[_history count];
+        // v1.3.2: history renders as one flow-layout cell of pill tags.
+        if (kind == PPSearchIdleSectionHistory) return 1;
         if (kind == PPSearchIdleSectionDiscover) {
             NSInteger n = (NSInteger)[_discoverWords count];
             return (n + PPSearchDiscoverColumns - 1) / PPSearchDiscoverColumns;
@@ -727,37 +1141,8 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
     if (_state != PPSearchStateIdle) return nil;
     PPSearchIdleSection kind = [self idleSectionKindAtIndex:section];
     CGFloat width = tableView.bounds.size.width;
-    if (kind == PPSearchIdleSectionHistory) {
-        UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, 44.0)];
-        header.backgroundColor = [PPTheme pageBackground];
-        UILabel *label = [PPTheme labelWithFrame:CGRectMake(12.0, 0.0, 180.0, 44.0) font:[PPTheme boldFontOfSize:13.0] color:[PPTheme textColor]];
-        label.text = @"搜索历史";
-        [header addSubview:label];
-        UIButton *clear = [PPTheme buttonWithFrame:CGRectMake(width - 72.0, 0.0, 64.0, 44.0) title:@"清空" action:@selector(clearHistoryTapped) target:self];
-        [clear setTitleColor:[PPTheme blueColor] forState:UIControlStateNormal];
-        clear.titleLabel.font = [PPTheme fontOfSize:12.5];
-        [header addSubview:clear];
-        return header;
-    }
-    if (kind == PPSearchIdleSectionDiscover) {
-        UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, 44.0)];
-        header.backgroundColor = [PPTheme pageBackground];
-        UILabel *label = [PPTheme labelWithFrame:CGRectMake(12.0, 0.0, 180.0, 44.0) font:[PPTheme boldFontOfSize:13.0] color:[PPTheme textColor]];
-        label.text = @"搜索发现";
-        [header addSubview:label];
-        UIButton *refresh = [PPTheme buttonWithFrame:CGRectMake(width - 90.0, 0.0, 84.0, 44.0) title:@"换一换" action:@selector(refreshDiscoverTapped:) target:self];
-        [refresh setTitleColor:[PPTheme blueColor] forState:UIControlStateNormal];
-        refresh.titleLabel.font = [PPTheme fontOfSize:12.5];
-        [header addSubview:refresh];
-        return header;
-    }
-    if (kind == PPSearchIdleSectionHot) {
-        UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, 30.0)];
-        header.backgroundColor = [PPTheme pageBackground];
-        UILabel *label = [PPTheme labelWithFrame:CGRectMake(12.0, 0.0, 180.0, 30.0) font:[PPTheme boldFontOfSize:13.0] color:[PPTheme textColor]];
-        label.text = @"B站热搜";
-        [header addSubview:label];
-        return header;
+    if (kind == PPSearchIdleSectionHistory || kind == PPSearchIdleSectionDiscover || kind == PPSearchIdleSectionHot) {
+        return [self landingHeaderForKind:kind width:width];
     }
     return nil;
 }
@@ -765,22 +1150,32 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
     if (_state != PPSearchStateIdle) return 0.0;
     PPSearchIdleSection kind = [self idleSectionKindAtIndex:section];
-    if (kind == PPSearchIdleSectionHistory) return 44.0;
-    if (kind == PPSearchIdleSectionDiscover) return 44.0;
-    if (kind == PPSearchIdleSectionHot) return 30.0;
-    return 0.0;
+    if (kind == PPSearchIdleSectionNone) return 0.0;
+    return PPSearchSectionHeaderHeight;
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
+    (void)tableView; (void)section;
+    // The 10 pt gap between cards is the transparent top strip of each section
+    // header. Zero-height footers avoid UIKit's plain-table footer chrome (which
+    // on iOS 6 also floats/misplaces a gradient strip over scrolled content).
     return 0.0;
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (_state == PPSearchStateIdle) {
         PPSearchIdleSection kind = [self idleSectionKindAtIndex:indexPath.section];
-        if (kind == PPSearchIdleSectionHistory) return 44.0;
+        if (kind == PPSearchIdleSectionHistory) {
+            CGFloat contentW = tableView.bounds.size.width - PPSearchCardInset * 2.0 - PPSearchHistoryPad * 2.0;
+            NSInteger rows = 1;
+            PPSearchHistoryLayout(_history, contentW, NULL, PPSearchHistoryDisplayMax, &rows);
+            return rows * PPSearchHistorySlotHeight;
+        }
         if (kind == PPSearchIdleSectionDiscover) return 44.0;
-        if (kind == PPSearchIdleSectionHot) return 44.0;
+        if (kind == PPSearchIdleSectionHot) {
+            if (indexPath.row < (NSInteger)[_hotWords count]) return 40.0; // compact hot rows 1..10
+            return 44.0; // 查看完整榜单 entry
+        }
         return 44.0;
     }
     if (_state == PPSearchStateSuggestions) return 40.0;
@@ -805,7 +1200,16 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
     if (_state == PPSearchStateIdle) {
         PPSearchIdleSection kind = [self idleSectionKindAtIndex:indexPath.section];
         if (kind == PPSearchIdleSectionHistory) {
-            return [self keywordCellInTable:tableView indexPath:indexPath text:[_history objectAtIndex:indexPath.row]];
+            static NSString *historyId = @"PPSearchHistoryTagsCell";
+            PPSearchHistoryTagsCell *cell = [tableView dequeueReusableCellWithIdentifier:historyId];
+            if (cell == nil) cell = [[PPSearchHistoryTagsCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:historyId];
+            [cell configureWithWords:_history];
+            __weak PPSearchViewController *weakSelf = self;
+            cell.onSelectWord = ^(NSString *keyword) {
+                PPSearchViewController *ss = weakSelf;
+                if (ss != nil) [ss searchWithKeyword:keyword];
+            };
+            return cell;
         }
         if (kind == PPSearchIdleSectionDiscover) {
             static NSString *identifier = @"PPDiscoverWordsCell";
@@ -828,27 +1232,23 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
                 static NSString *identifier = @"PPHotWordCell";
                 PPHotWordCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
                 if (cell == nil) cell = [[PPHotWordCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier];
-                [cell configureWithHotWord:[_hotWords objectAtIndex:indexPath.row] displayRank:indexPath.row + 1];
+                BOOL isLastHot = (indexPath.row == (NSInteger)[_hotWords count] - 1);
+                [cell configureWithHotWord:[_hotWords objectAtIndex:indexPath.row]
+                               displayRank:indexPath.row + 1
+                                     style:PPHotWordStyleLanding
+                                   topEdge:NO
+                                bottomEdge:isLastHot];
                 return cell;
             }
-            // Bottom entry row: 完整榜单 › (real 44 pt button).
-            static NSString *entryId = @"PPHotRankEntryCell";
-            UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:entryId];
-            if (cell == nil) {
-                cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:entryId];
-                cell.backgroundColor = [PPTheme pageBackground];
-                cell.selectionStyle = UITableViewCellSelectionStyleNone;
-                UIButton *entry = [UIButton buttonWithType:UIButtonTypeCustom];
-                entry.tag = 7788;
-                entry.frame = CGRectMake(0.0, 0.0, tableView.bounds.size.width, 44.0);
-                entry.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-                entry.backgroundColor = [UIColor clearColor];
-                [entry setTitle:@"完整榜单 ›" forState:UIControlStateNormal];
-                [entry setTitleColor:[PPTheme blueColor] forState:UIControlStateNormal];
-                entry.titleLabel.font = [PPTheme fontOfSize:13.0];
-                [entry addTarget:self action:@selector(openHotRankTapped:) forControlEvents:UIControlEventTouchUpInside];
-                [cell.contentView addSubview:entry];
-            }
+            // Bottom entry row: a full-card 44 pt "查看完整榜单 ›" button.
+            static NSString *entryId = @"PPSearchHotEntryCell";
+            PPSearchHotEntryCell *cell = [tableView dequeueReusableCellWithIdentifier:entryId];
+            if (cell == nil) cell = [[PPSearchHotEntryCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:entryId];
+            __weak PPSearchViewController *weakSelf = self;
+            cell.onTap = ^{
+                PPSearchViewController *ss = weakSelf;
+                if (ss != nil) [ss openHotRank];
+            };
             return cell;
         }
         return [self keywordCellInTable:tableView indexPath:indexPath text:@""];
@@ -876,7 +1276,7 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
         cell.onSelectItem = ^(PPFeedVideoItem *item) {
             PPSearchViewController *strongSelf = weakSelf;
             if (strongSelf != nil && [item.bvid length] > 0) {
-                [strongSelf.navigationController pushViewController:[[PPVideoDetailViewController alloc] initWithBVID:item.bvid] animated:YES];
+                [strongSelf.navigationController pushViewController:[[PPVideoDetailViewController alloc] initWithBVID:item.bvid aid:item.aid cid:item.cid] animated:YES];
             }
         };
         return cell;
@@ -892,9 +1292,7 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (_state == PPSearchStateIdle) {
         PPSearchIdleSection kind = [self idleSectionKindAtIndex:indexPath.section];
-        if (kind == PPSearchIdleSectionHistory) {
-            [self searchWithKeyword:[_history objectAtIndex:indexPath.row]];
-        } else if (kind == PPSearchIdleSectionHot) {
+        if (kind == PPSearchIdleSectionHot) {
             if (indexPath.row < (NSInteger)[_hotWords count]) {
                 PPFeedHotWord *word = [_hotWords objectAtIndex:indexPath.row];
                 [self searchWithKeyword:word.keyword];
@@ -914,13 +1312,15 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
     if (_doubleColumn) return;
     PPFeedVideoItem *item = [_items objectAtIndex:indexPath.row];
     if ([item.bvid length] > 0) {
-        [self.navigationController pushViewController:[[PPVideoDetailViewController alloc] initWithBVID:item.bvid] animated:YES];
+        [self.navigationController pushViewController:[[PPVideoDetailViewController alloc] initWithBVID:item.bvid aid:item.aid cid:item.cid] animated:YES];
     }
 }
 
 - (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (_state != PPSearchStateIdle) return NO;
-    return [self idleSectionKindAtIndex:indexPath.section] == PPSearchIdleSectionHistory;
+    (void)tableView; (void)indexPath;
+    // v1.3.2: history is a flow-layout pill cell (multiple tags in one row), so
+    // per-row swipe deletion no longer maps to a single tag; "清空" clears all.
+    return NO;
 }
 
 - (UITableViewCellEditingStyle)tableView:(UITableView *)tableView editingStyleForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -966,6 +1366,8 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
 - (void)didReceiveMemoryWarning {
     [super didReceiveMemoryWarning];
     [[PPImageCache sharedCache] clearMemoryCache];
+    [[PPVideoAccelCache sharedCache] clearRAMCache];
+    [[PPVideoAccelCache sharedCache] cancelPrefetches];
 }
 
 @end

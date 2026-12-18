@@ -3,6 +3,8 @@
 #import "PPVideoCell.h"
 #import "PPVideoDetailViewController.h"
 #import "PPFeedAPI.h"
+#import "PPImageCache.h"
+#import "PPVideoAccelCache.h"
 #import "PPImageView.h"
 #import "PPTheme.h"
 #import "PPLoadingOverlayView.h"
@@ -226,6 +228,11 @@ static const CGFloat PPSpaceSortBarHeight = 32.0;
                 if (card != nil) [strongSelf applyCard:card];
                 if (page.apiCode == 0) {
                     [strongSelf->_items setArray:page.items];
+                    NSInteger spcount = MIN((NSInteger)[page.items count], 8);
+                    for (NSInteger pi = 0; pi < spcount; pi++) {
+                        PPFeedVideoItem *spitem = [page.items objectAtIndex:pi];
+                        if ([spitem.pic length] > 0) [[PPImageCache sharedCache] prefetchImageURLString:spitem.pic width:240 height:150];
+                    }
                     strongSelf->_page = 1;
                     strongSelf->_hasMore = ([page.items count] >= 30);
                     if ([page.items count] == 0) strongSelf->_signLabel.text = page.message.length > 0 ? page.message : @"该 UP 主暂无视频投稿";
@@ -316,8 +323,15 @@ static const CGFloat PPSpaceSortBarHeight = 32.0;
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     PPFeedVideoItem *item = [_items objectAtIndex:indexPath.row];
     if ([item.bvid length] == 0) return;
-    PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:item.bvid];
+    PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:item.bvid aid:item.aid cid:item.cid];
     [self.navigationController pushViewController:detail animated:YES];
+}
+
+- (void)didReceiveMemoryWarning {
+    [super didReceiveMemoryWarning];
+    [[PPImageCache sharedCache] clearMemoryCache];
+    [[PPVideoAccelCache sharedCache] clearRAMCache];
+    [[PPVideoAccelCache sharedCache] cancelPrefetches];
 }
 
 @end

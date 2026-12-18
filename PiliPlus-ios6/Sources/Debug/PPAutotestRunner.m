@@ -27,6 +27,7 @@
 #import "PPAutotestPhase2.h"
 #import "PPAutotestPhase3.h"
 #import "PPAutotestBugfix.h"
+#import "PPAutotestPerf.h"
 #import <stdarg.h>
 #import "PPAutotestLog.h"
 
@@ -142,6 +143,10 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 - (void)runV111Checks;
 - (void)runV120Checks;
 - (void)runV121Checks;
+- (void)runV132Checks;
+- (void)runPerfChecks;
+- (void)runNetworkProbeChecks;
+- (void)runHostProbeChecks;
 
 @end
 
@@ -244,6 +249,14 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
                     [weakSelf runV120Checks];
                 } else if ([mode isEqualToString:@"v121"]) {
                     [weakSelf runV121Checks];
+                } else if ([mode isEqualToString:@"v132"]) {
+                    [weakSelf runV132Checks];
+                } else if ([mode isEqualToString:@"perf"]) {
+                    [weakSelf runPerfChecks];
+                } else if ([mode isEqualToString:@"netprobe"]) {
+                    [weakSelf runNetworkProbeChecks];
+                } else if ([mode isEqualToString:@"hostprobe"]) {
+                    [weakSelf runHostProbeChecks];
                 } else {
                     [weakSelf check:@"known_mode" condition:NO detail:mode];
                 }
@@ -729,6 +742,21 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 }
 - (void)runV121Checks {
     [[PPBugfixTester sharedTester] runV121WithRunner:self];
+}
+- (void)runV132Checks {
+    [[PPBugfixTester sharedTester] runV132WithRunner:self];
+}
+
+- (void)runPerfChecks {
+    [[PPAutotestPerf sharedPerf] runWithRunner:self];
+}
+
+- (void)runNetworkProbeChecks {
+    [[PPAutotestPerf sharedPerf] runNetworkProbeWithRunner:self];
+}
+
+- (void)runHostProbeChecks {
+    [[PPAutotestPerf sharedPerf] runHostProbeWithRunner:self];
 }
 - (void)runV111SpeedProbe:(NSString *)sample {
     __weak LNKMediaStream *weakStream = nil;

@@ -17,6 +17,7 @@
 @property (nonatomic, copy, readonly) NSString *currentRouteName;
 
 - (instancetype)initWithBVID:(NSString *)bvid;
+- (instancetype)initWithBVID:(NSString *)bvid aid:(long long)aid cid:(long long)cid;
 
 // UI actions are exposed for both target/action wiring and in-app autotests.
 - (void)toggleFullscreen:(id)sender;

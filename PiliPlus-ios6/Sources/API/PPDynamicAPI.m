@@ -45,6 +45,8 @@ static BOOL PPDynHasVoucher(NSDictionary *root) {
 @property (nonatomic, assign, readwrite) long long commentCount;
 @property (nonatomic, assign, readwrite) long long forwardCount;
 @property (nonatomic, copy, readwrite) NSString *bvid;
+@property (nonatomic, assign, readwrite) long long aid;
+@property (nonatomic, assign, readwrite) long long cid;
 @property (nonatomic, copy, readwrite) NSString *cover;
 @property (nonatomic, assign, readwrite) NSTimeInterval duration;
 @property (nonatomic, copy, readwrite) NSString *pubTimeText;
@@ -79,6 +81,8 @@ static BOOL PPDynHasVoucher(NSDictionary *root) {
             if ([archive isKindOfClass:[NSDictionary class]]) {
                 if ([text length] == 0) text = PPDynString([archive objectForKey:@"title"]);
                 self.bvid = PPDynString([archive objectForKey:@"bvid"]) ?: @"";
+                self.aid = PPDynLongLong([archive objectForKey:@"aid"]);
+                self.cid = PPDynLongLong([archive objectForKey:@"cid"]);
                 self.cover = PPDynString([archive objectForKey:@"cover"]) ?: @"";
                 self.duration = PPDynDurationFromText([archive objectForKey:@"duration_text"]);
                 if (self.duration <= 0.0) self.duration = PPDynDurationFromText([archive objectForKey:@"duration"]);

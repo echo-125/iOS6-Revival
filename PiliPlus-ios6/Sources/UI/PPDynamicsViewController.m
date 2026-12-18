@@ -10,6 +10,7 @@
 #import "PPImageViewerViewController.h"
 #import "PPAccountManagerViewController.h"
 #import "PPImageCache.h"
+#import "PPVideoAccelCache.h"
 
 @interface PPDynamicViewCell : UITableViewCell
 @property (nonatomic, copy) void (^onOpenVideo)(NSString *bvid);
@@ -296,6 +297,12 @@
                     [strongSelf->_stateFooter setState:(strongSelf->_hasMore ? PPStateFooterIdle : PPStateFooterNoMore) text:(strongSelf->_hasMore ? @"点击加载更多" : @"没有更多了")];
                 }
                 [strongSelf->_tableView reloadData];
+                NSInteger pcount = MIN((NSInteger)[strongSelf->_items count], 8);
+                for (NSInteger pi = 0; pi < pcount; pi++) {
+                    PPDynamicItem *pitem = [strongSelf->_items objectAtIndex:pi];
+                    if ([pitem.authorFace length] > 0) [[PPImageCache sharedCache] prefetchAvatarURLString:pitem.authorFace diameter:32.0];
+                    if (pitem.kind == 1 && [pitem.cover length] > 0) [[PPImageCache sharedCache] prefetchImageURLString:pitem.cover width:320 height:180];
+                }
             });
         }
     });
@@ -331,7 +338,7 @@
         (void)ignored;
         PPDynamicsViewController *strongSelf = weakSelf;
         if (strongSelf != nil && [bvid length] > 0) {
-            [strongSelf.navigationController pushViewController:[[PPVideoDetailViewController alloc] initWithBVID:bvid] animated:YES];
+            [strongSelf.navigationController pushViewController:[[PPVideoDetailViewController alloc] initWithBVID:bvid aid:item.aid cid:item.cid] animated:YES];
         }
     };
     NSArray *images = [item.imageURLs copy] ?: @[];
@@ -347,6 +354,8 @@
 - (void)didReceiveMemoryWarning {
     [super didReceiveMemoryWarning];
     [[PPImageCache sharedCache] clearMemoryCache];
+    [[PPVideoAccelCache sharedCache] clearRAMCache];
+    [[PPVideoAccelCache sharedCache] cancelPrefetches];
 }
 
 

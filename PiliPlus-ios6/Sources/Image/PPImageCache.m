@@ -2,6 +2,46 @@
 #import "PPAPIConstants.h"
 #import "PPNetworkClient.h"
 #import "PPQueryCodec.h"
+#import <ImageIO/ImageIO.h>
+
+static UIImage *PPImageDecodeBitmap(NSData *data, NSInteger width, NSInteger height) {
+    if ([data length] == 0) return nil;
+    (void)width; (void)height;
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+    if (source == NULL) return [UIImage imageWithData:data];
+    CGImageRef thumbnail = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+    CFRelease(source);
+    if (thumbnail == NULL) return [UIImage imageWithData:data];
+    size_t w = CGImageGetWidth(thumbnail);
+    size_t h = CGImageGetHeight(thumbnail);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(NULL, w, h, 8, w * 4, space,
+        kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if (context == NULL) {
+        UIImage *fallback = [UIImage imageWithCGImage:thumbnail];
+        CGImageRelease(thumbnail);
+        return fallback;
+    }
+    CGContextDrawImage(context, CGRectMake(0.0, 0.0, w, h), thumbnail);
+    CGImageRef decoded = CGBitmapContextCreateImage(context);
+    CGContextRelease(context);
+    CGImageRelease(thumbnail);
+    UIImage *image = decoded != NULL ? [UIImage imageWithCGImage:decoded] : nil;
+    if (decoded != NULL) CGImageRelease(decoded);
+    return image;
+}
+
+static NSOperationQueue *PPImagePrefetchQueue(void) {
+    static NSOperationQueue *queue = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = [[NSOperationQueue alloc] init];
+        queue.name = @"com.piliplus.ios6.imageprefetch";
+        queue.maxConcurrentOperationCount = 5;
+    });
+    return queue;
+}
 
 static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     for (NSString *key in headers) {
@@ -18,9 +58,11 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
 @property (nonatomic, assign, readwrite) NSUInteger byteLength;
 @property (nonatomic, assign, readwrite) BOOL jpegMagicOK;
 @property (nonatomic, strong, readwrite) UIImage *image;
+@property (nonatomic, strong, readwrite) NSData *rawData;
 @property (nonatomic, assign, readwrite) NSTimeInterval decodeMilliseconds;
 @property (nonatomic, assign, readwrite) BOOL memoryCacheHit;
 @property (nonatomic, assign, readwrite) BOOL diskCacheHit;
+@property (nonatomic, assign, readwrite) BOOL needsDiskStore;
 @end
 @implementation PPImageFetchResult
 @end
@@ -31,6 +73,10 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     NSMutableDictionary *_memoryCosts;
     NSMutableArray *_memoryOrder;
     NSMutableDictionary *_avatarMemoryCache;
+    NSUInteger _memoryTotal;
+    NSMutableSet *_prefetchKeys;
+    NSMutableSet *_inFlightKeys;
+    NSUInteger _prefetchGeneration;
 }
 - (NSString *)imageCacheDirectory;
 - (void)storeImage:(UIImage *)image cost:(NSUInteger)cost forURLString:(NSString *)urlString;
@@ -40,7 +86,9 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
 
 + (instancetype)sharedCache {
     static PPImageCache *sharedCache = nil;
-    if (sharedCache == nil) sharedCache = [[PPImageCache alloc] init];
+    @synchronized (self) {
+        if (sharedCache == nil) sharedCache = [[PPImageCache alloc] init];
+    }
     return sharedCache;
 }
 
@@ -61,6 +109,7 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     if (height <= 0) {
         return [url stringByAppendingFormat:@"@%ldw.jpg", (long)w];
     }
+    if (w <= 320) return [url stringByAppendingFormat:@"@%ldw_%ldh_1c_75q.jpg", (long)w, (long)h];
     return [url stringByAppendingFormat:@"@%ldw_%ldh_1c.jpg", (long)w, (long)h];
 }
 
@@ -71,11 +120,15 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
         _memoryCache = [[NSMutableDictionary alloc] init];
         _memoryCosts = [[NSMutableDictionary alloc] init];
         _memoryOrder = [[NSMutableArray alloc] init];
-        _maxMemoryBytes = 10 * 1024 * 1024;
-        _maxMemoryCount = 80;
-        // v1.2.0 factory default: 128 MB image disk cache.
-        _maxDiskBytes = 128ULL * 1024ULL * 1024ULL;
         _avatarMemoryCache = [[NSMutableDictionary alloc] init];
+        _prefetchKeys = [[NSMutableSet alloc] init];
+        _inFlightKeys = [[NSMutableSet alloc] init];
+        _prefetchGeneration = 1;
+        // v1.3.1: aggressive RAM pool (real decoded bitmap bytes). 48 MB holds
+        // roughly 250-300 Retina covers/avatars on the 512 MB device.
+        _maxMemoryBytes = 48 * 1024 * 1024;
+        _maxMemoryCount = 300;
+        _maxDiskBytes = 128ULL * 1024ULL * 1024ULL;
     }
     return self;
 }
@@ -99,9 +152,8 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
 }
 
 - (NSUInteger)currentMemoryUsageBytes {
-    NSUInteger total = 0;
     [_lock lock];
-    for (NSNumber *value in [_memoryCosts allValues]) total += [value unsignedIntegerValue];
+    NSUInteger total = _memoryTotal;
     [_lock unlock];
     return total;
 }
@@ -142,6 +194,10 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     if ([urlString length] == 0) return nil;
     [_lock lock];
     UIImage *image = [_memoryCache objectForKey:urlString];
+    if (image != nil && [_memoryOrder containsObject:urlString]) {
+        [_memoryOrder removeObject:urlString];
+        [_memoryOrder addObject:urlString];
+    }
     [_lock unlock];
     return image;
 }
@@ -152,17 +208,23 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
 
 - (void)storeImage:(UIImage *)image cost:(NSUInteger)cost forURLString:(NSString *)urlString {
     if (image == nil || [urlString length] == 0) return;
-    NSUInteger effectiveCost = cost > 0 ? cost : (NSUInteger)(image.size.width * image.size.height * 4.0);
+    NSUInteger effectiveCost = cost > 0 ? cost : (NSUInteger)(CGImageGetWidth(image.CGImage) * CGImageGetHeight(image.CGImage) * 4);
     [_lock lock];
-    if ([_memoryCache objectForKey:urlString] == nil) [_memoryOrder addObject:urlString];
+    NSNumber *oldCost = [_memoryCosts objectForKey:urlString];
+    if (oldCost != nil) {
+        NSUInteger old = [oldCost unsignedIntegerValue];
+        _memoryTotal = (_memoryTotal >= old) ? (_memoryTotal - old) : 0;
+        [_memoryOrder removeObject:urlString];
+    }
     [_memoryCache setObject:image forKey:urlString];
     [_memoryCosts setObject:@(effectiveCost) forKey:urlString];
-    NSUInteger total = 0;
-    for (NSNumber *value in [_memoryCosts allValues]) total += [value unsignedIntegerValue];
-    while (([_memoryOrder count] > _maxMemoryCount || total > _maxMemoryBytes) && [_memoryOrder count] > 1) {
+    [_memoryOrder addObject:urlString];
+    _memoryTotal += effectiveCost;
+    while (([_memoryOrder count] > _maxMemoryCount || _memoryTotal > _maxMemoryBytes) && [_memoryOrder count] > 1) {
         NSString *victim = [_memoryOrder objectAtIndex:0];
         NSNumber *costValue = [_memoryCosts objectForKey:victim];
-        total -= [costValue unsignedIntegerValue];
+        NSUInteger vc = costValue != nil ? [costValue unsignedIntegerValue] : 0;
+        _memoryTotal = (_memoryTotal >= vc) ? (_memoryTotal - vc) : 0;
         [_memoryOrder removeObjectAtIndex:0];
         [_memoryCache removeObjectForKey:victim];
         [_memoryCosts removeObjectForKey:victim];
@@ -170,7 +232,7 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     [_lock unlock];
 }
 
-- (PPImageFetchResult *)fetchImageFromSourceURL:(NSString *)sourceURL
+- (PPImageFetchResult *)fetchImageDataFromSourceURL:(NSString *)sourceURL
                                          width:(NSInteger)width
                                         height:(NSInteger)height
                                     forceReload:(BOOL)forceReload
@@ -183,7 +245,6 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     PPImageFetchResult *result = [[PPImageFetchResult alloc] init];
     result.sourceURL = sourceURL;
     result.normalizedURL = normalized;
-
     if (!forceReload) {
         UIImage *cached = [self imageForURLString:normalized];
         if (cached != nil) {
@@ -193,25 +254,20 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
             return result;
         }
         NSString *diskPath = [self diskCachePathForURLString:normalized];
-        NSData *diskData = diskPath != nil ? [NSData dataWithContentsOfFile:diskPath] : nil;
+        NSData *diskData = nil;
+        if (diskPath != nil) {
+            diskData = [NSData dataWithContentsOfFile:diskPath];
+        }
         if ([diskData length] >= 2) {
-            NSTimeInterval start = CFAbsoluteTimeGetCurrent();
-            UIImage *diskImage = [UIImage imageWithData:diskData];
-            result.decodeMilliseconds = (CFAbsoluteTimeGetCurrent() - start) * 1000.0;
-            if (diskImage != nil) {
-                result.image = diskImage;
-                result.byteLength = [diskData length];
-                result.diskCacheHit = YES;
-                result.httpStatus = 0;
-                const unsigned char *bytes = (const unsigned char *)[diskData bytes];
-                result.jpegMagicOK = (bytes[0] == 0xFF && bytes[1] == 0xD8);
-                [self storeImage:diskImage cost:[diskData length] forURLString:normalized];
-                if (diskPath != nil) (void)[[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: [NSDate date]} ofItemAtPath:diskPath error:NULL];
-                return result;
-            }
+            const unsigned char *bytes = (const unsigned char *)[diskData bytes];
+            result.rawData = diskData;
+            result.byteLength = [diskData length];
+            result.diskCacheHit = YES;
+            result.httpStatus = 0;
+            result.jpegMagicOK = (bytes[0] == 0xFF && bytes[1] == 0xD8);
+            return result;
         }
     }
-
     NSDictionary *headers = @{
         @"User-Agent": PPAPIUserAgentWeb,
         @"Accept": @"image/jpeg,image/*;q=0.8",
@@ -230,38 +286,178 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     }
     const unsigned char *bytes = (const unsigned char *)[data bytes];
     result.jpegMagicOK = (bytes[0] == 0xFF && bytes[1] == 0xD8);
-    NSTimeInterval decodeStart = CFAbsoluteTimeGetCurrent();
-    UIImage *image = [UIImage imageWithData:data];
-    result.decodeMilliseconds = (CFAbsoluteTimeGetCurrent() - decodeStart) * 1000.0;
-    result.image = image;
-    if (image == nil) {
-        if (error != NULL) *error = [NSError errorWithDomain:@"com.piliplus.ios6.image" code:3 userInfo:@{NSLocalizedDescriptionKey: @"UIImage decode failed"}];
-        return result;
-    }
-    NSString *directory = [self imageCacheDirectory];
-    if ([directory length] > 0) {
-        [[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];
-        NSString *diskPath = [self diskCachePathForURLString:normalized];
-        if ([diskPath length] > 0) [data writeToFile:diskPath atomically:YES];
-        [self evictDiskCacheIfNeeded];
-    }
-    [self storeImage:image cost:[data length] forURLString:normalized];
+    result.rawData = data;
+    result.needsDiskStore = YES;
     return result;
 }
 
+- (UIImage *)decodeImageResult:(PPImageFetchResult *)result width:(NSInteger)width height:(NSInteger)height {
+    if (result == nil) return nil;
+    if (result.image != nil) return result.image;
+    NSData *raw = result.rawData;
+    if ([raw length] < 2) return nil;
+    NSTimeInterval decodeStart = CFAbsoluteTimeGetCurrent();
+    UIImage *image = PPImageDecodeBitmap(raw, width, height);
+    result.decodeMilliseconds = (CFAbsoluteTimeGetCurrent() - decodeStart) * 1000.0;
+    result.image = image;
+    if (image == nil) return nil;
+    NSString *normalized = result.normalizedURL;
+    if (result.needsDiskStore && [normalized length] > 0) {
+        NSString *directory = [self imageCacheDirectory];
+        if ([directory length] > 0) {
+            [[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];
+            NSString *diskPath = [self diskCachePathForURLString:normalized];
+            if ([diskPath length] > 0) [raw writeToFile:diskPath atomically:YES];
+            [self evictDiskCacheIfNeeded];
+        }
+        result.needsDiskStore = NO;
+    }
+    if ([normalized length] > 0) [self storeImage:image cost:0 forURLString:normalized];
+    return image;
+}
+
+- (PPImageFetchResult *)fetchImageFromSourceURL:(NSString *)sourceURL
+                                         width:(NSInteger)width
+                                        height:(NSInteger)height
+                                    forceReload:(BOOL)forceReload
+                                         error:(NSError **)error {
+    PPImageFetchResult *result = [self fetchImageDataFromSourceURL:sourceURL width:width height:height forceReload:forceReload error:error];
+    if (result == nil) return nil;
+    if (result.image == nil) {
+        UIImage *image = [self decodeImageResult:result width:width height:height];
+        if (image == nil) {
+            if (error != NULL && *error == nil) *error = [NSError errorWithDomain:@"com.piliplus.ios6.image" code:3 userInfo:@{NSLocalizedDescriptionKey: @"UIImage decode failed"}];
+            return result;
+        }
+    }
+    if (result.diskCacheHit) {
+        NSString *diskPath = [self diskCachePathForURLString:result.normalizedURL];
+        if (diskPath != nil) (void)[[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: [NSDate date]} ofItemAtPath:diskPath error:NULL];
+    }
+    return result;
+}
+
+- (void)cancelPrefetches {
+    [_lock lock];
+    _prefetchGeneration += 1;
+    [_prefetchKeys removeAllObjects];
+    [_inFlightKeys removeAllObjects];
+    [_lock unlock];
+    [PPImagePrefetchQueue() cancelAllOperations];
+}
+
+- (BOOL)beginInFlightForNormalizedURL:(NSString *)normalizedURL {
+    if ([normalizedURL length] == 0) return YES;
+    [_lock lock];
+    BOOL acquired = ![_inFlightKeys containsObject:normalizedURL];
+    if (acquired) [_inFlightKeys addObject:normalizedURL];
+    [_lock unlock];
+    return acquired;
+}
+
+- (void)endInFlightForNormalizedURL:(NSString *)normalizedURL {
+    if ([normalizedURL length] == 0) return;
+    [_lock lock];
+    [_inFlightKeys removeObject:normalizedURL];
+    [_lock unlock];
+}
+
+- (BOOL)isInFlightForNormalizedURL:(NSString *)normalizedURL {
+    if ([normalizedURL length] == 0) return NO;
+    [_lock lock];
+    BOOL v = [_inFlightKeys containsObject:normalizedURL];
+    [_lock unlock];
+    return v;
+}
+
+- (void)prefetchImageURLString:(NSString *)urlString width:(NSInteger)width height:(NSInteger)height {
+    NSString *normalized = [[self class] normalizedJPEGURLString:urlString width:width height:height];
+    if ([normalized length] == 0) return;
+    if ([self imageForURLString:normalized] != nil) return;
+    [_lock lock];
+    if ([_prefetchKeys containsObject:normalized]) { [_lock unlock]; return; }
+    [_prefetchKeys addObject:normalized];
+    NSUInteger gen = _prefetchGeneration;
+    [_lock unlock];
+    __weak PPImageCache *weakSelf = self;
+    __weak NSBlockOperation *weakOp = nil;
+    NSBlockOperation *op = [NSBlockOperation blockOperationWithBlock:^{
+        @autoreleasepool {
+            if (weakOp.isCancelled) return;
+            PPImageCache *ss = weakSelf;
+            if (ss == nil) return;
+            [_lock lock]; BOOL stale = (gen != ss->_prefetchGeneration); [_lock unlock];
+            if (stale) return;
+            if (![ss beginInFlightForNormalizedURL:normalized]) {
+                [ss->_lock lock]; [ss->_prefetchKeys removeObject:normalized]; [ss->_lock unlock];
+                return;
+            }
+            PPImageFetchResult *result = [ss fetchImageDataFromSourceURL:urlString width:width height:height forceReload:NO error:NULL];
+            if (weakOp.isCancelled || result == nil) {
+                [ss endInFlightForNormalizedURL:normalized];
+                [ss->_lock lock]; [ss->_prefetchKeys removeObject:normalized]; [ss->_lock unlock];
+                return;
+            }
+            if (result.image == nil && result.rawData != nil) {
+                (void)[ss decodeImageResult:result width:width height:height];
+            }
+            [ss endInFlightForNormalizedURL:normalized];
+            [ss->_lock lock];
+            [ss->_prefetchKeys removeObject:normalized];
+            [ss->_lock unlock];
+        }
+    }];
+    op.queuePriority = NSOperationQueuePriorityLow;
+    weakOp = op;
+    [PPImagePrefetchQueue() addOperation:op];
+}
+
+- (void)prefetchAvatarURLString:(NSString *)urlString diameter:(CGFloat)diameter {
+    if ([urlString length] == 0 || diameter <= 0.0) return;
+    NSInteger side = (NSInteger)ceil(diameter);
+    NSInteger fetchSide = side <= 36 ? 96 : 160;
+    NSString *normalized = [[self class] normalizedJPEGURLString:urlString width:fetchSide height:fetchSide];
+    if ([normalized length] == 0) return;
+    if ([self circularAvatarForURLString:normalized diameter:diameter] != nil) return;
+    NSString *key = [@"avatar|" stringByAppendingString:normalized];
+    [_lock lock];
+    if ([_prefetchKeys containsObject:key]) { [_lock unlock]; return; }
+    [_prefetchKeys addObject:key];
+    NSUInteger gen = _prefetchGeneration;
+    [_lock unlock];
+    __weak PPImageCache *weakSelf = self;
+    __weak NSBlockOperation *weakOp = nil;
+    NSBlockOperation *op = [NSBlockOperation blockOperationWithBlock:^{
+        @autoreleasepool {
+            if (weakOp.isCancelled) return;
+            PPImageCache *ss = weakSelf;
+            if (ss == nil) return;
+            [_lock lock]; BOOL stale = (gen != ss->_prefetchGeneration); [_lock unlock];
+            if (stale) return;
+            (void)[ss avatarImageForURLString:urlString diameter:diameter];
+            [ss->_lock lock];
+            [ss->_prefetchKeys removeObject:key];
+            [ss->_lock unlock];
+        }
+    }];
+    op.queuePriority = NSOperationQueuePriorityLow;
+    weakOp = op;
+    [PPImagePrefetchQueue() addOperation:op];
+}
+
 - (void)clearMemoryCache {
+    [self cancelPrefetches];
     [_lock lock];
     [_memoryCache removeAllObjects];
     [_memoryCosts removeAllObjects];
     [_memoryOrder removeAllObjects];
     [_avatarMemoryCache removeAllObjects];
+    _memoryTotal = 0;
     [_lock unlock];
 }
 
 #pragma mark - Circular avatar pre-clipping (v1.2.0, audit P2-4)
 
-// Pure CPU bitmap work (runs on the caller's background queue; never touches a
-// layer and never uses CoreGraphics clipping paths on screen).
 - (UIImage *)circularAvatarFromImage:(UIImage *)image diameter:(CGFloat)diameter {
     if (image == nil || diameter <= 0.0) return image;
     CGFloat side = ceil(diameter * 2.0) / 2.0;
@@ -269,7 +465,6 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     UIGraphicsBeginImageContextWithOptions(target, NO, 0.0);
     CGContextRef ctx = UIGraphicsGetCurrentContext();
     if (ctx == NULL) { UIGraphicsEndImageContext(); return image; }
-    // Aspect-fill into the square, then clip to an inscribed circle once.
     CGSize src = image.size;
     CGFloat scale = 1.0;
     if (src.width > 0.0 && src.height > 0.0) {
@@ -302,7 +497,7 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     UIImage *round = [self circularAvatarFromImage:source diameter:diameter];
     if (round != nil) {
         [_lock lock];
-        if ([_avatarMemoryCache count] > 120) [_avatarMemoryCache removeAllObjects];
+        if ([_avatarMemoryCache count] > 240) [_avatarMemoryCache removeAllObjects];
         [_avatarMemoryCache setObject:round forKey:key];
         [_lock unlock];
     }
@@ -313,7 +508,6 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     if ([urlString length] == 0) return nil;
     NSInteger side = (NSInteger)ceil(diameter);
     NSInteger fetchSide = side <= 36 ? 96 : 160;
-    // Reuse the in-memory source if it is already loaded (avoid a second fetch).
     NSString *normalized = [[self class] normalizedJPEGURLString:urlString width:fetchSide height:fetchSide];
     UIImage *source = [self imageForURLString:normalized];
     if (source == nil) {
@@ -329,7 +523,7 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     UIImage *round = [self circularAvatarFromImage:source diameter:diameter];
     if (round != nil) {
         [_lock lock];
-        if ([_avatarMemoryCache count] > 120) [_avatarMemoryCache removeAllObjects];
+        if ([_avatarMemoryCache count] > 240) [_avatarMemoryCache removeAllObjects];
         [_avatarMemoryCache setObject:round forKey:key];
         [_lock unlock];
     }

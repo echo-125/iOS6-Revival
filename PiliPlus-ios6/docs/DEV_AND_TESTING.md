@@ -6,7 +6,7 @@ cd /mnt/d/workspace/agent/ios6/PiliPlus-ios6
 ENABLE_AUTOTEST=0 bash scripts/build.sh && bash scripts/verify.sh   # 正式版
 ENABLE_AUTOTEST=1 bash scripts/build.sh && bash scripts/verify.sh   # 自测版
 ```
-- 通过标准：`VERIFY PASSED: five gates green`；正式版 `build_mode=0 PPAutotestRunner=0 trigger=0`；自测版 `build_mode=1 PPAutotestRunner=2 trigger=1`；`control Version=1.2.1  Info.plist CFBundleShortVersionString=1.2.1`。
+- 通过标准：`VERIFY PASSED: five gates green`；正式版 `build_mode=0 PPAutotestRunner=0 trigger=0`；自测版 `build_mode=1 PPAutotestRunner=2 trigger=1`；`control Version=1.3.1  Info.plist CFBundleShortVersionString=1.3.1`。
 - 构建日志：`.theos/build-autotest-0.log` / `-1.log`（每次构建重建）。
 - 资源：`python scripts/make_assets.py`（Windows Python + Pillow）生成图标并自动执行 `verify_fullscreen_glyphs()`。
 - 注意：`grep -E ... | head` 管道会让失败退出码被 `head` 吞掉；脚本串接时用 `set -o pipefail` 或先直接跑 `build.sh` 再判断输出。
@@ -39,11 +39,14 @@ bash scripts/autotest.sh <mode>
 | `p1` | P1/P2 逐项：设置/缓存淘汰/meta/日期/评论头栏/竖横屏清晰度/CDN 测速/44pt 热区。 |
 | `v120` | v1.2.0 专项 41 项：维度解析、竖屏详情/全屏/菜单、HUD clear、全屏图标像素、看门狗、我的页、按频道排版、默认 360P/256MB/128MB、缓存记账/无锁 I/O（emoji 断言在 v1.2.1 更新为去表情码口径）。 |
 | `v121` | **v1.2.1 专项 34 项**：①清晰度三态真实点击切换（竖屏详情 360→720 / 横屏全屏 720→360 / 竖屏全屏 360→720，hitTest+selectedQN+HUD+进度保持）；②评论表情码剔除（emote 字典/兜底/纯表情/普通方括号保留/真实主评论与楼中楼）；③播放按钮 clearColor 且 ≥44pt/无 pill；④稍后再看 API 真实条数 + 列表渲染 + 下拉刷新真实请求 + 失败重试 + 点条目播放；⑤UP 空间排序（pubdate/click 请求记录、32pt 条、44pt 按钮、清空+overlay+防抖）；⑥空输入默认词搜索（按钮 + 键盘回调、enablesReturnKeyAutomatically=NO）；⑦热搜前10 + 完整榜单按钮（无 footer）+ 二级页 51 条 + 粉色导航栏 + 点词返回搜索；⑧搜索发现 2 列渲染 + 换一换 + 点词搜索。 |
+| `perf` | 性能基准：30 张真实图片冷/磁盘热、双列首页首屏 6 张体感与滚动回顶；360P/720P 冷/热起播、Seek、原生切集、观看 4 秒后预测切集、内存警告释放断言（图片 RAM/视频 RAM 归零与 RSS）。 |
+| `netprobe` | 强制 `Connection: close` 的 API/图片域新 TLS 握手微基准（仅实验诊断）。 |
+| `hostprobe` | 10 个真实封面路径 × i0/i1/i2 可用性和内容一致性探测（仅实验诊断）。 |
 | `screens` | 证据抓取（24 张，`/var/mobile/piliplus_shots/`）：在 v1.2.0 的 18 张基础上追加 `04c_video_720p_nopill`、`15_watch_later`、`16_search_home_landing_top`、`16b_search_home_hot_top10`、`17_hot_rank`、`18_space_sort_click`；抓取前清空本地搜索历史以使搜索发现区块在首屏完整可见。 |
 
 - 宿主辅助脚本（均在 `.theos/`，gitignored）：
   - `.theos/run.sh <cmd...>`：加载设备密钥后执行命令。
-  - `.theos/runmode121.sh <mode>`：运行并把 `autotest.log/autotest.result/host.txt/crash-*.txt` 归档到 `.theos/evidence/v1.2.1/mode_<mode>/`；`AUTOTEST_MAX_WAIT` 默认 600，可设 400/240。
+  - `.theos/runmode121.sh <mode>`：运行并把 `autotest.log/autotest.result/host.txt/crash-*.txt` 归档到 `.theos/evidence/v1.2.1/mode_<mode>/`；v1.3.0 最终证据统一复制到 `.theos/evidence/v1.3.0/optimized/`，3 轮基线在 `baseline3/`；`AUTOTEST_MAX_WAIT` 默认 600，可设 400/240。
   - `.theos/make_sheet_v121.py`：把 `.theos/evidence/v1.2.1/screens/` 合成 `PiliPlusIOS6_v1.2.1_contact_sheet.png`。
 - 模式执行串：`for m in v121 bugfix switch5 v120 p1 v111 hotstart failover screens; do bash .theos/runmode121.sh $m; done`（v121 约需 40–50 s，其余各 20–90 s）。
 
@@ -69,3 +72,15 @@ piliplus://home
 - 搜索发现/热搜为空：这两种接口都可能受匿名风控，UI 有回退/重试：首页热搜回退到 `s.search.bilibili.com/main/hotword`；发现 `换一换` 可重新请求。
 - 主线程卡顿：看 `DETAIL_REBUILD_MS`；缓存锁内不得有磁盘 I/O。
 - `switch5` Δ 超标：看 `SWITCH5_STEP` 的 `vcache` 列与 `_queuedStoreBytes` 上限。
+
+## 6. v1.3.0 性能证据
+- `baseline3/perf_run{1,2,3}/`：a9edea9 隔离 worktree 中构建的旧产品 + 同版 perf 驱动；旧详情仍串行，图片仍为 320×200 默认质量。
+- `optimized/perf_run{1,2,3}/`：最终候选同一二进制的 3 轮数据。
+- `perf_parsed.json` / `perf_median.txt`：逐轮字段与 trace 中位数；`V1_3_0_PERF_REPORT.md` 为最终 A/B、取舍和回归报告。
+- `netprobe_baseline.log` / `netprobe_ca_store.log`：共享 CA 的强制新握手 A/B；`perf_loopback_keepalive.log`、`perf_image_queue4.log`、`perf_host_normalized.log` 等保存负收益实验原始证据。
+
+## 7. v1.3.1 证据
+- `.theos/evidence/v1.3.1/baseline3/run{1,2,3}` 与 `final3/run{1,2,3}`：3 轮 A/B 原始日志。
+- `perf_medians.json`、`V1_3_1_PERF_REPORT.md`：中位数与完整报告。
+- `regression/mode_*`：v121/v120/bugfix/switch5/v111/hotstart/failover/screens。
+- `verify_release.txt`、`verify_autotest.txt`、`release.sha256`、`device_*.txt`。

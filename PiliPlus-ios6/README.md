@@ -1,9 +1,14 @@
 # PiliPlus-ios6
 
 > 原生 Objective-C 第三方 B 站客户端，面向 **iOS 6.1.3 / armv7 / iPhone 4s**；定位为**专职前台看片终端**，流畅播放优先。
-> 当前版本：**v1.2.1**（点播交互与搜索体验精修，正式封版）。依赖基线：`LegacyNetworkKit` 冻结在 `eb85009`（本轮零改动）。
+> 当前版本：**v1.3.1**（以空间换时间的激进加载性能优化，正式封版）。依赖基线：`LegacyNetworkKit` 保持 `eb85009`（零改动）。
 
 ## 核心特性
+- **v1.3.1 空间换时间加载优化**：图片内存池提升至 **48 MB**（真实位图字节记账），下载(10 并发)/ImageIO 解码(3 并发)解耦，JSON 返回与滚动前瞻低优先级预取、in-flight URL 去重；视频加速缓存新增 **24 MB RAM LRU**、Ready 后预测下一集 playurl + **2 MB 头部预取**，代理对缓存前缀走完整声明的 206 并用 Range 无缝续流。内存警告立即清空图片池、视频 RAM 与预取队列（实测释放 8.6MB+6.3MB，RSS -7.0MB）。
+- **v1.3.1 实测（3 轮中位数）**：冷图前 6 `1032.2→745.2ms`（-27.8%）、冷图 P50 `1032.2→964.9ms`、体感首页首屏 `1685.8→1459.3ms`（-13.4%）、观看 4 秒后切集 `3975.6→1825.2ms`（-54.1%）、360P 冷起播 `1889.5→1627.7ms`（-13.9%）。720P 起播与原生立即切集受 CDN 波动未稳定提升，详见 `.theos/evidence/v1.3.1/V1_3_1_PERF_REPORT.md`。
+- **v1.3.0 视频加载加速**：首页、搜索、动态、历史、稍后再看、收藏、UP 空间与相关推荐透传已有 `aid + cid`，详情进入即并行请求 `/view` 与 `playurl`；缺少 `cid` 的 URL Scheme 等入口保留串行回退。新增 10 分钟 `playurl` 内存缓存（按 bvid/cid/qn/accountKey 隔离，播放失败立即失效），真机 3 轮中位数 360P 热起播 `1253.6 → 834.3 ms`。
+- **v1.3.0 图片全链路加速**：单列封面 `@240w_150h_1c_75q`、双列 `@300w_188h_1c_75q`，ImageIO 后台解码并展开为位图，主线程赋图中位数约 `0.8 ms/张`；头像继续后台圆形预裁剪。`PPImageView` 使用 6 并发高优先级 operation，复用时取消旧任务并丢弃过期回调；磁盘热图 P50 `127.1 → 116.1 ms`。
+- **实测取舍**：HTTP/2 不支持、共享 CA 无收益、Host 归一无显著收益、回环保活和全局限流负收益，均已回退；完整 3 轮 A/B 与实验日志见 `.theos/evidence/v1.3.0/V1_3_0_PERF_REPORT.md`。
 - 4-Tab 浅色原生 UI（首页/搜索/动态/我的）；**无顶栏高屏效架构**：4 个 Tab 根页与视频详情页隐藏导航栏、y=0 起排，二级页保留粉色原生返回栏。粉 `#FB7299` / 蓝 `#00A1D6`。
 - 首页推荐/热门/排行/每周必看；每个首页子页面与搜索结果独立配置单列/双列（旧全局键自动迁移）。搜索热词/建议/历史/视频·用户/排序/时长/UID 直达。
 - 单文件 H.264/AAC MP4 硬解；Route C→A→B 容灾；720P/360P 清晰度浮层；固定 1.0x 播放（无倍速/LongPress 2.0x/默认倍速项）；单击显隐控制条、双击左右快退/快进、双击中部暂停/播放、全屏/重播；续播+心跳+分P+相关推荐+原地复用自动连播。
@@ -32,10 +37,10 @@ bash scripts/deploy.sh
 ## 文档导航
 | 文档 | 内容 |
 |---|---|
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 目录职责、网络/播放数据流、缓存无锁 I/O、v1.2.1 新接口与页面。 |
-| [`docs/FEATURE_SCOPE.md`](docs/FEATURE_SCOPE.md) | 视觉/布局规范、v1.2.1 已实现、永久裁剪、预留入口。 |
-| [`docs/LESSONS_AND_GUARDRAILS.md`](docs/LESSONS_AND_GUARDRAILS.md) | 五项门禁、禁用符号、防回归铁律与 v1.2.1 新增防护。 |
-| [`docs/BENCHMARKS_AND_RELEASE.md`](docs/BENCHMARKS_AND_RELEASE.md) | 版本演进、v1.2.1 包元数据、真机性能基线。 |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 目录职责、并行播放数据流、视频 RAM LRU/前缀续流、图片 48MB 池与双队列预取。 |
+| [`docs/FEATURE_SCOPE.md`](docs/FEATURE_SCOPE.md) | 视觉/布局规范、已实现功能、v1.3.0 性能边界、永久裁剪。 |
+| [`docs/LESSONS_AND_GUARDRAILS.md`](docs/LESSONS_AND_GUARDRAILS.md) | 五项门禁、禁用符号、防回归铁律与 v1.3.0 性能防护。 |
+| [`docs/BENCHMARKS_AND_RELEASE.md`](docs/BENCHMARKS_AND_RELEASE.md) | 版本演进、v1.3.0 包元数据与 3 轮真机 A/B。 |
 | [`docs/DEV_AND_TESTING.md`](docs/DEV_AND_TESTING.md) | 构建/部署/自测模式（含 `v121`）/URL Scheme/排查。 |
 | [`HANDOFF.md`](HANDOFF.md) | 下一轮对话接手快照。 |
 

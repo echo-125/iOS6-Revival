@@ -135,6 +135,20 @@ else
 fi
 
 echo
+echo "=== EXTRA: v1.3.2 search UI bitmap resources inside .app ==="
+SEARCH_ASSET_FAIL=0
+for base in search_bar_bg search_field_bg search_tag_bg search_discover_bg search_discover_bg_hl search_badge_hot search_badge_new search_badge_top search_entry_bg search_entry_bg_hl search_refresh search_icon; do
+    for suffix in "" "@2x"; do
+        if [ ! -s "$APP/${base}${suffix}.png" ]; then echo "  MISS ${base}${suffix}.png"; SEARCH_ASSET_FAIL=1; fi
+    done
+done
+if [ "$SEARCH_ASSET_FAIL" -eq 0 ]; then
+    echo "  PASS (12 pre-rendered search assets @1x + @2x bundled)"
+else
+    fail_check "search UI bitmap resources missing in .app"
+fi
+
+echo
 echo "=== EXTRA: Info.plist identity and icons ==="
 BUNDLE_ID=$(xmllint --xpath "string(//key[text()='CFBundleIdentifier']/following-sibling::string[1])" "$PLIST" 2>/dev/null)
 EXECUTABLE=$(xmllint --xpath "string(//key[text()='CFBundleExecutable']/following-sibling::string[1])" "$PLIST" 2>/dev/null)
@@ -151,6 +165,37 @@ echo "  URL scheme=$SCHEME"
 for icon in Icon.png Icon@2x.png Icon-Small.png Icon-Small@2x.png; do
     [ -s "$APP/$icon" ] || fail_check "missing icon $icon"
 done
+
+echo
+echo "=== EXTRA: v1.3.2 app icon pixel-size gate (57/114/29/58) ==="
+png_dim() {
+    od -An -tu1 -j16 -N8 "$1" | awk '{printf "%dx%d", $1*16777216+$2*65536+$3*256+$4, $5*16777216+$6*65536+$7*256+$8}'
+}
+ICON_SIZE_FAIL=0
+for spec in "Icon.png:57x57" "Icon@2x.png:114x114" "Icon-Small.png:29x29" "Icon-Small@2x.png:58x58"; do
+    icon="${spec%%:*}"; want="${spec##*:}"; path="$APP/$icon"
+    if [ ! -s "$path" ]; then echo "  MISS $icon"; ICON_SIZE_FAIL=1; fail_check "missing app icon $icon"; continue; fi
+    if ! file -b "$path" | grep -q '^PNG image data'; then echo "  $icon is not a PNG"; ICON_SIZE_FAIL=1; fail_check "app icon $icon is not PNG"; continue; fi
+    got=$(png_dim "$path")
+    printf '  %-20s %s (want %s)\n' "$icon" "$got" "$want"
+    [ "$got" = "$want" ] || { ICON_SIZE_FAIL=1; fail_check "app icon $icon is $got, want $want"; }
+done
+if [ "$ICON_SIZE_FAIL" -eq 0 ]; then echo "  PASS (4 iOS 6 icon sizes exact)"; fi
+
+echo
+echo "=== EXTRA: v1.3.2 Info.plist icon declarations / UIPrerenderedIcon / CFBundleVersion ==="
+PLIST_BUILD=$(xmllint --xpath "string(//key[text()='CFBundleVersion']/following-sibling::string[1])" "$PLIST" 2>/dev/null | tr -d '\r')
+PRERENDER=$(xmllint --xpath "count(//key[text()='UIPrerenderedIcon']/following-sibling::*[1][self::true])" "$PLIST" 2>/dev/null)
+echo "  CFBundleVersion=$PLIST_BUILD UIPrerenderedIcon=$PRERENDER"
+[ "$PLIST_BUILD" = "8" ] || fail_check "CFBundleVersion is not 8 (got $PLIST_BUILD)"
+[ "$PRERENDER" = "1" ] || fail_check "UIPrerenderedIcon is not <true/>"
+ICON_DECL_FAIL=0
+for icon in Icon.png Icon@2x.png Icon-Small.png Icon-Small@2x.png; do
+    n=$(xmllint --xpath "count(//key[text()='CFBundleIconFiles']/following-sibling::array[1]/string[text()='$icon'])" "$PLIST" 2>/dev/null)
+    echo "  CFBundleIconFiles contains $icon: $n"
+    [ "$n" = "1" ] || { ICON_DECL_FAIL=1; fail_check "CFBundleIconFiles missing $icon"; }
+done
+[ "$ICON_DECL_FAIL" -eq 0 ] && [ "$PRERENDER" = "1" ] && echo "  PASS (4 icon files declared + pre-rendered flag)"
 
 echo
 echo "=== EXTRA: autotest symbol mode ==="
