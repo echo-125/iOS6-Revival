@@ -28,6 +28,7 @@
 #import "PPAutotestPhase3.h"
 #import "PPAutotestBugfix.h"
 #import "PPAutotestPerf.h"
+#import "PPAutotestLive.h"
 #import <stdarg.h>
 #import "PPAutotestLog.h"
 
@@ -144,6 +145,9 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 - (void)runV120Checks;
 - (void)runV121Checks;
 - (void)runV132Checks;
+- (void)runLiveProbeChecks;
+- (void)runLivePocChecks;
+- (void)runLiveUIChecks;
 - (void)runPerfChecks;
 - (void)runNetworkProbeChecks;
 - (void)runHostProbeChecks;
@@ -251,6 +255,12 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
                     [weakSelf runV121Checks];
                 } else if ([mode isEqualToString:@"v132"]) {
                     [weakSelf runV132Checks];
+                } else if ([mode isEqualToString:@"live_probe"]) {
+                    [weakSelf runLiveProbeChecks];
+                } else if ([mode isEqualToString:@"live_poc"]) {
+                    [weakSelf runLivePocChecks];
+                } else if ([mode isEqualToString:@"live_ui"]) {
+                    [weakSelf runLiveUIChecks];
                 } else if ([mode isEqualToString:@"perf"]) {
                     [weakSelf runPerfChecks];
                 } else if ([mode isEqualToString:@"netprobe"]) {
@@ -745,6 +755,15 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 }
 - (void)runV132Checks {
     [[PPBugfixTester sharedTester] runV132WithRunner:self];
+}
+- (void)runLiveProbeChecks {
+    [[PPAutotestLive sharedLive] runLiveProbeWithRunner:self];
+}
+- (void)runLivePocChecks {
+    [[PPAutotestLive sharedLive] runLivePocWithRunner:self];
+}
+- (void)runLiveUIChecks {
+    [[PPAutotestLive sharedLive] runLiveUIModeWithRunner:self];
 }
 
 - (void)runPerfChecks {

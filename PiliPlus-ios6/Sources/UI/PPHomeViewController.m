@@ -9,6 +9,9 @@
 #import "PPImageCache.h"
 #import "PPVideoAccelCache.h"
 #import "PPCookieStore.h"
+#import "PPLiveAPI.h"
+#import "PPLiveRoomCell.h"
+#import "PPLivePlayerViewController.h"
 
 static NSString *PPHomeChannelTitle(NSInteger channel) {
     switch (channel) {
@@ -42,6 +45,11 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     NSUInteger _loadToken;
     BOOL _accountDirty;
     NSString *_accountKey;
+    NSMutableArray *_liveItems;
+    NSInteger _livePage;
+    BOOL _liveHasMore;
+    BOOL _liveLoading;
+    NSUInteger _liveToken;
 }
 @end
 
@@ -56,6 +64,7 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
 - (NSInteger)visibleItemCount { return (NSInteger)[_items count]; }
 - (NSInteger)visibleRowCount { return _doubleColumn ? (NSInteger)(([_items count] + 1) / 2) : (NSInteger)[_items count]; }
 - (BOOL)isShowingLivePlaceholder { return !_placeholderLabel.hidden; }
+- (NSInteger)liveRoomCount { return _channel == 4 ? (NSInteger)[_liveItems count] : 0; }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -107,7 +116,16 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     [self.view addSubview:_emptyLabel];
     _stateFooter = [[PPStateFooterView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, 44.0)];
     __weak PPHomeViewController *footerSelf = self;
-    _stateFooter.onRetry = ^{ [footerSelf loadMoreForCurrentChannel:NO]; };
+    _stateFooter.onRetry = ^{
+        PPHomeViewController *ss = footerSelf;
+        if (ss == nil) return;
+        if (ss->_channel == 4) {
+            if ([ss->_liveItems count] == 0) [ss reloadLiveList];
+            else [ss loadMoreLiveList];
+        } else {
+            [ss loadMoreForCurrentChannel:NO];
+        }
+    };
     _tableView.tableFooterView = _stateFooter;
     _tableView.contentInset = UIEdgeInsetsMake(0.0, 0.0, 49.0, 0.0);
     _loadingOverlay = [[PPLoadingOverlayView alloc] initWithFrame:CGRectZero];
@@ -120,6 +138,11 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     _placeholderLabel.hidden = YES;
     [self.view addSubview:_placeholderLabel];
     _items = [[NSMutableArray alloc] init];
+    _liveItems = [[NSMutableArray alloc] init];
+    _livePage = 1;
+    _liveHasMore = YES;
+    _liveLoading = NO;
+    _liveToken = 0;
     _channel = 0;
     _doubleColumn = [self isDoubleColumnForChannel:_channel];
     [self updateChannelHighlight];
@@ -151,10 +174,13 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     if (_accountDirty) {
         _accountDirty = NO;
         [_items removeAllObjects];
-        if (_channel != 4) [self reloadForLayoutChange];
+        [_liveItems removeAllObjects];
+        [self reloadForLayoutChange];
         return;
     }
-    if ([_items count] == 0 && !_loading && _channel != 4) {
+    if (_channel == 4) {
+        if ([_liveItems count] == 0 && !_liveLoading) [self reloadLiveList];
+    } else if ([_items count] == 0 && !_loading) {
         [self reloadForLayoutChange];
     }
 }
@@ -175,8 +201,8 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     _doubleColumn = [self isDoubleColumnForChannel:_channel];
     [self updateChannelHighlight];
     BOOL live = (channel == 4);
-    _placeholderLabel.hidden = !live;
-    _tableView.hidden = live;
+    _placeholderLabel.hidden = YES;
+    _tableView.hidden = NO;
     if (live) {
         _emptyLabel.hidden = YES;
         [_loadingOverlay hide];
@@ -186,8 +212,12 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
         _hasMore = NO;
         [_items removeAllObjects];
         [_tableView reloadData];
+        [self reloadLiveList];
         return;
     }
+    _liveToken += 1;
+    _liveLoading = NO;
+    [_refreshControl endRefreshing];
     [_tableView reloadData];
     [self reloadForLayoutChange];
 }
@@ -203,7 +233,7 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
 }
 
 - (void)reloadForLayoutChange {
-    if (_channel == 4) return;
+    if (_channel == 4) { [self reloadLiveList]; return; }
     _loadToken += 1;
     _loading = NO;
     _items = [[NSMutableArray alloc] init];
@@ -219,6 +249,11 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
 }
 
 - (void)refreshTriggered:(UIRefreshControl *)sender {
+    if (_channel == 4) {
+        if (_liveLoading) { [sender endRefreshing]; return; }
+        [self reloadLiveList];
+        return;
+    }
     if (_loading) {
         [sender endRefreshing];
         return;
@@ -231,6 +266,88 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     _emptyLabel.hidden = YES;
     [_loadingOverlay hide];
     [self loadMoreForCurrentChannel:YES];
+}
+
+- (void)reloadLiveList {
+    if (_liveLoading) {
+        [_refreshControl endRefreshing];
+        return;
+    }
+    _liveToken += 1;
+    NSUInteger token = _liveToken;
+    _livePage = 1;
+    _liveHasMore = YES;
+    _liveLoading = YES;
+    _emptyLabel.hidden = YES;
+    [_stateFooter setState:PPStateFooterIdle text:@""];
+    if (!_refreshControl.isRefreshing) [_loadingOverlay showWithText:@"正在加载直播..." inView:self.view];
+    [self fetchLivePage:1 replace:YES token:token];
+}
+
+- (void)loadMoreLiveList {
+    if (_liveLoading || !_liveHasMore || _channel != 4) return;
+    _liveLoading = YES;
+    [_stateFooter setState:PPStateFooterLoading text:@""];
+    [self fetchLivePage:_livePage + 1 replace:NO token:_liveToken];
+}
+
+- (void)fetchLivePage:(NSInteger)page replace:(BOOL)replace token:(NSUInteger)token {
+    __weak PPHomeViewController *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @autoreleasepool {
+            BOOL hasMore = NO;
+            NSError *error = nil;
+            NSArray *rooms = [[PPLiveAPI sharedAPI] liveFeedPage:page hasMore:&hasMore error:&error];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                PPHomeViewController *ss = weakSelf;
+                if (ss == nil || token != ss->_liveToken || ss->_channel != 4) return;
+                ss->_liveLoading = NO;
+                [ss->_refreshControl endRefreshing];
+                [ss->_loadingOverlay hide];
+                if (error != nil && [rooms count] == 0) {
+                    if ([ss->_liveItems count] == 0) {
+                        ss->_emptyLabel.text = @"直播列表加载失败\n下拉刷新重试";
+                        ss->_emptyLabel.hidden = NO;
+                    }
+                    [ss->_stateFooter setState:PPStateFooterFailed text:@"加载失败，点击重试"];
+                    return;
+                }
+                if (replace) {
+                    [ss->_liveItems setArray:rooms];
+                } else {
+                    NSMutableSet *seen = [NSMutableSet set];
+                    for (PPLiveRoomItem *room in ss->_liveItems) [seen addObject:@(room.roomId)];
+                    for (PPLiveRoomItem *room in rooms) {
+                        if ([seen containsObject:@(room.roomId)]) continue;
+                        [seen addObject:@(room.roomId)];
+                        [ss->_liveItems addObject:room];
+                    }
+                }
+                ss->_livePage = page;
+                ss->_liveHasMore = (hasMore && [rooms count] > 0);
+                if ([ss->_liveItems count] == 0) {
+                    ss->_emptyLabel.text = @"暂无在线直播";
+                    ss->_emptyLabel.hidden = NO;
+                } else {
+                    ss->_emptyLabel.hidden = YES;
+                }
+                [ss->_tableView reloadData];
+                [ss->_stateFooter setState:(ss->_liveHasMore ? PPStateFooterIdle : PPStateFooterNoMore)
+                                      text:(ss->_liveHasMore ? @"点击加载更多" : @"没有更多直播了")];
+                [ss prefetchLiveFromIndex:0 count:8];
+            });
+        }
+    });
+}
+
+- (void)prefetchLiveFromIndex:(NSInteger)start count:(NSInteger)count {
+    NSInteger total = (NSInteger)[_liveItems count];
+    if (start < 0) start = 0;
+    NSInteger end = MIN(total, start + count);
+    for (NSInteger i = start; i < end; i++) {
+        PPLiveRoomItem *room = [_liveItems objectAtIndex:i];
+        if ([room.cover length] > 0) [[PPImageCache sharedCache] prefetchImageURLString:room.cover width:240 height:150];
+    }
 }
 
 - (void)loadMoreForCurrentChannel:(BOOL)replace {
@@ -314,6 +431,19 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
     if (scrollView != _tableView) return;
+    if (_channel == 4) {
+        NSArray *visible = [_tableView indexPathsForVisibleRows];
+        if ([visible count] > 0) {
+            NSInteger firstRow = [(NSIndexPath *)[visible objectAtIndex:0] row];
+            NSInteger lastRow = [(NSIndexPath *)[visible lastObject] row];
+            [self prefetchLiveFromIndex:firstRow count:MAX(1, lastRow - firstRow + 4)];
+        }
+        if (_liveLoading || !_liveHasMore) return;
+        if (scrollView.contentOffset.y + scrollView.bounds.size.height > scrollView.contentSize.height - 220.0) {
+            [self loadMoreLiveList];
+        }
+        return;
+    }
     NSArray *visible = [_tableView indexPathsForVisibleRows];
     if ([visible count] > 0) {
         NSInteger firstRow = [(NSIndexPath *)[visible objectAtIndex:0] row];
@@ -329,15 +459,24 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (_channel == 4) return (NSInteger)[_liveItems count];
     if (_doubleColumn) return (NSInteger)(([_items count] + 1) / 2);
     return (NSInteger)[_items count];
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (_channel == 4) return 100.0;
     return _doubleColumn ? 156.0 : 88.0;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (_channel == 4) {
+        static NSString *liveIdentifier = @"PPLiveRoomCell";
+        PPLiveRoomCell *cell = [tableView dequeueReusableCellWithIdentifier:liveIdentifier];
+        if (cell == nil) cell = [[PPLiveRoomCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:liveIdentifier];
+        [cell configureWithRoom:[_liveItems objectAtIndex:indexPath.row]];
+        return cell;
+    }
     if (_doubleColumn) {
         static NSString *identifier = @"PPHomeGridCell";
         PPVideoGridCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
@@ -362,6 +501,14 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (_channel == 4) {
+        if (indexPath.row < (NSInteger)[_liveItems count]) {
+            PPLiveRoomItem *room = [_liveItems objectAtIndex:indexPath.row];
+            PPLivePlayerViewController *player = [[PPLivePlayerViewController alloc] initWithRoom:room];
+            [self.navigationController pushViewController:player animated:YES];
+        }
+        return;
+    }
     if (_doubleColumn) return;
     PPFeedVideoItem *item = [_items objectAtIndex:indexPath.row];
     if ([item.bvid length] > 0) [self openVideoItem:item];
@@ -385,8 +532,9 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     _accountDirty = YES;
     _accountKey = [[PPCookieStore sharedStore] activeAccountKey];
     [_items removeAllObjects];
+    [_liveItems removeAllObjects];
     [_tableView reloadData];
-    if (self.view.window != nil && _channel != 4) {
+    if (self.view.window != nil) {
         _accountDirty = NO;
         [self reloadForLayoutChange];
     }
