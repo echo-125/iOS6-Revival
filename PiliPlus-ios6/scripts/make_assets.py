@@ -346,6 +346,19 @@ def generate_search_assets():
     _generate_search_magnifier_icon()
 
 
+def generate_live_assets():
+    """v1.4.0 live UI bitmaps: every capsule/pill is a pre-rendered PNG so the
+    live tag bar, sort tabs and area pills never use layer cornerRadius +
+    masksToBounds inside scrolling views (iOS 6 offscreen-render ban)."""
+    # home tag bar pill, 26 pt tall (unselected #F4F5F7 / selected pale pink)
+    _rounded_asset('live_tag_bg', 40, 26, 13, (244, 245, 247, 255))
+    _rounded_asset('live_tag_bg_sel', 40, 26, 13, (255, 232, 240, 255))
+    # "all categories" page sub-area pill (44 pt tall touch row, light fill)
+    _rounded_asset('live_area_pill', 60, 40, 10, (247, 248, 250, 255))
+    # left big-category selected highlight (white card behind the label)
+    _rounded_asset('live_area_nav_sel', 12, 40, 0, (255, 255, 255, 255))
+
+
 def tab_icon(name, size, kind):
     s = size * 8
     img = Image.new('RGBA', (s, s), (0, 0, 0, 0))
@@ -541,6 +554,7 @@ def main():
     os.makedirs(RES, exist_ok=True)
     generate_app_icons()
     generate_search_assets()
+    generate_live_assets()
     for kind in ['home', 'search', 'dynamics', 'me']:
         tab_icon(kind, 30, kind).save(os.path.join(RES, 'tab_%s.png' % kind))
         tab_icon(kind, 60, kind).save(os.path.join(RES, 'tab_%s@2x.png' % kind))

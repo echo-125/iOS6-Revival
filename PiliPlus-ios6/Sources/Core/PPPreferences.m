@@ -14,6 +14,8 @@ static NSString * const PPLegacyDefaultSpeedKey = @"PPVideoDefaultSpeed";
 static NSString * const PPDoubleTapSeekKey = @"PPVideoDoubleTapSeek";
 static NSString * const PPImageCacheLimitKey = @"PPImageCacheLimitMB";
 static NSString * const PPVideoCacheLimitKey = @"PPVideoAccelCacheLimitMB";
+static NSString * const PPLiveDoubleColumnKey = @"PPLiveDoubleColumn";
+static NSString * const PPLiveDefaultQualityKey = @"PPLiveDefaultQuality";
 
 // v1.2.0 factory defaults.
 static const NSInteger PPDefaultQualityValue = 16;          // 360P
@@ -233,6 +235,51 @@ static BOOL PPCaseContains(NSString *value, NSString *needle) {
 - (void)setVideoCacheLimitMB:(NSInteger)videoCacheLimitMB {
     if (!(videoCacheLimitMB == 64 || videoCacheLimitMB == 128 || videoCacheLimitMB == 256 || videoCacheLimitMB == 512)) videoCacheLimitMB = PPDefaultVideoCacheLimitMB;
     [[NSUserDefaults standardUserDefaults] setInteger:videoCacheLimitMB forKey:PPVideoCacheLimitKey];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
+#pragma mark - Live layout (v1.4.0)
+
+- (BOOL)liveDoubleColumn {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    if ([d objectForKey:PPLiveDoubleColumnKey] == nil) return YES;
+    return [d boolForKey:PPLiveDoubleColumnKey];
+}
+
+- (void)setLiveDoubleColumn:(BOOL)liveDoubleColumn {
+    [[NSUserDefaults standardUserDefaults] setBool:liveDoubleColumn forKey:PPLiveDoubleColumnKey];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
++ (NSArray *)liveQualityOptions {
+    return @[@0, @250, @400, @10000];
+}
+
++ (NSString *)displayNameForLiveQuality:(NSInteger)qn {
+    switch (qn) {
+        case 0: return @"最低画质（推荐）";
+        case 250: return @"超清";
+        case 400: return @"蓝光";
+        case 10000: return @"原画";
+        default: return [NSString stringWithFormat:@"qn=%ld", (long)qn];
+    }
+}
+
+- (NSInteger)liveDefaultQuality {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    // Migration: an install from the v1.4.0 preview (no key yet) starts at the
+    // recommended lowest-quality default instead of inheriting 250.
+    if ([d objectForKey:PPLiveDefaultQualityKey] == nil) return 0;
+    NSInteger value = [d integerForKey:PPLiveDefaultQualityKey];
+    if (value == 0 || value == 250 || value == 400 || value == 10000) return value;
+    return 0;
+}
+
+- (void)setLiveDefaultQuality:(NSInteger)liveDefaultQuality {
+    if (!(liveDefaultQuality == 0 || liveDefaultQuality == 250 || liveDefaultQuality == 400 || liveDefaultQuality == 10000)) {
+        liveDefaultQuality = 0;
+    }
+    [[NSUserDefaults standardUserDefaults] setInteger:liveDefaultQuality forKey:PPLiveDefaultQualityKey];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 

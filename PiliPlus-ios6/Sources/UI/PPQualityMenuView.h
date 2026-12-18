@@ -11,4 +11,8 @@
 - (void)showInView:(UIView *)hostView;
 @property (nonatomic, copy) void (^onSelect)(NSInteger quality);
 @property (nonatomic, copy) void (^onDismiss)(void);
+// v1.4.0: optional label resolver so live tiers can read 超清/蓝光/原画 instead
+// of the VOD "Q<qn>" fallback. When nil the historical 720P/360P/Q<qn> labels
+// are used unchanged (VOD behaviour untouched).
+@property (nonatomic, copy) NSString *(^qualityTitleBlock)(NSInteger quality);
 @end

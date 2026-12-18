@@ -285,6 +285,7 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
     _wantsPlayback = NO;
     [self stopPlaybackWatchdog];
     [_player pause];
+    _player.rate = 0.0f;
     _playing = NO;
 }
 

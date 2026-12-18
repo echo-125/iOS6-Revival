@@ -28,6 +28,7 @@
 #import "PPAutotestPhase3.h"
 #import "PPAutotestBugfix.h"
 #import "PPAutotestPerf.h"
+#import "PPAutotestLive.h"
 #import <stdarg.h>
 #import "PPAutotestLog.h"
 
@@ -92,6 +93,17 @@ static void PPATAppendLog(NSString *format, ...) {
     PPATLogAppend(line);
 }
 
+static void PPATUncaughtExceptionHandler(NSException *exception) {
+    @try {
+        NSArray *stack = [exception callStackSymbols];
+        PPATAppendLog(@"AUTOTEST_UNCAUGHT name=%@ reason=%@", [exception name], [exception reason]);
+        for (NSUInteger i = 0; i < [stack count] && i < 24; i++) {
+            PPATAppendLog(@"AUTOTEST_UNCAUGHT_STACK %@", [stack objectAtIndex:i]);
+        }
+    } @catch (...) {
+    }
+}
+
 static BOOL PPATWaitSemaphore(dispatch_semaphore_t semaphore, NSTimeInterval timeout) {
     long result = dispatch_semaphore_wait(semaphore,
         dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC)));
@@ -144,6 +156,11 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 - (void)runV120Checks;
 - (void)runV121Checks;
 - (void)runV132Checks;
+- (void)runLiveProbeChecks;
+- (void)runLivePocChecks;
+- (void)runLiveUIChecks;
+- (void)runLiveHomeChecks;
+- (void)runLiveSettingsChecks;
 - (void)runPerfChecks;
 - (void)runNetworkProbeChecks;
 - (void)runHostProbeChecks;
@@ -195,6 +212,13 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
     _peakCPUPercent = 0.0;
 
     PPATAppendLog(@"=== autotest mode: %@ ===", mode);
+    // Diagnostic: log the uncaught exception name/reason (plus a short call
+    // stack) before the process aborts, then keep the default abort behaviour.
+    static BOOL installedHandler = NO;
+    if (!installedHandler) {
+        installedHandler = YES;
+        NSSetUncaughtExceptionHandler(&PPATUncaughtExceptionHandler);
+    }
     [self check:@"window_exists" condition:(window != nil) detail:nil];
     [self check:@"rootvc_exists" condition:(rootViewController != nil) detail:nil];
     BOOL isTabBar = [rootViewController isKindOfClass:[PPRootTabBarController class]];
@@ -251,6 +275,16 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
                     [weakSelf runV121Checks];
                 } else if ([mode isEqualToString:@"v132"]) {
                     [weakSelf runV132Checks];
+                } else if ([mode isEqualToString:@"live_probe"]) {
+                    [weakSelf runLiveProbeChecks];
+                } else if ([mode isEqualToString:@"live_poc"]) {
+                    [weakSelf runLivePocChecks];
+                } else if ([mode isEqualToString:@"live_ui"]) {
+                    [weakSelf runLiveUIChecks];
+                } else if ([mode isEqualToString:@"live_home"]) {
+                    [weakSelf runLiveHomeChecks];
+                } else if ([mode isEqualToString:@"live_settings"]) {
+                    [weakSelf runLiveSettingsChecks];
                 } else if ([mode isEqualToString:@"perf"]) {
                     [weakSelf runPerfChecks];
                 } else if ([mode isEqualToString:@"netprobe"]) {
@@ -745,6 +779,21 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 }
 - (void)runV132Checks {
     [[PPBugfixTester sharedTester] runV132WithRunner:self];
+}
+- (void)runLiveProbeChecks {
+    [[PPAutotestLive sharedLive] runLiveProbeWithRunner:self];
+}
+- (void)runLivePocChecks {
+    [[PPAutotestLive sharedLive] runLivePocWithRunner:self];
+}
+- (void)runLiveUIChecks {
+    [[PPAutotestLive sharedLive] runLiveUIModeWithRunner:self];
+}
+- (void)runLiveHomeChecks {
+    [[PPAutotestLive sharedLive] runLiveHomeModeWithRunner:self];
+}
+- (void)runLiveSettingsChecks {
+    [[PPAutotestLive sharedLive] runLiveSettingsModeWithRunner:self];
 }
 
 - (void)runPerfChecks {

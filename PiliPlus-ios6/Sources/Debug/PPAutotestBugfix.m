@@ -2942,7 +2942,9 @@ static BOOL PPV132FontIsBold(UIFont *font) {
         for (NSString *name in names) if (![declared containsObject:name]) declaredOK = NO;
         NSString *ver = [info objectForKey:@"CFBundleShortVersionString"];
         NSString *build = [info objectForKey:@"CFBundleVersion"];
-        BOOL plistOK = (prerendered && declaredOK && [ver isEqualToString:@"1.3.2"] && [build isEqualToString:@"8"]);
+        // v1.4.0: the shipped baseline moved to 1.4.0 / build 9; the icon and
+        // version block keeps asserting the CURRENT release rather than 1.3.2.
+        BOOL plistOK = (prerendered && declaredOK && [ver isEqualToString:@"1.4.0"] && [build isEqualToString:@"9"]);
         [runner check:@"v132_icon_plist_prerendered_version" condition:plistOK detail:[NSString stringWithFormat:@"UIPrerenderedIcon=%d declared=%d version=%@ build=%@", prerendered ? 1 : 0, declaredOK ? 1 : 0, ver ?: @"-", build ?: @"-"]];
     } @catch (NSException *exception) {
         [runner check:@"v132_uncaught_exception" condition:NO detail:[NSString stringWithFormat:@"%@ %@", [exception name], [exception reason]]];

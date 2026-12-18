@@ -132,8 +132,8 @@ static void PPAT1BLog(NSString *format, ...) {
         PPAT1BLog(@"PHASE1B_FEED channel=%ld name=%@ items=%ld", (long)channel, [channelNames objectAtIndex:channel], (long)home.visibleItemCount);
     }
     dispatch_sync(dispatch_get_main_queue(), ^{ [home selectChannel:4]; });
-    [NSThread sleepForTimeInterval:0.2];
-    [_runner check:@"home_live_placeholder_only" condition:(home.currentChannel == 4 && home.isShowingLivePlaceholder && home.visibleItemCount == 0) detail:[NSString stringWithFormat:@"channel=%ld placeholder=%d items=%ld", (long)home.currentChannel, home.isShowingLivePlaceholder ? 1 : 0, (long)home.visibleItemCount]];
+    BOOL liveLoaded = [self waitUntil:^BOOL{ return (home.liveRoomCount > 0); } timeout:20.0];
+    [_runner check:@"home_live_channel_readonly_list" condition:(home.currentChannel == 4 && !home.isShowingLivePlaceholder && liveLoaded && home.visibleItemCount == 0) detail:[NSString stringWithFormat:@"channel=%ld placeholder=%d live_rooms=%ld", (long)home.currentChannel, home.isShowingLivePlaceholder ? 1 : 0, (long)home.liveRoomCount]];
     dispatch_sync(dispatch_get_main_queue(), ^{ [home selectChannel:0]; });
     [self waitUntil:^BOOL{ return (home.currentChannel == 0 && home.visibleItemCount > 0); } timeout:32.0];
     NSInteger beforeLayout = home.visibleItemCount;

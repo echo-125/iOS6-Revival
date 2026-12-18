@@ -39,7 +39,9 @@ PP_SOURCES = \
 	Sources/API/PPProfileAPI.m \
 	Sources/API/PPPersonalAPI.m \
 	Sources/API/PPVideoAPI.m \
+	Sources/API/PPLiveAPI.m \
 	Sources/Media/PPVideoProxyServer.m \
+	Sources/Media/PPLiveProxyServer.m \
 	Sources/Media/PPVideoAccelCache.m \
 	Sources/Media/PPPlayerController.m \
 	Sources/Image/PPImageCache.m \
@@ -47,6 +49,12 @@ PP_SOURCES = \
 	Sources/UI/PPRootTabBarController.m \
 	Sources/UI/PPHomeViewController.m \
 	Sources/UI/PPSearchViewController.m \
+	Sources/UI/PPLivePlayerViewController.m \
+	Sources/UI/PPLiveRoomCell.m \
+	Sources/UI/PPLiveRoomGridCell.m \
+	Sources/UI/PPLiveTagBar.m \
+	Sources/UI/PPLiveAreaListViewController.m \
+	Sources/UI/PPLiveAreaDetailViewController.m \
 	Sources/UI/PPHotSearchRankViewController.m \
 	Sources/UI/PPDynamicsViewController.m \
 	Sources/UI/PPMeViewController.m \
@@ -83,7 +91,7 @@ PiliPlusIOS6_LDFLAGS = $(LNK_LDFLAGS)
 # ENABLE_AUTOTEST=0 (default) must not define the macro, because runtime code uses #ifdef.
 ifeq ($(ENABLE_AUTOTEST),1)
 PiliPlusIOS6_CFLAGS = $(LNK_CFLAGS) $(PP_INCLUDES) -DENABLE_AUTOTEST=1
-    PiliPlusIOS6_FILES += Sources/Debug/PPAutotestRunner.m Sources/Debug/PPAutotestPhase1A.m Sources/Debug/PPAutotestPhase1B.m Sources/Debug/PPAutotestPhase2.m Sources/Debug/PPAutotestPhase3.m Sources/Debug/PPAutotestBugfix.m Sources/Debug/PPAutotestPerf.m
+    PiliPlusIOS6_FILES += Sources/Debug/PPAutotestRunner.m Sources/Debug/PPAutotestPhase1A.m Sources/Debug/PPAutotestPhase1B.m Sources/Debug/PPAutotestPhase2.m Sources/Debug/PPAutotestPhase3.m Sources/Debug/PPAutotestBugfix.m Sources/Debug/PPAutotestPerf.m Sources/Debug/PPAutotestLive.m
 else
 PiliPlusIOS6_CFLAGS = $(LNK_CFLAGS) $(PP_INCLUDES)
 endif

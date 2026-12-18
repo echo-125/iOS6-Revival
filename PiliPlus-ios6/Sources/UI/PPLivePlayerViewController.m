@@ -1,0 +1,775 @@
+#import "PPLivePlayerViewController.h"
+#import "PPLiveAPI.h"
+#import "PPLiveProxyServer.h"
+#import "PPPlayerController.h"
+#import "PPPlayerStatusHUD.h"
+#import "PPQualityMenuView.h"
+#import "PPImageView.h"
+#import "PPImageCache.h"
+#import "PPVideoAccelCache.h"
+#import "PPTheme.h"
+#import "PPPreferences.h"
+#import "PPAPIConstants.h"
+#import "LegacyNetworkKit.h"
+#import <AVFoundation/AVFoundation.h>
+#import <QuartzCore/QuartzCore.h>
+#include <stdarg.h>
+#ifdef ENABLE_AUTOTEST
+#import "PPAutotestLog.h"
+static void PPLivePlayerATLog(NSString *format, ...) {
+    va_list args;
+    va_start(args, format);
+    NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
+    va_end(args);
+    PPATLogAppend([NSString stringWithFormat:@"[%.3f] %@\n", [[NSDate date] timeIntervalSince1970], message]);
+}
+#else
+#define PPLivePlayerATLog(...) ((void)0)
+#endif
+
+static NSString *PPLiveQNName(NSInteger qn) {
+    switch (qn) {
+        case 0: return @"自动";
+        case 80: return @"流畅";
+        case 150: return @"高清";
+        case 250: return @"超清";
+        case 400: return @"蓝光";
+        case 10000: return @"原画";
+        case 20000: return @"4K";
+        default: return [NSString stringWithFormat:@"Q%ld", (long)qn];
+    }
+}
+
+// v1.4.0 quality policy:
+//   requested == 0 -> lowest tier the server actually offers (min accept_qn)
+//   requested  > 0 -> that tier when offered, else the nearest tier BELOW it,
+//                     else the lowest available tier.
+static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
+    NSMutableArray *qns = [NSMutableArray array];
+    for (id raw in (accept ?: @[])) {
+        if ([raw isKindOfClass:[NSNumber class]] && [raw integerValue] > 0) [qns addObject:raw];
+    }
+    if ([qns count] == 0) return requested > 0 ? requested : 250;
+    NSArray *sorted = [qns sortedArrayUsingComparator:^NSComparisonResult(id a, id b) {
+        return [(NSNumber *)a compare:(NSNumber *)b];
+    }];
+    if (requested <= 0) return [[sorted objectAtIndex:0] integerValue];
+    if ([qns containsObject:@(requested)]) return requested;
+    NSInteger best = -1;
+    for (NSNumber *qn in sorted) {
+        if ([qn integerValue] <= requested) best = [qn integerValue];
+    }
+    if (best > 0) return best;
+    return [[sorted objectAtIndex:0] integerValue];
+}
+
+@interface PPLivePlayerViewController ()
+- (void)beginPlayback;
+@end
+
+@implementation PPLivePlayerViewController {
+    UIView *_playerContainer;
+    UIView *_infoContainer;
+    UIView *_infoCard;
+    UIView *_fullscreenOverlay;
+    UIView *_factsCard;
+    UIView *_liveDot;
+    UIImageView *_scrimTop;
+    UIImageView *_scrimBottom;
+    UIButton *_backButton;
+    UIButton *_qualityButton;
+    UIButton *_playPauseButton;
+    UIButton *_reconnectButton;
+    UIButton *_fullscreenButton;
+    PPPlayerStatusHUD *_statusHUD;
+    PPQualityMenuView *_qualityMenu;
+    PPImageView *_avatar;
+    UILabel *_titleLabel;
+    UILabel *_ownerLabel;
+    UILabel *_statusLabel;
+    PPLiveRoomItem *_room;
+    long long _roomId;
+    NSString *_playbackToken;
+    NSArray *_availableQNs;
+    NSArray *_cdnCandidates;
+    NSInteger _cdnIndex;
+    NSInteger _selectedQN;
+    NSInteger _lastGoodQN;
+    NSInteger _liveStatus;
+    NSString *_liveAreaText;
+    long long _onlineCount;
+    NSUInteger _startGeneration;
+    BOOL _ready;
+    BOOL _starting;
+    BOOL _wantsPlayback;
+    BOOL _visible;
+    BOOL _isFullscreenMode;
+    BOOL _pendingForegroundResume;
+}
+
+- (instancetype)initWithRoom:(PPLiveRoomItem *)room {
+    self = [super init];
+    if (self) {
+        _room = room;
+        _roomId = room != nil ? room.roomId : 0;
+        _selectedQN = 250;
+        _availableQNs = @[@250];
+        _cdnCandidates = @[];
+        _cdnIndex = 0;
+        _startGeneration = 0;
+        _liveStatus = 1;
+        self.hidesBottomBarWhenPushed = YES;
+    }
+    return self;
+}
+
+- (instancetype)initWithRoomId:(long long)roomId {
+    self = [super init];
+    if (self) {
+        _room = nil;
+        _roomId = roomId;
+        _selectedQN = 250;
+        _availableQNs = @[@250];
+        _cdnCandidates = @[];
+        _cdnIndex = 0;
+        _startGeneration = 0;
+        _liveStatus = 1;
+        self.hidesBottomBarWhenPushed = YES;
+    }
+    return self;
+}
+
+- (BOOL)isFullscreenMode { return _isFullscreenMode; }
+- (NSInteger)selectedQN { return _selectedQN; }
+- (NSString *)displayedQualityLabel { return PPLiveQNName(_selectedQN); }
+- (NSString *)activeRoomTitle { return _titleLabel.text ?: @""; }
+
+- (NSArray *)sortedQNs:(NSArray *)qns {
+    return [qns sortedArrayUsingComparator:^NSComparisonResult(id a, id b) {
+        return [(NSNumber *)a compare:(NSNumber *)b];
+    }];
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"直播";
+    self.view.backgroundColor = [PPTheme groupBackground];
+    CGRect bounds = self.view.bounds;
+    CGFloat width = bounds.size.width > 0.0 ? bounds.size.width : 320.0;
+    CGFloat playerHeight = floor(width * 9.0 / 16.0);
+
+    _playerContainer = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, playerHeight)];
+    _playerContainer.backgroundColor = [PPTheme playerBackground];
+    _playerContainer.clipsToBounds = YES;
+    [self.view addSubview:_playerContainer];
+    [[PPPlayerController sharedController] attachToView:_playerContainer];
+    [self buildPlayerControls];
+    [self layoutPlayerControlsForSize:_playerContainer.bounds.size];
+
+    CGFloat infoTop = playerHeight;
+    _infoContainer = [[UIView alloc] initWithFrame:CGRectMake(0.0, infoTop, width, bounds.size.height - infoTop)];
+    _infoContainer.backgroundColor = [PPTheme groupBackground];
+    [self.view addSubview:_infoContainer];
+
+    _infoCard = [[UIView alloc] initWithFrame:CGRectMake(12.0, 10.0, width - 24.0, 92.0)];
+    _infoCard.backgroundColor = [UIColor whiteColor];
+    _infoCard.layer.borderWidth = 0.5;
+    _infoCard.layer.borderColor = [PPTheme separatorColor].CGColor;
+    [_infoContainer addSubview:_infoCard];
+    CGFloat cardW = width - 24.0;
+    _avatar = [[PPImageView alloc] initWithFrame:CGRectMake(12.0, 14.0, 44.0, 44.0)];
+    [_infoCard addSubview:_avatar];
+    _titleLabel = [PPTheme labelWithFrame:CGRectMake(68.0, 9.0, cardW - 80.0, 40.0)
+                                     font:[PPTheme boldFontOfSize:14.0]
+                                    color:[PPTheme textColor]];
+    _titleLabel.numberOfLines = 2;
+    _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [_infoCard addSubview:_titleLabel];
+    _ownerLabel = [PPTheme labelWithFrame:CGRectMake(68.0, 50.0, cardW - 80.0, 16.0)
+                                     font:[PPTheme fontOfSize:11.5]
+                                    color:[PPTheme secondaryTextColor]];
+    _ownerLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [_infoCard addSubview:_ownerLabel];
+    _liveDot = [[UIView alloc] initWithFrame:CGRectMake(68.0, 75.0, 6.0, 6.0)];
+    _liveDot.backgroundColor = [PPTheme pinkColor];
+    [_infoCard addSubview:_liveDot];
+    _statusLabel = [PPTheme labelWithFrame:CGRectMake(78.0, 69.0, cardW - 90.0, 16.0)
+                                      font:[PPTheme fontOfSize:10.5]
+                                     color:[PPTheme weakTextColor]];
+    _statusLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [_infoCard addSubview:_statusLabel];
+    // Real, read-only room facts (no interactive affordances).
+    UIView *factsCard = [[UIView alloc] initWithFrame:CGRectMake(12.0, 110.0, width - 24.0, 116.0)];
+    factsCard.backgroundColor = [UIColor whiteColor];
+    factsCard.layer.borderWidth = 0.5;
+    factsCard.layer.borderColor = [PPTheme separatorColor].CGColor;
+    [_infoContainer addSubview:factsCard];
+    for (NSInteger row = 0; row < 3; row++) {
+        CGFloat y = 12.0 + 34.0 * row;
+        UILabel *key = [PPTheme labelWithFrame:CGRectMake(12.0, y, 66.0, 18.0)
+                                          font:[PPTheme fontOfSize:11.5]
+                                         color:[PPTheme weakTextColor]];
+        UILabel *value = [PPTheme labelWithFrame:CGRectMake(82.0, y, width - 118.0, 18.0)
+                                            font:[PPTheme fontOfSize:11.5]
+                                           color:[PPTheme textColor]];
+        value.lineBreakMode = NSLineBreakByTruncatingTail;
+        key.tag = 200 + row;
+        value.tag = 210 + row;
+        key.text = (row == 0) ? @"分区" : ((row == 1) ? @"开播时间" : @"房间号");
+        [factsCard addSubview:key];
+        [factsCard addSubview:value];
+        if (row > 0) {
+            UIView *line = [[UIView alloc] initWithFrame:CGRectMake(12.0, y - 8.0, width - 48.0, 0.5)];
+            line.backgroundColor = [PPTheme separatorColor];
+            [factsCard addSubview:line];
+        }
+    }
+    _factsCard = factsCard;
+
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(appDidEnterBackground:)
+                                                 name:UIApplicationDidEnterBackgroundNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(appDidBecomeActive:)
+                                                 name:UIApplicationDidBecomeActiveNotification
+                                               object:nil];
+    [self updateRoomInfo];
+    // Always enrich from getH5InfoByRoom: the list payload has no live start
+    // time and its online counter is a snapshot.
+    [self loadRoomMetadata];
+    // t = 0: start play-info + CDN warm-up immediately so it runs CONCURRENTLY
+    // with the H5 metadata request instead of after it.
+    [self beginPlayback];
+}
+
+- (void)buildPlayerControls {
+    _scrimTop = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"player_scrim_top"]];
+    _scrimTop.contentMode = UIViewContentModeScaleToFill;
+    _scrimTop.userInteractionEnabled = NO;
+    [_playerContainer addSubview:_scrimTop];
+    _scrimBottom = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"player_scrim_bottom"]];
+    _scrimBottom.contentMode = UIViewContentModeScaleToFill;
+    _scrimBottom.userInteractionEnabled = NO;
+    [_playerContainer addSubview:_scrimBottom];
+
+    _backButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    _backButton.backgroundColor = [UIColor clearColor];
+    [_backButton setImage:[UIImage imageNamed:@"player_back_white"] forState:UIControlStateNormal];
+    [_backButton addTarget:self action:@selector(backTapped) forControlEvents:UIControlEventTouchUpInside];
+    [_playerContainer addSubview:_backButton];
+
+    _qualityButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    _qualityButton.backgroundColor = [UIColor clearColor];
+    _qualityButton.titleLabel.font = [PPTheme boldFontOfSize:12.5];
+    [_qualityButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [_qualityButton addTarget:self action:@selector(qualityTapped) forControlEvents:UIControlEventTouchUpInside];
+    [_playerContainer addSubview:_qualityButton];
+    [self updateQualityButton];
+
+    _playPauseButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    _playPauseButton.backgroundColor = [UIColor clearColor];
+    [_playPauseButton setImage:[UIImage imageNamed:@"player_pause_white"] forState:UIControlStateNormal];
+    [_playPauseButton addTarget:self action:@selector(togglePlayPause) forControlEvents:UIControlEventTouchUpInside];
+    [_playerContainer addSubview:_playPauseButton];
+
+    _reconnectButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    _reconnectButton.backgroundColor = [UIColor clearColor];
+    _reconnectButton.titleLabel.font = [PPTheme boldFontOfSize:12.5];
+    [_reconnectButton setTitle:@"重连" forState:UIControlStateNormal];
+    [_reconnectButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [_reconnectButton addTarget:self action:@selector(reconnectTapped) forControlEvents:UIControlEventTouchUpInside];
+    [_playerContainer addSubview:_reconnectButton];
+
+    _fullscreenButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    _fullscreenButton.backgroundColor = [UIColor clearColor];
+    [_fullscreenButton setImage:[UIImage imageNamed:@"player_fullscreen_white"] forState:UIControlStateNormal];
+    [_fullscreenButton addTarget:self action:@selector(fullscreenTapped) forControlEvents:UIControlEventTouchUpInside];
+    [_playerContainer addSubview:_fullscreenButton];
+
+    _statusHUD = [[PPPlayerStatusHUD alloc] initWithFrame:_playerContainer.bounds];
+    _statusHUD.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    __weak PPLivePlayerViewController *hudSelf = self;
+    _statusHUD.onRetry = ^{
+        PPLivePlayerViewController *ss = hudSelf;
+        if (ss != nil) [ss beginPlayback];
+    };
+    [_playerContainer addSubview:_statusHUD];
+}
+
+- (void)layoutPlayerControlsForSize:(CGSize)size {
+    CGFloat width = size.width;
+    CGFloat height = size.height;
+    _scrimTop.frame = CGRectMake(0.0, 0.0, width, 44.0);
+    _scrimBottom.frame = CGRectMake(0.0, height - 44.0, width, 44.0);
+    _backButton.frame = CGRectMake(0.0, 0.0, 44.0, 44.0);
+    _qualityButton.frame = CGRectMake(width - 84.0, 0.0, 80.0, 44.0);
+    _playPauseButton.frame = CGRectMake(4.0, height - 44.0, 44.0, 44.0);
+    _reconnectButton.frame = CGRectMake(48.0, height - 44.0, 60.0, 44.0);
+    _fullscreenButton.frame = CGRectMake(width - 44.0, height - 44.0, 44.0, 44.0);
+    _statusHUD.frame = CGRectMake(0.0, 0.0, width, height);
+    for (UIView *v in @[_scrimTop, _scrimBottom, _backButton, _qualityButton, _playPauseButton, _reconnectButton, _fullscreenButton, _statusHUD]) {
+        [_playerContainer bringSubviewToFront:v];
+    }
+}
+
+- (void)updateQualityButton {
+    [_qualityButton setTitle:[NSString stringWithFormat:@"%@ ▾", PPLiveQNName(_selectedQN)] forState:UIControlStateNormal];
+}
+
+- (void)updatePlayPauseImage {
+    BOOL playing = [[PPPlayerController sharedController] playing];
+    [_playPauseButton setImage:[UIImage imageNamed:(playing ? @"player_pause_white" : @"player_play_white")] forState:UIControlStateNormal];
+}
+
+- (void)updateRoomInfo {
+    NSString *title = [(_room.title ?: @"") length] > 0 ? _room.title : [NSString stringWithFormat:@"直播间 %lld", _roomId];
+    _titleLabel.text = title;
+    _ownerLabel.text = [NSString stringWithFormat:@"UP主  %@", [(_room.uname ?: @"") length] > 0 ? _room.uname : @"未知"];
+    _liveStatus = (_room != nil && _room.liveStatus == 0) ? 0 : 1;
+    _onlineCount = _room.online;
+    NSString *area = [(_room.areaName ?: @"") length] > 0 ? _room.areaName : ([(_room.parentAreaName ?: @"") length] > 0 ? _room.parentAreaName : @"直播");
+    _liveAreaText = [area copy];
+    _liveDot.backgroundColor = _liveStatus == 1 ? [PPTheme pinkColor] : [PPTheme weakTextColor];
+    NSMutableString *status = [NSMutableString stringWithFormat:@"%@ · %@", _liveStatus == 1 ? @"直播中" : @"未开播", area];
+    if (_onlineCount > 0) [status appendFormat:@" · %@ 人气", [PPTheme countString:_onlineCount]];
+    _statusLabel.text = status;
+    if ([(_room.face ?: @"") length] > 0) {
+        [_avatar setAvatarURLString:_room.face diameter:44.0];
+    }
+    UILabel *areaValue = (UILabel *)[_factsCard viewWithTag:210];
+    UILabel *startValue = (UILabel *)[_factsCard viewWithTag:211];
+    UILabel *roomValue = (UILabel *)[_factsCard viewWithTag:212];
+    NSString *parentName = _room.parentAreaName ?: @"";
+    NSString *areaName = _room.areaName ?: @"";
+    NSString *areaText = parentName;
+    if ([areaName length] > 0 && ![areaName isEqualToString:parentName]) {
+        areaText = [parentName length] > 0 ? [NSString stringWithFormat:@"%@ · %@", parentName, areaName] : areaName;
+    }
+    areaValue.text = [areaText length] > 0 ? areaText : @"—";
+    if (_room.liveStartTimestamp > 100000) {
+        startValue.text = [PPTheme timeStringForTimestamp:_room.liveStartTimestamp];
+    } else if ([(_room.liveStartTimeText ?: @"") length] > 0) {
+        startValue.text = _room.liveStartTimeText;
+    } else {
+        startValue.text = @"—";
+    }
+    roomValue.text = _roomId > 0 ? [NSString stringWithFormat:@"%lld", _roomId] : @"—";
+}
+
+- (void)loadRoomMetadata {
+    long long rid = _roomId;
+    __weak PPLivePlayerViewController *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @autoreleasepool {
+            PPLiveRoomItem *item = [[PPLiveAPI sharedAPI] roomMetadataForRoomId:rid error:NULL];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                PPLivePlayerViewController *ss = weakSelf;
+                if (ss != nil && item != nil && ss->_roomId == rid) {
+                    ss->_room = item;
+                    [ss updateRoomInfo];
+                }
+            });
+        }
+    });
+}
+
+- (void)installPlayerHandlers {
+    PPPlayerController *player = [PPPlayerController sharedController];
+    __weak PPLivePlayerViewController *weakSelf = self;
+    player.readyHandler = ^(NSTimeInterval milliseconds) {
+        (void)milliseconds;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            PPLivePlayerViewController *ss = weakSelf;
+            if (ss == nil) return;
+            PPLivePlayerATLog(@"LIVE_VC_READY room=%lld", ss->_roomId);
+            ss->_ready = YES;
+            ss->_starting = NO;
+            [ss->_statusHUD hide];
+            [ss updatePlayPauseImage];
+        });
+    };
+    player.errorHandler = ^(NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            PPLivePlayerViewController *ss = weakSelf;
+            if (ss == nil) return;
+            PPLivePlayerATLog(@"LIVE_VC_ERROR room=%lld error=%@ domain=%@ code=%ld underlying=%@", ss->_roomId, [error localizedDescription] ?: @"-", error.domain ?: @"-", (long)error.code, [error.userInfo objectForKey:NSUnderlyingErrorKey] ?: @"-");
+            ss->_ready = NO;
+            ss->_starting = NO;
+            if ([ss failoverToNextCDN]) return;
+            [ss->_statusHUD showErrorText:@"直播连接中断\n点击重连"];
+            [ss updatePlayPauseImage];
+        });
+    };
+    player.timeHandler = ^(NSTimeInterval currentTime, NSTimeInterval duration, NSTimeInterval loadedFraction) {
+        (void)currentTime; (void)duration; (void)loadedFraction;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            PPLivePlayerViewController *ss = weakSelf;
+            if (ss != nil) [ss updatePlayPauseImage];
+        });
+    };
+    player.completionHandler = ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            PPLivePlayerViewController *ss = weakSelf;
+            if (ss == nil) return;
+            PPLivePlayerATLog(@"LIVE_VC_COMPLETION room=%lld", ss->_roomId);
+            ss->_ready = NO;
+            ss->_starting = NO;
+            [ss->_statusHUD showErrorText:@"直播已结束\n点击重连"];
+            [ss updatePlayPauseImage];
+        });
+    };
+}
+
+- (void)clearPlayerHandlers {
+    PPPlayerController *player = [PPPlayerController sharedController];
+    player.readyHandler = nil;
+    player.errorHandler = nil;
+    player.timeHandler = nil;
+    player.completionHandler = nil;
+}
+
+// One-shot failover across the url_info CDN hosts the API returned. Edge nodes
+// occasionally reject or stall a single host; the second host almost always
+// works, so we retry there before surfacing an error.
+- (BOOL)failoverToNextCDN {
+    if (_cdnIndex + 1 >= (NSInteger)[_cdnCandidates count]) return NO;
+    _cdnIndex += 1;
+    PPLivePlayerATLog(@"LIVE_VC_FAILOVER room=%lld index=%ld of=%lu", _roomId, (long)_cdnIndex, (unsigned long)[_cdnCandidates count]);
+    [_statusHUD showText:@"正在切换备用线路..."];
+    [self startPlaybackWithQN:_selectedQN];
+    return YES;
+}
+
+- (void)stopPlayerAndToken {
+    _ready = NO;
+    _starting = NO;
+    [[PPPlayerController sharedController] stop];
+    if ([_playbackToken length] > 0) {
+        [[PPLiveProxyServer sharedServer] invalidateToken:_playbackToken];
+        _playbackToken = nil;
+    }
+    [self updatePlayPauseImage];
+}
+
+- (void)beginPlayback {
+    _cdnIndex = 0;
+    // 0 = 最低可用画质 (factory default); explicit tiers come from the menu.
+    [self startPlaybackWithQN:[PPPreferences sharedPreferences].liveDefaultQuality];
+}
+
+- (void)startPlaybackWithQN:(NSInteger)qn {
+    long long rid = _roomId;
+    if (rid <= 0) {
+        [_statusHUD showErrorText:@"无效的直播间\n点击重连"];
+        return;
+    }
+    _wantsPlayback = YES;
+    PPLivePlayerATLog(@"LIVE_VC_BEGIN room=%lld window=%d requested_qn=%ld cdn=%ld", rid, self.view.window != nil ? 1 : 0, (long)qn, (long)_cdnIndex);
+    _startGeneration += 1;
+    NSUInteger generation = _startGeneration;
+    _ready = NO;
+    _starting = YES;
+    // Single-player rule: tear the shared player down synchronously BEFORE any
+    // async prepare below, so a late callback from the previous room/quality can
+    // never start a second AVPlayer (the echo/延音 root cause).
+    [[PPPlayerController sharedController] stop];
+    if ([_playbackToken length] > 0) {
+        [[PPLiveProxyServer sharedServer] invalidateToken:_playbackToken];
+        _playbackToken = nil;
+    }
+    [self updatePlayPauseImage];
+    [_statusHUD showText:@"正在连接直播流..."];
+    __weak PPLivePlayerViewController *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @autoreleasepool {
+            PPLiveAPI *api = [PPLiveAPI sharedAPI];
+            NSError *error = nil;
+            NSInteger probeQN = qn > 0 ? qn : 80;
+            PPLivePlayInfo *info = [api playInfoForRoom:rid platform:@"web" qn:probeQN error:&error];
+            PPLiveStreamEndpoint *ts = [info endpointWithProtocol:@"http_hls" format:@"ts" codec:@"avc"];
+            if ((info.apiCode != 0 || ts == nil) && qn <= 0) {
+                [NSThread sleepForTimeInterval:0.4];
+                info = [api playInfoForRoom:rid platform:@"web" qn:250 error:&error];
+                ts = [info endpointWithProtocol:@"http_hls" format:@"ts" codec:@"avc"];
+            }
+            NSArray *accept = ts != nil ? (ts.acceptQN ?: @[]) : @[];
+            NSInteger chosen = PPLiveResolveQN(qn, accept);
+            if (ts != nil && chosen != probeQN) {
+                PPLivePlayInfo *retry = [api playInfoForRoom:rid platform:@"web" qn:chosen error:&error];
+                PPLiveStreamEndpoint *retryTs = [retry endpointWithProtocol:@"http_hls" format:@"ts" codec:@"avc"];
+                if (retryTs != nil && [retryTs.urls count] > 0) {
+                    info = retry;
+                    ts = retryTs;
+                    accept = retryTs.acceptQN ?: accept;
+                }
+            }
+            if (info.apiCode != 0 || info.liveStatus != 1 || ts == nil || [ts.urls count] == 0) {
+                [NSThread sleepForTimeInterval:0.6];
+                info = [api playInfoForRoom:rid platform:@"web" qn:chosen error:&error];
+                ts = [info endpointWithProtocol:@"http_hls" format:@"ts" codec:@"avc"];
+                if (ts != nil && [ts.acceptQN count] > 0) accept = ts.acceptQN;
+            }
+            NSArray *candidates = ts != nil ? (ts.urls ?: @[]) : @[];
+            NSDictionary *warmHeaders = @{@"User-Agent": PPAPIUserAgentWeb, @"Referer": @"https://live.bilibili.com/", @"Accept-Encoding": @"identity"};
+            // v1.4.0 cold start: probe up to 3 CDN hosts with an aggressive 3 s
+            // budget each, so one slow edge node can no longer stall ~27 s.
+            NSData *warmData = nil;
+            NSString *warmFinalURL = nil;
+            NSString *warmURL = nil;
+            NSInteger warmIndex = -1;
+            for (NSInteger i = 0; i < (NSInteger)[candidates count] && i < 3 && [warmData length] == 0; i++) {
+                NSString *candidate = [candidates objectAtIndex:i];
+                CFAbsoluteTime warmStart = CFAbsoluteTimeGetCurrent();
+                LNKResponse *warmResponse = nil;
+                NSError *warmError = nil;
+                NSData *payload = [api fetchDataForURL:candidate headers:warmHeaders timeout:3.0 response:&warmResponse error:&warmError];
+                double warmMs = (CFAbsoluteTimeGetCurrent() - warmStart) * 1000.0;
+                (void)warmMs;
+                PPLivePlayerATLog(@"LIVE_VC_WARM room=%lld cdn_index=%ld status=%ld bytes=%lu ms=%.0f err=%@", rid, (long)i,
+                                  (long)(warmResponse != nil ? warmResponse.statusCode : -1), (unsigned long)[payload length], warmMs,
+                                  warmError != nil ? [warmError localizedDescription] : @"none");
+                if ([payload length] > 0 && (warmResponse == nil || warmResponse.statusCode == 200)) {
+                    warmData = payload;
+                    warmFinalURL = warmResponse.finalURL != nil ? warmResponse.finalURL : candidate;
+                    warmURL = candidate;
+                    warmIndex = i;
+                }
+            }
+            // Grace pass: a slow-but-alive edge should still play rather than error.
+            if ([warmData length] == 0 && [candidates count] > 0) {
+                NSString *candidate = [candidates objectAtIndex:0];
+                LNKResponse *warmResponse = nil;
+                NSError *warmError = nil;
+                NSData *payload = [api fetchDataForURL:candidate headers:warmHeaders timeout:12.0 response:&warmResponse error:&warmError];
+                PPLivePlayerATLog(@"LIVE_VC_WARM_GRACE room=%lld status=%ld bytes=%lu err=%@", rid,
+                                  (long)(warmResponse != nil ? warmResponse.statusCode : -1), (unsigned long)[payload length],
+                                  warmError != nil ? [warmError localizedDescription] : @"none");
+                if ([payload length] > 0 && (warmResponse == nil || warmResponse.statusCode == 200)) {
+                    warmData = payload;
+                    warmFinalURL = warmResponse.finalURL != nil ? warmResponse.finalURL : candidate;
+                    warmURL = candidate;
+                    warmIndex = 0;
+                }
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                PPLivePlayerViewController *ss = weakSelf;
+                if (ss == nil || generation != ss->_startGeneration || !ss->_wantsPlayback || !ss->_visible) return;
+                ss->_starting = NO;
+                PPLivePlayerATLog(@"LIVE_VC_PLAYINFO room=%lld code=%ld live=%ld ts=%d qn=%ld accept=%lu warm_cdn=%ld", rid,
+                                  (long)info.apiCode, (long)info.liveStatus, ts != nil ? 1 : 0, (long)chosen,
+                                  (unsigned long)[accept count], (long)warmIndex);
+                if (info.apiCode != 0 || info.liveStatus != 1 || ts == nil || [candidates count] == 0) {
+                    ss->_ready = NO;
+                    [ss->_statusHUD showErrorText:@"直播未开播或取流失败\n点击重试"];
+                    [ss updatePlayPauseImage];
+                    return;
+                }
+                ss->_availableQNs = [ss sortedQNs:([accept count] > 0 ? accept : @[@(chosen)])];
+                ss->_selectedQN = chosen;
+                ss->_lastGoodQN = chosen;
+                [ss updateQualityButton];
+                ss->_cdnCandidates = candidates;
+                if (warmIndex > 0) ss->_cdnIndex = warmIndex;
+                if ([warmData length] == 0 || [warmURL length] == 0) {
+                    ss->_ready = NO;
+                    // Never leave the quality label claiming a tier we are not playing.
+                    ss->_selectedQN = ss->_lastGoodQN;
+                    [ss updateQualityButton];
+                    [ss->_statusHUD showErrorText:@"直播连接失败\n点击重连"];
+                    [ss updatePlayPauseImage];
+                    return;
+                }
+                NSDictionary *session = [[PPLiveProxyServer sharedServer] registerUpstreamPlaylistURL:warmURL
+                                                                                              headers:warmHeaders
+                                                                                               roomId:[NSString stringWithFormat:@"%lld", rid]];
+                NSString *token = [session objectForKey:@"token"];
+                NSString *localURL = [session objectForKey:@"localURL"];
+                if ([token length] == 0 || [localURL length] == 0) {
+                    ss->_ready = NO;
+                    [ss->_statusHUD showErrorText:@"直播代理启动失败\n点击重连"];
+                    return;
+                }
+                ss->_playbackToken = [token copy];
+                [[PPLiveProxyServer sharedServer] seedPlaylistCacheForToken:token data:warmData finalURL:warmFinalURL];
+                PPLivePlayerATLog(@"LIVE_VC_PREPARE room=%lld qn=%ld cdn=%ld token_len=%lu", rid, (long)chosen,
+                                  (long)ss->_cdnIndex, (unsigned long)[token length]);
+                NSString *hudText = (qn > 0 && chosen != qn)
+                    ? [NSString stringWithFormat:@"正在切换%@...", PPLiveQNName(chosen)]
+                    : [NSString stringWithFormat:@"正在起播%@...", PPLiveQNName(chosen)];
+                [ss->_statusHUD showText:hudText];
+                [[PPPlayerController sharedController] prepareWithURL:[NSURL URLWithString:localURL]
+                                                              autoplay:YES
+                                                              mediaTag:[NSString stringWithFormat:@"live:%lld", rid]];
+                [ss updatePlayPauseImage];
+            });
+        }
+    });
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self installPlayerHandlers];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    _visible = YES;
+    PPLivePlayerATLog(@"LIVE_VC_APPEAR room=%lld window=%d ready=%d starting=%d wants=%d", _roomId, self.view.window != nil ? 1 : 0, _ready ? 1 : 0, _starting ? 1 : 0, _wantsPlayback ? 1 : 0);
+    // Playback starts at t=0 in viewDidLoad (concurrent with the H5 metadata
+    // request); only kick it off here when nothing is in flight yet.
+    if (!_ready && !_starting && !_wantsPlayback) {
+        _wantsPlayback = YES;
+        [self beginPlayback];
+    }
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    _visible = NO;
+    _wantsPlayback = NO;
+    _pendingForegroundResume = NO;
+    if (_isFullscreenMode) [self exitFullscreen];
+    _startGeneration += 1;
+    [self stopPlayerAndToken];
+    [self clearPlayerHandlers];
+    [[PPPlayerController sharedController] detachPlayerLayer];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)appDidEnterBackground:(NSNotification *)notification {
+    (void)notification;
+    if (!_visible) return;
+    _pendingForegroundResume = _wantsPlayback;
+    _wantsPlayback = NO;
+    _startGeneration += 1;
+    if (_isFullscreenMode) [self exitFullscreen];
+    [self stopPlayerAndToken];
+    [_statusHUD hide];
+}
+
+- (void)appDidBecomeActive:(NSNotification *)notification {
+    (void)notification;
+    if (_visible && _pendingForegroundResume && !_ready && !_starting) {
+        _pendingForegroundResume = NO;
+        [self beginPlayback];
+    }
+}
+
+- (void)didReceiveMemoryWarning {
+    [super didReceiveMemoryWarning];
+    [[PPImageCache sharedCache] clearMemoryCache];
+    [[PPVideoAccelCache sharedCache] clearRAMCache];
+    [[PPVideoAccelCache sharedCache] cancelPrefetches];
+}
+
+- (void)backTapped {
+    if (_isFullscreenMode) { [self exitFullscreen]; return; }
+    [self.navigationController popViewControllerAnimated:YES];
+}
+
+- (void)togglePlayPause {
+    if (!_ready) return;
+    [[PPPlayerController sharedController] togglePlayPause];
+    [self updatePlayPauseImage];
+}
+
+- (void)reconnectTapped {
+    _cdnIndex = 0;
+    [self startPlaybackWithQN:_selectedQN];
+}
+
+- (void)qualityTapped {
+    if ([_availableQNs count] == 0) return;
+    if (_qualityMenu != nil) {
+        [_qualityMenu removeFromSuperview];
+        _qualityMenu = nil;
+    }
+    PPQualityMenuView *menu = [[PPQualityMenuView alloc] initWithQualities:_availableQNs current:_selectedQN];
+    menu.qualityTitleBlock = ^NSString *(NSInteger quality) {
+        return PPLiveQNName(quality);
+    };
+    _qualityMenu = menu;
+    __weak PPLivePlayerViewController *weakSelf = self;
+    menu.onSelect = ^(NSInteger quality) {
+        PPLivePlayerViewController *ss = weakSelf;
+        if (ss == nil) return;
+        [ss selectQuality:quality];
+    };
+    menu.onDismiss = ^{
+        PPLivePlayerViewController *ss = weakSelf;
+        if (ss != nil) ss->_qualityMenu = nil;
+    };
+    if (_isFullscreenMode && _fullscreenOverlay != nil) {
+        [menu showInView:_fullscreenOverlay];
+    } else {
+        [menu showInView:_playerContainer];
+    }
+}
+
+- (void)selectQuality:(NSInteger)quality {
+    if (quality == _selectedQN) return;
+    if (![_availableQNs containsObject:@(quality)]) return;
+    _cdnIndex = 0;
+    [self startPlaybackWithQN:quality];
+}
+
+- (void)fullscreenTapped {
+    if (_isFullscreenMode) [self exitFullscreen];
+    else [self enterFullscreen];
+}
+
+- (void)enterFullscreen {
+    if (_isFullscreenMode) return;
+    UIWindow *window = [[UIApplication sharedApplication] keyWindow];
+    if (window == nil) return;
+    _fullscreenOverlay = [[UIView alloc] initWithFrame:CGRectZero];
+    _fullscreenOverlay.backgroundColor = [PPTheme playerBackground];
+    _fullscreenOverlay.bounds = CGRectMake(0.0, 0.0, 480.0, 320.0);
+    _fullscreenOverlay.center = window.center;
+    _fullscreenOverlay.transform = CGAffineTransformMakeRotation(M_PI_2);
+    [window addSubview:_fullscreenOverlay];
+    [_playerContainer removeFromSuperview];
+    _playerContainer.transform = CGAffineTransformIdentity;
+    _playerContainer.frame = _fullscreenOverlay.bounds;
+    [_fullscreenOverlay addSubview:_playerContainer];
+    _isFullscreenMode = YES;
+    [self layoutPlayerControlsForSize:_fullscreenOverlay.bounds.size];
+    [[PPPlayerController sharedController] layoutPlayerLayerInView:_playerContainer];
+    [[UIApplication sharedApplication] setStatusBarHidden:YES withAnimation:UIStatusBarAnimationNone];
+    if (self.navigationController != nil) [self.navigationController setNavigationBarHidden:YES animated:NO];
+    [_fullscreenButton setImage:[UIImage imageNamed:@"player_fullscreen_exit_white"] forState:UIControlStateNormal];
+}
+
+- (void)exitFullscreen {
+    if (!_isFullscreenMode) return;
+    if (_qualityMenu != nil) {
+        [_qualityMenu removeFromSuperview];
+        _qualityMenu = nil;
+    }
+    [_playerContainer removeFromSuperview];
+    _playerContainer.transform = CGAffineTransformIdentity;
+    [self.view addSubview:_playerContainer];
+    [_fullscreenOverlay removeFromSuperview];
+    _fullscreenOverlay = nil;
+    _isFullscreenMode = NO;
+    CGRect bounds = self.view.bounds;
+    CGFloat width = bounds.size.width > 0.0 ? bounds.size.width : 320.0;
+    _playerContainer.frame = CGRectMake(0.0, 0.0, width, floor(width * 9.0 / 16.0));
+    [self layoutPlayerControlsForSize:_playerContainer.bounds.size];
+    [[PPPlayerController sharedController] layoutPlayerLayerInView:_playerContainer];
+    [[UIApplication sharedApplication] setStatusBarHidden:NO withAnimation:UIStatusBarAnimationNone];
+    if (self.navigationController != nil) {
+        [self.navigationController setNavigationBarHidden:YES animated:NO];
+        [self.navigationController.view setNeedsLayout];
+        [self.navigationController.view layoutIfNeeded];
+    }
+    [self.view setNeedsLayout];
+    [self.view layoutIfNeeded];
+    [_fullscreenButton setImage:[UIImage imageNamed:@"player_fullscreen_white"] forState:UIControlStateNormal];
+}
+
+@end

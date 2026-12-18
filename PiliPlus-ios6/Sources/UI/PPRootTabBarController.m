@@ -7,6 +7,7 @@
 #import "PPTheme.h"
 #import "PPVideoDetailViewController.h"
 #import "PPSpaceViewController.h"
+#import "PPLivePlayerViewController.h"
 
 static NSString *PPDeepLinkDecode(NSString *value) {
     if (![value isKindOfClass:[NSString class]]) return @"";
@@ -37,7 +38,8 @@ static BOOL PPNavBarHiddenForViewController(UIViewController *controller) {
            [controller isKindOfClass:[PPSearchViewController class]] ||
            [controller isKindOfClass:[PPDynamicsViewController class]] ||
            [controller isKindOfClass:[PPMeViewController class]] ||
-           [controller isKindOfClass:[PPVideoDetailViewController class]];
+           [controller isKindOfClass:[PPVideoDetailViewController class]] ||
+           [controller isKindOfClass:[PPLivePlayerViewController class]];
 }
 
 @implementation PPRootTabBarController
@@ -234,6 +236,16 @@ static BOOL PPNavBarHiddenForViewController(UIViewController *controller) {
     }
     if ([host isEqualToString:@"settings"]) {
         [self openSettings];
+        return YES;
+    }
+    if ([host isEqualToString:@"live"]) {
+        NSString *roomString = [firstPath length] > 0 ? firstPath : [query objectForKey:@"room_id"];
+        long long roomId = [roomString longLongValue];
+        if (roomId <= 0) return NO;
+        self.selectedIndex = 0;
+        [homeNav popToRootViewControllerAnimated:NO];
+        PPLivePlayerViewController *live = [[PPLivePlayerViewController alloc] initWithRoomId:roomId];
+        [homeNav pushViewController:live animated:NO];
         return YES;
     }
     if ([host isEqualToString:@"dynamics"] || [host isEqualToString:@"feed"]) {
