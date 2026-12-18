@@ -1,5 +1,5 @@
 Package: com.piliplus.ios6
 Name: PiliPlusIOS6
-Version: 1.3.2
+Version: 1.4.0
 Architecture: iphoneos-arm
-Description: PiliPlus native iOS 6.1.3 client (v1.3.2: polished card-style search landing/full hot rank page, pre-rendered iOS 6 glass app icon, plus v1.3.x playback/image acceleration)
+Description: PiliPlus native iOS 6.1.3 client (v1.4.0: read-only live module with default category tabs, all-areas browser, loopback HLS proxy and configurable live quality; keeps v1.3.x search/playback acceleration)

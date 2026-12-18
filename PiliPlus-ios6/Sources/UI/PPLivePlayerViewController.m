@@ -8,6 +8,7 @@
 #import "PPImageCache.h"
 #import "PPVideoAccelCache.h"
 #import "PPTheme.h"
+#import "PPPreferences.h"
 #import "PPAPIConstants.h"
 #import "LegacyNetworkKit.h"
 #import <AVFoundation/AVFoundation.h>
@@ -28,6 +29,7 @@ static void PPLivePlayerATLog(NSString *format, ...) {
 
 static NSString *PPLiveQNName(NSInteger qn) {
     switch (qn) {
+        case 0: return @"自动";
         case 80: return @"流畅";
         case 150: return @"高清";
         case 250: return @"超清";
@@ -38,16 +40,27 @@ static NSString *PPLiveQNName(NSInteger qn) {
     }
 }
 
-static NSInteger PPLivePreferredQN(NSArray *accept) {
-    // Prefer a mid tier that iOS 6 A5 can decode comfortably; 原画 stays
-    // selectable from the quality menu.
-    if ([accept containsObject:@250]) return 250;
-    if ([accept containsObject:@400]) return 400;
-    if ([accept containsObject:@10000]) return 10000;
-    if ([accept containsObject:@150]) return 150;
-    if ([accept containsObject:@80]) return 80;
-    if ([accept count] > 0) return [[accept objectAtIndex:0] integerValue];
-    return 250;
+// v1.4.0 quality policy:
+//   requested == 0 -> lowest tier the server actually offers (min accept_qn)
+//   requested  > 0 -> that tier when offered, else the nearest tier BELOW it,
+//                     else the lowest available tier.
+static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
+    NSMutableArray *qns = [NSMutableArray array];
+    for (id raw in (accept ?: @[])) {
+        if ([raw isKindOfClass:[NSNumber class]] && [raw integerValue] > 0) [qns addObject:raw];
+    }
+    if ([qns count] == 0) return requested > 0 ? requested : 250;
+    NSArray *sorted = [qns sortedArrayUsingComparator:^NSComparisonResult(id a, id b) {
+        return [(NSNumber *)a compare:(NSNumber *)b];
+    }];
+    if (requested <= 0) return [[sorted objectAtIndex:0] integerValue];
+    if ([qns containsObject:@(requested)]) return requested;
+    NSInteger best = -1;
+    for (NSNumber *qn in sorted) {
+        if ([qn integerValue] <= requested) best = [qn integerValue];
+    }
+    if (best > 0) return best;
+    return [[sorted objectAtIndex:0] integerValue];
 }
 
 @interface PPLivePlayerViewController ()
@@ -81,6 +94,7 @@ static NSInteger PPLivePreferredQN(NSArray *accept) {
     NSArray *_cdnCandidates;
     NSInteger _cdnIndex;
     NSInteger _selectedQN;
+    NSInteger _lastGoodQN;
     NSInteger _liveStatus;
     NSString *_liveAreaText;
     long long _onlineCount;
@@ -224,6 +238,9 @@ static NSInteger PPLivePreferredQN(NSArray *accept) {
     // Always enrich from getH5InfoByRoom: the list payload has no live start
     // time and its online counter is a snapshot.
     [self loadRoomMetadata];
+    // t = 0: start play-info + CDN warm-up immediately so it runs CONCURRENTLY
+    // with the H5 metadata request instead of after it.
+    [self beginPlayback];
 }
 
 - (void)buildPlayerControls {
@@ -437,7 +454,8 @@ static NSInteger PPLivePreferredQN(NSArray *accept) {
 
 - (void)beginPlayback {
     _cdnIndex = 0;
-    [self startPlaybackWithQN:_selectedQN];
+    // 0 = 最低可用画质 (factory default); explicit tiers come from the menu.
+    [self startPlaybackWithQN:[PPPreferences sharedPreferences].liveDefaultQuality];
 }
 
 - (void)startPlaybackWithQN:(NSInteger)qn {
@@ -447,11 +465,14 @@ static NSInteger PPLivePreferredQN(NSArray *accept) {
         return;
     }
     _wantsPlayback = YES;
-    PPLivePlayerATLog(@"LIVE_VC_BEGIN room=%lld window=%d qn=%ld cdn=%ld", rid, self.view.window != nil ? 1 : 0, (long)qn, (long)_cdnIndex);
+    PPLivePlayerATLog(@"LIVE_VC_BEGIN room=%lld window=%d requested_qn=%ld cdn=%ld", rid, self.view.window != nil ? 1 : 0, (long)qn, (long)_cdnIndex);
     _startGeneration += 1;
     NSUInteger generation = _startGeneration;
     _ready = NO;
     _starting = YES;
+    // Single-player rule: tear the shared player down synchronously BEFORE any
+    // async prepare below, so a late callback from the previous room/quality can
+    // never start a second AVPlayer (the echo/延音 root cause).
     [[PPPlayerController sharedController] stop];
     if ([_playbackToken length] > 0) {
         [[PPLiveProxyServer sharedServer] invalidateToken:_playbackToken];
@@ -464,43 +485,103 @@ static NSInteger PPLivePreferredQN(NSArray *accept) {
         @autoreleasepool {
             PPLiveAPI *api = [PPLiveAPI sharedAPI];
             NSError *error = nil;
-            PPLivePlayInfo *info = [api playInfoForRoom:rid platform:@"web" qn:qn error:&error];
+            NSInteger probeQN = qn > 0 ? qn : 80;
+            PPLivePlayInfo *info = [api playInfoForRoom:rid platform:@"web" qn:probeQN error:&error];
             PPLiveStreamEndpoint *ts = [info endpointWithProtocol:@"http_hls" format:@"ts" codec:@"avc"];
-            NSArray *accept = ts != nil ? (ts.acceptQN ?: @[]) : @[];
-            NSInteger chosen = qn;
-            if ([accept count] > 0 && ![accept containsObject:@(chosen)]) {
-                chosen = PPLivePreferredQN(accept);
-                info = [api playInfoForRoom:rid platform:@"web" qn:chosen error:&error];
+            if ((info.apiCode != 0 || ts == nil) && qn <= 0) {
+                [NSThread sleepForTimeInterval:0.4];
+                info = [api playInfoForRoom:rid platform:@"web" qn:250 error:&error];
                 ts = [info endpointWithProtocol:@"http_hls" format:@"ts" codec:@"avc"];
-                if (ts != nil) accept = ts.acceptQN ?: accept;
+            }
+            NSArray *accept = ts != nil ? (ts.acceptQN ?: @[]) : @[];
+            NSInteger chosen = PPLiveResolveQN(qn, accept);
+            if (ts != nil && chosen != probeQN) {
+                PPLivePlayInfo *retry = [api playInfoForRoom:rid platform:@"web" qn:chosen error:&error];
+                PPLiveStreamEndpoint *retryTs = [retry endpointWithProtocol:@"http_hls" format:@"ts" codec:@"avc"];
+                if (retryTs != nil && [retryTs.urls count] > 0) {
+                    info = retry;
+                    ts = retryTs;
+                    accept = retryTs.acceptQN ?: accept;
+                }
             }
             if (info.apiCode != 0 || info.liveStatus != 1 || ts == nil || [ts.urls count] == 0) {
-                // One quiet retry for a transient API timeout / risk-control blip.
                 [NSThread sleepForTimeInterval:0.6];
                 info = [api playInfoForRoom:rid platform:@"web" qn:chosen error:&error];
                 ts = [info endpointWithProtocol:@"http_hls" format:@"ts" codec:@"avc"];
                 if (ts != nil && [ts.acceptQN count] > 0) accept = ts.acceptQN;
             }
+            NSArray *candidates = ts != nil ? (ts.urls ?: @[]) : @[];
+            NSDictionary *warmHeaders = @{@"User-Agent": PPAPIUserAgentWeb, @"Referer": @"https://live.bilibili.com/", @"Accept-Encoding": @"identity"};
+            // v1.4.0 cold start: probe up to 3 CDN hosts with an aggressive 3 s
+            // budget each, so one slow edge node can no longer stall ~27 s.
+            NSData *warmData = nil;
+            NSString *warmFinalURL = nil;
+            NSString *warmURL = nil;
+            NSInteger warmIndex = -1;
+            for (NSInteger i = 0; i < (NSInteger)[candidates count] && i < 3 && [warmData length] == 0; i++) {
+                NSString *candidate = [candidates objectAtIndex:i];
+                CFAbsoluteTime warmStart = CFAbsoluteTimeGetCurrent();
+                LNKResponse *warmResponse = nil;
+                NSError *warmError = nil;
+                NSData *payload = [api fetchDataForURL:candidate headers:warmHeaders timeout:3.0 response:&warmResponse error:&warmError];
+                double warmMs = (CFAbsoluteTimeGetCurrent() - warmStart) * 1000.0;
+                (void)warmMs;
+                PPLivePlayerATLog(@"LIVE_VC_WARM room=%lld cdn_index=%ld status=%ld bytes=%lu ms=%.0f err=%@", rid, (long)i,
+                                  (long)(warmResponse != nil ? warmResponse.statusCode : -1), (unsigned long)[payload length], warmMs,
+                                  warmError != nil ? [warmError localizedDescription] : @"none");
+                if ([payload length] > 0 && (warmResponse == nil || warmResponse.statusCode == 200)) {
+                    warmData = payload;
+                    warmFinalURL = warmResponse.finalURL != nil ? warmResponse.finalURL : candidate;
+                    warmURL = candidate;
+                    warmIndex = i;
+                }
+            }
+            // Grace pass: a slow-but-alive edge should still play rather than error.
+            if ([warmData length] == 0 && [candidates count] > 0) {
+                NSString *candidate = [candidates objectAtIndex:0];
+                LNKResponse *warmResponse = nil;
+                NSError *warmError = nil;
+                NSData *payload = [api fetchDataForURL:candidate headers:warmHeaders timeout:12.0 response:&warmResponse error:&warmError];
+                PPLivePlayerATLog(@"LIVE_VC_WARM_GRACE room=%lld status=%ld bytes=%lu err=%@", rid,
+                                  (long)(warmResponse != nil ? warmResponse.statusCode : -1), (unsigned long)[payload length],
+                                  warmError != nil ? [warmError localizedDescription] : @"none");
+                if ([payload length] > 0 && (warmResponse == nil || warmResponse.statusCode == 200)) {
+                    warmData = payload;
+                    warmFinalURL = warmResponse.finalURL != nil ? warmResponse.finalURL : candidate;
+                    warmURL = candidate;
+                    warmIndex = 0;
+                }
+            }
             dispatch_async(dispatch_get_main_queue(), ^{
                 PPLivePlayerViewController *ss = weakSelf;
                 if (ss == nil || generation != ss->_startGeneration || !ss->_wantsPlayback || !ss->_visible) return;
                 ss->_starting = NO;
-                PPLivePlayerATLog(@"LIVE_VC_PLAYINFO room=%lld code=%ld live=%ld ts=%d qn=%ld accept=%lu", rid, (long)info.apiCode, (long)info.liveStatus, ts != nil ? 1 : 0, (long)chosen, (unsigned long)[accept count]);
-                if (info.apiCode != 0 || info.liveStatus != 1 || ts == nil || [ts.urls count] == 0) {
+                PPLivePlayerATLog(@"LIVE_VC_PLAYINFO room=%lld code=%ld live=%ld ts=%d qn=%ld accept=%lu warm_cdn=%ld", rid,
+                                  (long)info.apiCode, (long)info.liveStatus, ts != nil ? 1 : 0, (long)chosen,
+                                  (unsigned long)[accept count], (long)warmIndex);
+                if (info.apiCode != 0 || info.liveStatus != 1 || ts == nil || [candidates count] == 0) {
                     ss->_ready = NO;
                     [ss->_statusHUD showErrorText:@"直播未开播或取流失败\n点击重试"];
                     [ss updatePlayPauseImage];
                     return;
                 }
-                NSArray *qns = [accept count] > 0 ? accept : @[@(chosen)];
-                ss->_availableQNs = [ss sortedQNs:qns];
+                ss->_availableQNs = [ss sortedQNs:([accept count] > 0 ? accept : @[@(chosen)])];
                 ss->_selectedQN = chosen;
+                ss->_lastGoodQN = chosen;
                 [ss updateQualityButton];
-                ss->_cdnCandidates = ts.urls ?: @[];
-                if (ss->_cdnIndex >= (NSInteger)[ss->_cdnCandidates count]) ss->_cdnIndex = 0;
-                NSString *upstream = [ss->_cdnCandidates objectAtIndex:ss->_cdnIndex];
-                NSDictionary *session = [[PPLiveProxyServer sharedServer] registerUpstreamPlaylistURL:upstream
-                                                                                              headers:@{@"User-Agent": PPAPIUserAgentWeb, @"Referer": @"https://live.bilibili.com/", @"Accept-Encoding": @"identity"}
+                ss->_cdnCandidates = candidates;
+                if (warmIndex > 0) ss->_cdnIndex = warmIndex;
+                if ([warmData length] == 0 || [warmURL length] == 0) {
+                    ss->_ready = NO;
+                    // Never leave the quality label claiming a tier we are not playing.
+                    ss->_selectedQN = ss->_lastGoodQN;
+                    [ss updateQualityButton];
+                    [ss->_statusHUD showErrorText:@"直播连接失败\n点击重连"];
+                    [ss updatePlayPauseImage];
+                    return;
+                }
+                NSDictionary *session = [[PPLiveProxyServer sharedServer] registerUpstreamPlaylistURL:warmURL
+                                                                                              headers:warmHeaders
                                                                                                roomId:[NSString stringWithFormat:@"%lld", rid]];
                 NSString *token = [session objectForKey:@"token"];
                 NSString *localURL = [session objectForKey:@"localURL"];
@@ -510,55 +591,17 @@ static NSInteger PPLivePreferredQN(NSArray *accept) {
                     return;
                 }
                 ss->_playbackToken = [token copy];
-                PPLivePlayerATLog(@"LIVE_VC_PREPARE room=%lld token_len=%lu local=%@ cdn=%ld", rid, (unsigned long)[token length], localURL, (long)ss->_cdnIndex);
-                // Cold start: fetch the upstream media playlist here (background
-                // queue, with one retry) and hand it to the loopback proxy, so
-                // AVPlayer's first index.m3u8 request is answered in ~1 ms.
-                NSString *readyQNText = PPLiveQNName(chosen);
-                NSDictionary *warmHeaders = @{@"User-Agent": PPAPIUserAgentWeb, @"Referer": @"https://live.bilibili.com/", @"Accept-Encoding": @"identity"};
-                dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-                    @autoreleasepool {
-                        NSData *warmData = nil;
-                        NSString *warmFinalURL = nil;
-                        for (NSInteger attempt = 0; attempt < 2 && [warmData length] == 0; attempt++) {
-                            CFAbsoluteTime warmStart = CFAbsoluteTimeGetCurrent();
-                            LNKResponse *warmResponse = nil;
-                            NSError *warmError = nil;
-                            NSData *payload = [[PPLiveAPI sharedAPI] fetchDataForURL:upstream headers:warmHeaders timeout:8.0 response:&warmResponse error:&warmError];
-                            double warmMs = (CFAbsoluteTimeGetCurrent() - warmStart) * 1000.0;
-                            (void)warmMs;
-                            PPLivePlayerATLog(@"LIVE_VC_WARM room=%lld attempt=%ld status=%ld bytes=%lu ms=%.0f err=%@", rid, (long)(attempt + 1),
-                                              (long)(warmResponse != nil ? warmResponse.statusCode : -1), (unsigned long)[payload length], warmMs,
-                                              warmError != nil ? [warmError localizedDescription] : @"none");
-                            if ([payload length] > 0 && (warmResponse == nil || warmResponse.statusCode == 200)) {
-                                warmData = payload;
-                                warmFinalURL = warmResponse.finalURL != nil ? warmResponse.finalURL : upstream;
-                            }
-                        }
-                        if ([warmData length] > 0) {
-                            [[PPLiveProxyServer sharedServer] seedPlaylistCacheForToken:token data:warmData finalURL:warmFinalURL];
-                        }
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                            PPLivePlayerViewController *ss2 = weakSelf;
-                            if (ss2 == nil || generation != ss2->_startGeneration || !ss2->_wantsPlayback || !ss2->_visible) return;
-                            if ([warmData length] == 0) {
-                                ss2->_ready = NO;
-                                [ss2->_statusHUD showErrorText:@"直播连接失败\n点击重连"];
-                                [ss2 updatePlayPauseImage];
-                                return;
-                            }
-                            if (chosen != qn) {
-                                [ss2->_statusHUD showText:[NSString stringWithFormat:@"正在切换%@...", readyQNText]];
-                            } else {
-                                [ss2->_statusHUD showText:@"正在起播直播..."];
-                            }
-                            [[PPPlayerController sharedController] prepareWithURL:[NSURL URLWithString:localURL]
-                                                                          autoplay:YES
-                                                                          mediaTag:[NSString stringWithFormat:@"live:%lld", rid]];
-                            [ss2 updatePlayPauseImage];
-                        });
-                    }
-                });
+                [[PPLiveProxyServer sharedServer] seedPlaylistCacheForToken:token data:warmData finalURL:warmFinalURL];
+                PPLivePlayerATLog(@"LIVE_VC_PREPARE room=%lld qn=%ld cdn=%ld token_len=%lu", rid, (long)chosen,
+                                  (long)ss->_cdnIndex, (unsigned long)[token length]);
+                NSString *hudText = (qn > 0 && chosen != qn)
+                    ? [NSString stringWithFormat:@"正在切换%@...", PPLiveQNName(chosen)]
+                    : [NSString stringWithFormat:@"正在起播%@...", PPLiveQNName(chosen)];
+                [ss->_statusHUD showText:hudText];
+                [[PPPlayerController sharedController] prepareWithURL:[NSURL URLWithString:localURL]
+                                                              autoplay:YES
+                                                              mediaTag:[NSString stringWithFormat:@"live:%lld", rid]];
+                [ss updatePlayPauseImage];
             });
         }
     });
@@ -573,7 +616,9 @@ static NSInteger PPLivePreferredQN(NSArray *accept) {
     [super viewDidAppear:animated];
     _visible = YES;
     PPLivePlayerATLog(@"LIVE_VC_APPEAR room=%lld window=%d ready=%d starting=%d wants=%d", _roomId, self.view.window != nil ? 1 : 0, _ready ? 1 : 0, _starting ? 1 : 0, _wantsPlayback ? 1 : 0);
-    if (!_ready && !_starting) {
+    // Playback starts at t=0 in viewDidLoad (concurrent with the H5 metadata
+    // request); only kick it off here when nothing is in flight yet.
+    if (!_ready && !_starting && !_wantsPlayback) {
         _wantsPlayback = YES;
         [self beginPlayback];
     }
@@ -668,8 +713,6 @@ static NSInteger PPLivePreferredQN(NSArray *accept) {
 - (void)selectQuality:(NSInteger)quality {
     if (quality == _selectedQN) return;
     if (![_availableQNs containsObject:@(quality)]) return;
-    _selectedQN = quality;
-    [self updateQualityButton];
     _cdnIndex = 0;
     [self startPlaybackWithQN:quality];
 }

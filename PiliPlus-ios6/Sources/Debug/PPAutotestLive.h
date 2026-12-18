@@ -8,5 +8,6 @@
 - (void)runLivePocWithRunner:(PPAutotestRunner *)runner;
 - (void)runLiveUIModeWithRunner:(PPAutotestRunner *)runner;
 - (void)runLiveHomeModeWithRunner:(PPAutotestRunner *)runner;
+- (void)runLiveSettingsModeWithRunner:(PPAutotestRunner *)runner;
 @end
 #endif

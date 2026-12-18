@@ -160,6 +160,7 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 - (void)runLivePocChecks;
 - (void)runLiveUIChecks;
 - (void)runLiveHomeChecks;
+- (void)runLiveSettingsChecks;
 - (void)runPerfChecks;
 - (void)runNetworkProbeChecks;
 - (void)runHostProbeChecks;
@@ -282,6 +283,8 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
                     [weakSelf runLiveUIChecks];
                 } else if ([mode isEqualToString:@"live_home"]) {
                     [weakSelf runLiveHomeChecks];
+                } else if ([mode isEqualToString:@"live_settings"]) {
+                    [weakSelf runLiveSettingsChecks];
                 } else if ([mode isEqualToString:@"perf"]) {
                     [weakSelf runPerfChecks];
                 } else if ([mode isEqualToString:@"netprobe"]) {
@@ -788,6 +791,9 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
 }
 - (void)runLiveHomeChecks {
     [[PPAutotestLive sharedLive] runLiveHomeModeWithRunner:self];
+}
+- (void)runLiveSettingsChecks {
+    [[PPAutotestLive sharedLive] runLiveSettingsModeWithRunner:self];
 }
 
 - (void)runPerfChecks {

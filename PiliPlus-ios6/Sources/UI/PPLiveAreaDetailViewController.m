@@ -328,14 +328,16 @@ static const CGFloat PPLiveDetailSortPillHeight = 26.0;
         PPLiveRoomGridCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
         if (cell == nil) {
             cell = [[PPLiveRoomGridCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier];
-            __weak PPLiveAreaDetailViewController *weakSelf = self;
-            cell.onSelect = ^(NSInteger side) {
-                PPLiveAreaDetailViewController *ss = weakSelf;
-                if (ss == nil) return;
-                NSInteger index = indexPath.row * 2 + side;
-                [ss openRoomAtIndex:index];
-            };
         }
+        // Same v1.4.0 fix as the home list: never let a reused cell keep a tap
+        // block bound to its previous row's indexPath.
+        NSInteger row = indexPath.row;
+        __weak PPLiveAreaDetailViewController *weakSelf = self;
+        cell.onSelect = ^(NSInteger side) {
+            PPLiveAreaDetailViewController *ss = weakSelf;
+            if (ss == nil) return;
+            [ss openRoomAtIndex:row * 2 + side];
+        };
         NSInteger leftIndex = indexPath.row * 2;
         PPLiveRoomItem *left = leftIndex < (NSInteger)[_rooms count] ? [_rooms objectAtIndex:leftIndex] : nil;
         NSInteger rightIndex = leftIndex + 1;

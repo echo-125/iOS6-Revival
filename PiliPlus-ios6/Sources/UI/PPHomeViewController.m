@@ -633,13 +633,18 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
             PPLiveRoomGridCell *cell = [tableView dequeueReusableCellWithIdentifier:gridIdentifier];
             if (cell == nil) {
                 cell = [[PPLiveRoomGridCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:gridIdentifier];
-                __weak PPHomeViewController *weakSelf = self;
-                cell.onSelect = ^(NSInteger side) {
-                    PPHomeViewController *ss = weakSelf;
-                    if (ss == nil) return;
-                    [ss openLiveRoomAtIndex:indexPath.row * 2 + side];
-                };
             }
+            // ROOT CAUSE FIX (v1.4.0): the tap block used to capture the
+            // cell-creation indexPath. Reused cells kept the OLD row, so tapping
+            // a card opened the room that used to live in that slot. Rebind the
+            // block on every configuration with the CURRENT row.
+            NSInteger row = indexPath.row;
+            __weak PPHomeViewController *weakSelf = self;
+            cell.onSelect = ^(NSInteger side) {
+                PPHomeViewController *ss = weakSelf;
+                if (ss == nil) return;
+                [ss openLiveRoomAtIndex:row * 2 + side];
+            };
             NSInteger leftIndex = indexPath.row * 2;
             PPLiveRoomItem *left = leftIndex < (NSInteger)[_liveItems count] ? [_liveItems objectAtIndex:leftIndex] : nil;
             NSInteger rightIndex = leftIndex + 1;

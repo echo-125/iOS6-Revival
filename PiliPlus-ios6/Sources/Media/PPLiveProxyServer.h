@@ -31,6 +31,11 @@
 // v1.4.0 cold start: hand a freshly fetched upstream media playlist to the
 // session so AVPlayer's first index.m3u8 request is answered from memory.
 - (BOOL)seedPlaylistCacheForToken:(NSString *)token data:(NSData *)data finalURL:(NSString *)finalURL;
+// v1.4.0: pull the seeded playlist exactly once (atomic take + clear).
+- (NSData *)takeSeededPlaylistForToken:(NSString *)token finalURL:(NSString **)outFinalURL;
+// Read-only counters for the acceptance asserts.
+@property (nonatomic, assign, readonly) NSUInteger seededPlaylistHitCount;
+@property (nonatomic, assign, readonly) NSUInteger playlistSequenceRegressionCount;
 - (void)invalidateToken:(NSString *)token;
 - (void)invalidateAll;
 

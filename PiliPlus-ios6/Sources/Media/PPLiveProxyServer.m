@@ -91,6 +91,7 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
 @property (nonatomic, strong) NSData *cachedPlaylistData;
 @property (nonatomic, copy) NSString *cachedPlaylistFinalURL;
 @property (nonatomic, assign) NSTimeInterval cachedPlaylistAt;
+@property (nonatomic, assign) NSInteger lastMediaSequence;
 @end
 
 @implementation PPLiveProxySession
@@ -115,6 +116,8 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
     NSTimeInterval _firstSegmentAt;
     NSUInteger _maxMapEntryCount;
     NSString *_lastError;
+    NSUInteger _seededPlaylistHitCount;
+    NSUInteger _playlistSequenceRegressionCount;
 }
 - (PPLiveProxySession *)sessionForToken:(NSString *)token;
 - (NSDictionary *)entryForKey:(NSString *)key session:(PPLiveProxySession *)session;
@@ -358,6 +361,63 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
     PPLiveProxyATLog(@"LIVE_PROXY_SEED token=%@ bytes=%lu ok=%d", token, (unsigned long)[data length], ok ? 1 : 0);
     return ok;
 }
+
+- (NSData *)takeSeededPlaylistForToken:(NSString *)token finalURL:(NSString **)outFinalURL {
+    if ([token length] == 0) return nil;
+    NSData *data = nil;
+    [_lock lock];
+    PPLiveProxySession *session = [_sessions objectForKey:token];
+    if (session != nil && [session.cachedPlaylistData length] > 0 &&
+        (CFAbsoluteTimeGetCurrent() - session.cachedPlaylistAt) <= 3.0) {
+        data = session.cachedPlaylistData;
+        if (outFinalURL != NULL) *outFinalURL = session.cachedPlaylistFinalURL;
+        // One-shot: consuming the seed must leave nothing behind for the next
+        // playlist refresh (serving the same playlist twice made AVPlayer
+        // replay audio frames on iOS 6 and produced the echo/延音 report).
+        session.cachedPlaylistData = nil;
+        session.cachedPlaylistFinalURL = nil;
+        session.cachedPlaylistAt = 0.0;
+        _seededPlaylistHitCount += 1;
+        PPLiveProxyATLog(@"LIVE_PROXY_SEED_CONSUME token=%@ bytes=%lu total_hits=%lu", token,
+                         (unsigned long)[data length], (unsigned long)_seededPlaylistHitCount);
+    }
+    [_lock unlock];
+    return data;
+}
+
+- (NSUInteger)seededPlaylistHitCount {
+    [_lock lock];
+    NSUInteger value = _seededPlaylistHitCount;
+    [_lock unlock];
+    return value;
+}
+
+- (NSUInteger)playlistSequenceRegressionCount {
+    [_lock lock];
+    NSUInteger value = _playlistSequenceRegressionCount;
+    [_lock unlock];
+    return value;
+}
+
+
+- (void)noteMediaSequence:(NSInteger)sequence token:(NSString *)token {
+    if (sequence < 0) return;
+    [_lock lock];
+    PPLiveProxySession *session = [_sessions objectForKey:token];
+    if (session != nil) {
+        if (session.lastMediaSequence >= 0 && sequence < session.lastMediaSequence) {
+            _playlistSequenceRegressionCount += 1;
+            PPLiveProxyATLog(@"LIVE_PROXY_SEQ_REGRESS token=%@ last=%ld new=%ld", token,
+                             (long)session.lastMediaSequence, (long)sequence);
+        } else {
+            session.lastMediaSequence = sequence;
+        }
+    }
+    [_lock unlock];
+}
+
+
+
 
 - (void)invalidateToken:(NSString *)token {
     if ([token length] == 0) return;
@@ -635,24 +695,13 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
     NSError *fetchError = nil;
     NSData *data = nil;
     NSString *cachedFinalURL = nil;
-    // Give the asynchronous warm fetch a brief head start (it normally lands in
-    // 80-500 ms), so AVPlayer's very first playlist request is answered locally
-    // instead of racing a second multi-second upstream round trip.
-    if (isIndex && [_session.cachedPlaylistData length] == 0) {
-        CFAbsoluteTime warmWaitStart = CFAbsoluteTimeGetCurrent();
-        while ((CFAbsoluteTimeGetCurrent() - warmWaitStart) < 1.5) {
-            if ([_session.cachedPlaylistData length] > 0) break;
-            [NSThread sleepForTimeInterval:0.02];
+    // v1.4.0: take the seeded playlist ATOMICALLY and exactly once; a second
+    // serve of the same window is what makes AVPlayer re-emit audio frames.
+    if (isIndex) {
+        data = [_proxy takeSeededPlaylistForToken:_session.token finalURL:&cachedFinalURL];
+        if (data != nil) {
+            PPLiveProxyATLog(@"LIVE_PROXY_PLAYLIST_CACHE_HIT token=%@ file=%@ bytes=%lu", _session.token, file, (unsigned long)[data length]);
         }
-    }
-    if (isIndex && [_session.cachedPlaylistData length] > 0 &&
-        (CFAbsoluteTimeGetCurrent() - _session.cachedPlaylistAt) <= 3.0) {
-        data = _session.cachedPlaylistData;
-        cachedFinalURL = _session.cachedPlaylistFinalURL;
-        _session.cachedPlaylistData = nil;
-        _session.cachedPlaylistFinalURL = nil;
-        _session.cachedPlaylistAt = 0.0;
-        PPLiveProxyATLog(@"LIVE_PROXY_PLAYLIST_CACHE_HIT token=%@ file=%@ bytes=%lu", _session.token, file, (unsigned long)[data length]);
     }
     CFAbsoluteTime fetchStart = CFAbsoluteTimeGetCurrent();
     if (data == nil) {
@@ -671,6 +720,16 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
     }
     NSString *body = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     if (body == nil) body = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding] ?: @"";
+    // Audio-continuity guard: MEDIA-SEQUENCE must never move backwards, otherwise
+    // AVPlayer re-fetches an already played window (audible echo/延音).
+    NSRange seqRange = [body rangeOfString:@"#EXT-X-MEDIA-SEQUENCE:"];
+    if (seqRange.location != NSNotFound) {
+        NSString *tail = [body substringFromIndex:NSMaxRange(seqRange)];
+        NSRange lineEnd = [tail rangeOfCharacterFromSet:[NSCharacterSet newlineCharacterSet]];
+        if (lineEnd.location != NSNotFound) tail = [tail substringToIndex:lineEnd.location];
+        NSInteger seq = (NSInteger)[tail longLongValue];
+        [_proxy noteMediaSequence:seq token:_session.token];
+    }
     NSString *finalURL = response.finalURL != nil ? response.finalURL : (cachedFinalURL != nil ? cachedFinalURL : upstream);
     NSString *rewritten = [_proxy rewritePlaylist:body baseURL:finalURL session:_session];
     NSData *outData = [rewritten dataUsingEncoding:NSUTF8StringEncoding];

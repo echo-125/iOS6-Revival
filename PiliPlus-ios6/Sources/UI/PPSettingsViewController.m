@@ -7,7 +7,7 @@
 #import "PPVideoAPI.h"
 #import "LNKMediaStream.h"
 
-@interface PPSettingsViewController () {
+@interface PPSettingsViewController () <UIActionSheetDelegate> {
     UITableView *_tableView;
     NSMutableDictionary *_layoutSwitches;
     UISwitch *_autoPlayNextSwitch;
@@ -22,6 +22,7 @@
     double _fastestTTFB;
     NSString *_speedSampleURL;
     NSMutableString *_speedSummary;
+    UIActionSheet *_liveQualitySheet;
 }
 @end
 
@@ -89,6 +90,41 @@
 }
 - (void)autoPlayNextChanged:(UISwitch *)sender { [PPPreferences sharedPreferences].autoPlayNext = sender.on; }
 - (void)autoResumeChanged:(UISwitch *)sender { [PPPreferences sharedPreferences].autoResume = sender.on; }
+// v1.4.0: iOS 6 native action sheet (no UIAlertController).
+- (void)showLiveQualityPicker {
+    if (_liveQualitySheet != nil) return;
+    PPPreferences *p = [PPPreferences sharedPreferences];
+    NSArray *options = [PPPreferences liveQualityOptions];
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"直播默认画质\n（起播时若该档位不可用会自动就近降级）"
+                                                       delegate:self
+                                              cancelButtonTitle:nil
+                                         destructiveButtonTitle:nil
+                                              otherButtonTitles:nil];
+    for (NSNumber *qn in options) {
+        NSString *title = [PPPreferences displayNameForLiveQuality:[qn integerValue]];
+        if ([qn integerValue] == p.liveDefaultQuality) title = [title stringByAppendingString:@"  ✓"];
+        [sheet addButtonWithTitle:title];
+    }
+    [sheet addButtonWithTitle:@"取消"];
+    sheet.cancelButtonIndex = [options count];
+    _liveQualitySheet = sheet;
+    [sheet showInView:self.view];
+}
+
+- (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
+    if (actionSheet != _liveQualitySheet) return;
+    _liveQualitySheet = nil;
+    NSArray *options = [PPPreferences liveQualityOptions];
+    if (buttonIndex < 0 || buttonIndex >= (NSInteger)[options count]) return;
+    NSInteger qn = [[options objectAtIndex:buttonIndex] integerValue];
+    [PPPreferences sharedPreferences].liveDefaultQuality = qn;
+    [_tableView reloadData];
+}
+
+- (void)actionSheet:(UIActionSheet *)actionSheet didDismissWithButtonIndex:(NSInteger)buttonIndex {
+    if (actionSheet == _liveQualitySheet) _liveQualitySheet = nil;
+}
+
 - (void)liveDoubleColumnChanged:(UISwitch *)sender {
     [PPPreferences sharedPreferences].liveDoubleColumn = sender.on;
     [[NSNotificationCenter defaultCenter] postNotificationName:@"PPLayoutPreferenceChangedNotification" object:nil];
@@ -101,7 +137,7 @@
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 6; }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == 0) return 5;   // v1.2.0: default-speed row removed
+    if (section == 0) return 6;   // 分辨率/连播/续播/取流路线/双击快进/直播默认画质
     if (section == 1) return (NSInteger)PPLayoutChannelCount + 1;   // 推荐/热门/排行/每周必看/搜索结果 + 直播
     if (section == 2) return (NSInteger)[[PPPreferences orderedCDNModes] count];
     if (section == 3) return 2;
@@ -156,9 +192,13 @@
         } else if (indexPath.row == 3) {
             cell.textLabel.text = @"首选取流路线";
             cell.detailTextLabel.text = (p.routePreference == 2) ? @"Web 优先" : (p.routePreference == 1 ? @"TV 优先" : @"自动（TV 优先）");
-        } else {
+        } else if (indexPath.row == 4) {
             cell.textLabel.text = @"双击快进/快退";
             cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld s", (long)p.doubleTapSeekSeconds];
+        } else {
+            // v1.4.0: live default quality (0 = lowest available, recommended).
+            cell.textLabel.text = @"直播默认画质";
+            cell.detailTextLabel.text = [PPPreferences displayNameForLiveQuality:p.liveDefaultQuality];
         }
     } else if (indexPath.section == 1) {
         if (indexPath.row >= (NSInteger)PPLayoutChannelCount) {
@@ -239,6 +279,8 @@
             NSUInteger idx = 1;
             for (NSUInteger i = 0; i < [secs count]; i++) if (p.doubleTapSeekSeconds == [[secs objectAtIndex:i] integerValue]) { idx = i; break; }
             p.doubleTapSeekSeconds = [[secs objectAtIndex:(idx + 1) % [secs count]] integerValue];
+        } else if (indexPath.row == 5) {
+            [self showLiveQualityPicker];
         }
     } else if (indexPath.section == 2) {
         NSInteger mode = [[[PPPreferences orderedCDNModes] objectAtIndex:indexPath.row] integerValue];
