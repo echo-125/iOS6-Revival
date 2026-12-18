@@ -6,6 +6,9 @@
 #import "PPNetworkClient.h"
 #import "PPQueryCodec.h"
 #import "PPWbiSigner.h"
+#ifdef ENABLE_AUTOTEST
+#import "PPAutotestPerf.h"
+#endif
 
 static NSError *PPVideoError(NSInteger code, NSString *reason) {
     return [NSError errorWithDomain:@"com.piliplus.ios6.videoapi"
@@ -346,14 +349,41 @@ static NSArray *PPQualityArray(id value) {
 
 @end
 
+@interface PPVideoAPI () {
+    NSLock *_playURLCacheLock;
+    NSMutableDictionary *_playURLCache;
+}
+@end
+
 @implementation PPVideoAPI
 
 + (instancetype)sharedAPI {
     static PPVideoAPI *sharedAPI = nil;
-    if (sharedAPI == nil) {
-        sharedAPI = [[PPVideoAPI alloc] init];
+    @synchronized (self) {
+        if (sharedAPI == nil) sharedAPI = [[PPVideoAPI alloc] init];
     }
     return sharedAPI;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _playURLCacheLock = [[NSLock alloc] init];
+        _playURLCache = [[NSMutableDictionary alloc] init];
+    }
+    return self;
+}
+
+- (NSString *)playURLCacheKeyForBVID:(NSString *)bvid cid:(long long)cid qn:(NSInteger)qn {
+    NSString *account = [[PPCookieStore sharedStore] activeAccountKey] ?: @"@anonymous";
+    return [NSString stringWithFormat:@"%@|%lld|%ld|%@", bvid ?: @"", cid, (long)qn, account];
+}
+
+- (void)invalidatePlayURLCacheForBVID:(NSString *)bvid cid:(long long)cid qn:(NSInteger)qn {
+    NSString *key = [self playURLCacheKeyForBVID:bvid cid:cid qn:qn];
+    [_playURLCacheLock lock];
+    [_playURLCache removeObjectForKey:key];
+    [_playURLCacheLock unlock];
 }
 
 - (PPVideoViewInfo *)viewInfoForBVID:(NSString *)bvid error:(NSError **)error {
@@ -432,6 +462,22 @@ static NSArray *PPQualityArray(id value) {
         return @[];
     }
 
+    NSString *cacheKey = [self playURLCacheKeyForBVID:bvid cid:cid qn:qn];
+    NSTimeInterval now = CFAbsoluteTimeGetCurrent();
+    [_playURLCacheLock lock];
+    NSDictionary *cachedEntry = [_playURLCache objectForKey:cacheKey];
+    NSArray *cachedResults = nil;
+    if ([[cachedEntry objectForKey:@"expires"] doubleValue] > now) cachedResults = [cachedEntry objectForKey:@"results"];
+    else if (cachedEntry != nil) [_playURLCache removeObjectForKey:cacheKey];
+    [_playURLCacheLock unlock];
+    if ([cachedResults count] > 0) {
+#ifdef ENABLE_AUTOTEST
+        PPPerfTraceMark(@"playurl_cache_hit", [NSString stringWithFormat:@"qn=%ld cid=%lld", (long)qn, cid]);
+#endif
+        if (error != NULL) *error = nil;
+        return cachedResults;
+    }
+
     NSDictionary *common = @{
         @"bvid": bvid ?: @"",
         @"cid": @(cid),
@@ -488,6 +534,20 @@ static NSArray *PPQualityArray(id value) {
         [html5Params setObject:@1 forKey:@"high_quality"];
         PPVideoPlayRouteResult *resultB = [self probeRoute:@"B" endpoint:@"/x/player/wbi/playurl" parameters:html5Params kind:PPNetworkRequestKindWeb qn:qn wbi:YES error:NULL];
         if (resultB != nil) [results addObject:resultB];
+    }
+    if (anyPlayable) {
+        NSArray *immutable = [results copy];
+        [_playURLCacheLock lock];
+        [_playURLCache setObject:@{@"expires": @(now + 600.0), @"results": immutable} forKey:cacheKey];
+        if ([_playURLCache count] > 32) {
+            NSArray *keys = [_playURLCache allKeys];
+            for (NSString *key in keys) {
+                if ([_playURLCache count] <= 24) break;
+                NSDictionary *entry = [_playURLCache objectForKey:key];
+                if ([[entry objectForKey:@"expires"] doubleValue] <= now || ![key isEqualToString:cacheKey]) [_playURLCache removeObjectForKey:key];
+            }
+        }
+        [_playURLCacheLock unlock];
     }
     if (error != NULL) *error = nil;
     return [results copy];

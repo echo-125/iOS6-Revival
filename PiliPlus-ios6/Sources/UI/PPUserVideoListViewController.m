@@ -233,7 +233,7 @@
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     PPUserVideoItem *item = [_items objectAtIndex:indexPath.row];
     if ([item.bvid length] == 0) return;
-    PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:item.bvid];
+    PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:item.bvid aid:item.aid cid:item.cid];
     if (item.progress >= 3.0 && (item.duration <= 0.0 || item.progress < item.duration - 3.0)) {
         detail.cloudProgress = item.progress;
     }

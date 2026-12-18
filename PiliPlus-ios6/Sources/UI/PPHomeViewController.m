@@ -326,7 +326,7 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
         __weak PPHomeViewController *weakSelf = self;
         cell.onSelectItem = ^(PPFeedVideoItem *item) {
             PPHomeViewController *strongSelf = weakSelf;
-            if (strongSelf != nil && [item.bvid length] > 0) [strongSelf openVideo:item.bvid];
+            if (strongSelf != nil && [item.bvid length] > 0) [strongSelf openVideoItem:item];
         };
         return cell;
     }
@@ -341,11 +341,11 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (_doubleColumn) return;
     PPFeedVideoItem *item = [_items objectAtIndex:indexPath.row];
-    if ([item.bvid length] > 0) [self openVideo:item.bvid];
+    if ([item.bvid length] > 0) [self openVideoItem:item];
 }
 
-- (void)openVideo:(NSString *)bvid {
-    PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:bvid];
+- (void)openVideoItem:(PPFeedVideoItem *)item {
+    PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:item.bvid aid:item.aid cid:item.cid];
     [self.navigationController pushViewController:detail animated:YES];
 }
 

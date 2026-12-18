@@ -2,6 +2,35 @@
 #import "PPAPIConstants.h"
 #import "PPNetworkClient.h"
 #import "PPQueryCodec.h"
+#import <ImageIO/ImageIO.h>
+
+static UIImage *PPImageDecodeBitmap(NSData *data, NSInteger width, NSInteger height) {
+    if ([data length] == 0) return nil;
+    (void)width; (void)height;
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+    if (source == NULL) return [UIImage imageWithData:data];
+    CGImageRef thumbnail = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+    CFRelease(source);
+    if (thumbnail == NULL) return [UIImage imageWithData:data];
+    size_t w = CGImageGetWidth(thumbnail);
+    size_t h = CGImageGetHeight(thumbnail);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(NULL, w, h, 8, w * 4, space,
+        kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if (context == NULL) {
+        UIImage *fallback = [UIImage imageWithCGImage:thumbnail];
+        CGImageRelease(thumbnail);
+        return fallback;
+    }
+    CGContextDrawImage(context, CGRectMake(0.0, 0.0, w, h), thumbnail);
+    CGImageRef decoded = CGBitmapContextCreateImage(context);
+    CGContextRelease(context);
+    CGImageRelease(thumbnail);
+    UIImage *image = decoded != NULL ? [UIImage imageWithCGImage:decoded] : nil;
+    if (decoded != NULL) CGImageRelease(decoded);
+    return image;
+}
 
 static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     for (NSString *key in headers) {
@@ -61,6 +90,7 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     if (height <= 0) {
         return [url stringByAppendingFormat:@"@%ldw.jpg", (long)w];
     }
+    if (w <= 320) return [url stringByAppendingFormat:@"@%ldw_%ldh_1c_75q.jpg", (long)w, (long)h];
     return [url stringByAppendingFormat:@"@%ldw_%ldh_1c.jpg", (long)w, (long)h];
 }
 
@@ -152,7 +182,7 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
 
 - (void)storeImage:(UIImage *)image cost:(NSUInteger)cost forURLString:(NSString *)urlString {
     if (image == nil || [urlString length] == 0) return;
-    NSUInteger effectiveCost = cost > 0 ? cost : (NSUInteger)(image.size.width * image.size.height * 4.0);
+    NSUInteger effectiveCost = cost > 0 ? cost : (NSUInteger)(CGImageGetWidth(image.CGImage) * CGImageGetHeight(image.CGImage) * 4);
     [_lock lock];
     if ([_memoryCache objectForKey:urlString] == nil) [_memoryOrder addObject:urlString];
     [_memoryCache setObject:image forKey:urlString];
@@ -196,7 +226,7 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
         NSData *diskData = diskPath != nil ? [NSData dataWithContentsOfFile:diskPath] : nil;
         if ([diskData length] >= 2) {
             NSTimeInterval start = CFAbsoluteTimeGetCurrent();
-            UIImage *diskImage = [UIImage imageWithData:diskData];
+            UIImage *diskImage = PPImageDecodeBitmap(diskData, width, height);
             result.decodeMilliseconds = (CFAbsoluteTimeGetCurrent() - start) * 1000.0;
             if (diskImage != nil) {
                 result.image = diskImage;
@@ -205,7 +235,7 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
                 result.httpStatus = 0;
                 const unsigned char *bytes = (const unsigned char *)[diskData bytes];
                 result.jpegMagicOK = (bytes[0] == 0xFF && bytes[1] == 0xD8);
-                [self storeImage:diskImage cost:[diskData length] forURLString:normalized];
+                [self storeImage:diskImage cost:0 forURLString:normalized];
                 if (diskPath != nil) (void)[[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: [NSDate date]} ofItemAtPath:diskPath error:NULL];
                 return result;
             }
@@ -231,7 +261,7 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     const unsigned char *bytes = (const unsigned char *)[data bytes];
     result.jpegMagicOK = (bytes[0] == 0xFF && bytes[1] == 0xD8);
     NSTimeInterval decodeStart = CFAbsoluteTimeGetCurrent();
-    UIImage *image = [UIImage imageWithData:data];
+    UIImage *image = PPImageDecodeBitmap(data, width, height);
     result.decodeMilliseconds = (CFAbsoluteTimeGetCurrent() - decodeStart) * 1000.0;
     result.image = image;
     if (image == nil) {
@@ -245,7 +275,7 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
         if ([diskPath length] > 0) [data writeToFile:diskPath atomically:YES];
         [self evictDiskCacheIfNeeded];
     }
-    [self storeImage:image cost:[data length] forURLString:normalized];
+    [self storeImage:image cost:0 forURLString:normalized];
     return result;
 }
 

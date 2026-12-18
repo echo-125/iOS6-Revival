@@ -78,7 +78,7 @@ static NSString *PPDurationString(NSTimeInterval duration) {
     _metaLabel.text = [NSString stringWithFormat:@"%@ 播放", [PPTheme countString:item.viewCount]];
     _durationLabel.text = PPDurationString(item.duration);
     [self setProgressVisible:NO ratio:0.0];
-    [_cover setImageURLString:item.pic width:320 height:200];
+    [_cover setImageURLString:item.pic width:240 height:150];
 }
 
 - (void)configureWithUserVideo:(PPUserVideoItem *)item {
@@ -102,7 +102,7 @@ static NSString *PPDurationString(NSTimeInterval duration) {
     _durationLabel.text = [PPTheme durationString:item.duration];
     CGFloat ratio = (item.duration > 0.0) ? (CGFloat)(item.progress / item.duration) : 0.0;
     [self setProgressVisible:hasProgress ratio:ratio];
-    [_cover setImageURLString:item.cover width:320 height:200];
+    [_cover setImageURLString:item.cover width:240 height:150];
 }
 
 @end
@@ -227,13 +227,13 @@ static NSString *PPDurationString(NSTimeInterval duration) {
         _leftTitle.text = leftItem.title;
         _leftMeta.text = [self gridMetaTextForItem:leftItem];
         _leftDuration.text = PPDurationString(leftItem.duration);
-        [_leftCover setImageURLString:leftItem.pic width:320 height:200];
+        [_leftCover setImageURLString:leftItem.pic width:300 height:188];
     }
     if (rightItem != nil) {
         _rightTitle.text = rightItem.title;
         _rightMeta.text = [self gridMetaTextForItem:rightItem];
         _rightDuration.text = PPDurationString(rightItem.duration);
-        [_rightCover setImageURLString:rightItem.pic width:320 height:200];
+        [_rightCover setImageURLString:rightItem.pic width:300 height:188];
     }
 }
 

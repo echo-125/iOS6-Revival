@@ -876,7 +876,7 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
         cell.onSelectItem = ^(PPFeedVideoItem *item) {
             PPSearchViewController *strongSelf = weakSelf;
             if (strongSelf != nil && [item.bvid length] > 0) {
-                [strongSelf.navigationController pushViewController:[[PPVideoDetailViewController alloc] initWithBVID:item.bvid] animated:YES];
+                [strongSelf.navigationController pushViewController:[[PPVideoDetailViewController alloc] initWithBVID:item.bvid aid:item.aid cid:item.cid] animated:YES];
             }
         };
         return cell;
@@ -914,7 +914,7 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
     if (_doubleColumn) return;
     PPFeedVideoItem *item = [_items objectAtIndex:indexPath.row];
     if ([item.bvid length] > 0) {
-        [self.navigationController pushViewController:[[PPVideoDetailViewController alloc] initWithBVID:item.bvid] animated:YES];
+        [self.navigationController pushViewController:[[PPVideoDetailViewController alloc] initWithBVID:item.bvid aid:item.aid cid:item.cid] animated:YES];
     }
 }
 

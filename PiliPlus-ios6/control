@@ -1,5 +1,5 @@
 Package: com.piliplus.ios6
 Name: PiliPlusIOS6
-Version: 1.2.1
+Version: 1.3.0
 Architecture: iphoneos-arm
-Description: PiliPlus native iOS 6.1.3 client (v1.2.1: fixed quality switch and watch-later, comment emote cleanup, flat player controls, UP space sort, default-word search button, hot-search ranking page, search discovery)
+Description: PiliPlus native iOS 6.1.3 client (v1.3.0: measured image/video loading acceleration, parallel playback probing, hot playurl cache, background image decode)

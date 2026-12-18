@@ -17,6 +17,9 @@
 #import "LegacyNetworkKit.h"
 #import <stdarg.h>
 #import "PPAutotestLog.h"
+#ifdef ENABLE_AUTOTEST
+#import "PPAutotestPerf.h"
+#endif
 
 #ifdef ENABLE_AUTOTEST
 static void PPProxyATLog(NSString *format, ...) {
@@ -596,6 +599,9 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
         _localRange = [range copy];
         [_proxy noteTotalRequest];
         PPProxyATLog(@"PROXY_REQ method=%@ range=%@ cache=%d", _method, _localRange.length > 0 ? _localRange : @"-", _session.cacheKey.length > 0 ? 1 : 0);
+#ifdef ENABLE_AUTOTEST
+        PPPerfTraceMark(@"proxy_req", [NSString stringWithFormat:@"conn=%lu method=%@ range=%@", (unsigned long)_connectionID, _method, _localRange.length > 0 ? _localRange : @"-"]);
+#endif
 
         // Cache fast path: answer a Range entirely from local 256 KB chunks with
         // HTTP 206 Partial Content without touching the network.
@@ -773,6 +779,10 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
 
 - (void)handleResponse:(LNKMediaResponse *)response {
     NSInteger status = response.statusCode;
+#ifdef ENABLE_AUTOTEST
+    LNKMetrics *metrics = response.metrics;
+    PPPerfTraceMark(@"upstream_response", [NSString stringWithFormat:@"conn=%lu status=%ld dns_ms=%.1f connect_ms=%.1f tls_ms=%.1f firstByte_ms=%.1f", (unsigned long)_connectionID, (long)status, metrics.dns * 1000.0, metrics.connect * 1000.0, metrics.tls * 1000.0, metrics.firstByte * 1000.0]);
+#endif
     @synchronized (self) {
         _upstreamStatus = status;
         _contentRange = [response.contentRange copy];
@@ -818,7 +828,9 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
 
 - (void)handleData:(NSData *)chunk {
     BOOL shouldSend = NO;
+    BOOL firstUpstreamData = NO;
     @synchronized (self) {
+        firstUpstreamData = (_upstreamBytesReceived == 0);
         if (_closed || _finished || _cancelled) return;
         shouldSend = _sendBody;
     }
@@ -839,6 +851,9 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
         NSInteger buffered = (NSInteger)[_stream bufferedBytes];
         if (buffered > _maxBufferedBytes) _maxBufferedBytes = buffered;
     }
+#ifdef ENABLE_AUTOTEST
+    if (firstUpstreamData) PPPerfTraceMark(@"upstream_first_data", [NSString stringWithFormat:@"conn=%lu bytes=%lu", (unsigned long)_connectionID, (unsigned long)[chunk length]]);
+#endif
     [_proxy noteBytesForwarded:(unsigned long long)[chunk length]];
 
     NSString *cacheKey = _session.cacheKey;

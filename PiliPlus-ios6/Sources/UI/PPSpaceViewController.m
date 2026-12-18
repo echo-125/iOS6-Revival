@@ -316,7 +316,7 @@ static const CGFloat PPSpaceSortBarHeight = 32.0;
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     PPFeedVideoItem *item = [_items objectAtIndex:indexPath.row];
     if ([item.bvid length] == 0) return;
-    PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:item.bvid];
+    PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:item.bvid aid:item.aid cid:item.cid];
     [self.navigationController pushViewController:detail animated:YES];
 }
 

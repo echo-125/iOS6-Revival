@@ -55,8 +55,8 @@ static BOOL PPWaitForSemaphore(dispatch_semaphore_t semaphore, NSTimeInterval ti
 
 + (instancetype)sharedClient {
     static PPNetworkClient *sharedClient = nil;
-    if (sharedClient == nil) {
-        sharedClient = [[PPNetworkClient alloc] init];
+    @synchronized (self) {
+        if (sharedClient == nil) sharedClient = [[PPNetworkClient alloc] init];
     }
     return sharedClient;
 }

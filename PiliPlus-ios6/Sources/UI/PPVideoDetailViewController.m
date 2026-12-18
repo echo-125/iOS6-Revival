@@ -27,6 +27,9 @@
 #import <stdarg.h>
 #import <malloc/malloc.h>
 #import "PPAutotestLog.h"
+#ifdef ENABLE_AUTOTEST
+#import "PPAutotestPerf.h"
+#endif
 
 #ifdef ENABLE_AUTOTEST
 static BOOL PPForceFirstRouteFailureOnce = NO;
@@ -63,6 +66,11 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
 
 @interface PPVideoDetailViewController () {
     NSString *_bvid;
+    long long _initialAid;
+    long long _initialCid;
+    NSArray *_prefetchedPlayResults;
+    long long _prefetchedCID;
+    NSInteger _prefetchedQN;
     NSTimeInterval _cloudProgress;
     BOOL _hasCloudProgress;
     PPVideoViewInfo *_viewInfo;
@@ -145,6 +153,8 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     BOOL _ended;
     NSUInteger _infoBuildGeneration;
 }
+
+- (void)loadVideoWithBVID:(NSString *)bvid aid:(long long)aid cid:(long long)cid;
 @end
 
 @implementation PPVideoDetailViewController
@@ -154,9 +164,15 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
 #endif
 
 - (instancetype)initWithBVID:(NSString *)bvid {
+    return [self initWithBVID:bvid aid:0 cid:0];
+}
+
+- (instancetype)initWithBVID:(NSString *)bvid aid:(long long)aid cid:(long long)cid {
     self = [super initWithNibName:nil bundle:nil];
     if (self) {
         _bvid = [bvid copy] ?: @"";
+        _initialAid = aid > 0 ? aid : 0;
+        _initialCid = cid > 0 ? cid : 0;
         _cloudProgress = 0.0;
         _hasCloudProgress = NO;
         _selectedQN = [[PPPreferences sharedPreferences] defaultQuality]; // 720P default; label reflects server quality.
@@ -419,16 +435,44 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
 - (void)loadInitialVideo {
     _overlayTitleLabel.text = @"正在加载...";
     NSString *bvid = _bvid;
+    long long initialAid = _initialAid;
+    long long initialCid = _initialCid;
+    NSInteger initialQN = _selectedQN;
+    BOOL parallel = (initialAid > 0 && initialCid > 0);
+#ifdef ENABLE_AUTOTEST
+    PPPerfTraceMark(@"view_start", nil);
+    if (parallel) PPPerfTraceMark(@"playurl_start", [NSString stringWithFormat:@"parallel=1 qn=%ld cid=%lld", (long)initialQN, initialCid]);
+#endif
     __weak PPVideoDetailViewController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         @autoreleasepool {
-            PPVideoViewInfo *view = [[PPVideoAPI sharedAPI] viewInfoForBVID:bvid error:NULL];
+            __block PPVideoViewInfo *view = nil;
+            __block NSArray *probed = nil;
+            if (parallel) {
+                dispatch_group_t group = dispatch_group_create();
+                dispatch_group_async(group, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                    view = [[PPVideoAPI sharedAPI] viewInfoForBVID:bvid error:NULL];
+#ifdef ENABLE_AUTOTEST
+                    PPPerfTraceMark(@"view_done", [NSString stringWithFormat:@"ok=%d", view != nil ? 1 : 0]);
+#endif
+                });
+                dispatch_group_async(group, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                    probed = [[PPVideoAPI sharedAPI] probePlayUrlsWithAid:initialAid bvid:bvid cid:initialCid qn:initialQN error:NULL];
+                });
+                dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+#ifdef ENABLE_AUTOTEST
+                PPPerfTraceMark(@"playurl_done", [NSString stringWithFormat:@"parallel=1 routes=%lu", (unsigned long)[probed count]]);
+#endif
+            } else {
+                view = [[PPVideoAPI sharedAPI] viewInfoForBVID:bvid error:NULL];
+#ifdef ENABLE_AUTOTEST
+                PPPerfTraceMark(@"view_done", [NSString stringWithFormat:@"ok=%d", view != nil ? 1 : 0]);
+#endif
+            }
             dispatch_async(dispatch_get_main_queue(), ^{
                 PPVideoDetailViewController *strongSelf = weakSelf;
                 if (strongSelf == nil) return;
                 if (view == nil) {
-                    // v1.2.0 (P1-5): no grey-text dead end - the HUD error state is tappable
-                    // and its onRetry re-runs loadInitialVideo when _viewInfo is still nil.
                     strongSelf->_overlayTitleLabel.text = @"加载失败";
                     [strongSelf->_statusHUD showErrorText:@"视频信息加载失败，点击重试"];
                     return;
@@ -436,13 +480,23 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
                 strongSelf->_viewInfo = view;
                 strongSelf->_pages = view.pages ?: @[];
                 strongSelf->_pageIndex = 0;
+                if (initialCid > 0) {
+                    for (NSInteger i = 0; i < (NSInteger)[view.pages count]; i++) {
+                        PPVideoPageInfo *page = [view.pages objectAtIndex:i];
+                        if (page.cid == initialCid) { strongSelf->_pageIndex = i; break; }
+                    }
+                }
                 strongSelf->_currentCid = [strongSelf currentPageCID];
+                if ([probed count] > 0 && strongSelf->_currentCid == initialCid && strongSelf->_selectedQN == initialQN) {
+                    strongSelf->_prefetchedPlayResults = probed;
+                    strongSelf->_prefetchedCID = initialCid;
+                    strongSelf->_prefetchedQN = initialQN;
+                }
                 strongSelf->_overlayTitleLabel.text = [strongSelf currentPageTitle];
                 [strongSelf applyPortraitLayoutForCurrentPage];
                 [strongSelf rebuildInfoContent];
                 [strongSelf updateSegmentTitles];
                 [strongSelf reloadComments];
-                // P0-2: first frame must not wait for related videos or cloud progress.
                 [strongSelf startPlaybackForCurrentPageUsingResume:YES];
                 [strongSelf loadRelatedAndCloudAsync];
             });
@@ -588,10 +642,22 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     NSInteger qn = _selectedQN;
     NSString *bvid = _bvid;
     [_statusHUD showText:@"正在解析线路…"];
+    NSArray *prefetched = nil;
+    if (_prefetchedCID == cid && _prefetchedQN == qn && [_prefetchedPlayResults count] > 0) prefetched = _prefetchedPlayResults;
+    _prefetchedPlayResults = nil;
+    _prefetchedCID = 0;
+    _prefetchedQN = 0;
+#ifdef ENABLE_AUTOTEST
+    PPPerfTraceMark(prefetched != nil ? @"playurl_reuse" : @"playurl_start", [NSString stringWithFormat:@"qn=%ld cid=%lld", (long)qn, cid]);
+#endif
     __weak PPVideoDetailViewController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         @autoreleasepool {
-            NSArray *probed = [[PPVideoAPI sharedAPI] probePlayUrlsWithAid:aid bvid:bvid cid:cid qn:qn error:NULL];
+            NSArray *probed = prefetched;
+            if (probed == nil) probed = [[PPVideoAPI sharedAPI] probePlayUrlsWithAid:aid bvid:bvid cid:cid qn:qn error:NULL];
+#ifdef ENABLE_AUTOTEST
+            PPPerfTraceMark(@"playurl_done", [NSString stringWithFormat:@"routes=%lu", (unsigned long)[probed count]]);
+#endif
             NSMutableArray *ordered = [NSMutableArray array];
             NSInteger routePref = [[PPPreferences sharedPreferences] routePreference];
             NSArray *names = (routePref == 2) ? @[@"A", @"C", @"B"] : @[@"C", @"A", @"B"]; // 0/1 TV-first, 2 Web-first
@@ -674,6 +740,9 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
         [[PPNetworkClient sharedClient] warmConnectionForURL:[_currentRoute.candidateURLs objectAtIndex:0]];
         [[PPVideoAccelCache sharedCache] schedulePrefetchWithMediaKey:[self mediaKey] candidates:_currentRoute.candidateURLs];
     }
+#ifdef ENABLE_AUTOTEST
+    PPPerfTraceMark(@"prepare", [NSString stringWithFormat:@"route=%@ qn=%ld", route.routeName, (long)route.quality]);
+#endif
     [_player prepareWithURL:[NSURL URLWithString:localURL] autoplay:NO mediaTag:[self mediaKey]];
 }
 
@@ -709,6 +778,9 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     [_statusHUD hide];
     _switchingRoute = NO;
     PPDetailATLog(@"DETAIL_READY route=%@ label=%@ pending=%d seek=%.1f startup_ms=%.0f", _currentRoute.routeName, _displayedQualityLabel, _pendingSeekPending ? 1 : 0, _pendingSeekTime, startupMilliseconds);
+#ifdef ENABLE_AUTOTEST
+    PPPerfTraceMark(@"ready", [NSString stringWithFormat:@"route=%@ qn=%ld", _currentRoute.routeName, (long)_currentRoute.quality]);
+#endif
     [self applyCloudProgressIfPossible];
     _displayedQualityLabel = PPQualityLabel(_currentRoute.quality);
     [_qualityButton setTitle:_displayedQualityLabel forState:UIControlStateNormal];
@@ -781,6 +853,7 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     // ready callback racing with our 16 s watchdog must not seek/play while
     // the next route is being prepared.
     _routeGeneration += 1;
+    [[PPVideoAPI sharedAPI] invalidatePlayURLCacheForBVID:_bvid cid:_currentCid qn:_selectedQN];
     PPDetailATLog(@"DETAIL_FAILURE route=%@ attempts=%lu currentTime=%.1f ready=%d pending=%d", _currentRoute.routeName, (unsigned long)_currentRouteAttempts, _player.currentTime, _player.ready ? 1 : 0, _pendingSeekPending ? 1 : 0);
     [self invalidateFallbackTimer];
     NSString *oldToken = _sessionToken;
@@ -846,7 +919,7 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
             if (strongSelf == nil) return;
             strongSelf->_handlingEnd = NO;
             if ([next.bvid length] > 0 && strongSelf.navigationController != nil) {
-                [strongSelf loadVideoWithBVID:next.bvid];
+                [strongSelf loadVideoWithBVID:next.bvid aid:next.aid cid:next.cid];
             }
         });
     } else {
@@ -1451,7 +1524,7 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     PPFeedVideoItem *item = [_related objectAtIndex:index];
     if ([item.bvid length] == 0) return;
     [self saveProgress];
-    PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:item.bvid];
+    PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:item.bvid aid:item.aid cid:item.cid];
     [self.navigationController pushViewController:detail animated:YES];
 }
 
@@ -1769,6 +1842,10 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
 
 
 - (void)loadVideoWithBVID:(NSString *)bvid {
+    [self loadVideoWithBVID:bvid aid:0 cid:0];
+}
+
+- (void)loadVideoWithBVID:(NSString *)bvid aid:(long long)aid cid:(long long)cid {
     if ([bvid length] == 0) return;
     // Step A tail: in-place reuse. Stop old playback, drop the old proxy session,
     // bump generation to discard late callbacks, clear old lists/images, then load.
@@ -1785,6 +1862,11 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     _displayedQualityLabel = @""; _hasCloudProgress = NO; _cloudProgress = 0.0; _cloudResumeApplied = NO;
     _descExpanded = NO;
     _bvid = [bvid copy];
+    _initialAid = aid > 0 ? aid : 0;
+    _initialCid = cid > 0 ? cid : 0;
+    _prefetchedPlayResults = nil;
+    _prefetchedCID = 0;
+    _prefetchedQN = 0;
     [self releaseImageReferences];
     [_commentsTable reloadData];
     [_infoScrollView setContentOffset:CGPointZero animated:NO];

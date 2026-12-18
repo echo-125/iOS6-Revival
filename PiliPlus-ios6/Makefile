@@ -77,13 +77,13 @@ PP_INCLUDES = \
 	-ISources/Debug
 
 PiliPlusIOS6_FILES = $(PP_SOURCES) $(LNK_FILES)
-PiliPlusIOS6_FRAMEWORKS = UIKit Foundation CoreGraphics Security AVFoundation CoreMedia QuartzCore
+PiliPlusIOS6_FRAMEWORKS = UIKit Foundation CoreGraphics ImageIO Security AVFoundation CoreMedia QuartzCore
 PiliPlusIOS6_LDFLAGS = $(LNK_LDFLAGS)
 
 # ENABLE_AUTOTEST=0 (default) must not define the macro, because runtime code uses #ifdef.
 ifeq ($(ENABLE_AUTOTEST),1)
 PiliPlusIOS6_CFLAGS = $(LNK_CFLAGS) $(PP_INCLUDES) -DENABLE_AUTOTEST=1
-    PiliPlusIOS6_FILES += Sources/Debug/PPAutotestRunner.m Sources/Debug/PPAutotestPhase1A.m Sources/Debug/PPAutotestPhase1B.m Sources/Debug/PPAutotestPhase2.m Sources/Debug/PPAutotestPhase3.m Sources/Debug/PPAutotestBugfix.m
+    PiliPlusIOS6_FILES += Sources/Debug/PPAutotestRunner.m Sources/Debug/PPAutotestPhase1A.m Sources/Debug/PPAutotestPhase1B.m Sources/Debug/PPAutotestPhase2.m Sources/Debug/PPAutotestPhase3.m Sources/Debug/PPAutotestBugfix.m Sources/Debug/PPAutotestPerf.m
 else
 PiliPlusIOS6_CFLAGS = $(LNK_CFLAGS) $(PP_INCLUDES)
 endif

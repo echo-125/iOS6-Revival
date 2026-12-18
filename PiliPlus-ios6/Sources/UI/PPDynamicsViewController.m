@@ -331,7 +331,7 @@
         (void)ignored;
         PPDynamicsViewController *strongSelf = weakSelf;
         if (strongSelf != nil && [bvid length] > 0) {
-            [strongSelf.navigationController pushViewController:[[PPVideoDetailViewController alloc] initWithBVID:bvid] animated:YES];
+            [strongSelf.navigationController pushViewController:[[PPVideoDetailViewController alloc] initWithBVID:bvid aid:item.aid cid:item.cid] animated:YES];
         }
     };
     NSArray *images = [item.imageURLs copy] ?: @[];

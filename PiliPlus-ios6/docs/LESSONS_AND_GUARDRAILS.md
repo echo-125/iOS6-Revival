@@ -8,7 +8,7 @@
 | 3 | 签名 | `ldid` 输出 `Hash choices=sha1` |
 | 4 | 禁用符号 | `NSURLSession`、`MPRemoteCommandCenter`、`UIVisualEffectView`、`NSLayoutConstraint`、`CIQRCodeGenerator`、`UIAlertController`、`WKWebView`、`NSProgress` 计数全 0 |
 | 5 | 包格式 | `.deb` 的 `data.tar.gz` 为 gzip；`ca-bundle.crt` 随包；`LegacyNetworkKit` 静态链接 |
-- 额外：`ENABLE_AUTOTEST=0` 时无测试符号（`PPAutotestRunner=0`、`trigger=0`）；`player_*` 图标/scrims/占位图/tab_selection 随包；`control` 与 `Info.plist` 版本一致（v1.2.1）；`Info.plist CFBundleVersion=5`。
+- 额外：`ENABLE_AUTOTEST=0` 时无测试符号（`PPAutotestRunner=0`、`trigger=0`）；`player_*` 图标/scrims/占位图/tab_selection 随包；`control` 与 `Info.plist` 版本一致（v1.3.0）；`Info.plist CFBundleVersion=6`。
 - 资源门禁：`python scripts/make_assets.py` 自动 `verify_fullscreen_glyphs()`（四边中点 alpha==0、臂长 25–28%、缺口 ≥40%）；`v120` 真机再读包内图标校验中点像素。
 
 ## 2. 防回归铁律（现象 → 根因 → 现行防护）
@@ -68,3 +68,12 @@
 - **搜索发现接口**：原版 `SearchHttp.searchRecommend` 用 `https://app.bilibili.com/x/v2/search/recommend` + android 参数；返回 `data.list[]`（`keyword/show_name/title`）。`换一换` 后若服务器顺序相同必须本地轮转保证可见变化。
 - **空间排序**：`order=pubdate|click` 必须进入 WBI 签名参数；请求记录在 `#ifdef ENABLE_AUTOTEST` 的 `ppAutotestSpaceOrderLog`（`order:page:code:count`）与 `SPACE_REQUEST` 日志便于验收。
 - **模块接入**：新增源文件须加入 `Makefile PP_SOURCES`（`PPHotSearchRankViewController.m`）。
+
+## 6. v1.3.0 性能优化防回归
+- **并行入口必须保留回退**：仅列表已提供有效 `aid + cid` 时并发 `/view` 与 `playurl`；URL Scheme、缺 cid 搜索结果等继续串行。并行结果只在 cid/qn 与当前分 P 匹配时消费，防止迟到的首 P 结果污染用户选择。
+- **`playurl` 缓存隔离与失效**：键必须含 `bvid + cid + 请求 qn + activeAccountKey`，TTL 600s，只缓存至少一条可播放单文件 MP4 的结果；任何播放失败立即删除对应项，禁止把 403/410 的签名 URL 复用到其他账号或画质。缓存最多 32 项并修剪到 24 项。
+- **图片主线程零惰性解码**：JPEG 在后台经 ImageIO 创建图像，再绘制到后台位图上下文；不得只调用 `UIImage imageWithData:` 就假定已解码。`kCGImageSourceShouldCache` 单独使用仍有约 4.5ms/张主线程成本，禁止替代已验收的位图展开路径。
+- **内存按真实位图记账**：内存缓存成本使用 `CGImageGetWidth × CGImageGetHeight × 4`，不能用 JPEG 压缩字节数冒充解码 RSS。头像仍在后台预裁剪圆形，禁止新增 layer 离屏圆角。
+- **过期任务必须有代际保护**：`PPImageView` 6 并发 operation，复用先 cancel；主线程回调同时核对 URL、avatarDiameter 与 `_requestGeneration`，防止同 URL 快速复用时旧 operation 误清新任务。
+- **Range 与缓存铁律不变**：仍仅完整覆盖请求 Range 才本地 206；`_cachedBytes` 增量记账、私有串行 I/O、1MB 在途上限均未改变。回环保活实验会改变 AVPlayer Range 序列且负收益，响应继续使用 `Connection: close`。
+- **实验回退证据**：共享 CA 微基准无收益；libcurl `CURL_VERSION_HTTP2=0`；Host 归一 30/30 为 200 但总耗时无显著变化；4/6 全局下载信号量均恶化总耗时；上述改动均不得仅凭理论优势重新引入。

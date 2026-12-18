@@ -9,6 +9,8 @@
 @property (nonatomic, assign, readonly) long long commentCount;
 @property (nonatomic, assign, readonly) long long forwardCount;
 @property (nonatomic, copy, readonly) NSString *bvid;
+@property (nonatomic, assign, readonly) long long aid;
+@property (nonatomic, assign, readonly) long long cid;
 @property (nonatomic, copy, readonly) NSString *cover;
 @property (nonatomic, assign, readonly) NSTimeInterval duration;
 @property (nonatomic, copy, readonly) NSString *pubTimeText;
