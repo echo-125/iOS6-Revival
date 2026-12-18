@@ -1,18 +1,22 @@
 # PiliPlus-ios6
 
 > 原生 Objective-C 第三方 B 站客户端，面向 **iOS 6.1.3 / armv7 / iPhone 4s**；定位为**专职前台看片终端**，流畅播放优先。
-> 当前版本：**v1.2.0**（正式封版）。依赖基线：`LegacyNetworkKit` 冻结在 `eb85009`（递归锁 CURLSH DNS 共享 + LNKMediaStream 完成清回调），本轮零改动。
+> 当前版本：**v1.2.1**（点播交互与搜索体验精修，正式封版）。依赖基线：`LegacyNetworkKit` 冻结在 `eb85009`（本轮零改动）。
 
 ## 核心特性
-- 4-Tab 浅色原生 UI（首页/搜索/动态/我的）；**无顶栏高屏效架构**：4 个 Tab 根页与视频详情页隐藏导航栏、贴状态栏下缘 y=0 起排，二级页保留粉色原生返回栏。早期 B 站白底 + 粉 `#FB7299` / 蓝 `#00A1D6`。
-- 首页推荐/热门/排行/每周必看；**每个首页子页面与搜索结果独立配置单列/双列**（旧全局偏好键自动迁移）。搜索热词/建议/历史/视频·用户/排序/时长/UID 直达。
-- 单文件 H.264/AAC MP4 硬解；Route C→A→B 容灾；720P/360P 清晰度浮层；**固定 1.0x 播放（已彻底移除倍速按钮/长按 2.0x/默认倍速配置）**；单击显隐控制条、双击左右快退/快进、双击中部暂停/播放、全屏/重播；续播+心跳+分P+相关推荐+**原地复用自动连播**。
-- **竖屏视频适配**：解析 `/x/web-interface/wbi/view` 的 `data.dimension` 与 `pages[i].dimension`（`rotate==1` 宽高互换，`height>width` 判定竖屏），并在 `AVPlayerItem` 就绪时用视频轨 `naturalSize`+`preferredTransform` 二次校验兜底。横屏视频保持 320×180 详情 + 480×320 旋转横屏全屏；竖屏视频详情容器增高至 320×250，全屏**不旋转**、正向 320×480 展开（隐藏状态栏、控制条/清晰度菜单按竖屏排布），退出全屏还原容器与状态栏；分P切换与 `-loadVideoWithBVID:` 原地连播时动态重排。
-- 只读评论/楼中楼（紧凑头栏 + 防抖）；只读动态/空间；多账号/TV 纯 C 扫码/Cookie 导入；历史/稍后再看/收藏夹只读。
-- 「我的」页精简：**无未读通知卡片、不再请求 `/x/msgfeed/unread`**，去除“个人内容（只读）”分组标题，直接呈现观看历史/稍后再看/我的收藏夹/设置。
-- 头像由 `PPImageCache` 在后台预裁剪为圆形位图，动态/搜索/我的/空间/评论/详情全部头像零 `layer.cornerRadius + masksToBounds` 离屏；卡片直角 1px 边线；未命中表情表的 B 站表情码保留方括号（含下划线精简为 `[动作]`）。
-- 轻量 CDN 测速（TTFB/MB/s/取消/一键应用）；统一 Loading 组件（9/9 页）；加载 HUD 为半透明深色胶囊（`rgba(0,0,0,0.72)`），全部 `UILabel` 显式 `clearColor`，无白块、spinner 与文案不重叠。
-- **出厂默认值**：默认分辨率 **360P（qn=16）**、视频加速缓存上限 **256 MB**（64/128/256/512）、图片磁盘缓存上限 **128 MB**（32/64/128/256）。
+- 4-Tab 浅色原生 UI（首页/搜索/动态/我的）；**无顶栏高屏效架构**：4 个 Tab 根页与视频详情页隐藏导航栏、y=0 起排，二级页保留粉色原生返回栏。粉 `#FB7299` / 蓝 `#00A1D6`。
+- 首页推荐/热门/排行/每周必看；每个首页子页面与搜索结果独立配置单列/双列（旧全局键自动迁移）。搜索热词/建议/历史/视频·用户/排序/时长/UID 直达。
+- 单文件 H.264/AAC MP4 硬解；Route C→A→B 容灾；720P/360P 清晰度浮层；固定 1.0x 播放（无倍速/LongPress 2.0x/默认倍速项）；单击显隐控制条、双击左右快退/快进、双击中部暂停/播放、全屏/重播；续播+心跳+分P+相关推荐+原地复用自动连播。
+- **v1.2.1 清晰度切换修复**：`PPQualityMenuView` 在移除自身前先强引用保留回调与 self，详情页强持有 `_qualityMenu`；竖屏详情、横屏全屏（旋转 overlay）、竖屏全屏三种状态下点选 360P/720P 均真实切换并保持播放进度。
+- **v1.2.1 播控扁平化**：播放页全部按钮（返回/清晰度/播放暂停/全屏）显式 `clearColor`，无半透明胶囊/矩形/边框；只靠预渲染上下渐变 scrim 保证可读性；热区仍 ≥44×44 pt。
+- **v1.2.1 评论去表情码**：移除 Unicode 映射与 `[动作]` 策略；解析 `/x/v2/reply/*` 时按 `content.emote` 的 key 直接从文本剔除表情码，无 emote 字典时对已知经典表情码兜底剔除，普通方括号文本（如 `[1]`、`[某资料]`）保留；全表情评论兜底为“（仅表情）”，高度不塌陷；主楼与楼中楼同路径处理。
+- **v1.2.1 稍后再看修复**：`/x/v2/history/toview/web` 按原版 PiliPlus 发送 WBI 签名参数（`pn/ps/viewed/key/asc/need_split/web_location=333.881`）并保留 Cookie；支持分页、真实下拉刷新（空列表 `alwaysBounceVertical=YES`）、失败可点重试并回传业务错误码；真机账号列表 20 条。
+- **v1.2.1 UP 空间排序**：投稿列表上方 32pt 紧凑头栏，左侧“投稿 N”，右侧 `最新发布`(pubdate) / `最多播放`(click) 切换（44pt 热区、0.35s 防抖、清空旧列表、统一 Loading、分页重置、限流失败可重试）。
+- **v1.2.1 搜索首页**：搜索框同行右侧“搜索”按钮（58×44，粉色文字）；键盘 `enablesReturnKeyAutomatically=NO`；空输入点按钮/键盘搜索自动使用默认词（真实 `name`，缺失用 `show_name`）。搜索首页三段式：搜索历史（有历史才显示，右侧 清空 44pt）→ **搜索发现**（`app.bilibili.com/x/v2/search/recommend`，两列文本标签，44pt 行，`换一换` 重新拉取并保证内容变化）→ **热搜前 10**（`/x/v2/search/trending/ranking?limit=10`）+ 底部“完整榜单 ›”按钮（44pt）。
+- **v1.2.1 完整热搜榜单**：新增 `PPHotSearchRankViewController`（二级页，标准粉色导航栏 + 返回 + 标题“热搜榜单”）；`/x/v2/search/trending/ranking?limit=50` 并合并 `data.top_list`（共 51 条：置顶 1 + 榜单 50），行内显示序号/置顶、关键词、可选热标签文本；支持下拉刷新、统一 Loading、失败重试；点击词条返回搜索页并立即搜索。
+- 竖屏视频适配（v1.2.0）：`dimension` + 视频轨二次校验；详情 320×250，竖屏全屏正向 320×480 不旋转、清晰度菜单正向居中。加载 HUD 深色半透明胶囊、标签显式 clearColor；四角外折线全屏图标（中点透明校验）。
+- 头像由 `PPImageCache` 后台预裁剪为圆形位图（零 layer `cornerRadius + masksToBounds`）；卡片直角边线；轻量 CDN 测速；统一 Loading。
+- 出厂默认：默认分辨率 **360P（qn=16）**、视频加速缓存上限 **256 MB**（64/128/256/512）、图片磁盘缓存 **128 MB**（32/64/128/256）。
 
 ## 快速构建与安装（WSL2）
 ```bash
@@ -23,22 +27,18 @@ export DEVICE_IP=192.168.1.101 DEVICE_PW="<root 密码>"
 bash scripts/deploy.sh
 ```
 - 门禁通过：`VERIFY PASSED: five gates green`（armv7 PIE / 6.0 SDK6.1 / sha1 / 禁用符号 0 / gzip deb）。
-- 全屏图标像素校验：`python scripts/make_assets.py` 末尾自动执行 `verify_fullscreen_glyphs()`（四边中点 `alpha==0`、臂长/边长 25%–28%）。
+- 全屏图标像素校验：`python scripts/make_assets.py` 末尾自动执行 `verify_fullscreen_glyphs()`。
 
 ## 文档导航
 | 文档 | 内容 |
 |---|---|
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 目录职责、网络/播放数据流、缓存无锁 I/O 与记账、协议与媒体红线。 |
-| [`docs/FEATURE_SCOPE.md`](docs/FEATURE_SCOPE.md) | 视觉/布局规范、v1.2.0 已实现、永久裁剪（含倍速、未读通知）、预留入口。 |
-| [`docs/LESSONS_AND_GUARDRAILS.md`](docs/LESSONS_AND_GUARDRAILS.md) | 五项门禁、禁用符号、防回归铁律与 v1.2.0 新增防护。 |
-| [`docs/BENCHMARKS_AND_RELEASE.md`](docs/BENCHMARKS_AND_RELEASE.md) | 版本演进、v1.2.0 包元数据、真机性能基线。 |
-| [`docs/DEV_AND_TESTING.md`](docs/DEV_AND_TESTING.md) | 构建/部署/自测模式（含 `v120`）/URL Scheme/排查。 |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 目录职责、网络/播放数据流、缓存无锁 I/O、v1.2.1 新接口与页面。 |
+| [`docs/FEATURE_SCOPE.md`](docs/FEATURE_SCOPE.md) | 视觉/布局规范、v1.2.1 已实现、永久裁剪、预留入口。 |
+| [`docs/LESSONS_AND_GUARDRAILS.md`](docs/LESSONS_AND_GUARDRAILS.md) | 五项门禁、禁用符号、防回归铁律与 v1.2.1 新增防护。 |
+| [`docs/BENCHMARKS_AND_RELEASE.md`](docs/BENCHMARKS_AND_RELEASE.md) | 版本演进、v1.2.1 包元数据、真机性能基线。 |
+| [`docs/DEV_AND_TESTING.md`](docs/DEV_AND_TESTING.md) | 构建/部署/自测模式（含 `v121`）/URL Scheme/排查。 |
 | [`HANDOFF.md`](HANDOFF.md) | 下一轮对话接手快照。 |
 
 ## 边界
-- 不做：倍速播放、未读通知、弹幕、PGC/番剧、CC 字幕、AI 总结、SponsorBlock、高能进度条、离线下载、社区写交互、密码/短信登录等。
-- 直播仅保留 Tab 1 占位，**PoC 暂缓**。
-
-## 仓库
-- 仓库：`iOS6-Revival`；子项目：`PiliPlus-ios6/`。
+- 不做：倍速播放、未读通知、弹幕、PGC/番剧、CC 字幕、AI 总结、SponsorBlock、高能进度条、离线下载、社区写交互、密码/短信登录等；直播 PoC 继续延后。
 - 证据/截图/构建产物在 `.theos/`、`packages/`（gitignored，不入库）。

@@ -303,7 +303,7 @@ static NSString *PPDurationString(NSTimeInterval duration) {
 }
 
 + (CGFloat)textHeightForReply:(PPReplyItem *)reply width:(CGFloat)width {
-    NSString *text = [PPTheme emojiText:reply.message ?: @""];
+    NSString *text = reply.message ?: @"";   // v1.2.1: cleaned at parse time
     UIFont *font = [PPTheme fontOfSize:13.5];
     CGSize size = [text sizeWithFont:font constrainedToSize:CGSizeMake(width, 1000.0) lineBreakMode:NSLineBreakByWordWrapping];
     return MAX(18.0, ceil(size.height));
@@ -318,7 +318,7 @@ static NSString *PPDurationString(NSTimeInterval duration) {
     _nameLabel.text = reply.userName;
     _timeLabel.text = [PPTheme timeStringForTimestamp:reply.ctime];
     _likeLabel.text = [NSString stringWithFormat:@"赞 %@", [PPTheme countString:reply.likeCount]];
-    _messageLabel.text = [PPTheme emojiText:reply.message];
+    _messageLabel.text = reply.message;
     [_avatar setAvatarURLString:reply.avatarURL diameter:32.0];
     CGFloat textHeight = [[self class] textHeightForReply:reply width:264.0];
     _messageLabel.frame = CGRectMake(48.0, 40.0, 264.0, textHeight);

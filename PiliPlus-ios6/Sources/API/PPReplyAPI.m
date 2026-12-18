@@ -29,6 +29,93 @@ static BOOL PPReplyHasVVoucher(NSDictionary *root) {
     return NO;
 }
 
+// v1.2.1: comments no longer render Bilibili `[...]` emote codes at all (the
+// earlier Unicode mapping table / `[动作]` policy was removed). Emote keys are
+// taken from content.emote; unknown leftovers fall back to this conservative
+// list of classic Bilibili emote names (without the square brackets).
+static NSSet *PPKnownBilibiliEmoteNames(void) {
+    static NSSet *names = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSArray *list = @[
+            @"小电视", @"干杯", @"委屈", @"滑稽", @"笑哭", @"微笑", @"偷笑", @"花", @"赞", @"点赞",
+            @"爱心", @"鼓掌", @"支持", @"抱拳", @"星星眼", @"妙啊", @"吃瓜", @"捂脸", @"大哭", @"呲牙",
+            @"害羞", @"思考", @"疑问", @"惊讶", @"无语", @"生气", @"傲娇", @"加油", @"给心心", @"保佑",
+            @"喜欢", @"脱单doge", @"doge", @"tv_doge", @"奶茶", @"打call", @"玫瑰", @"蜡烛", @"好耶", @"哇",
+            @"泪目", @"再见", @"拜拜", @"坏笑", @"斜眼笑", @"翻白眼", @"撇嘴", @"抓狂", @"衰", @"打脸",
+            @"大笑", @"踩", @"心碎", @"礼物", @"蛋糕", @"咖啡", @"啤酒", @"太阳", @"月亮", @"星星",
+            @"彩虹", @"闪电", @"炸弹", @"药丸", @"信封", @"钞票", @"手机", @"电脑", @"相机", @"电视",
+            @"火车", @"飞机", @"汽车", @"自行车", @"房子", @"学校", @"医院", @"酒店", @"邮局", @"办公室",
+            @"工厂", @"商店", @"城堡", @"帐篷", @"教堂", @"汗", @"尴尬", @"晕", @"睡", @"馋",
+            @"抠鼻", @"崇拜", @"亲亲", @"飞吻", @"眨眼", @"酷", @"墨镜", @"口罩", @"生病", @"受伤",
+            @"开心", @"难过", @"震惊", @"疑惑", @"无奈", @"崩溃", @"摸鱼", @"打工", @"三连", @"收藏",
+            @"关注", @"投币", @"分享", @"转发", @"评论", @"红包", @"福", @"哈哈", @"笑死", @"绝了",
+            @"牛", @"强", @"稳", @"离谱", @"服了", @"懂了", @"学到了", @"感谢", @"抱歉", @"对不起", @"没关系"
+        ];
+        names = [NSSet setWithArray:list];
+    });
+    return names;
+}
+
+BOOL PPIsKnownBilibiliEmoteName(NSString *name) {
+    if (![name isKindOfClass:[NSString class]] || [name length] == 0) return NO;
+    if ([name rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location != NSNotFound) return NO;
+    // Bilibili series / custom emotes always carry an underscore separator, and
+    // classic ASCII emote codes (doge / tv_doge / ...) are plain identifier text.
+    if ([name rangeOfString:@"_"].location != NSNotFound) return YES;
+    // Only well-known names: generic bracketed text such as [1] or [某资料] must
+    // survive, so ASCII-only tokens are not treated as emote codes unless listed.
+    return [PPKnownBilibiliEmoteNames() containsObject:name];
+}
+
+static NSString *PPCollapseSpaces(NSString *text) {
+    NSMutableString *s = [text mutableCopy];
+    // Collapse runs of ASCII space/tab/full-width space into one ASCII space.
+    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"[ \\t\\u3000]{2,}" options:0 error:NULL];
+    if (re != nil) [re replaceMatchesInString:s options:0 range:NSMakeRange(0, [s length]) withTemplate:@" "];
+    return [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+}
+
+NSString *PPCleanCommentMessage(NSString *message, id emote) {
+    if (![message isKindOfClass:[NSString class]]) return @"";
+    NSMutableString *result = [message mutableCopy];
+    // 1) Authoritative: every key of content.emote is an emote code used by the
+    //    server in this message. Longest keys first so prefixes never truncate.
+    if ([emote isKindOfClass:[NSDictionary class]]) {
+        NSArray *keys = [[(NSDictionary *)emote allKeys] sortedArrayUsingComparator:^NSComparisonResult(id a, id b) {
+            NSUInteger la = [a isKindOfClass:[NSString class]] ? [(NSString *)a length] : 0;
+            NSUInteger lb = [b isKindOfClass:[NSString class]] ? [(NSString *)b length] : 0;
+            if (la == lb) return NSOrderedSame;
+            return la > lb ? NSOrderedAscending : NSOrderedDescending;
+        }];
+        for (id key in keys) {
+            if (![key isKindOfClass:[NSString class]] || [(NSString *)key length] == 0) continue;
+            NSString *token = [(NSString *)key stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if ([token length] < 2) continue;
+            [result replaceOccurrencesOfString:token withString:@"" options:0 range:NSMakeRange(0, [result length])];
+        }
+    }
+    // 2) Fallback / leftover cleanup: bracketed codes that are recognisably
+    //    Bilibili emotes are removed as well; ordinary bracketed prose is kept.
+    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"\\[([^\\[\\]\\n]{1,28})\\]" options:0 error:NULL];
+    if (re != nil) {
+        NSArray *matches = [re matchesInString:result options:0 range:NSMakeRange(0, [result length])];
+        for (NSInteger i = (NSInteger)[matches count] - 1; i >= 0; i--) {
+            NSTextCheckingResult *m = [matches objectAtIndex:(NSUInteger)i];
+            NSString *name = [result substringWithRange:[m rangeAtIndex:1]];
+            if (PPIsKnownBilibiliEmoteName(name)) [result deleteCharactersInRange:[m range]];
+        }
+    }
+    NSString *cleaned = PPCollapseSpaces(result);
+    BOOL hadContent = ([[message stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] length] > 0);
+    if ([cleaned length] == 0 && hadContent) {
+        // All-emote comment: keep a neutral, bracket-free placeholder so the
+        // cell still has text with a sane minimum height and never collapses.
+        return @"（仅表情）";
+    }
+    return cleaned;
+}
+
 @interface PPReplyItem ()
 @property (nonatomic, assign, readwrite) long long rpid;
 @property (nonatomic, copy, readwrite) NSString *userName;
@@ -50,7 +137,11 @@ static BOOL PPReplyHasVVoucher(NSDictionary *root) {
         self.userName = ([member isKindOfClass:[NSDictionary class]] ? PPReplyString([member objectForKey:@"uname"]) : nil) ?: @"";
         self.avatarURL = ([member isKindOfClass:[NSDictionary class]] ? PPReplyString([member objectForKey:@"avatar"]) : nil) ?: @"";
         NSDictionary *content = [raw objectForKey:@"content"];
-        self.message = ([content isKindOfClass:[NSDictionary class]] ? PPReplyString([content objectForKey:@"message"]) : nil) ?: @"";
+        NSString *rawMessage = ([content isKindOfClass:[NSDictionary class]] ? PPReplyString([content objectForKey:@"message"]) : nil) ?: @"";
+        id emote = [content isKindOfClass:[NSDictionary class]] ? [content objectForKey:@"emote"] : nil;
+        // v1.2.1: emote codes are stripped at parse time for main comments and
+        // nested replies alike (both flow through this initializer).
+        self.message = PPCleanCommentMessage(rawMessage, emote);
         self.likeCount = PPReplyLongLong([raw objectForKey:@"like"]);
         self.replyCount = PPReplyInteger([raw objectForKey:@"rcount"]);
         self.ctime = PPReplyLongLong([raw objectForKey:@"ctime"]);

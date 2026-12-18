@@ -1,5 +1,13 @@
 #import <Foundation/Foundation.h>
 
+// v1.2.1: comment text sanitizer. Removes Bilibili emote codes from a reply
+// message: keys of content.emote are stripped first; when that dictionary is
+// absent a conservative list of well-known Bilibili emote codes is stripped as
+// a fallback. Runs of spaces left behind are collapsed and trimmed. A comment
+// that consists only of emotes collapses to a neutral placeholder (never empty).
+FOUNDATION_EXPORT NSString *PPCleanCommentMessage(NSString *message, id emote);
+FOUNDATION_EXPORT BOOL PPIsKnownBilibiliEmoteName(NSString *name);
+
 @interface PPReplyItem : NSObject
 @property (nonatomic, assign, readonly) long long rpid;
 @property (nonatomic, copy, readonly) NSString *userName;

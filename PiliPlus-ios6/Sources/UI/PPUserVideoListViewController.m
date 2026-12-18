@@ -21,6 +21,7 @@
     BOOL _hasMore;
     BOOL _loading;
     BOOL _didAppear;
+    BOOL _pendingReload;
     NSUInteger _loadToken;
 }
 
@@ -49,6 +50,9 @@
     _tableView.backgroundColor = [PPTheme groupBackground];
     _tableView.separatorColor = [PPTheme separatorColor];
     _tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    // v1.2.1 (bug 4): an empty/short list must still be pullable so
+    // UIRefreshControl works on the "暂无内容" and failure states too.
+    _tableView.alwaysBounceVertical = YES;
     [self.view addSubview:_tableView];
     _refreshControl = [[UIRefreshControl alloc] init];
     _refreshControl.tintColor = [PPTheme pinkColor];
@@ -85,6 +89,13 @@
 
 - (void)refreshTriggered:(UIRefreshControl *)sender {
     (void)sender;
+    if (_loading) {
+        // v1.2.1: never leave the refresh spinner hanging if a load is in flight;
+        // queue one real reload to run as soon as the current request finishes.
+        [_refreshControl endRefreshing];
+        _pendingReload = YES;
+        return;
+    }
     [self reloadList];
 }
 
@@ -121,7 +132,7 @@
             if (kind == PPUserVideoListKindHistory) {
                 items = [[PPPersonalAPI sharedAPI] historyItemsWithError:&error];
             } else if (kind == PPUserVideoListKindToView) {
-                items = [[PPPersonalAPI sharedAPI] toViewItemsWithError:&error];
+                items = [[PPPersonalAPI sharedAPI] toViewItemsWithPage:1 hasMore:&hasMore error:&error];
             } else {
                 items = [[PPPersonalAPI sharedAPI] favResourcesInFolder:folderID page:1 hasMore:&hasMore error:&error];
             }
@@ -132,37 +143,60 @@
                 [strongSelf->_refreshControl endRefreshing];
                 [strongSelf->_loadingOverlay hide];
                 [strongSelf->_items setArray:items ?: @[]];
-                strongSelf->_hasMore = (kind == PPUserVideoListKindFav && hasMore);
+                strongSelf->_hasMore = (kind != PPUserVideoListKindHistory && hasMore);
                 strongSelf->_page = 1;
                 strongSelf->_emptyLabel.hidden = ([strongSelf->_items count] > 0);
                 if ([strongSelf->_items count] == 0) {
-                    strongSelf->_emptyLabel.text = error != nil ? @"加载失败，请检查网络后下拉重试" : @"暂无内容";
-                    [strongSelf->_stateFooter setState:(error != nil ? PPStateFooterFailed : PPStateFooterNoMore) text:(error != nil ? @"加载失败，点击重试" : @"暂无内容")];
+                    if (error != nil) {
+                        strongSelf->_emptyLabel.text = @"加载失败，请检查网络后下拉重试";
+                    } else if (kind == PPUserVideoListKindToView) {
+                        strongSelf->_emptyLabel.text = @"稍后再看里还没有视频\n可在视频详情或其他端添加到稍后再看";
+                    } else if (kind == PPUserVideoListKindHistory) {
+                        strongSelf->_emptyLabel.text = @"暂无观看历史";
+                    } else {
+                        strongSelf->_emptyLabel.text = @"暂无内容";
+                    }
+                    [strongSelf->_stateFooter setState:(error != nil ? PPStateFooterFailed : PPStateFooterNoMore) text:(error != nil ? @"加载失败，点击重试" : (kind == PPUserVideoListKindHistory ? @"暂无观看历史" : (kind == PPUserVideoListKindToView ? @"暂无稍后再看视频" : @"暂无内容")))];
                 } else {
                     [strongSelf->_stateFooter setState:(strongSelf->_hasMore ? PPStateFooterIdle : PPStateFooterNoMore) text:(strongSelf->_hasMore ? @"点击加载更多" : @"没有更多了")];
                 }
                 [strongSelf->_tableView reloadData];
+                if (strongSelf->_pendingReload) {
+                    strongSelf->_pendingReload = NO;
+                    [strongSelf reloadList];
+                }
             });
         }
     });
 }
 
 - (void)loadNextPageIfNeeded {
-    if (_loading || !_hasMore || _kind != PPUserVideoListKindFav) return;
+    if (_loading || !_hasMore || _kind == PPUserVideoListKindHistory) return;
     _loading = YES;
     [_stateFooter setState:PPStateFooterLoading text:@"正在加载更多..."];
     NSInteger nextPage = _page + 1;
     long long folderID = _folderID;
+    PPUserVideoListKind kind = _kind;
     NSUInteger token = _loadToken;
     __weak PPUserVideoListViewController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         @autoreleasepool {
             BOOL hasMore = NO;
-            NSArray *items = [[PPPersonalAPI sharedAPI] favResourcesInFolder:folderID page:nextPage hasMore:&hasMore error:NULL];
+            NSArray *items = @[];
+            NSError *pageError = nil;
+            if (kind == PPUserVideoListKindToView) {
+                items = [[PPPersonalAPI sharedAPI] toViewItemsWithPage:nextPage hasMore:&hasMore error:&pageError];
+            } else {
+                items = [[PPPersonalAPI sharedAPI] favResourcesInFolder:folderID page:nextPage hasMore:&hasMore error:&pageError];
+            }
             dispatch_async(dispatch_get_main_queue(), ^{
                 PPUserVideoListViewController *strongSelf = weakSelf;
                 if (strongSelf == nil || token != strongSelf->_loadToken) return;
                 strongSelf->_loading = NO;
+                if (pageError != nil && [items count] == 0) {
+                    [strongSelf->_stateFooter setState:PPStateFooterFailed text:@"加载失败，点击重试"];
+                    return;
+                }
                 if ([items count] > 0) {
                     [strongSelf->_items addObjectsFromArray:items];
                     strongSelf->_page = nextPage;

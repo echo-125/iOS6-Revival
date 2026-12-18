@@ -47,6 +47,7 @@ PP_SOURCES = \
 	Sources/UI/PPRootTabBarController.m \
 	Sources/UI/PPHomeViewController.m \
 	Sources/UI/PPSearchViewController.m \
+	Sources/UI/PPHotSearchRankViewController.m \
 	Sources/UI/PPDynamicsViewController.m \
 	Sources/UI/PPMeViewController.m \
 	Sources/UI/PPSettingsViewController.m \

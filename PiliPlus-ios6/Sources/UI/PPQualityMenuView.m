@@ -82,13 +82,26 @@
 }
 
 - (void)rowTapped:(UIButton *)sender {
+    // v1.2.1 (quality switch root cause): retain self and copy the callback to
+    // strong locals BEFORE dismissing. The menu is only owned by its superview
+    // (window or fullscreen overlay); after -removeFromSuperview the old code
+    // read `self.onSelect` on a deallocated object, so the tap was swallowed.
+    PPQualityMenuView *keepAlive = self;
     NSInteger qn = sender.tag;
-    [self dismiss];
-    if (self.onSelect != nil) self.onSelect(qn);
+    void (^select)(NSInteger) = self.onSelect;
+    void (^afterDismiss)(void) = self.onDismiss;
+    [self removeFromSuperview];
+    if (afterDismiss != nil) afterDismiss();
+    if (select != nil) select(qn);
+    (void)keepAlive;
 }
 
 - (void)dismiss {
+    PPQualityMenuView *keepAlive = self;
+    void (^afterDismiss)(void) = self.onDismiss;
     [self removeFromSuperview];
+    if (afterDismiss != nil) afterDismiss();
+    (void)keepAlive;
 }
 
 @end

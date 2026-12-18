@@ -1,50 +1,46 @@
 # HANDOFF — PiliPlus-ios6 接手快照
 
-> 更新：2026-12-18 · 版本 **v1.2.0（正式封版）** · 本地 `main` HEAD 见 `git log -1`。
+> 更新：2026-12-18 · 版本 **v1.2.1（点播交互与搜索体验精修，正式封版）** · 本地 `main` HEAD 见 `git log -1`（上一轮 v1.2.0 为 `1bed92c`）。
 
 ## 1. 当前状态
-- 版本：**1.2.0**（`control` / `Resources/Info.plist` 已同步，CFBundleVersion=4）。
-- 依赖：`LegacyNetworkKit` 冻结在 **`eb85009`**（递归锁 CURLSH DNS 共享 + `LNKMediaStream` 完成清回调），v1.2.0 零改动。
-- 正式包：`packages/com.piliplus.ios6_1.2.0_iphoneos-arm.deb`（`ENABLE_AUTOTEST=0`），**2,239,112 B**，SHA-256 `e9a87d44881daf7a5d44eba40077ed37f47c16e2dff78d020355c061e3324146`。
-- 自测包归档：`.theos/evidence/v1.2.0/PiliPlusIOS6_1.2.0_autotest.deb`（`ENABLE_AUTOTEST=1`），2,370,486 B，SHA-256 `8c443edb657426013d356391a0f91caac48e89ba92c79565145a7451811c2ed5`。
-- 真机 `192.168.1.101`：已装正式版 1.2.0，`uicache` 已执行，trigger 已清，`uiopen 'piliplus://'` 拉起前台（`launchctl` 见 `UIKitApplication:com.piliplus.ios6`）；`PPAccounts.plist`（`/var/mobile/Library/Application Support/PiliPlusIOS6/PPAccounts.plist`）MD5 装机前后一致、完好未动（**禁止读取内容/覆盖/删除/外泄**）。
-- 双模式 verify 全绿；最终验收全部模式 CrashReporter 新增 0。
+- 版本：**1.2.1**（`control` / `Resources/Info.plist` 已同步，CFBundleVersion=5）。
+- 依赖：`LegacyNetworkKit` 冻结在 **`eb85009`**（递归锁 CURLSH DNS 共享 + `LNKMediaStream` 完成清回调），v1.2.0/v1.2.1 均零改动。
+- 正式包：`packages/com.piliplus.ios6_1.2.1_iphoneos-arm.deb`（`ENABLE_AUTOTEST=0`），**2,257,818 B**，SHA-256 `97e9561fcda7a13e95ed5fef0b5a1ffea14758d47095d67101a942f6e82daae1`。归档：`.theos/evidence/v1.2.1/PiliPlusIOS6_1.2.1_release.deb`。
+- 自测包归档：`.theos/evidence/v1.2.1/PiliPlusIOS6_1.2.1_autotest.deb`（`ENABLE_AUTOTEST=1`），2,429,412 B，SHA-256 `4886488221a6955d244c160449e699b8a00d83d6adccb1b824cdb7460cc18e7d`。
+- 真机 `192.168.1.101`：已装正式版 1.2.1，`uicache` 已执行，trigger 已清，`uiopen 'piliplus://'` 拉起前台（`launchctl` 见 `UIKitApplication:com.piliplus.ios6[0xa77a]`）；`PPAccounts.plist`（`/var/mobile/Library/Application Support/PiliPlusIOS6/PPAccounts.plist`）MD5 全程一致 `220a53f23b0e1efe0c1cb17f1a925745`、1392 B（**禁止读取内容/覆盖/删除/外泄**）。
+- 双模式 verify 全绿；最终验收 v121/bugfix/switch5/v120/p1/v111/hotstart/failover/screens CrashReporter 新增 0。
 
-### 1.1 v1.2.0 变更摘要（Stage 2）
-**任务 A（用户实测 Bug 与功能调整）**
-- **竖屏视频**：`PPVideoPageInfo/PPVideoViewInfo` 解析 `dimension`（`rotate==1` 宽高互换，`height>width` 即竖屏，支持分 P 独立判定）；`AVPlayerItem` 就绪时读取 `AVPlayerItemTrack.assetTrack` 的 `naturalSize`+`preferredTransform` 二次校验兜底（iOS 6 无 `AVPlayerItem.tracks` 直接为 `AVAssetTrack`）。详情页：横屏 320×180；竖屏 320×250，`_segment/_infoContainer/_commentsContainer/_commentsTable` 随高度重排；全屏：横屏保持 480×320 旋转 overlay，竖屏正向 320×480 不旋转、隐藏状态栏、控制条按 320 宽排布、`PPQualityMenuView` 内嵌 overlay 正向居中；退出全屏还原容器高度与状态栏；分P切换/原地连播 `-loadVideoWithBVID:` 重算布局。
-- **加载 HUD 白块**：根因是 `_statusOverlayLabel`（iOS 6 `UILabel` 默认白色背景）与 `PPPlayerStatusHUD` 文案重叠；已删除 `_statusOverlayLabel`，全部加载/错误文案走 HUD；`PPPlayerStatusHUD`/`PPLoadingOverlayView`/`PPStateFooterView` 所有 `UILabel` 显式 `clearColor`；HUD 胶囊 `rgba(0,0,0,0.72)`、圆角 10、spinner 20pt 与文案垂直间距 8pt，自动测量胶囊宽高并居中。
-- **全屏图标**：`scripts/make_assets.py` 重画 `fullscreen` 四角外折线（距边 4%、臂长 26% 边长、线宽 8.5% 边长，BOX 面积平均降采样消除 LANCZOS 振铃鬼影），四边中点留 ≥40% 透明缺口；生成后自动 `verify_fullscreen_glyphs()` 像素校验四边中点 `alpha==0` 与臂长比例。
-- **彻底移除倍速**：删除 `_speedButton`/`cycleSpeed:`/长按 2.0x 手势/`PPPreferences.defaultSpeed`/设置“默认倍速”行；顶栏标题获得释放宽度（320 宽时 198pt），清晰度按钮 64×44 贴右；`PPPlayerController` 固定 1.0x（`setPlaybackRateValue:` 仅兼容保留，恒钳制 1.0x）。
-- **精简“我的”**：删除未读通知卡片与 `/x/msgfeed/unread` 请求，`PPUnreadSummary`/`-unreadSummaryWithError:` 一并清理；删除“个人内容（只读）”分组标题，观看历史/稍后再看/我的收藏夹直接成组。
-- **按频道独立排版 + 新默认值**：`PPPreferences` 新增 `PPLayoutChannel{Recommend,Hot,Ranking,Weekly,Search}` 与 `isDoubleColumnForChannel:`/`setDoubleColumn:forChannel:`，读取时回退旧键 `PPLayoutDoubleColumn`（迁移不崩）；`PPHomeViewController` 切换频道/从设置返回立即按当前频道渲染；`PPSearchViewController` 读取 Search 通道；设置页 5 个独立粉色 `UISwitch`。出厂默认：默认分辨率 360P（qn=16）、视频加速缓存 256 MB、图片磁盘缓存 128 MB。
+### 1.1 v1.2.1 变更摘要
+**Bug 修复**
+1. **清晰度 360P→720P 点击无反应（根因）**：`PPQualityMenuView -rowTapped:` 先调 `-dismiss`（`removeFromSuperview`），此时菜单唯一强引用来自 window/overlay，菜单随即释放；随后再读 `self.onSelect` 已是悬空访问（或 nil），`switchQualityToQN:` 根本没被调用。此前没有任何自动化用例真实点过菜单行，所以一直未暴露。修复：`rowTapped:`/`dismiss` 进入时用局部强引用保住 `self`，并把 `onSelect`/`onDismiss` 复制到局部变量再移除视图；`PPVideoDetailViewController` 新增强引用 `_qualityMenu` 并在 `onDismiss` 清零（同一时间只允许一个菜单）。已真机验证三种状态：竖屏详情 360→720、横屏全屏 720→360、竖屏全屏 360→720，均 `hitTest=1`、`selectedQN` 立即更新、HUD 出现、切到目标画质并保持进度。
+2. **播放页按钮半透明底块**：移除 `_qualityButton` 内 `qualityPill`; `_qualityButton/_playButton/_fullscreenButton/_backButton` 全部显式 `clearColor`，无边框/圆角；热区保持 64×44 / 44×44。三种状态下 `V121_BUTTONS` 4 个按钮均 clear 且 ≥44pt，`qualityPillViews=0`。
+3. **评论区不再渲染 `[...]` 表情**：`PPTheme +emojiText:` 映射表与 `[动作]` 策略整体删除；`PPReplyAPI` 新增 `PPCleanCommentMessage(message, emote)`：优先剔除 `content.emote` 字典全部 key（长 key 优先），再对“明确的 B 站表情码”兜底（含 `_` 的系列名或经典表情名集合；`[1]`、`[某资料]` 等普通方括号保留），合并连续空格并 trim；全表情评论返回“（仅表情）”，label 高 ≥18、行高 ≥66。主楼与楼中楼都经 `PPReplyItem -initWithDictionary:` 同一清理路径。实测 21 条主评论 + 10 条楼中楼，残留 0。
+4. **稍后再看空/无反应（根因）**：`PPPersonalAPI -toViewItemsWithError:` 调 `getJSONPath:@"/x/v2/history/toview/web" params:nil wbi:YES`，`PPWbiSigner` 对 `nil` 参数无法签名直接返回 nil → 页面永远空；同时 `getJSONPath` 把非 0 业务码吞成“无数据无错误” → 显示“暂无内容”且 footer 无重试；列表 0 行时 `UIScrollView` 不可滚动、`UIRefreshControl` 拉不下来（缺 `alwaysBounceVertical`）；`reloadList` 在 `_loading` 时直接 return 也会让刚拉起的刷新圈不结束。修复：按原版 PiliPlus `UserHttp.seeYouLater` 发送 WBI 签名参数 `{pn, ps:20, viewed:0, key:"", asc:"false", need_split:"true", web_location:333.881}`（保留自动 Cookie）；新增 `toViewItemsWithPage:hasMore:error:`（错误码回传为 NSError，`toViewLastAPICode` 可查，`stat.view` 兼容），列表强制 `alwaysBounceVertical=YES`、支持稍后再看分页、`_pendingReload` 排队刷新、`PPStateFooterView` 在 Idle 空文本时彻底隐藏（不再误显示“加载失败，点击重试”）。真机：账号稍后再看 20 条、hasMore=1、apiCode=0；下拉刷新请求 2→3 并正常收尾；注入一次失败后重试按钮可见可点、请求 4→5、恢复 20 条；点击首条 → 详情 `BV1dVkXzaEk7` 起播 360P。
 
-**任务 B（审计遗留）**
-- **P1-1/P1-2 `PPVideoAccelCache`**：`.part` 落盘即增量计入 `_cachedBytes`，封块只加差值；冷启动一次磁盘对账 `reconcileDiskUsage`；每 8 次 store 或超 10 分钟的孤立 `.part`/无主 `.meta` 定期清扫；磁盘读写/淘汰/清扫全部在私有串行队列 `com.piliplus.ios6.videoaccelcache.io`，全局 `NSLock` 只保护内存计数与索引；`evictIfNeededOnIO:` 单次目录扫描按 mtime 排序 LRU；入队积压上限 1 MB，丢弃无法连续追加/已封块/超积压的分块（防代理高速下行时排队 NSData 滞留 RSS）；完整覆盖 Range 才回 206 的红线不变。
-- **Stage 1 RSS 159.5 MB 定位**：v1.1.1 为 110.7 MB；Stage 1 引入 `PPVideoAccelCache` 独立 I/O 队列后，代理线程对每条 256 KB 下行 chunk 都 `dispatch_async` 排队，AVPlayer 启动阶段大量乱序 Range 数据无法按连续前缀落盘却被长期保留在队列里，RSS 升至 159.5 MB（`switch5` 第 2→5 增量同步恶化到 22.6 MB）。加 1 MB 在途积压上限 + 入队前用内存索引过滤后：`bugfix` 峰值 74.1 MB（≤125）、`switch5` 峰值 50.5 MB（≤100）、Δ2→5 = 3.4 MB（≤15）。主线程等待：`DETAIL_REBUILD_MS` 由 86.5 ms 降至 16.5 ms（相关推荐分批渲染），`bugfix` 20s 监控主线程最大等待 2 ms（≤16）；锁内无磁盘 I/O 后 200 次 `maxDiskBytes` 读 0.15 ms。
-- **P1-9 看门狗**：`PPPlayerController` 增加 `_seeking`（`seekToTime:` 置 YES、completion 仅清除本次 seek 的代次标记），看门狗在 seek 中跳过补 `play`；监听 `UIApplicationDidEnterBackgroundNotification` 主动 pause 并清 `_wantsPlayback`、停看门狗。
-- **P2-5/P2-6 代理**：`writeHeadersForResponse:noBody:` 对 416/204 写 `Content-Length: 0`（HEAD 保留原长度；416 回填 `Content-Range: bytes */total`）；看门狗对 `_attemptStart/_windowStart/_upstreamBytesReceived/_windowBytes` 全部在 `@synchronized(self)` 内快照。
-- **表情回退**：`PPTheme +emojiText:` 未命中表情码不再剥方括号；含下划线精简为最后一个 `_` 之后的 `[动作]`，否则原样保留 `[名称]`。
-- **P2-4 头像零离屏**：`PPImageCache` 新增 `circularAvatarFromImage:diameter:`/`avatarImageForURLString:diameter:` 后台 CPU 裁剪圆形位图并按 `avatar|直径|URL` 记忆化；`PPImageView -setAvatarURLString:diameter:` 设为 clear/非不透明/无 layer 圆角；动态、搜索用户、我的、空间、评论、详情头像全部迁移。
+**新增功能**
+5. **UP 空间投稿排序**：`PPFeedAPI -spaceVideosWithMid:page:order:error:`（`order=pubdate|click`，传给 `/x/space/wbi/arc/search` 的 WBI 参数）。`PPSpaceViewController` 在 UP 名片区与列表之间新增 32pt 单行头栏：左“投稿 N”（来自 card `archive_count`），右侧 `最新发布` / `最多播放` 两个 44×88pt 按钮直接加在 `self.view` 上（可超出 32pt 条并保持可点）；切换时清空旧列表、重置 `_page/_hasMore/_loadToken`、显示 `PPLoadingOverlayView`，0.35s 防抖后重新拉 card+page1；保留 `-1/-352` 可点重试。真机 `mid=3066511`：`SPACE_REQUEST` 日志 `pubdate:1:0:30, click:1:0:30, pubdate:1:0:30`，切换后列表 30 条刷新。
+6. **搜索默认词一键搜索**：`_searchBar` 宽 `width-58`，右侧粉色文字“搜索”按钮 56×44；遍历 UISearchBar 内部 `UITextField` 设 `enablesReturnKeyAutomatically=NO`。`PPFeedAPI -defaultSearchQueryKeywordWithError:` 优先 `name`（真实关键词），`defaultSearchKeywordWithError:` 保留 `show_name` 用于占位“大家都在搜：…”；`submitSearchFromBar` 在空/全空白输入时自动取真实默认词（再回退 show_name→首条热搜/首条发现词）。真机：`defaultQuery=铁锈`，点按钮与调键盘搜索回调均 `active=铁锈`、结果 20 条且输入框自动填入。
+7. **完整热搜榜单二级页**：新增 `PPHotSearchRankViewController`（+ `PPHotWordCell`），`Makefile` 加入 `Sources/UI/PPHotSearchRankViewController.m`。接口：`https://api.bilibili.com/x/v2/search/trending/ranking?limit=50`，合并 `data.top_list` 到最前（共 51 条：置顶 1 + 列表 50）；行高 44，显示序号（前 3 粉色；置顶行显示“置顶”）、`show_name||keyword`、可选标签文本（`recommend_reason`，否则有 `icon` 显示“热”）。二级页自动恢复粉色导航栏（标题“热搜榜单”），支持下拉刷新、统一 Loading、失败可点重试；点行回调 `onSelectKeyword` 让搜索页立即搜索并 pop。搜索首页的热搜区块保持前 10（`trending/ranking?limit=10`，失败回退 `s.search.bilibili.com/main/hotword`），下方一行“完整榜单 ›”按钮（44pt）；初始页不再挂分页 footer（`updateLayoutForState` 中 idle 时 `tableFooterView=nil`，且 `PPStateFooterView` 空 Idle 不显示）。真机：top10=10、hotRows=11、footer=nil、entry hit=1、rank 页 51 条、navBarShown=1、点击第 3 行词条返回并搜索出 20 条结果。
+8. **搜索发现**：`PPFeedAPI -discoverWordsWithError:` 调 `https://app.bilibili.com/x/v2/search/recommend?build=8430300&channel=master&version=8.43.0&c_locale=zh_CN&mobi_app=android&platform=android&s_locale=zh_CN&from=2`（App UA、gzip，全量 NSNull/类型防御），解析 `data.list[].keyword/show_name/title`。搜索首页三段式：搜索历史（仅有历史时；44pt 头栏右侧“清空”）→ 搜索发现（44pt 头栏：左“搜索发现”、右“换一换”；2 列文本标签行，每格 44pt 高 UIButton、clear 背景无离屏）→ B站热搜前 10 + 完整榜单按钮；`tableView.contentInset.bottom=49`。`换一换` 再次请求，若服务端返回相同顺序则对半轮转保证内容变化。真机：12 个发现词两列渲染、`换一换` 后首词 喵仙人OVO→白银之城（请求 1→2、refresh 0→1）、点首词搜索出 20 条结果。
 
-## 2. 已验证基线（v1.2.0 真机实测，证据 `.theos/evidence/v1.2.0/`）
-- `v120` 41/41 PASS：竖屏详情 320×250 与下方重排、竖屏全屏正向 320×480 不旋转、竖屏全屏清晰度菜单正向居中 (160,240)、退出还原、原地连播切回横屏 320×180、HUD 标签全 clear 无重叠、全屏图标中点 alpha 非零计数 0、看门狗 seek/后台、我的页清理、5 个粉色开关独立持久化与旧键迁移、推荐双列/排行单列即时生效、默认 360P/256 MB/128 MB、表情回退、头像圆形位图与零 layer 圆角、缓存 7 项记账/无锁 I/O。
-- `bugfix` 19/19 PASS：drops=0、max_main_wait=2 ms、peak_rss=74.1 MB、4 控件全部可点、无倍速按钮/ivar/selector/长按。
-- `switch5` 9/9 PASS：RSS 32.3→42.4→47.2→48.7→50.5 MB，峰值 50.5 MB，Δ2→5=3.4 MB，栈深 2→1，active=0。
-- `hotstart` 7/7 PASS：冷 1824 ms / 热 1080 ms（≤2 s）。
-- `failover` 6/6 PASS：注入首路线失败后 5142 ms 切到 Route A（≤8 s，attempts=2）。
-- `v111` 12/12 PASS：proxy created=1/dealloc=1/live=0；测速 stream 已释放；账号通知 4 次、`@anonymous`/`1001` 哨兵正确。
-- `p1` 21/21 PASS；`screens` 7/7 PASS（18 张截图，含 `04b` HUD、`10b` 按频道开关、`11/12/12b` 竖屏详情/全屏/清晰度菜单、`13/14` 推荐双列与排行单列）。
-- CrashReporter：最终验收全部模式新增 0。开发迭代第 1 次运行曾出现 1 条 SIGABRT（`AVPlayerItem.tracks` 在 iOS 6 实为 `AVPlayerItemTrack`，已改为 `assetTrack` 并加 `@try` 防护），修复后未再复现。
+## 2. 已验证基线（v1.2.1 真机实测，证据 `.theos/evidence/v1.2.1/`）
+- `v121` **34/34 PASS**（详见 `docs/BENCHMARKS_AND_RELEASE.md` §4）。
+- `bugfix` **19/19 PASS**：`samples=50 drops=0 unrecovered=0 max_main_wait_ms=2 peak_rss_mb=77.8`（目标 ≤125 MB / ≤16 ms）；`BUGFIX_SPEED_REMOVED button=1 selector=0 longPress=0 titles=360P actual_rate=1.00`；`DETAIL_REBUILD_MS` 最大 37.5 ms（初次 40 条相关回填，发生在起播前，非播放中主线程等待）。
+- `switch5` **9/9 PASS**：`first=33.1 second=49.7 last=54.2 peak=54.2 delta2to5=4.6 depth_last=2 depth_after=1 active=0`（峰值 ≤100 MB、Δ2→5 ≤15 MB）。
+- `v120` **41/41 PASS**（竖屏/HUD/图标/频道排版/缓存记账等基线回归；其中 emoji 断言更新为 v1.2.1 去表情码口径）。
+- `p1` 21/21；`v111` 12/12（created=1/dealloc=1/live=0、speed stream released、通知/哨兵正确）；`hotstart` 7/7（冷 1829 ms / 热 1306 ms）；`failover` 6/6（1830 ms，Route A，attempts=2）；`screens` 7/7（24 张截图）。
+- CrashReporter：最终验收全部模式新增 0（`.theos/evidence/v1.2.1/` device 文件中 2026-12-18 仅 `PiliPlusIOS6_2026-12-18-051400_iPhone.plist`，为 v1.2.0 开发迭代遗留的旧记录）。
 
-## 3. 下一轮待展开
-- 直播 PoC（暂缓，需先改 `docs/FEATURE_SCOPE.md` 并经用户同意）。
-- 人工手测：物理手势、完整播完自动连播、弱网/断网恢复、TV 扫码过期路径、横竖屏混合分P真实切换（当前分 P 判定已由单元式构造字典验证，真实多分 P 样本待补）。
-- 可选：长稳 60 分钟压测；`switch5` 多轮均值统计（单次 RSS 受系统页缓存波动影响）。
+## 3. 下一轮待展开 / 已知事项
+- 直播 PoC（继续延后，需先改 `docs/FEATURE_SCOPE.md` 并经用户同意）。
+- 人工手测：物理手势、完整播完自动连播、弱网/断网恢复、TV 扫码过期路径、横竖屏混合分 P 真实切换。
+- 搜索接口与空间接口均为 B 站匿名限流敏感接口（偶发 -352/-412），现有 UI 均保留可点击重试；`v121` 选词/空间样本可能随线上热榜变化（测试只断言条数/交互/一致性与 >10 等稳定性质）。
+- `screens` 属证据抓取模式，受首页推荐流内容影响每次样本视频不同；04c 截图要求 `SCREENS_QUALITY_SWITCH switched720=1` 且样例已核对。
 
 ## 4. 红线
 - 不改 `LegacyNetworkKit`、其他子项目、`/mnt/d/workspace/flutter/`；不打印凭据；不 `git push --force`；不关机（除用户明确要求）。
-- 代码改动前先 `git status --short`；`.theos/`、`packages/`、截图、日志、`.deb` 严禁入 Git。
+- 代码改动前先 `git status --short`；`.theos/`、`packages/`、截图、日志、`.deb`、`evidence/` 严禁入 Git。
+- 不读取/覆盖/删除手机上的 `PPAccounts.plist` 内容；只允许核对元数据/哈希。
 
 ## 5. 文档索引
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)

@@ -84,6 +84,7 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     UIButton *_backButton;
     UILabel *_overlayTitleLabel;
     UIButton *_qualityButton;
+    PPQualityMenuView *_qualityMenu;
     UIButton *_playButton;
     UISlider *_slider;
     UILabel *_currentLabel;
@@ -340,6 +341,7 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     [_backButton setImage:[UIImage imageNamed:@"player_back_white"] forState:UIControlStateNormal];
     [_backButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     _backButton.titleLabel.font = [PPTheme fontOfSize:11.0];
+    _backButton.backgroundColor = [UIColor clearColor];
     [_backButton addTarget:self action:@selector(backTapped:) forControlEvents:UIControlEventTouchUpInside];
     [_topBar addSubview:_backButton];
     _overlayTitleLabel = [PPTheme labelWithFrame:CGRectZero font:[PPTheme boldFontOfSize:12.0] color:[UIColor whiteColor]];
@@ -350,21 +352,18 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     _qualityButton.titleLabel.font = [PPTheme fontOfSize:11.0];
     _qualityButton.backgroundColor = [UIColor clearColor];
     [_qualityButton addTarget:self action:@selector(selectQuality:) forControlEvents:UIControlEventTouchUpInside];
-    // 44 pt hit area; the visible pill is drawn by an inset background view.
-    UIView *qualityPill = [[UIView alloc] initWithFrame:CGRectMake(0.0, 9.0, 64.0, 26.0)];
-    qualityPill.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.5];
-    qualityPill.userInteractionEnabled = NO;
-    qualityPill.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    [_qualityButton addSubview:qualityPill];
+    // v1.2.1: no translucent rectangle/pill behind player buttons. Every control
+    // uses clearColor exactly like the top-left back chevron and sits directly
+    // on the pre-rendered dark gradient scrim. The 44 pt hit area is unchanged.
     [_topBar addSubview:_qualityButton];
     // v1.2.0: the 1.0x speed button was removed entirely; the freed top-right
-    // width goes to the video title and the quality pill.
+    // width goes to the video title and the quality button.
 
     _playButton = [UIButton buttonWithType:UIButtonTypeCustom];
     [_playButton setImage:[UIImage imageNamed:@"player_play_white"] forState:UIControlStateNormal];
     [_playButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     _playButton.titleLabel.font = [PPTheme fontOfSize:10.5];
-    _playButton.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.5];
+    _playButton.backgroundColor = [UIColor clearColor];
     [_playButton addTarget:self action:@selector(togglePlayPause:) forControlEvents:UIControlEventTouchUpInside];
     [_bottomBar addSubview:_playButton];
     _currentLabel = [PPTheme labelWithFrame:CGRectZero font:[PPTheme fontOfSize:10.5] color:[UIColor whiteColor]];
@@ -388,7 +387,7 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     [_fullscreenButton setImage:[UIImage imageNamed:@"player_fullscreen_white"] forState:UIControlStateNormal];
     [_fullscreenButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     _fullscreenButton.titleLabel.font = [PPTheme fontOfSize:10.5];
-    _fullscreenButton.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.5];
+    _fullscreenButton.backgroundColor = [UIColor clearColor];
     [_fullscreenButton addTarget:self action:@selector(toggleFullscreen:) forControlEvents:UIControlEventTouchUpInside];
     [_bottomBar addSubview:_fullscreenButton];
     [self layoutPlayerControlsForSize:_portraitPlayerSize];
@@ -404,7 +403,7 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     _backButton.frame = CGRectMake(2.0, 0.0, 44.0, 44.0);
     // v1.2.0: no speed button - title gets the width up to the quality pill.
     _overlayTitleLabel.frame = CGRectMake(50.0, 11.0, w - 50.0 - 72.0, 22.0);
-    // v1.2.0: 44 pt tall hit areas (visual pill stays 26 pt via background view inset).
+    // v1.2.0/v1.2.1: 44 pt tall hit areas; no background pill.
     _qualityButton.frame = CGRectMake(w - 68.0, 0.0, 64.0, 44.0);
     _playButton.frame = CGRectMake(2.0, 0.0, 44.0, 44.0);
     _currentLabel.frame = CGRectMake(50.0, 14.0, 34.0, 16.0);
@@ -1126,9 +1125,19 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     }];
     NSInteger current = _currentRoute.quality > 0 ? _currentRoute.quality : _selectedQN;
     [self showControls];
+    // v1.2.1: only one quality menu may be visible at a time.
+    if (_qualityMenu != nil) {
+        [_qualityMenu removeFromSuperview];
+        _qualityMenu = nil;
+    }
     PPQualityMenuView *menu = [[PPQualityMenuView alloc] initWithQualities:quals current:current];
     __weak PPVideoDetailViewController *weakSelf = self;
     menu.onSelect = ^(NSInteger qn) { [weakSelf switchQualityToQN:qn]; };
+    menu.onDismiss = ^{
+        PPVideoDetailViewController *ss = weakSelf;
+        if (ss != nil) ss->_qualityMenu = nil;
+    };
+    _qualityMenu = menu;
     // v1.2.0 (P1-7): in landscape fullscreen the menu must live in the rotated
     // overlay coordinate space so its text is upright and hit-testing is exact.
     if (_isFullscreenMode && _fullscreenOverlay != nil) {

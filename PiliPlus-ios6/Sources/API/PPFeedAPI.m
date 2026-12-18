@@ -4,6 +4,17 @@
 #import "PPWbiSigner.h"
 #import "PPQueryCodec.h"
 
+#ifdef ENABLE_AUTOTEST
+#import "PPAutotestLog.h"
+static NSMutableArray *gPPSpaceOrderLog = nil;
+static void PPSpaceOrderLog(NSString *entry) {
+    @synchronized([PPFeedAPI class]) {
+        if (gPPSpaceOrderLog == nil) gPPSpaceOrderLog = [[NSMutableArray alloc] init];
+        [gPPSpaceOrderLog addObject:entry];
+    }
+}
+#endif
+
 static NSString *PPFeedString(id value) {
     if ([value isKindOfClass:[NSString class]]) return value;
     if ([value isKindOfClass:[NSNumber class]]) return [value stringValue];
@@ -141,6 +152,23 @@ static NSString *PPFeedCleanTitle(NSString *rawTitle) {
 }
 @end
 
+@interface PPFeedHotWord ()
+@property (nonatomic, assign, readwrite) NSInteger rank;
+@property (nonatomic, copy, readwrite) NSString *keyword;
+@property (nonatomic, copy, readwrite) NSString *showName;
+@property (nonatomic, copy, readwrite) NSString *tagText;
+@property (nonatomic, assign, readwrite) BOOL isTop;
+@end
+@implementation PPFeedHotWord
+@end
+
+@interface PPFeedDiscoverWord ()
+@property (nonatomic, copy, readwrite) NSString *keyword;
+@property (nonatomic, copy, readwrite) NSString *showName;
+@property (nonatomic, copy, readwrite) NSString *reasonText;
+@end
+@implementation PPFeedDiscoverWord
+@end
 @implementation PPFeedAPI
 + (instancetype)sharedAPI {
     static PPFeedAPI *sharedAPI = nil;
@@ -474,10 +502,17 @@ static NSString *PPFeedCleanTitle(NSString *rawTitle) {
 }
 
 - (PPFeedPageResult *)spaceVideosWithMid:(long long)mid page:(NSInteger)page error:(NSError **)error {
+    return [self spaceVideosWithMid:mid page:page order:@"pubdate" error:error];
+}
+
+// v1.2.1: bilibili space archive listing with explicit sort order:
+// `/x/space/wbi/arc/search` WBI-signed, order=pubdate (最新发布) or click (最多播放).
+- (PPFeedPageResult *)spaceVideosWithMid:(long long)mid page:(NSInteger)page order:(NSString *)order error:(NSError **)error {
+    NSString *useOrder = ([order isEqualToString:@"click"] || [order isEqualToString:@"stow"]) ? order : @"pubdate";
     NSError *signError = nil;
     NSDictionary *params = [[PPWbiSigner sharedSigner] signedParametersForParameters:@{
         @"mid": @(mid), @"ps": @30, @"tid": @0, @"pn": @(page), @"keyword": @"",
-        @"order": @"pubdate", @"platform": @"web", @"web_location": @333.1387,
+        @"order": useOrder, @"platform": @"web", @"web_location": @333.1387,
         @"order_avoided": @"true", @"dm_img_list": @"[]",
         @"dm_img_str": PPRandomBase64String(16, 64),
         @"dm_cover_img_str": PPRandomBase64String(32, 128),
@@ -504,8 +539,28 @@ static NSString *PPFeedCleanTitle(NSString *rawTitle) {
     PPFeedPageResult *result = [self pageResultWithJSON:json status:status rawItems:rawItems searchShape:YES];
     if (requestError != nil) result.apiCode = -1;
     if (error != NULL) *error = requestError;
+#ifdef ENABLE_AUTOTEST
+    {
+        NSString *entry = [NSString stringWithFormat:@"%@:%ld:%ld:%ld", useOrder, (long)page, (long)result.apiCode, (long)[result.items count]];
+        PPSpaceOrderLog(entry);
+        PPATLogAppend([NSString stringWithFormat:@"[%.3f] SPACE_REQUEST mid=%lld order=%@ pn=%ld code=%ld count=%lu http=%ld\n", [[NSDate date] timeIntervalSince1970], mid, useOrder, (long)page, (long)result.apiCode, (unsigned long)[result.items count], (long)status]);
+    }
+#endif
     return result;
 }
+
+#ifdef ENABLE_AUTOTEST
++ (NSArray *)ppAutotestSpaceOrderLog {
+    @synchronized([PPFeedAPI class]) {
+        return gPPSpaceOrderLog != nil ? [gPPSpaceOrderLog copy] : @[];
+    }
+}
++ (void)ppAutotestResetSpaceOrderLog {
+    @synchronized([PPFeedAPI class]) {
+        [gPPSpaceOrderLog removeAllObjects];
+    }
+}
+#endif
 
 - (NSDictionary *)cardDictionaryForMid:(long long)mid error:(NSError **)error {
     if (mid <= 0) return nil;
@@ -607,7 +662,7 @@ static NSString *PPFeedCleanTitle(NSString *rawTitle) {
     return [words copy];
 }
 
-- (NSString *)defaultSearchKeywordWithError:(NSError **)error {
+static NSDictionary *PPFeedFetchDefaultWordInfo(NSError **error) {
     NSError *signError = nil;
     NSDictionary *params = [[PPWbiSigner sharedSigner] signedParametersForParameters:@{} error:&signError];
     if (params == nil) {
@@ -628,10 +683,148 @@ static NSString *PPFeedCleanTitle(NSString *rawTitle) {
     }
     NSDictionary *data = [json objectForKey:@"data"];
     if (![data isKindOfClass:[NSDictionary class]]) return nil;
+    return data;
+}
+
+// Display hint ("大家都在搜：<show_name>"): prefers show_name.
+- (NSString *)defaultSearchKeywordWithError:(NSError **)error {
+    NSDictionary *data = PPFeedFetchDefaultWordInfo(error);
     for (NSString *key in @[@"show_name", @"name", @"word", @"keyword"]) {
         NSString *value = PPFeedString([data objectForKey:key]);
         if ([value length] > 0) return value;
     }
     return nil;
+}
+
+// v1.2.1: the real keyword to submit when the search box is empty. Prefers
+// `name` (the canonical keyword), `show_name` as a fallback.
+- (NSString *)defaultSearchQueryKeywordWithError:(NSError **)error {
+    NSDictionary *data = PPFeedFetchDefaultWordInfo(error);
+    for (NSString *key in @[@"name", @"show_name", @"word", @"keyword"]) {
+        NSString *value = PPFeedString([data objectForKey:key]);
+        if ([value length] > 0) return value;
+    }
+    return nil;
+}
+
+#pragma mark - v1.2.1 hot-search ranking / search discovery
+
+
+// v1.2.1: GET https://api.bilibili.com/x/v2/search/trending/ranking?limit=N
+// response { code, data: { list: [{position, keyword, show_name, icon, recommend_reason, ...}],
+//                          top_list: [...] } }  (same endpoint the original PiliPlus
+// SearchHttp.searchTrending uses; limit=10 for the search landing page and
+// limit=50 + top_list for the full "热搜榜单" page).
+- (NSArray *)hotSearchWordsWithLimit:(NSInteger)limit includeTop:(BOOL)includeTop error:(NSError **)error {
+    NSInteger lim = limit > 0 ? limit : 50;
+    if (lim > 50) lim = 50;
+    NSString *url = [NSString stringWithFormat:@"https://api.bilibili.com/x/v2/search/trending/ranking?limit=%ld", (long)lim];
+    NSInteger status = -1;
+    NSError *requestError = nil;
+    id json = [[PPNetworkClient sharedClient] GETJSONSynchronousURL:url
+                                                        parameters:nil
+                                                              kind:PPNetworkRequestKindWeb
+                                                      extraHeaders:@{@"Referer": @"https://www.bilibili.com/"}
+                                                           timeout:12.0
+                                                        statusCode:&status
+                                                             error:&requestError];
+    if (error != NULL) *error = requestError;
+    if (requestError != nil || ![json isKindOfClass:[NSDictionary class]]) return @[];
+    NSDictionary *root = (NSDictionary *)json;
+    if (PPFeedInteger([root objectForKey:@"code"]) != 0) return @[];
+    id data = [root objectForKey:@"data"];
+    if (![data isKindOfClass:[NSDictionary class]]) return @[];
+    NSMutableArray *result = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    NSArray *topList = includeTop ? [data objectForKey:@"top_list"] : nil;
+    NSArray *list = [data objectForKey:@"list"];
+    for (NSArray *batch in @[[topList isKindOfClass:[NSArray class]] ? topList : @[], [list isKindOfClass:[NSArray class]] ? list : @[]]) {
+        BOOL isTopBatch = (batch == topList);
+        for (id raw in batch) {
+            if (![raw isKindOfClass:[NSDictionary class]]) continue;
+            NSDictionary *item = (NSDictionary *)raw;
+            NSString *keyword = PPFeedString([item objectForKey:@"keyword"]);
+            if ([keyword length] == 0) keyword = PPFeedString([item objectForKey:@"show_name"]);
+            if ([keyword length] == 0 || [seen containsObject:keyword]) continue;
+            [seen addObject:keyword];
+            PPFeedHotWord *word = [[PPFeedHotWord alloc] init];
+            NSString *showName = PPFeedString([item objectForKey:@"show_name"]);
+            word.keyword = keyword;
+            word.showName = [showName length] > 0 ? showName : keyword;
+            id reason = [item objectForKey:@"recommend_reason"];
+            NSString *tag = [reason isKindOfClass:[NSString class]] ? [(NSString *)reason stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
+            NSString *icon = PPFeedString([item objectForKey:@"icon"]);
+            if ([tag length] == 0 && [icon length] > 0) tag = @"热";
+            word.tagText = tag;
+            word.isTop = isTopBatch;
+            [result addObject:word];
+        }
+    }
+    NSInteger rank = 1;
+    for (PPFeedHotWord *word in result) word.rank = rank++;
+    // Fallback for the landing page list only: if the trending-ranking endpoint
+    // fails, reuse the classic hotword feed so the search home still has words.
+    if ([result count] == 0 && !includeTop) {
+        NSError *legacyError = nil;
+        NSArray *legacy = [self hotWordsWithError:&legacyError];
+        NSInteger legacyRank = 1;
+        for (NSString *word in legacy) {
+            if (![word isKindOfClass:[NSString class]] || [word length] == 0) continue;
+            PPFeedHotWord *item = [[PPFeedHotWord alloc] init];
+            item.keyword = word;
+            item.showName = word;
+            item.tagText = @"";
+            item.isTop = NO;
+            item.rank = legacyRank++;
+            [result addObject:item];
+        }
+        if (error != NULL && [result count] > 0) *error = nil;
+    }
+    return [result copy];
+}
+
+// v1.2.1: search discovery. Same endpoint the original PiliPlus calls
+// ("searchRecommend" => https://app.bilibili.com/x/v2/search/recommend with
+// the android app parameters); response data.list[].keyword / show_name / title.
+- (NSArray *)discoverWordsWithError:(NSError **)error {
+    NSString *url = @"https://app.bilibili.com/x/v2/search/recommend?build=8430300&channel=master&version=8.43.0&c_locale=zh_CN&mobi_app=android&platform=android&s_locale=zh_CN&from=2";
+    NSInteger status = -1;
+    NSError *requestError = nil;
+    id json = [[PPNetworkClient sharedClient] GETJSONSynchronousURL:url
+                                                        parameters:nil
+                                                              kind:PPNetworkRequestKindApp
+                                                      extraHeaders:@{@"Referer": @"https://www.bilibili.com/"}
+                                                           timeout:12.0
+                                                        statusCode:&status
+                                                             error:&requestError];
+    if (error != NULL) *error = requestError;
+    if (requestError != nil || ![json isKindOfClass:[NSDictionary class]]) return @[];
+    NSDictionary *root = (NSDictionary *)json;
+    if (PPFeedInteger([root objectForKey:@"code"]) != 0) return @[];
+    NSDictionary *data = [root objectForKey:@"data"];
+    if (![data isKindOfClass:[NSDictionary class]]) return @[];
+    NSArray *list = [data objectForKey:@"list"];
+    if (![list isKindOfClass:[NSArray class]]) return @[];
+    NSMutableArray *result = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    for (id raw in list) {
+        if (![raw isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *item = (NSDictionary *)raw;
+        NSString *keyword = PPFeedString([item objectForKey:@"keyword"]);
+        if ([keyword length] == 0) keyword = PPFeedString([item objectForKey:@"show_name"]);
+        if ([keyword length] == 0) keyword = PPFeedString([item objectForKey:@"title"]);
+        if ([keyword length] == 0 || [seen containsObject:keyword]) continue;
+        [seen addObject:keyword];
+        PPFeedDiscoverWord *word = [[PPFeedDiscoverWord alloc] init];
+        NSString *showName = PPFeedString([item objectForKey:@"show_name"]);
+        if ([showName length] == 0) showName = PPFeedString([item objectForKey:@"title"]);
+        word.keyword = keyword;
+        word.showName = [showName length] > 0 ? showName : keyword;
+        id reason = [item objectForKey:@"reason"];
+        if (![reason isKindOfClass:[NSString class]]) reason = [item objectForKey:@"recommend_reason"];
+        word.reasonText = [reason isKindOfClass:[NSString class]] ? reason : @"";
+        [result addObject:word];
+    }
+    return [result copy];
 }
 @end

@@ -28,6 +28,10 @@
 #import "PPPlayerStatusHUD.h"
 #import "PPImageView.h"
 #import "PPSpaceViewController.h"
+#import "PPReplyAPI.h"
+#import "PPHotSearchRankViewController.h"
+#import "PPStateFooterView.h"
+#import "PPLoadingOverlayView.h"
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
@@ -42,6 +46,15 @@
 - (void)exitFullscreen;
 - (void)selectQuality:(id)sender;
 + (void)setForceFirstRouteFailure:(BOOL)value;
+@end
+
+@interface PPSearchViewController (PPV121SearchTest)
+- (void)searchForIdleState;
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar;
+@end
+
+@interface PPReplyItem (PPV121Test)
+- (instancetype)initWithDictionary:(NSDictionary *)raw;
 @end
 
 @interface PPVideoViewInfo (PPV120Test)
@@ -571,6 +584,24 @@ static BOOL PPBKSaveRotatedLandscape(NSString *name) {
             PPPlayerStatusHUD *hud = [detail valueForKey:@"_statusHUD"];
             [hud hide];
         });
+        // v1.2.1: real 360P -> 720P switch through the on-screen menu, then capture
+        // the player without translucent button backgrounds.
+        [self tapDetailButton:@"_qualityButton" detail:detail];
+        [NSThread sleepForTimeInterval:0.35];
+        __block BOOL menuRowSent = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UIWindow *kw = [[UIApplication sharedApplication] keyWindow];
+            PPQualityMenuView *menu = nil;
+            for (UIView *v in kw.subviews) if ([v isKindOfClass:[PPQualityMenuView class]]) { menu = (PPQualityMenuView *)v; break; }
+            for (UIView *v in menu.subviews) for (UIView *b in v.subviews) if ([b isKindOfClass:[UIButton class]] && ((UIButton *)b).tag == 64) { [(UIButton *)b sendActionsForControlEvents:UIControlEventTouchUpInside]; menuRowSent = YES; }
+        });
+        BOOL sw720 = [self waitUntil:^BOOL{ return (detail.playerReady && [detail.displayedQualityLabel isEqualToString:@"720P"] && [[detail valueForKey:@"_currentRoute"] quality] == 64); } timeout:45.0];
+        PPBKLog(@"SCREENS_QUALITY_SWITCH menuRowSent=%d switched720=%d label=%@", menuRowSent ? 1 : 0, sw720 ? 1 : 0, detail.displayedQualityLabel);
+        [self waitUntil:^BOOL{ return ([self actualRateOfDetail:detail] > 0.5f); } timeout:6.0];
+        [NSThread sleepForTimeInterval:0.6];
+        dispatch_sync(dispatch_get_main_queue(), ^{ [self showControlsOfDetail:detail]; });
+        [NSThread sleepForTimeInterval:0.6];
+        PPBKSaveScreen(@"04c_video_720p_nopill");
         __block UISegmentedControl *commentSegment = nil;
         dispatch_sync(dispatch_get_main_queue(), ^{
             id segmentObject = [detail valueForKey:@"_segment"];
@@ -690,6 +721,14 @@ static BOOL PPBKSaveRotatedLandscape(NSString *name) {
     });
     [NSThread sleepForTimeInterval:3.5];
     PPBKSaveScreen(@"09_history");
+    // v1.2.1: 稍后再看 (watch later) real account list
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        UINavigationController *nav = (UINavigationController *)[root.viewControllers objectAtIndex:3];
+        [nav popToRootViewControllerAnimated:NO];
+        [nav pushViewController:[[PPUserVideoListViewController alloc] initWithKind:PPUserVideoListKindToView folderID:0 folderTitle:@""] animated:NO];
+    });
+    [NSThread sleepForTimeInterval:4.0];
+    PPBKSaveScreen(@"15_watch_later");
     dispatch_sync(dispatch_get_main_queue(), ^{
         UINavigationController *nav = (UINavigationController *)[root.viewControllers objectAtIndex:3];
         [nav popToRootViewControllerAnimated:NO];
@@ -711,6 +750,68 @@ static BOOL PPBKSaveRotatedLandscape(NSString *name) {
         [nav popToRootViewControllerAnimated:NO];
         root.selectedIndex = 0;
     });
+    // v1.2.1: search landing (大家都在搜 + 搜索按钮 / 搜索发现 / 热搜前10 + 完整榜单)
+    dispatch_sync(dispatch_get_main_queue(), ^{ root.selectedIndex = 1; });
+    UINavigationController *sNav = (UINavigationController *)[root.viewControllers objectAtIndex:1];
+    __block PPSearchViewController *sVC = (PPSearchViewController *)[sNav.viewControllers objectAtIndex:0];
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        UISearchBar *bar = [sVC valueForKey:@"_searchBar"];
+        bar.text = @"";
+        [sVC performSelector:@selector(searchForIdleState)];
+        // compact landing shot: clear local search history so history rows do not
+        // push 搜索发现 below the fold (history section itself is covered in v120 evidence).
+        [sVC performSelector:@selector(clearHistoryTapped)];
+    });
+    [self waitUntil:^BOOL{ return ([sVC defaultQueryKeyword].length > 0 && sVC.hotWordCount >= 10 && sVC.discoverWordCount > 0); } timeout:25.0];
+    [NSThread sleepForTimeInterval:0.8];
+    PPBKSaveScreen(@"16_search_home_landing_top");
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        UITableView *tv = [sVC valueForKey:@"_tableView"];
+        NSInteger sections = [tv numberOfSections];
+        if (sections > 0) {
+            NSInteger rowsLast = [tv.dataSource tableView:tv numberOfRowsInSection:sections - 1];
+            if (rowsLast > 0) [tv scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:rowsLast - 1 inSection:sections - 1] atScrollPosition:UITableViewScrollPositionBottom animated:NO];
+        }
+    });
+    [NSThread sleepForTimeInterval:0.6];
+    PPBKSaveScreen(@"16b_search_home_hot_top10");
+    PPBKLog(@"SCREENS_SEARCH_HOME hot=%ld discover=%ld default=%@", (long)sVC.hotWordCount, (long)sVC.discoverWordCount, sVC.defaultQueryKeyword ?: @"-");
+    __block UIButton *rankEntry = nil;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        UITableView *tv = [sVC valueForKey:@"_tableView"];
+        rankEntry = [self ppV121FindButtonWithTitle:@"完整榜单" inView:tv];
+        if (rankEntry != nil) [rankEntry sendActionsForControlEvents:UIControlEventTouchUpInside];
+    });
+    [NSThread sleepForTimeInterval:0.6];
+    __block PPHotSearchRankViewController *rankVC = nil;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        if ([sNav.topViewController isKindOfClass:[PPHotSearchRankViewController class]]) rankVC = (PPHotSearchRankViewController *)sNav.topViewController;
+    });
+    if (rankVC != nil) {
+        [self waitUntil:^BOOL{ return (rankVC.loadedItemCount > 10 && [[rankVC valueForKey:@"_loading"] boolValue] == NO); } timeout:25.0];
+        [NSThread sleepForTimeInterval:0.6];
+        PPBKSaveScreen(@"17_hot_rank");
+        PPBKLog(@"SCREENS_HOT_RANK count=%ld", (long)rankVC.loadedItemCount);
+        dispatch_sync(dispatch_get_main_queue(), ^{ [sNav popToRootViewControllerAnimated:NO]; [sVC performSelector:@selector(searchForIdleState)]; });
+    }
+    // v1.2.1: UP space sort header (最新发布 / 最多播放)
+    dispatch_sync(dispatch_get_main_queue(), ^{ root.selectedIndex = 0; });
+    UINavigationController *hNav = (UINavigationController *)[root.viewControllers objectAtIndex:0];
+    __block PPSpaceViewController *sSpace = [[PPSpaceViewController alloc] initWithMid:3066511];
+    dispatch_sync(dispatch_get_main_queue(), ^{ [hNav pushViewController:sSpace animated:NO]; });
+    BOOL sSpaceLoaded = [self waitUntil:^BOOL{ return (sSpace.loadedItemCount > 0); } timeout:25.0];
+    if (!sSpaceLoaded) { dispatch_sync(dispatch_get_main_queue(), ^{ [sSpace performSelector:@selector(loadCardAndFirstPage)]; }); sSpaceLoaded = [self waitUntil:^BOOL{ return (sSpace.loadedItemCount > 0); } timeout:25.0]; }
+    if (sSpaceLoaded) {
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UIButton *cb = [sSpace valueForKey:@"_clickButton"];
+            [cb sendActionsForControlEvents:UIControlEventTouchUpInside];
+        });
+        [self waitUntil:^BOOL{ return ([sSpace.currentSortOrder isEqualToString:@"click"] && sSpace.loadedItemCount > 0 && [[sSpace valueForKey:@"_loading"] boolValue] == NO); } timeout:30.0];
+        [NSThread sleepForTimeInterval:0.8];
+        PPBKSaveScreen(@"18_space_sort_click");
+        PPBKLog(@"SCREENS_SPACE_SORT order=%@ items=%ld", sSpace.currentSortOrder, (long)sSpace.loadedItemCount);
+    }
+    dispatch_sync(dispatch_get_main_queue(), ^{ [hNav popToRootViewControllerAnimated:NO]; root.selectedIndex = 0; });
     [prefs setDoubleColumn:oldDouble forChannel:PPLayoutChannelRecommend];
     [NSThread sleepForTimeInterval:0.5];
     NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:PPShotDirectory error:NULL];
@@ -1547,14 +1648,13 @@ static BOOL PPBKSaveRotatedLandscape(NSString *name) {
         __block PPVideoDetailViewController *defaultDetail = [[PPVideoDetailViewController alloc] initWithBVID:@"BV16EmUz3EH1"];
         [runner check:@"v120_new_detail_uses_360p_default" condition:([defaultDetail.displayedQualityLabel length] == 0 && [[defaultDetail valueForKey:@"_selectedQN"] integerValue] == 16) detail:[NSString stringWithFormat:@"selectedQN=%ld", (long)[[defaultDetail valueForKey:@"_selectedQN"] integerValue]]];
 
-        // ---------- 5. Emoji fallback: keep brackets, underscore -> [action] ----------
-        NSString *e1 = [PPTheme emojiText:@"[星瞳-表情包_好欸好欸]"];
-        NSString *e2 = [PPTheme emojiText:@"[未知名表情]"];
-        NSString *e3 = [PPTheme emojiText:@"[笑哭]"];
-        NSString *e4 = [PPTheme emojiText:@"前[某表情]后 [热词系列_知识增加]"];
-        BOOL emojiOK = ([e1 isEqualToString:@"[好欸好欸]"] && [e2 isEqualToString:@"[未知名表情]"] && ![e3 isEqualToString:@"[笑哭]"] && [e3 rangeOfString:@"["].location == NSNotFound && [e4 isEqualToString:@"前[某表情]后 📚"]);
-        [runner check:@"v120_emoji_fallback_keeps_brackets_and_shortens_action" condition:emojiOK detail:[NSString stringWithFormat:@"e1=%@ e2=%@ e3=%@ e4=%@", e1, e2, e3, e4]];
-        PPBKLog(@"V120_EMOJI e1=%@ e2=%@ e3=%@ e4=%@", e1, e2, e3, e4);
+        // ---------- 5. (v1.2.1 update) comment emote codes are removed at parse time; PPTheme no longer maps ----------
+        NSString *e1 = PPCleanCommentMessage(@"[星瞳-表情包_好欸好欸]", nil);
+        NSString *e2 = PPCleanCommentMessage(@"前[某表情]后 [热词系列_知识增加]", nil);
+        NSString *e3 = PPCleanCommentMessage(@"[笑哭] 好看", nil);
+        BOOL emojiOK = ([e1 isEqualToString:@"（仅表情）"] && [e2 isEqualToString:@"前[某表情]后"] && [e3 isEqualToString:@"好看"] && ![PPTheme respondsToSelector:@selector(emojiText:)]);
+        [runner check:@"v120_emoji_fallback_keeps_brackets_and_shortens_action" condition:emojiOK detail:[NSString stringWithFormat:@"e1=%@ e2=%@ e3=%@ themeMapperRemoved=%d", e1, e2, e3, ![PPTheme respondsToSelector:@selector(emojiText:)] ? 1 : 0]];
+        PPBKLog(@"V120_EMOJI e1=%@ e2=%@ e3=%@", e1, e2, e3);
 
         // ---------- 6. Avatars: pre-clipped circular bitmap, no layer cornerRadius/masksToBounds ----------
         PPImageCache *imageCache = [PPImageCache sharedCache];
@@ -1641,6 +1741,678 @@ static BOOL PPBKSaveRotatedLandscape(NSString *name) {
     } @catch (NSException *exception) {
         [runner check:@"v120_uncaught_exception" condition:NO detail:[NSString stringWithFormat:@"%@ %@", [exception name], [exception reason]]];
         PPBKLog(@"V120_EXCEPTION %@ %@", [exception name], [exception reason]);
+    }
+}
+
+#pragma mark - v1.2.1 targeted acceptance (v121 mode)
+
+- (UIView *)ppV121NearestMenuInHost:(UIView *)host {
+    if (host == nil) return nil;
+    for (UIView *v in host.subviews) if ([v isKindOfClass:[PPQualityMenuView class]]) return v;
+    return nil;
+}
+
+- (UIButton *)ppV121QualityRow:(NSInteger)qn inMenu:(UIView *)menu {
+    if (menu == nil) return nil;
+    for (UIView *v in menu.subviews) {
+        for (UIView *b in v.subviews) {
+            if ([b isKindOfClass:[UIButton class]] && ((UIButton *)b).tag == qn) return (UIButton *)b;
+        }
+    }
+    return nil;
+}
+
+- (UIButton *)ppV121FindButtonWithTitle:(NSString *)title inView:(UIView *)view {
+    for (UIView *v in view.subviews) {
+        if ([v isKindOfClass:[UIButton class]]) {
+            NSString *t = [(UIButton *)v titleForState:UIControlStateNormal];
+            if (t != nil && [t rangeOfString:title].location != NSNotFound) return (UIButton *)v;
+        }
+        UIButton *found = [self ppV121FindButtonWithTitle:title inView:v];
+        if (found != nil) return found;
+    }
+    return nil;
+}
+
+- (BOOL)ppV121HitTestOK:(UIView *)view {
+    UIWindow *win = [[UIApplication sharedApplication] keyWindow];
+    if (view == nil || win == nil) return NO;
+    CGPoint center = [view convertPoint:CGPointMake(view.bounds.size.width / 2.0, view.bounds.size.height / 2.0) toView:nil];
+    UIView *hit = [win hitTest:center withEvent:nil];
+    return (hit == view || [hit isDescendantOfView:view]);
+}
+
+- (BOOL)ppV121ButtonsAllClearAndLarge:(UIView *)rootView detail:(NSString *)stateName {
+    NSMutableArray *queue = [NSMutableArray arrayWithObject:rootView];
+    NSInteger count = 0;
+    BOOL ok = YES;
+    NSMutableString *detailText = [NSMutableString string];
+    while ([queue count] > 0) {
+        UIView *v = [queue lastObject]; [queue removeLastObject];
+        if ([v isKindOfClass:[UIButton class]]) {
+            count += 1;
+            UIButton *b = (UIButton *)v;
+            BOOL clear = [self ppView:b hasBackgroundColor:[UIColor clearColor]];
+            BOOL large = (b.bounds.size.width >= 44.0 && b.bounds.size.height >= 44.0);
+            if (!clear || !large) ok = NO;
+            [detailText appendFormat:@"%@(%.0fx%.0f,clear=%d) ", [b titleForState:UIControlStateNormal] ?: @"icon", b.bounds.size.width, b.bounds.size.height, clear ? 1 : 0];
+        }
+        [queue addObjectsFromArray:v.subviews];
+    }
+    PPBKLog(@"V121_BUTTONS_%s count=%ld ok=%d %s", [stateName UTF8String], (long)count, ok ? 1 : 0, [detailText UTF8String]);
+    return ok && count >= 4;
+}
+
+// Real UI path: tap _qualityButton (target/action), wait for the menu, verify
+// hit-testing at the row's window coordinates, then send the row's touch-up
+// event and confirm that switchQualityToQN ran (HUD shown, _selectedQN changed).
+- (BOOL)ppV121TapQuality:(NSInteger)qn
+                  detail:(PPVideoDetailViewController *)detail
+         expectedMenuHost:(UIView *)expectedHost
+             selectedQNOut:(NSInteger *)selectedQNOut
+                 hitOKOut:(BOOL *)hitOKOut
+                 hudShownOut:(BOOL *)hudShownOut
+             detailTextOut:(NSString **)detailTextOut {
+    [self tapDetailButton:@"_qualityButton" detail:detail];
+    [NSThread sleepForTimeInterval:0.35];
+    __block BOOL hitOK = NO;
+    __block BOOL menuInExpectedHost = NO;
+    __block BOOL rowFound = NO;
+    __block BOOL hudShown = NO;
+    __block NSInteger selectedQN = -1;
+    __block NSString *rowTitle = @"";
+    __block NSString *menuClass = @"nil";
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        UIWindow *win = [[UIApplication sharedApplication] keyWindow];
+        UIView *host = detail.isFullscreenMode ? [detail valueForKey:@"_fullscreenOverlay"] : win;
+        if (expectedHost != nil) host = expectedHost;
+        PPQualityMenuView *menu = (PPQualityMenuView *)[self ppV121NearestMenuInHost:host];
+        menuInExpectedHost = (menu != nil);
+        if (menu == nil) menu = (PPQualityMenuView *)[self ppV121NearestMenuInHost:win];
+        menuClass = menu != nil ? NSStringFromClass([menu class]) : @"nil";
+        UIButton *row = [self ppV121QualityRow:qn inMenu:menu];
+        rowFound = (row != nil);
+        if (row != nil) {
+            rowTitle = [[row titleForState:UIControlStateNormal] copy] ?: @"";
+            hitOK = [self ppV121HitTestOK:row];
+            [row sendActionsForControlEvents:UIControlEventTouchUpInside];
+            PPPlayerStatusHUD *hud = [detail valueForKey:@"_statusHUD"];
+            hudShown = (hud != nil && !hud.hidden);
+        }
+        selectedQN = [[detail valueForKey:@"_selectedQN"] integerValue];
+    });
+    __block BOOL menuDismissed = YES;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        UIWindow *win = [[UIApplication sharedApplication] keyWindow];
+        if ([self ppV121NearestMenuInHost:win] != nil) menuDismissed = NO;
+        UIView *overlay = [detail valueForKey:@"_fullscreenOverlay"];
+        if (overlay != nil && [self ppV121NearestMenuInHost:overlay] != nil) menuDismissed = NO;
+    });
+    if (selectedQNOut) *selectedQNOut = selectedQN;
+    if (hitOKOut) *hitOKOut = hitOK;
+    if (hudShownOut) *hudShownOut = hudShown;
+    if (detailTextOut) *detailTextOut = [NSString stringWithFormat:@"qn=%ld row=%@ rowFound=%d menuInExpectedHost=%d menu=%@ hitTest=%d menuDismissed=%d selectedQN=%ld hudShownAfterTap=%d", (long)qn, rowTitle, rowFound ? 1 : 0, menuInExpectedHost ? 1 : 0, menuClass, hitOK ? 1 : 0, menuDismissed ? 1 : 0, (long)selectedQN, hudShown ? 1 : 0];
+    return (rowFound && menuInExpectedHost && hitOK && selectedQN == qn && hudShown);
+}
+
+- (void)runV121WithRunner:(PPAutotestRunner *)runner {
+    _runner = runner;
+    PPBKLog(@"=== v1.2.1 targeted checks start ===");
+    @try {
+        UIWindow *window = [[UIApplication sharedApplication] keyWindow];
+        __block PPRootTabBarController *root = nil;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            if ([window.rootViewController isKindOfClass:[PPRootTabBarController class]]) root = (PPRootTabBarController *)window.rootViewController;
+            if (root != nil) {
+                for (UIViewController *c in root.viewControllers) if ([c isKindOfClass:[UINavigationController class]]) [(UINavigationController *)c popToRootViewControllerAnimated:NO];
+                root.selectedIndex = 0;
+            }
+        });
+        if (root == nil) { [runner check:@"v121_root" condition:NO detail:@"no root"]; return; }
+        UINavigationController *homeNav = (UINavigationController *)[root.viewControllers objectAtIndex:0];
+        UINavigationController *searchNav = (UINavigationController *)[root.viewControllers objectAtIndex:1];
+        UINavigationController *meNav = (UINavigationController *)[root.viewControllers objectAtIndex:3];
+        PPPreferences *prefs = [PPPreferences sharedPreferences];
+        NSInteger oldQualityDefault = prefs.defaultQuality;
+        prefs.defaultQuality = 16; // 360P start for the 360P -> 720P bug reproduction
+
+        // ================= 1. Quality switch (portrait detail / landscape fullscreen / portrait fullscreen) =================
+        __block PPVideoDetailViewController *detail = [[PPVideoDetailViewController alloc] initWithBVID:@"BV16EmUz3EH1"];
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            root.selectedIndex = 0;
+            [homeNav pushViewController:detail animated:NO];
+        });
+        BOOL ready360 = [self waitUntil:^BOOL{ return (detail.playerReady && [detail.displayedQualityLabel isEqualToString:@"360P"]); } timeout:48.0];
+        if (![self waitUntil:^BOOL{ return ([self actualRateOfDetail:detail] > 0.5f && detail.playbackTime >= 2.5); } timeout:16.0]) {
+            [self tapDetailButton:@"_playButton" detail:detail];
+            [self waitUntil:^BOOL{ return ([self actualRateOfDetail:detail] > 0.5f && detail.playbackTime >= 2.5); } timeout:8.0];
+        }
+        PPBKLog(@"V121_QUALITY_START ready360=%d label=%@ route=%@ time=%.1f rate=%.2f", ready360 ? 1 : 0, detail.displayedQualityLabel, detail.currentRouteName, detail.playbackTime, [self actualRateOfDetail:detail]);
+        __block BOOL buttonsOKPortrait = NO;
+        __block NSString *buttonsDetail = @"";
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UIView *container = [detail valueForKey:@"_playerContainer"];
+            buttonsOKPortrait = [self ppV121ButtonsAllClearAndLarge:container detail:@"portrait"];
+            UIButton *q = [detail valueForKey:@"_qualityButton"];
+            // A leftover translucent pill would be a non-UILabel subview with a
+            // non-clear background (or a border/cornerRadius). The custom button's
+            // own titleLabel/UILabel is expected and is transparent.
+            NSInteger pillViews = 0;
+            for (UIView *sub in q.subviews) {
+                if (![sub isKindOfClass:[UILabel class]]) {
+                    CGFloat a = 0.0;
+                    if (sub.backgroundColor != nil && [sub.backgroundColor getWhite:NULL alpha:&a] && a > 0.01) pillViews += 1;
+                }
+                if (sub.layer.borderWidth > 0.0 || sub.layer.cornerRadius > 0.0) pillViews += 1;
+            }
+            if (q.layer.borderWidth > 0.0 || q.layer.cornerRadius > 0.0) pillViews += 1;
+            buttonsDetail = [NSString stringWithFormat:@"qualitySubviews=%lu qualityPillViews=%ld", (unsigned long)[q.subviews count], (long)pillViews];
+        });
+        [runner check:@"v121_player_buttons_clear_bg_44pt" condition:(buttonsOKPortrait && [buttonsDetail rangeOfString:@"qualityPillViews=0"].location != NSNotFound) detail:buttonsDetail];
+
+        NSTimeInterval tBefore = detail.playbackTime;
+        NSInteger selQN = -1; BOOL hitOK = NO, hudShown = NO; NSString *qDetail = nil;
+        BOOL tapped720 = [self ppV121TapQuality:64 detail:detail expectedMenuHost:window selectedQNOut:&selQN hitOKOut:&hitOK hudShownOut:&hudShown detailTextOut:&qDetail];
+        PPBKLog(@"V121_QUALITY_TAP portrait_detail target=64 %@", qDetail ?: @"");
+        BOOL switched720 = [self waitUntil:^BOOL{ return (detail.playerReady && [detail.displayedQualityLabel isEqualToString:@"720P"] && [[detail valueForKey:@"_currentRoute"] quality] == 64); } timeout:48.0];
+        if (switched720) [self waitUntil:^BOOL{ return (detail.playbackTime >= tBefore - 2.0); } timeout:10.0];
+        NSTimeInterval tAfter720 = detail.playbackTime;
+        BOOL keptProgress720 = (switched720 && tAfter720 >= tBefore - 2.0);
+        [runner check:@"v121_quality_360_to_720_portrait_detail" condition:(tapped720 && switched720 && keptProgress720) detail:[NSString stringWithFormat:@"tap=%d switched=%d before=%.1f after=%.1f route=%@ label=%@", tapped720 ? 1 : 0, switched720 ? 1 : 0, tBefore, tAfter720, detail.currentRouteName, detail.displayedQualityLabel]];
+        [self waitUntil:^BOOL{ return ([self actualRateOfDetail:detail] > 0.5f); } timeout:6.0];
+
+        // Landscape fullscreen: 720P -> 360P via the rotated overlay menu.
+        dispatch_sync(dispatch_get_main_queue(), ^{ [detail toggleFullscreen:nil]; });
+        [NSThread sleepForTimeInterval:0.5];
+        __block BOOL landFs = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UIView *overlay = [detail valueForKey:@"_fullscreenOverlay"];
+            landFs = (detail.isFullscreenMode && overlay != nil && fabs(overlay.transform.b) > 0.99 && CGSizeEqualToSize(overlay.bounds.size, CGSizeMake(480.0, 320.0)));
+        });
+        [self waitUntil:^BOOL{ return (detail.playbackTime >= 2.5 && [self actualRateOfDetail:detail] > 0.5f); } timeout:6.0];
+        NSTimeInterval tBeforeLand = detail.playbackTime;
+        __block UIView *landHost = nil;
+        dispatch_sync(dispatch_get_main_queue(), ^{ landHost = [detail valueForKey:@"_fullscreenOverlay"]; });
+        NSInteger selQN2 = -1; BOOL hitOK2 = NO, hudShown2 = NO; NSString *qDetail2 = nil;
+        BOOL tapped360 = [self ppV121TapQuality:16 detail:detail expectedMenuHost:landHost selectedQNOut:&selQN2 hitOKOut:&hitOK2 hudShownOut:&hudShown2 detailTextOut:&qDetail2];
+        PPBKLog(@"V121_QUALITY_TAP landscape_fullscreen target=16 %@", qDetail2 ?: @"");
+        BOOL switched360 = [self waitUntil:^BOOL{ return (detail.playerReady && [detail.displayedQualityLabel isEqualToString:@"360P"] && [[detail valueForKey:@"_currentRoute"] quality] == 16); } timeout:48.0];
+        if (switched360) [self waitUntil:^BOOL{ return (detail.playbackTime >= tBeforeLand - 2.0); } timeout:10.0];
+        NSTimeInterval tAfterLand = detail.playbackTime;
+        BOOL stillFs = detail.isFullscreenMode;
+        [runner check:@"v121_quality_720_to_360_landscape_fullscreen" condition:(landFs && tapped360 && switched360 && stillFs && tAfterLand >= tBeforeLand - 2.0) detail:[NSString stringWithFormat:@"landFs=%d tap=%d switched=%d stillFs=%d before=%.1f after=%.1f label=%@", landFs ? 1 : 0, tapped360 ? 1 : 0, switched360 ? 1 : 0, stillFs ? 1 : 0, tBeforeLand, tAfterLand, detail.displayedQualityLabel]];
+        __block BOOL buttonsOKFs = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{ buttonsOKFs = [self ppV121ButtonsAllClearAndLarge:[detail valueForKey:@"_playerContainer"] detail:@"landscape_fs"]; });
+        [runner check:@"v121_player_buttons_clear_bg_44pt_fullscreen" condition:buttonsOKFs detail:@"landscape fullscreen"];
+        dispatch_sync(dispatch_get_main_queue(), ^{ [detail toggleFullscreen:nil]; });
+        [NSThread sleepForTimeInterval:0.4];
+        dispatch_sync(dispatch_get_main_queue(), ^{ [homeNav popToRootViewControllerAnimated:NO]; });
+        [NSThread sleepForTimeInterval:0.5];
+
+        // Portrait video: upright portrait detail + upright portrait fullscreen.
+        __block PPVideoDetailViewController *pDetail = [[PPVideoDetailViewController alloc] initWithBVID:@"BV1XGmmzxEFX"];
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            root.selectedIndex = 0;
+            [homeNav pushViewController:pDetail animated:NO];
+        });
+        BOOL pReady360 = [self waitUntil:^BOOL{ return (pDetail.playerReady && [pDetail.displayedQualityLabel isEqualToString:@"360P"]); } timeout:48.0];
+        if (![self waitUntil:^BOOL{ return ([self actualRateOfDetail:pDetail] > 0.5f && pDetail.playbackTime >= 2.0); } timeout:16.0]) {
+            [self tapDetailButton:@"_playButton" detail:pDetail];
+            [self waitUntil:^BOOL{ return ([self actualRateOfDetail:pDetail] > 0.5f && pDetail.playbackTime >= 2.0); } timeout:8.0];
+        }
+        dispatch_sync(dispatch_get_main_queue(), ^{ [pDetail toggleFullscreen:nil]; });
+        [NSThread sleepForTimeInterval:0.5];
+        __block BOOL portraitFsUpright = NO;
+        __block CGSize portraitFsSize = CGSizeZero;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UIView *overlay = [pDetail valueForKey:@"_fullscreenOverlay"];
+            UIView *c = [pDetail valueForKey:@"_playerContainer"];
+            portraitFsSize = overlay.bounds.size;
+            portraitFsUpright = (pDetail.isFullscreenMode && overlay != nil && CGAffineTransformIsIdentity(overlay.transform) && CGAffineTransformIsIdentity(c.transform) && CGSizeEqualToSize(overlay.bounds.size, CGSizeMake(320.0, 480.0)));
+        });
+        [self waitUntil:^BOOL{ return (pDetail.playbackTime >= 2.0 && [self actualRateOfDetail:pDetail] > 0.5f); } timeout:6.0];
+        NSTimeInterval tBeforePortrait = pDetail.playbackTime;
+        __block UIView *portraitHost = nil;
+        dispatch_sync(dispatch_get_main_queue(), ^{ portraitHost = [pDetail valueForKey:@"_fullscreenOverlay"]; });
+        NSInteger selQN3 = -1; BOOL hitOK3 = NO, hudShown3 = NO; NSString *qDetail3 = nil;
+        BOOL tapped720p = [self ppV121TapQuality:64 detail:pDetail expectedMenuHost:portraitHost selectedQNOut:&selQN3 hitOKOut:&hitOK3 hudShownOut:&hudShown3 detailTextOut:&qDetail3];
+        PPBKLog(@"V121_QUALITY_TAP portrait_fullscreen target=64 %@", qDetail3 ?: @"");
+        BOOL switched720p = [self waitUntil:^BOOL{ return (pDetail.playerReady && [pDetail.displayedQualityLabel isEqualToString:@"720P"] && [[pDetail valueForKey:@"_currentRoute"] quality] == 64); } timeout:48.0];
+        // The pending resume seek completes shortly after ReadyToPlay; wait for
+        // the seek callback to land before measuring the preserved position.
+        if (switched720p) [self waitUntil:^BOOL{ return (pDetail.playbackTime >= tBeforePortrait - 2.0); } timeout:10.0];
+        NSTimeInterval tAfterPortrait = pDetail.playbackTime;
+        __block BOOL stillUpright = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UIView *overlay = [pDetail valueForKey:@"_fullscreenOverlay"];
+            stillUpright = (pDetail.isFullscreenMode && overlay != nil && CGAffineTransformIsIdentity(overlay.transform) && CGSizeEqualToSize(overlay.bounds.size, CGSizeMake(320.0, 480.0)));
+        });
+        __block BOOL buttonsOKPortraitFs = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{ buttonsOKPortraitFs = [self ppV121ButtonsAllClearAndLarge:[pDetail valueForKey:@"_playerContainer"] detail:@"portrait_fs"]; });
+        [runner check:@"v121_quality_360_to_720_portrait_fullscreen_upright" condition:(pReady360 && portraitFsUpright && tapped720p && switched720p && stillUpright && tAfterPortrait >= tBeforePortrait - 2.0) detail:[NSString stringWithFormat:@"ready360=%d fs=%.0fx%.0f upright=%d tap=%d switched=%d stillUpright=%d before=%.1f after=%.1f label=%@", pReady360 ? 1 : 0, portraitFsSize.width, portraitFsSize.height, portraitFsUpright ? 1 : 0, tapped720p ? 1 : 0, switched720p ? 1 : 0, stillUpright ? 1 : 0, tBeforePortrait, tAfterPortrait, pDetail.displayedQualityLabel]];
+        [runner check:@"v121_player_buttons_clear_bg_44pt_portrait_fullscreen" condition:buttonsOKPortraitFs detail:@"portrait fullscreen"];
+        dispatch_sync(dispatch_get_main_queue(), ^{ [pDetail toggleFullscreen:nil]; });
+        [NSThread sleepForTimeInterval:0.4];
+        dispatch_sync(dispatch_get_main_queue(), ^{ [homeNav popToRootViewControllerAnimated:NO]; });
+        [NSThread sleepForTimeInterval:0.5];
+
+        // ================= 2. Comment emote removal =================
+        NSDictionary *emote = @{@"[dog]": @{@"id": @1}, @"[赞]": @{@"id": @2}};
+        NSDictionary *raw1 = @{@"rpid": @1, @"member": @{@"uname": @"u"}, @"content": @{@"message": @"你好 [dog] 世界 [赞]", @"emote": emote}, @"like": @0, @"rcount": @0, @"ctime": @0, @"root": @0};
+        PPReplyItem *it1 = [[PPReplyItem alloc] initWithDictionary:raw1];
+        NSDictionary *raw2 = @{@"rpid": @2, @"member": @{@"uname": @"u"}, @"content": @{@"message": @"[dog][赞]", @"emote": emote}, @"like": @0, @"rcount": @0, @"ctime": @0, @"root": @0};
+        PPReplyItem *it2 = [[PPReplyItem alloc] initWithDictionary:raw2];
+        NSDictionary *raw3 = @{@"rpid": @3, @"member": @{@"uname": @"u"}, @"content": @{@"message": @"[热词系列_知识增加] 太棒了 [笑哭]"}, @"like": @0, @"rcount": @0, @"ctime": @0, @"root": @0};
+        PPReplyItem *it3 = [[PPReplyItem alloc] initWithDictionary:raw3];
+        NSDictionary *raw4 = @{@"rpid": @4, @"member": @{@"uname": @"u"}, @"content": @{@"message": @"参考 [某资料] 与 [1] 保留"}, @"like": @0, @"rcount": @0, @"ctime": @0, @"root": @0};
+        PPReplyItem *it4 = [[PPReplyItem alloc] initWithDictionary:raw4];
+        NSDictionary *raw5 = @{@"rpid": @5, @"member": @{@"uname": @"u"}, @"content": @{@"message": @"  ", @"emote": emote}, @"like": @0, @"rcount": @0, @"ctime": @0, @"root": @0};
+        PPReplyItem *it5 = [[PPReplyItem alloc] initWithDictionary:raw5];
+        BOOL emoteOK = ([it1.message isEqualToString:@"你好 世界"] && [it2.message isEqualToString:@"（仅表情）"] && [it3.message isEqualToString:@"太棒了"] && [it4.message isEqualToString:@"参考 [某资料] 与 [1] 保留"] && [it5.message length] == 0);
+        __block BOOL pureCellOK = NO;
+        __block NSString *pureCellDetail = @"";
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            PPCommentCell *cell = [[PPCommentCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+            [cell configureWithReply:it2];
+            UILabel *lbl = [cell valueForKey:@"_messageLabel"];
+            CGFloat h = [[PPCommentCell class] heightForReply:it2 width:264.0];
+            pureCellOK = (lbl != nil && [lbl.text isEqualToString:@"（仅表情）"] && lbl.frame.size.height >= 18.0 && h >= 66.0);
+            pureCellDetail = [NSString stringWithFormat:@"label=%@ labelH=%.1f rowH=%.1f", lbl.text, lbl.frame.size.height, h];
+        });
+        [runner check:@"v121_comment_emote_stripped_and_pure_emote_safe" condition:(emoteOK && pureCellOK) detail:[NSString stringWithFormat:@"it1=%@ it2=%@ it3=%@ it4=%@ | %@", it1.message, it2.message, it3.message, it4.message, pureCellDetail]];
+        [runner check:@"v121_theme_emoji_mapper_removed" condition:![PPTheme respondsToSelector:@selector(emojiText:)] detail:@"PPTheme no longer responds to emojiText:"];
+        NSInteger liveComments = 0, liveResidual = 0, replyItems = 0, replyResidual = 0;
+        PPVideoViewInfo *lv = [[PPVideoAPI sharedAPI] viewInfoForBVID:@"BV16EmUz3EH1" error:NULL];
+        if (lv != nil) {
+            PPReplyResult *mainRes = [[PPReplyAPI sharedAPI] bestMainCommentsWithAid:lv.aid wbiFallbackUsed:NULL error:NULL];
+            liveComments = (NSInteger)[mainRes.items count];
+            for (PPReplyItem *ri in mainRes.items) {
+                if ([ri.message rangeOfString:@"[dog]"].location != NSNotFound || [ri.message rangeOfString:@"[笑哭]"].location != NSNotFound || [ri.message rangeOfString:@"[热词系列_"].location != NSNotFound) liveResidual += 1;
+            }
+            for (PPReplyItem *ri in mainRes.items) {
+                if (ri.replyCount <= 0) continue;
+                PPReplyResult *sub = [[PPReplyAPI sharedAPI] repliesWithAid:lv.aid root:ri.rpid page:1 size:10 error:NULL];
+                replyItems += (NSInteger)[sub.items count];
+                for (PPReplyItem *s in sub.items) {
+                    if ([s.message rangeOfString:@"[dog]"].location != NSNotFound || [s.message rangeOfString:@"[笑哭]"].location != NSNotFound || [s.message rangeOfString:@"[热词系列_"].location != NSNotFound) replyResidual += 1;
+                }
+                break;
+            }
+        }
+        [runner check:@"v121_live_comments_and_replies_clean" condition:(liveComments > 0 && liveResidual == 0 && replyResidual == 0) detail:[NSString stringWithFormat:@"main=%ld residual=%ld replies=%ld replyResidual=%ld", (long)liveComments, (long)liveResidual, (long)replyItems, (long)replyResidual]];
+        PPBKLog(@"V121_EMOTE main=%ld residual=%ld replies=%ld replyResidual=%ld", (long)liveComments, (long)liveResidual, (long)replyItems, (long)replyResidual);
+
+        // ================= 4. Watch later (bug 4) =================
+        PPPersonalAPI *personal = [PPPersonalAPI sharedAPI];
+        [PPPersonalAPI ppAutotestResetToViewCounters];
+        NSError *tvError = nil;
+        BOOL tvHasMore = NO;
+        NSArray *tvItems = [personal toViewItemsWithPage:1 hasMore:&tvHasMore error:&tvError];
+        NSString *firstTvBVID = ([tvItems count] > 0) ? [(PPUserVideoItem *)[tvItems objectAtIndex:0] bvid] : @"";
+        BOOL tvApiOK = (tvError == nil && [personal toViewLastAPICode] == 0 && [PPPersonalAPI ppAutotestToViewRequestCount] >= 1);
+        [runner check:@"v121_watch_later_api_ok" condition:tvApiOK detail:[NSString stringWithFormat:@"count=%lu hasMore=%d apiCode=%ld error=%@", (unsigned long)[tvItems count], tvHasMore ? 1 : 0, (long)[personal toViewLastAPICode], tvError ? [tvError localizedDescription] : @"none"]];
+        PPBKLog(@"V121_WATCH_LATER api count=%lu hasMore=%d code=%ld", (unsigned long)[tvItems count], tvHasMore ? 1 : 0, (long)[personal toViewLastAPICode]);
+
+        __block PPUserVideoListViewController *tvVC = [[PPUserVideoListViewController alloc] initWithKind:PPUserVideoListKindToView folderID:0 folderTitle:@""];
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            root.selectedIndex = 3;
+            [meNav pushViewController:tvVC animated:NO];
+            [tvVC viewDidAppear:NO];
+        });
+        BOOL tvLoaded = [self waitUntil:^BOOL{ return ([[tvVC valueForKey:@"_loading"] boolValue] == NO && [[tvVC valueForKey:@"_items"] count] == [tvItems count]); } timeout:30.0];
+        __block BOOL bounceOK = NO; __block BOOL tvEmptyLabelShown = NO; __block NSString *tvEmptyText = @"";
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UITableView *tv = [tvVC valueForKey:@"_tableView"];
+            bounceOK = tv.alwaysBounceVertical;
+            tvEmptyLabelShown = !((UILabel *)[tvVC valueForKey:@"_emptyLabel"]).hidden;
+            tvEmptyText = ((UILabel *)[tvVC valueForKey:@"_emptyLabel"]).text ?: @"";
+        });
+        BOOL tvEmptyStateOK = ([tvItems count] > 0) || (tvEmptyLabelShown && [tvEmptyText rangeOfString:@"稍后再看里还没有视频"].location != NSNotFound);
+        [runner check:@"v121_watch_later_list_or_clear_empty_state" condition:(tvLoaded && bounceOK && tvEmptyStateOK) detail:[NSString stringWithFormat:@"loaded=%d items=%lu bounce=%d emptyShown=%d emptyText=%@", tvLoaded ? 1 : 0, (unsigned long)[[tvVC valueForKey:@"_items"] count], bounceOK ? 1 : 0, tvEmptyLabelShown ? 1 : 0, tvEmptyText]];
+        PPBKLog(@"V121_WATCH_LATER_UI items=%lu loaded=%d bounce=%d empty=%d", (unsigned long)[[tvVC valueForKey:@"_items"] count], tvLoaded ? 1 : 0, bounceOK ? 1 : 0, tvEmptyLabelShown ? 1 : 0);
+        // pull-to-refresh (UIRefreshControl target/action path) must issue a real new request and finish.
+        NSInteger reqBeforeRefresh = [PPPersonalAPI ppAutotestToViewRequestCount];
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            [tvVC performSelector:@selector(refreshTriggered:) withObject:(UIRefreshControl *)[tvVC valueForKey:@"_refreshControl"]];
+        });
+        BOOL tvRefreshDone = [self waitUntil:^BOOL{ return ([PPPersonalAPI ppAutotestToViewRequestCount] > reqBeforeRefresh && [[tvVC valueForKey:@"_loading"] boolValue] == NO); } timeout:25.0];
+        __block BOOL refreshingAfter = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{ refreshingAfter = [(UIRefreshControl *)[tvVC valueForKey:@"_refreshControl"] isRefreshing]; });
+        [runner check:@"v121_watch_later_pull_refresh_real_request" condition:(tvRefreshDone && !refreshingAfter) detail:[NSString stringWithFormat:@"requests %ld->%ld loading=%d refreshingAfter=%d", (long)reqBeforeRefresh, (long)[PPPersonalAPI ppAutotestToViewRequestCount], [[tvVC valueForKey:@"_loading"] boolValue] ? 1 : 0, refreshingAfter ? 1 : 0]];
+
+        // failure state + real retry click
+        [PPPersonalAPI ppAutotestSetToViewSyntheticFailures:1];
+        NSInteger reqBeforeFail = [PPPersonalAPI ppAutotestToViewRequestCount];
+        dispatch_sync(dispatch_get_main_queue(), ^{ [tvVC performSelector:@selector(reloadList)]; });
+        BOOL failSettled = [self waitUntil:^BOOL{ return ([PPPersonalAPI ppAutotestToViewRequestCount] > reqBeforeFail && [[tvVC valueForKey:@"_loading"] boolValue] == NO && [[tvVC valueForKey:@"_items"] count] == 0); } timeout:15.0];
+        __block BOOL retryVisible = NO; __block NSString *retryTitle = @""; __block BOOL retryHit = NO; __block NSInteger retryReqBefore = 0;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            PPStateFooterView *footer = [tvVC valueForKey:@"_stateFooter"];
+            UIButton *retry = [footer valueForKey:@"_retry"];
+            retryVisible = (retry != nil && !retry.hidden && !footer.hidden);
+            retryTitle = [[retry titleForState:UIControlStateNormal] copy] ?: @"";
+            retryHit = [self ppV121HitTestOK:retry];
+            retryReqBefore = [PPPersonalAPI ppAutotestToViewRequestCount];
+            if (retry != nil) [retry sendActionsForControlEvents:UIControlEventTouchUpInside];
+        });
+        BOOL tvRetryDone = [self waitUntil:^BOOL{ return ([PPPersonalAPI ppAutotestToViewRequestCount] > retryReqBefore && [[tvVC valueForKey:@"_loading"] boolValue] == NO && [[tvVC valueForKey:@"_items"] count] == [tvItems count]); } timeout:30.0];
+        __block BOOL retryCleared = NO; __block NSString *retryTitleAfter = @"";
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            PPStateFooterView *footer = [tvVC valueForKey:@"_stateFooter"];
+            UIButton *retry = [footer valueForKey:@"_retry"];
+            retryTitleAfter = [[retry titleForState:UIControlStateNormal] copy] ?: @"";
+            retryCleared = (footer.hidden || retry.hidden || [retryTitleAfter rangeOfString:@"加载失败"].location == NSNotFound);
+        });
+        [runner check:@"v121_watch_later_failure_retry_real_request" condition:(failSettled && retryVisible && retryHit && tvRetryDone && retryCleared) detail:[NSString stringWithFormat:@"failSettled=%d retryVisible=%d retryHit=%d title=%@ retryReq %ld->%ld done=%d retryAfter=%@ items=%lu", failSettled ? 1 : 0, retryVisible ? 1 : 0, retryHit ? 1 : 0, retryTitle, (long)retryReqBefore, (long)[PPPersonalAPI ppAutotestToViewRequestCount], tvRetryDone ? 1 : 0, retryTitleAfter, (unsigned long)[[tvVC valueForKey:@"_items"] count]]];
+        PPBKLog(@"V121_WATCH_LATER_RETRY failSettled=%d retryVisible=%d retryHit=%d req=%ld", failSettled ? 1 : 0, retryVisible ? 1 : 0, retryHit ? 1 : 0, (long)[PPPersonalAPI ppAutotestToViewRequestCount]);
+        // open a video from 稍后再看 -> real playback
+        if ([tvItems count] > 0) {
+            __block BOOL pushedDetail = NO;
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                [tvVC tableView:[tvVC valueForKey:@"_tableView"] didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+                pushedDetail = [meNav.topViewController isKindOfClass:[PPVideoDetailViewController class]];
+            });
+            PPVideoDetailViewController *tvDetail = pushedDetail ? (PPVideoDetailViewController *)meNav.topViewController : nil;
+            BOOL tvPlayReady = pushedDetail ? [self waitUntil:^BOOL{ return (tvDetail.playerReady); } timeout:48.0] : NO;
+            [runner check:@"v121_watch_later_item_opens_and_plays" condition:(pushedDetail && tvPlayReady) detail:[NSString stringWithFormat:@"bvid=%@ pushed=%d playerReady=%d label=%@", firstTvBVID, pushedDetail ? 1 : 0, tvPlayReady ? 1 : 0, tvDetail.displayedQualityLabel]];
+            dispatch_sync(dispatch_get_main_queue(), ^{ [meNav popToRootViewControllerAnimated:NO]; root.selectedIndex = 0; });
+        } else {
+            PPBKLog(@"V121_WATCH_LATER_ITEM_SKIP real account list is empty - empty state verified, no item to open");
+            dispatch_sync(dispatch_get_main_queue(), ^{ [meNav popToRootViewControllerAnimated:NO]; root.selectedIndex = 0; });
+        }
+        [NSThread sleepForTimeInterval:0.5];
+
+        // ================= 5. UP space sort (最新发布 pubdate / 最多播放 click) =================
+        // Pick a mid whose space feed actually responds right now (anonymous risk-control is intermittent).
+        long long spaceMid = 0;
+        NSString *sourceLabel = @"";
+        NSArray *candidateMids = @[@(546195), @(2), @(1)];
+        if (lv != nil && lv.ownerMid > 0) {
+            NSMutableArray *mids = [NSMutableArray arrayWithObject:@(lv.ownerMid)];
+            [mids addObjectsFromArray:candidateMids];
+            candidateMids = [mids copy];
+        }
+        for (NSNumber *m in candidateMids) {
+            PPFeedPageResult *probe = [[PPFeedAPI sharedAPI] spaceVideosWithMid:[m longLongValue] page:1 order:@"pubdate" error:NULL];
+            if (probe.apiCode == 0 && [probe.items count] > 0) { spaceMid = [m longLongValue]; sourceLabel = [NSString stringWithFormat:@"mid=%lld", spaceMid]; break; }
+        }
+        [runner check:@"v121_space_probe_available" condition:(spaceMid > 0) detail:sourceLabel];
+        if (spaceMid > 0) {
+            [PPFeedAPI ppAutotestResetSpaceOrderLog];
+            __block PPSpaceViewController *spaceVC = [[PPSpaceViewController alloc] initWithMid:spaceMid];
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                root.selectedIndex = 0;
+                [homeNav pushViewController:spaceVC animated:NO];
+            });
+            BOOL spaceLoaded = [self waitUntil:^BOOL{ return (spaceVC.loadedItemCount > 0 && [[spaceVC valueForKey:@"_loading"] boolValue] == NO); } timeout:30.0];
+            if (!spaceLoaded) {
+                dispatch_sync(dispatch_get_main_queue(), ^{ [spaceVC performSelector:@selector(loadCardAndFirstPage)]; });
+                spaceLoaded = [self waitUntil:^BOOL{ return (spaceVC.loadedItemCount > 0 && [[spaceVC valueForKey:@"_loading"] boolValue] == NO); } timeout:30.0];
+            }
+            NSInteger itemsPub = spaceVC.loadedItemCount;
+            __block CGFloat sortBarH = 0; __block BOOL sortBtnsOK = NO; __block NSString *countText = @""; __block BOOL newestOK = NO; __block BOOL clickHit = NO;
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                UIView *bar = [spaceVC valueForKey:@"_sortBar"];
+                UIButton *nb = [spaceVC valueForKey:@"_newestButton"];
+                UIButton *cb = [spaceVC valueForKey:@"_clickButton"];
+                sortBarH = bar.frame.size.height;
+                sortBtnsOK = (nb.bounds.size.height >= 44.0 && nb.bounds.size.width >= 44.0 && cb.bounds.size.height >= 44.0 && cb.bounds.size.width >= 44.0);
+                countText = [[(UILabel *)[spaceVC valueForKey:@"_countLabel"] text] copy] ?: @"";
+                newestOK = [[nb titleForState:UIControlStateNormal] isEqualToString:@"最新发布"] && [[cb titleForState:UIControlStateNormal] isEqualToString:@"最多播放"];
+                clickHit = [self ppV121HitTestOK:cb];
+            });
+            BOOL pubInitial = [spaceVC.currentSortOrder isEqualToString:@"pubdate"];
+            NSArray *logAfterPub = [PPFeedAPI ppAutotestSpaceOrderLog];
+            BOOL pubRequested = NO;
+            for (NSString *e in logAfterPub) if ([e hasPrefix:@"pubdate:1:0:"]) pubRequested = YES;
+            [runner check:@"v121_space_sort_header_and_initial_pubdate" condition:(spaceLoaded && sortBarH >= 29.0 && sortBarH <= 32.0 && sortBtnsOK && newestOK && pubInitial && pubRequested && [countText rangeOfString:@"投稿"].location != NSNotFound) detail:[NSString stringWithFormat:@"loaded=%d items=%ld sortBarH=%.0f btns44=%d titlesOK=%d order=%@ pubdateReq=%d countLabel=%@", spaceLoaded ? 1 : 0, (long)itemsPub, sortBarH, sortBtnsOK ? 1 : 0, newestOK ? 1 : 0, spaceVC.currentSortOrder, pubRequested ? 1 : 0, countText]];
+            PPBKLog(@"V121_SPACE_HEADER items=%ld sortBarH=%.0f btns=%d countLabel=%@", (long)itemsPub, sortBarH, sortBtnsOK ? 1 : 0, countText);
+
+            // tap 最多播放
+            __block BOOL overlayShownOnTap = NO;
+            __block NSInteger itemsClearedOnTap = -1;
+            __block NSInteger logCountBeforeClick = (NSInteger)[[PPFeedAPI ppAutotestSpaceOrderLog] count];
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                UIButton *cb = [spaceVC valueForKey:@"_clickButton"];
+                [cb sendActionsForControlEvents:UIControlEventTouchUpInside];
+                PPLoadingOverlayView *ov = [spaceVC valueForKey:@"_loadingOverlay"];
+                overlayShownOnTap = !ov.hidden;
+                itemsClearedOnTap = spaceVC.loadedItemCount;
+            });
+            BOOL clickSwitched = [self waitUntil:^BOOL{ return ([spaceVC.currentSortOrder isEqualToString:@"click"] && spaceVC.loadedItemCount > 0 && [[spaceVC valueForKey:@"_loading"] boolValue] == NO && [[spaceVC valueForKey:@"_loadingOverlay"] superview] == nil); } timeout:32.0];
+            BOOL clickRequested = NO;
+            NSArray *spaceLogNow = [PPFeedAPI ppAutotestSpaceOrderLog];
+            for (NSInteger li = logCountBeforeClick; li < (NSInteger)[spaceLogNow count]; li++) if ([[spaceLogNow objectAtIndex:li] hasPrefix:@"click:1:0:"]) clickRequested = YES;
+            [runner check:@"v121_space_sort_click_refresh" condition:(clickSwitched && clickRequested && overlayShownOnTap && itemsClearedOnTap == 0) detail:[NSString stringWithFormat:@"switched=%d clickReq=%d overlayImmediately=%d clearedOnTap=%ld items=%ld", clickSwitched ? 1 : 0, clickRequested ? 1 : 0, overlayShownOnTap ? 1 : 0, (long)itemsClearedOnTap, (long)spaceVC.loadedItemCount]];
+            PPBKLog(@"V121_SPACE_CLICK switched=%d clickReq=%d overlay=%d cleared=%ld items=%ld", clickSwitched ? 1 : 0, clickRequested ? 1 : 0, overlayShownOnTap ? 1 : 0, (long)itemsClearedOnTap, (long)spaceVC.loadedItemCount);
+
+            // tap 最新发布 again
+            NSInteger logCountBeforeNewest = (NSInteger)[[PPFeedAPI ppAutotestSpaceOrderLog] count];
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                UIButton *nb = [spaceVC valueForKey:@"_newestButton"];
+                [nb sendActionsForControlEvents:UIControlEventTouchUpInside];
+            });
+            BOOL newestSwitched = [self waitUntil:^BOOL{ return ([spaceVC.currentSortOrder isEqualToString:@"pubdate"] && spaceVC.loadedItemCount > 0 && [[spaceVC valueForKey:@"_loading"] boolValue] == NO && [[spaceVC valueForKey:@"_loadingOverlay"] superview] == nil); } timeout:32.0];
+            BOOL pubRequestedAgain = NO;
+            NSArray *spaceLog = [PPFeedAPI ppAutotestSpaceOrderLog];
+            for (NSInteger i = logCountBeforeNewest; i < (NSInteger)[spaceLog count]; i++) if ([[spaceLog objectAtIndex:i] hasPrefix:@"pubdate:1:0:"]) pubRequestedAgain = YES;
+            [runner check:@"v121_space_sort_pubdate_refresh" condition:(newestSwitched && pubRequestedAgain) detail:[NSString stringWithFormat:@"switched=%d pubdateReq=%d items=%ld log=%@", newestSwitched ? 1 : 0, pubRequestedAgain ? 1 : 0, (long)spaceVC.loadedItemCount, [spaceLog componentsJoinedByString:@","]]];
+            dispatch_sync(dispatch_get_main_queue(), ^{ [homeNav popToRootViewControllerAnimated:NO]; });
+        }
+        [NSThread sleepForTimeInterval:0.5];
+
+        // ================= 6/7/8. Search landing: default word, search button, hot rank, discover =================
+        dispatch_sync(dispatch_get_main_queue(), ^{ root.selectedIndex = 1; });
+        PPSearchViewController *search = (PPSearchViewController *)[searchNav.viewControllers objectAtIndex:0];
+        BOOL landingLoaded = [self waitUntil:^BOOL{ return ([search.defaultQueryKeyword length] > 0 && search.hotWordCount > 0 && search.discoverWordCount > 0); } timeout:30.0];
+        dispatch_sync(dispatch_get_main_queue(), ^{ [search searchForIdleState]; });
+        [NSThread sleepForTimeInterval:0.4];
+        NSString *defQuery = [search.defaultQueryKeyword copy] ?: @"";
+        NSString *defDisplay = [search.defaultKeyword copy] ?: @"";
+        __block BOOL searchBtnOK = NO; __block NSString *placeholder = @""; __block BOOL returnKeyAlways = NO; __block BOOL returnFieldFound = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UIButton *sb = [search valueForKey:@"_searchButton"];
+            searchBtnOK = ([[sb titleForState:UIControlStateNormal] isEqualToString:@"搜索"] && sb.bounds.size.height >= 44.0 && sb.bounds.size.width >= 44.0 && [self ppV121HitTestOK:sb]);
+            UISearchBar *bar = [search valueForKey:@"_searchBar"];
+            placeholder = [bar.placeholder copy] ?: @"";
+            NSMutableArray *queue = [NSMutableArray arrayWithArray:bar.subviews];
+            while ([queue count] > 0) {
+                UIView *v = [queue lastObject]; [queue removeLastObject];
+                if ([v isKindOfClass:[UITextField class]]) { UITextField *tf = (UITextField *)v; returnFieldFound = YES; returnKeyAlways = !tf.enablesReturnKeyAutomatically; break; }
+                [queue addObjectsFromArray:v.subviews];
+            }
+        });
+        [runner check:@"v121_search_landing_loaded_with_default_word" condition:(landingLoaded && [defQuery length] > 0 && [placeholder rangeOfString:@"大家都在搜"].location != NSNotFound) detail:[NSString stringWithFormat:@"defaultQuery=%@ defaultDisplay=%@ hot=%ld discover=%ld placeholder=%@", defQuery, defDisplay, (long)search.hotWordCount, (long)search.discoverWordCount, placeholder]];
+        [runner check:@"v121_search_button_and_keyboard_return_enabled" condition:(searchBtnOK && returnFieldFound && returnKeyAlways) detail:[NSString stringWithFormat:@"button44AndHittable=%d textFieldFound=%d enablesReturnKeyAutomatically=NO", searchBtnOK ? 1 : 0, returnFieldFound ? 1 : 0]];
+        PPBKLog(@"V121_SEARCH_LANDING defaultQuery=%@ defaultDisplay=%@ hot=%ld discover=%ld placeholder=%@", defQuery, defDisplay, (long)search.hotWordCount, (long)search.discoverWordCount, placeholder);
+
+        // 6a. empty field + right-hand 搜索 button
+        __block BOOL barEmptyBefore = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UISearchBar *bar = [search valueForKey:@"_searchBar"];
+            barEmptyBefore = ([bar.text length] == 0);
+            UIButton *sb = [search valueForKey:@"_searchButton"];
+            [sb sendActionsForControlEvents:UIControlEventTouchUpInside];
+        });
+        BOOL searchedByButton = [self waitUntil:^BOOL{ return (search.resultCount > 0); } timeout:35.0];
+        __block NSString *barTextAfterBtn = @""; __block NSString *activeAfterBtn = @"";
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            barTextAfterBtn = [[(UISearchBar *)[search valueForKey:@"_searchBar"] text] copy] ?: @"";
+            activeAfterBtn = [search.activeKeyword copy] ?: @"";
+        });
+        BOOL buttonUsedDefault = (searchedByButton && [activeAfterBtn isEqualToString:defQuery] && [barTextAfterBtn isEqualToString:defQuery]);
+        [runner check:@"v121_search_empty_input_button_uses_default_word" condition:(barEmptyBefore && buttonUsedDefault) detail:[NSString stringWithFormat:@"emptyBefore=%d results=%ld active=%@ barText=%@ expected=%@", barEmptyBefore ? 1 : 0, (long)search.resultCount, activeAfterBtn, barTextAfterBtn, defQuery]];
+        PPBKLog(@"V121_SEARCH_BUTTON results=%ld active=%@", (long)search.resultCount, activeAfterBtn);
+
+        // 6b. empty field + keyboard 搜索 key (delegate callback)
+        dispatch_sync(dispatch_get_main_queue(), ^{ [search searchForIdleState]; [search performSelector:@selector(searchBarSearchButtonClicked:) withObject:[search valueForKey:@"_searchBar"]]; });
+        BOOL searchedByKeyboard = [self waitUntil:^BOOL{ return (search.resultCount > 0); } timeout:35.0];
+        __block NSString *activeAfterKey = @"";
+        dispatch_sync(dispatch_get_main_queue(), ^{ activeAfterKey = [search.activeKeyword copy] ?: @""; });
+        [runner check:@"v121_search_empty_input_keyboard_search_uses_default_word" condition:(searchedByKeyboard && [activeAfterKey isEqualToString:defQuery]) detail:[NSString stringWithFormat:@"results=%ld active=%@ expected=%@", (long)search.resultCount, activeAfterKey, defQuery]];
+
+        // back to idle landing for hot list / discover checks
+        dispatch_sync(dispatch_get_main_queue(), ^{ [search searchForIdleState]; });
+        [NSThread sleepForTimeInterval:0.6];
+
+        // 7. hot top-10 + 完整榜单 entry + full ranking page
+        __block BOOL hotTop10OK = NO; __block NSString *hotDetail = @"";
+        __block UIButton *entryButton = nil;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UITableView *tv = [search valueForKey:@"_tableView"];
+            NSInteger sections = [tv numberOfSections];
+            NSInteger hotSection = -1;
+            for (NSInteger s = 0; s < sections; s++) {
+                NSInteger rows = [tv.dataSource tableView:tv numberOfRowsInSection:s];
+                // hot section has 10 hot rows + 1 entry row = 11
+                if (rows == 11) hotSection = s;
+            }
+            NSInteger rows = hotSection >= 0 ? [tv.dataSource tableView:tv numberOfRowsInSection:hotSection] : 0;
+            hotTop10OK = (search.hotWordCount == 10 && rows == 11);
+            NSInteger lastRow = rows - 1;
+            if (hotSection >= 0 && lastRow >= 0) {
+                [tv scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:lastRow inSection:hotSection] atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
+                [tv layoutIfNeeded];
+                UITableViewCell *cell = [tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:lastRow inSection:hotSection]];
+                entryButton = [self ppV121FindButtonWithTitle:@"完整榜单" inView:cell];
+            }
+            hotDetail = [NSString stringWithFormat:@"hotWords=%ld hotSection=%ld hotRows=%ld tableViewFooterNil=%d entryFound=%d", (long)search.hotWordCount, (long)hotSection, (long)rows, tv.tableFooterView == nil ? 1 : 0, entryButton != nil ? 1 : 0];
+        });
+        BOOL entryOK = (entryButton != nil && entryButton.bounds.size.height >= 44.0 && [self ppV121HitTestOK:entryButton]);
+        [runner check:@"v121_search_hot_top10_and_rank_entry_no_bogus_retry" condition:(hotTop10OK && entryOK) detail:hotDetail];
+        PPBKLog(@"V121_HOT_TOP10 %@ entry44=%d", hotDetail, entryOK ? 1 : 0);
+        if (entryButton != nil) {
+            dispatch_sync(dispatch_get_main_queue(), ^{ [entryButton sendActionsForControlEvents:UIControlEventTouchUpInside]; });
+            [NSThread sleepForTimeInterval:0.6];
+            __block BOOL pushed = NO; __block BOOL navShown = NO; __block NSString *rankTitle = @"";
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                pushed = [searchNav.topViewController isKindOfClass:[PPHotSearchRankViewController class]];
+                navShown = !searchNav.navigationBarHidden;
+                rankTitle = [searchNav.topViewController.title copy] ?: @"";
+            });
+            PPHotSearchRankViewController *rank = pushed ? (PPHotSearchRankViewController *)searchNav.topViewController : nil;
+            BOOL rankLoaded = pushed ? [self waitUntil:^BOOL{ return (rank.loadedItemCount > 10 && [[rank valueForKey:@"_loading"] boolValue] == NO); } timeout:25.0] : NO;
+            [runner check:@"v121_hot_rank_page_pushed_with_pink_nav_and_full_list" condition:(pushed && navShown && [rankTitle isEqualToString:@"热搜榜单"] && rankLoaded) detail:[NSString stringWithFormat:@"pushed=%d navBarShown=%d title=%@ count=%ld", pushed ? 1 : 0, navShown ? 1 : 0, rankTitle, (long)rank.loadedItemCount]];
+            if (rank != nil && rankLoaded) {
+                __block NSString *row0Rank = @""; __block NSString *row0Word = @""; __block NSString *row2Word = @""; __block NSString *row2Rank = @"";
+                __block BOOL rowsOK = NO;
+                dispatch_sync(dispatch_get_main_queue(), ^{
+                    UITableView *tv = [rank valueForKey:@"_tableView"];
+                    PPHotWordCell *c0 = (PPHotWordCell *)[tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+                    PPHotWordCell *c2 = (PPHotWordCell *)[tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:2 inSection:0]];
+                    if (c0 == nil) { [tv scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0] atScrollPosition:UITableViewScrollPositionTop animated:NO]; [tv layoutIfNeeded]; c0 = (PPHotWordCell *)[tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]]; }
+                    row0Rank = [[c0 valueForKey:@"_rankLabel"] text] ?: @"";
+                    row0Word = [[c0 valueForKey:@"_wordLabel"] text] ?: @"";
+                    row2Rank = [[c2 valueForKey:@"_rankLabel"] text] ?: @"";
+                    row2Word = [[c2 valueForKey:@"_wordLabel"] text] ?: @"";
+                    rowsOK = ([[c0 valueForKey:@"_rankLabel"] isKindOfClass:[UILabel class]] && [row0Word length] > 0 && [row2Rank length] > 0 && [row2Word length] > 0);
+                });
+                [runner check:@"v121_hot_rank_rows_have_rank_and_keyword" condition:rowsOK detail:[NSString stringWithFormat:@"row0=[%@] %@  row2=[%@] %@ count=%ld", row0Rank, row0Word, row2Rank, row2Word, (long)rank.loadedItemCount]];
+                __block NSString *tappedKeyword = @"";
+                dispatch_sync(dispatch_get_main_queue(), ^{
+                    UITableView *tv = [rank valueForKey:@"_tableView"];
+                    NSArray *items = [rank valueForKey:@"_items"];
+                    if ([items count] > 2) tappedKeyword = [[(PPFeedHotWord *)[items objectAtIndex:2] keyword] copy] ?: @"";
+                    [tv.delegate tableView:tv didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:2 inSection:0]];
+                });
+                BOOL backAndSearched = [self waitUntil:^BOOL{ return ([searchNav.topViewController isKindOfClass:[PPSearchViewController class]] && search.resultCount > 0); } timeout:35.0];
+                __block NSString *activeAfterRank = @"";
+                dispatch_sync(dispatch_get_main_queue(), ^{ activeAfterRank = [search.activeKeyword copy] ?: @""; });
+                [runner check:@"v121_hot_rank_row_returns_and_searches" condition:(backAndSearched && [tappedKeyword length] > 0 && [activeAfterRank isEqualToString:tappedKeyword] && ![searchNav.topViewController isKindOfClass:[PPHotSearchRankViewController class]]) detail:[NSString stringWithFormat:@"keyword=%@ active=%@ results=%ld top=%@", tappedKeyword, activeAfterRank, (long)search.resultCount, NSStringFromClass([searchNav.topViewController class])]];
+                PPBKLog(@"V121_HOT_RANK count=%ld row0=%@/%@ row2=%@/%@ tapped=%@ results=%ld", (long)rank.loadedItemCount, row0Rank, row0Word, row2Rank, row2Word, tappedKeyword, (long)search.resultCount);
+            }
+            dispatch_sync(dispatch_get_main_queue(), ^{ [search searchForIdleState]; });
+            [NSThread sleepForTimeInterval:0.6];
+        }
+
+        // 8. search discovery on the landing page
+        NSInteger discBeforeReq = search.discoverRequestCount;
+        NSInteger discBeforeRefresh = search.discoverRefreshCount;
+        __block NSInteger discoverSection = -1; __block BOOL discoverHeaderOK = NO; __block UIButton *discoverWordButton = nil; __block NSString *discoverFirstKeyword = @""; __block NSString *discoverFirstTitle = @"";
+        __block BOOL discoverCellLayoutOK = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UITableView *tv = [search valueForKey:@"_tableView"];
+            NSInteger sections = [tv numberOfSections];
+            NSInteger hotSec = -1;
+            for (NSInteger s = 0; s < sections; s++) {
+                NSInteger rows = [tv.dataSource tableView:tv numberOfRowsInSection:s];
+                if (rows == 11) hotSec = s;
+            }
+            NSInteger discoverRows = ((NSInteger)[[search displayedDiscoverWords] count] + 1) / 2;
+            if (discoverRows > 0) discoverSection = (hotSec >= 0) ? (hotSec - 1) : (sections - 1);
+            if (discoverSection >= 0) {
+                CGRect hdrRect = [tv rectForHeaderInSection:discoverSection];
+                [tv setContentOffset:CGPointMake(0.0, MAX(0.0, hdrRect.origin.y)) animated:NO];
+                [tv layoutIfNeeded];
+                UIView *header = [(id)search tableView:tv viewForHeaderInSection:discoverSection];
+                UIButton *refresh = [self ppV121FindButtonWithTitle:@"换一换" inView:tv];
+                discoverHeaderOK = (header != nil && header.frame.size.height >= 44.0 && [self ppViewTree:header containsLabelWithText:@"搜索发现"] && refresh != nil && refresh.bounds.size.height >= 44.0 && [self ppV121HitTestOK:refresh]);
+                UITableViewCell *cell = [tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:discoverSection]];
+                NSArray *words = [search displayedDiscoverWords];
+                // first non-hidden button in the discover cell = left word
+                for (UIView *v in cell.contentView.subviews) {
+                    if ([v isKindOfClass:[UIButton class]] && !v.hidden) { discoverWordButton = (UIButton *)v; break; }
+                }
+                if ([words count] > 0) discoverFirstKeyword = [[(PPFeedDiscoverWord *)[words objectAtIndex:0] keyword] copy] ?: @"";
+                discoverFirstTitle = [[discoverWordButton titleForState:UIControlStateNormal] copy] ?: @"";
+                discoverCellLayoutOK = (discoverWordButton != nil && discoverWordButton.bounds.size.height >= 44.0 && [self ppV121HitTestOK:discoverWordButton]);
+            }
+        });
+        __block BOOL refreshHitOK = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            if (discoverSection >= 0) {
+                UITableView *tv = [search valueForKey:@"_tableView"];
+                UIButton *refresh = [self ppV121FindButtonWithTitle:@"换一换" inView:tv];
+                refreshHitOK = (refresh != nil && [self ppV121HitTestOK:refresh]);
+            }
+        });
+        [runner check:@"v121_search_discover_rendered_two_columns" condition:(landingLoaded && search.discoverWordCount > 0 && discoverSection >= 0 && discoverHeaderOK && discoverCellLayoutOK && refreshHitOK) detail:[NSString stringWithFormat:@"words=%ld section=%ld headerOK=%d first=%@ buttonTitle=%@", (long)search.discoverWordCount, (long)discoverSection, discoverHeaderOK ? 1 : 0, discoverFirstKeyword, discoverFirstTitle]];
+        // 换一换
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            if (discoverSection >= 0) {
+                UITableView *tv = [search valueForKey:@"_tableView"];
+                UIButton *refresh = [self ppV121FindButtonWithTitle:@"换一换" inView:tv];
+                [refresh sendActionsForControlEvents:UIControlEventTouchUpInside];
+            }
+        });
+        BOOL discoverRefreshed = [self waitUntil:^BOOL{ return (search.discoverRefreshCount > discBeforeRefresh); } timeout:15.0];
+        __block NSString *newFirstKeyword = @"";
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            NSArray *words = [search displayedDiscoverWords];
+            if ([words count] > 0) newFirstKeyword = [[(PPFeedDiscoverWord *)[words objectAtIndex:0] keyword] copy] ?: @"";
+        });
+        [runner check:@"v121_search_discover_refresh_changes_content" condition:(discoverRefreshed && search.discoverRequestCount > discBeforeReq && search.discoverWordCount > 0 && ![newFirstKeyword isEqualToString:discoverFirstKeyword]) detail:[NSString stringWithFormat:@"refreshCount %ld->%ld reqCount %ld->%ld first=%@ -> %@", (long)discBeforeRefresh, (long)search.discoverRefreshCount, (long)discBeforeReq, (long)search.discoverRequestCount, discoverFirstKeyword, newFirstKeyword]];
+        // tap a discover word
+        __block BOOL tappedDiscoverWord = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            if (discoverSection >= 0) {
+                UITableView *tv = [search valueForKey:@"_tableView"];
+                [tv scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:discoverSection] atScrollPosition:UITableViewScrollPositionTop animated:NO];
+                [tv layoutIfNeeded];
+                UITableViewCell *cell = [tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:discoverSection]];
+                for (UIView *v in cell.contentView.subviews) {
+                    if ([v isKindOfClass:[UIButton class]] && !v.hidden) { [(UIButton *)v sendActionsForControlEvents:UIControlEventTouchUpInside]; tappedDiscoverWord = YES; break; }
+                }
+            }
+        });
+        BOOL discoverSearched = [self waitUntil:^BOOL{ return (search.resultCount > 0); } timeout:35.0];
+        __block NSString *activeAfterDiscover = @"";
+        dispatch_sync(dispatch_get_main_queue(), ^{ activeAfterDiscover = [search.activeKeyword copy] ?: @""; });
+        [runner check:@"v121_search_discover_word_taps_and_searches" condition:(tappedDiscoverWord && discoverSearched && [activeAfterDiscover isEqualToString:newFirstKeyword]) detail:[NSString stringWithFormat:@"tapped=%d keyword=%@ active=%@ results=%ld", tappedDiscoverWord ? 1 : 0, newFirstKeyword, activeAfterDiscover, (long)search.resultCount]];
+        PPBKLog(@"V121_DISCOVER words=%ld first=%@ -> %@ active=%@ results=%ld", (long)search.discoverWordCount, discoverFirstKeyword, newFirstKeyword, activeAfterDiscover, (long)search.resultCount);
+
+        // cleanup
+        dispatch_sync(dispatch_get_main_queue(), ^{ [search searchForIdleState]; });
+        prefs.defaultQuality = oldQualityDefault;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            for (UIViewController *c in root.viewControllers) if ([c isKindOfClass:[UINavigationController class]]) [(UINavigationController *)c popToRootViewControllerAnimated:NO];
+            root.selectedIndex = 0;
+        });
+        [NSThread sleepForTimeInterval:0.5];
+        PPBKLog(@"=== v1.2.1 targeted checks done ===");
+    } @catch (NSException *exception) {
+        [runner check:@"v121_uncaught_exception" condition:NO detail:[NSString stringWithFormat:@"%@ %@", [exception name], [exception reason]]];
+        PPBKLog(@"V121_EXCEPTION %@ %@", [exception name], [exception reason]);
     }
 }
 

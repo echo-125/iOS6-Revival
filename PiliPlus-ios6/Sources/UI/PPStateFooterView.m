@@ -25,6 +25,8 @@
         _retry.titleLabel.font = [PPTheme fontOfSize:11.5];
         [_retry addTarget:self action:@selector(retryTapped) forControlEvents:UIControlEventTouchUpInside];
         [self addSubview:_spinner]; [self addSubview:_label]; [self addSubview:_retry];
+        // v1.2.1: a footer is visible only after a state was explicitly set.
+        self.hidden = YES;
     }
     return self;
 }
@@ -38,10 +40,17 @@
 - (void)setState:(PPStateFooterState)state text:(NSString *)text {
     BOOL loading = (state == PPStateFooterLoading);
     BOOL failed = (state == PPStateFooterFailed);
-    BOOL clickable = (failed || state == PPStateFooterIdle);
+    // v1.2.1: an Idle footer with empty text means "no footer at all". Before,
+    // it fell back to a visible "加载失败，点击重试" button (the bogus retry seen
+    // under the search page's hot-word list). Failed still shows its retry
+    // button even without custom text; a NoMore/empty footer hides everything.
+    BOOL clickable = failed ? YES : (state == PPStateFooterIdle && [text length] > 0);
+    BOOL noMore = (state == PPStateFooterNoMore && [text length] > 0);
+    BOOL visible = loading || clickable || noMore;
+    self.hidden = !visible;
     if (loading) [_spinner startAnimating]; else [_spinner stopAnimating];
     _spinner.hidden = !loading;
-    _label.hidden = clickable;
+    _label.hidden = loading || clickable;
     _retry.hidden = !clickable;
     _label.text = text;
     [_retry setTitle:(text.length ? text : @"加载失败，点击重试") forState:UIControlStateNormal];

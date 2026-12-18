@@ -93,69 +93,9 @@ static UIColor *PPHexColor(unsigned int hex) {
     return [self timeStringForTimestamp:timestamp];
 }
 
-+ (NSString *)emojiText:(NSString *)text {
-    if ([text length] == 0) return @"";
-    // v1.2.0: lightweight high-frequency Bilibili emoji map (zero image assets).
-    // Order matters: longer / more specific tokens first so prefixes match cleanly.
-    static NSArray *pairs = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        pairs = @[
-            @[@"[脱单doge]", @"🐶"], @[@"[doge_金箍]", @"🐶"], @[@"[笑哭]", @"😂"], @[@"[微笑]", @"😊"],
-            @[@"[偷笑]", @"😏"], @[@"[花]", @"🌺"], @[@"[赞]", @"👍"], @[@"[点赞]", @"👍"],
-            @[@"[爱心]", @"❤️"], @[@"[鼓掌]", @"👏"], @[@"[支持]", @"👏"], @[@"[抱拳]", @"🙏"],
-            @[@"[星星眼]", @"😍"], @[@"[妙啊]", @"✨"], @[@"[吃瓜]", @"🍉"], @[@"[OK]", @"👌"],
-            @[@"[委屈]", @"😔"], @[@"[捂脸]", @"😓"], @[@"[滑稽]", @"😏"], @[@"[笑哭]", @"😂"],
-            @[@"[大哭]", @"😭"], @[@"[大哭]", @"😭"], @[@"[呲牙]", @"😁"], @[@"[害羞]", @"😊"],
-            @[@"[思考]", @"😕"], @[@"[疑问]", @"❓"], @[@"[惊讶]", @"😲"], @[@"[无语]", @"😑"],
-            @[@"[生气]", @"😠"], @[@"[傲娇]", @"😤"], @[@"[加油]", @"💪"], @[@"[给心心]", @"💗"],
-            @[@"[保佑]", @"🙏"], @[@"[喜欢]", @"😍"], @[@"[热词系列_知识增加]", @"📚"], @[@"[热词系列_妙啊]", @"✨"],
-            @[@"[热词系列_可以]", @"👌"], @[@"[热词系列_好活]", @"👍"], @[@"[热词系列_爱了爱了]", @"❤️"], @[@"[热词系列_吹爆]", @"🔥"],
-            @[@"[干杯]", @"🍻"], @[@"[奶茶]", @"🍵"], @[@"[tv_doge]", @"🐶"], @[@"[doge]", @"🐶"]
-        ];
-    });
-    NSMutableString *result = [text mutableCopy];
-    for (NSArray *pair in pairs) {
-        [result replaceOccurrencesOfString:[pair objectAtIndex:0]
-                                withString:[pair objectAtIndex:1]
-                                   options:0
-                                     range:NSMakeRange(0, [result length])];
-    }
-    // iOS 6 ships Unicode 6.0 fonts: astral emoji added in Unicode 7+ (U+1F900..U+1FAFF,
-    // U+1F7E0..U+1F7FF) render as tofu boxes. Drop them instead of showing a square.
-    for (NSInteger i = (NSInteger)[result length] - 1; i >= 0; i--) {
-        unichar hi = [result characterAtIndex:i];
-        if (hi >= 0xD800 && hi <= 0xDBFF && i + 1 < (NSInteger)[result length]) {
-            unichar lo = [result characterAtIndex:i + 1];
-            if (lo >= 0xDC00 && lo <= 0xDFFF) {
-                uint32_t cp = 0x10000 + (((uint32_t)(hi - 0xD800) << 10) | (uint32_t)(lo - 0xDC00));
-                if ((cp >= 0x1F900 && cp <= 0x1FAFF) || (cp >= 0x1F7E0 && cp <= 0x1F7FF)) {
-                    [result deleteCharactersInRange:NSMakeRange(i, 2)];
-                }
-            }
-        }
-    }
-    // v1.2.0 (screenshot 05 fix): unmapped Bilibili emoji codes are NEVER
-    // stripped of their brackets any more. A code that contains an underscore
-    // is shortened to its action part `[动作]` (e.g. [星瞳-表情包_好欸好欸] ->
-    // [好欸好欸]); a code without an underscore keeps its original `[名称]`.
-    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"\\[([^\\[\\]]+)\\]" options:0 error:NULL];
-    if (regex != nil) {
-        NSArray *matches = [regex matchesInString:result options:0 range:NSMakeRange(0, [result length])];
-        // Replace from the end so earlier ranges stay valid.
-        for (NSInteger i = (NSInteger)[matches count] - 1; i >= 0; i--) {
-            NSTextCheckingResult *match = [matches objectAtIndex:(NSUInteger)i];
-            NSRange tokenRange = [match rangeAtIndex:1];
-            NSString *token = [result substringWithRange:tokenRange];
-            NSRange underscore = [token rangeOfString:@"_" options:NSBackwardsSearch];
-            if (underscore.location == NSNotFound) continue; // keep [名称] verbatim
-            NSString *action = [token substringFromIndex:NSMaxRange(underscore)];
-            if ([action length] == 0) continue;
-            NSString *shortened = [NSString stringWithFormat:@"[%@]", action];
-            [result replaceCharactersInRange:[match range] withString:shortened];
-        }
-    }
-    return [result copy];
-}
+// v1.2.1: the Bilibili emoji -> Unicode mapping table and the [动作] policy were
+// removed. Comment text is sanitised at parse time in PPReplyAPI
+// (PPCleanCommentMessage) and rendered verbatim; this class no longer transforms
+// emote codes.
 
 @end

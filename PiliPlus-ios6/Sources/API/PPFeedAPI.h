@@ -46,6 +46,22 @@
 - (instancetype)initWithDictionary:(NSDictionary *)raw;
 @end
 
+// v1.2.1: hot-search ranking row (from /x/v2/search/trending/ranking) and
+// search-discovery word (from app.bilibili.com/x/v2/search/recommend).
+@interface PPFeedHotWord : NSObject
+@property (nonatomic, assign, readonly) NSInteger rank;
+@property (nonatomic, copy, readonly) NSString *keyword;   // real search keyword (keyword)
+@property (nonatomic, copy, readonly) NSString *showName;  // display text (show_name || keyword)
+@property (nonatomic, copy, readonly) NSString *tagText;   // optional "热"/reason text, may be empty
+@property (nonatomic, assign, readonly) BOOL isTop;
+@end
+
+@interface PPFeedDiscoverWord : NSObject
+@property (nonatomic, copy, readonly) NSString *keyword;   // real search keyword
+@property (nonatomic, copy, readonly) NSString *showName;  // display text
+@property (nonatomic, copy, readonly) NSString *reasonText;// optional, may be empty
+@end
+
 @interface PPFeedAPI : NSObject
 + (instancetype)sharedAPI;
 - (PPFeedPageResult *)recommendPageWithFreshIdx:(NSInteger)freshIdx
@@ -69,8 +85,21 @@
 - (PPFeedPageResult *)rankingWithError:(NSError **)error;
 - (PPFeedPageResult *)weeklyWithError:(NSError **)error;
 - (PPFeedPageResult *)spaceVideosWithMid:(long long)mid page:(NSInteger)page error:(NSError **)error;
+// v1.2.1: order = @"pubdate" (最新发布) or @"click" (最多播放).
+- (PPFeedPageResult *)spaceVideosWithMid:(long long)mid page:(NSInteger)page order:(NSString *)order error:(NSError **)error;
 - (NSDictionary *)cardDictionaryForMid:(long long)mid error:(NSError **)error;
 - (NSArray *)suggestionsForKeyword:(NSString *)keyword error:(NSError **)error;
 - (NSArray *)hotWordsWithError:(NSError **)error;
 - (NSString *)defaultSearchKeywordWithError:(NSError **)error;
+// v1.2.1: real query keyword preferred order name -> show_name -> word -> keyword.
+- (NSString *)defaultSearchQueryKeywordWithError:(NSError **)error;
+// v1.2.1: full / top hot-search ranking. GET api.bilibili.com/x/v2/search/trending/ranking?limit=N;
+// includeTop merges data.top_list in front of data.list (like original PiliPlus).
+- (NSArray *)hotSearchWordsWithLimit:(NSInteger)limit includeTop:(BOOL)includeTop error:(NSError **)error;
+// v1.2.1: search discovery words. GET app.bilibili.com/x/v2/search/recommend (data.list).
+- (NSArray *)discoverWordsWithError:(NSError **)error;
+#ifdef ENABLE_AUTOTEST
++ (NSArray *)ppAutotestSpaceOrderLog;
++ (void)ppAutotestResetSpaceOrderLog;
+#endif
 @end

@@ -68,6 +68,8 @@ static NSTimeInterval PPPersonalDouble(id value) {
         if (self.progress > 0.0 && self.duration > 0.0 && self.progress > self.duration + 5.0) self.progress /= 1000.0;
         NSDictionary *stat = [raw objectForKey:@"stat"];
         if ([stat isKindOfClass:[NSDictionary class]]) self.viewCount = PPPersonalLongLong([stat objectForKey:@"play"]);
+        // v1.2.1: watch-later items carry stat.view (not stat.play).
+        if (self.viewCount == 0 && [stat isKindOfClass:[NSDictionary class]]) self.viewCount = PPPersonalLongLong([stat objectForKey:@"view"]);
         if (self.viewCount == 0) self.viewCount = PPPersonalLongLong([raw objectForKey:@"play"]);
     }
     return self;
@@ -95,7 +97,27 @@ static NSTimeInterval PPPersonalDouble(id value) {
 
 // v1.2.0: PPUnreadSummary removed (unread notifications cut).
 
-@implementation PPPersonalAPI
+@interface PPPersonalAPI ()
+- (id)getJSONPath:(NSString *)path
+           params:(NSDictionary *)params
+              wbi:(BOOL)wbi
+       extraHeaders:(NSDictionary *)extraHeaders
+          outCode:(NSInteger *)outCode
+            error:(NSError **)error;
+@end
+
+@implementation PPPersonalAPI {
+    NSInteger _toViewLastAPICode;
+}
+
+#ifdef ENABLE_AUTOTEST
+static NSInteger gPPToViewRequestCount = 0;
+static NSInteger gPPToViewSyntheticFailures = 0;
++ (NSInteger)ppAutotestToViewRequestCount { @synchronized(self) { return gPPToViewRequestCount; } }
++ (void)ppAutotestResetToViewCounters { @synchronized(self) { gPPToViewRequestCount = 0; gPPToViewSyntheticFailures = 0; } }
++ (void)ppAutotestSetToViewSyntheticFailures:(NSInteger)failCount { @synchronized(self) { gPPToViewSyntheticFailures = failCount; } }
+#endif
+
 + (instancetype)sharedAPI {
     static PPPersonalAPI *shared = nil;
     if (shared == nil) shared = [[PPPersonalAPI alloc] init];
@@ -107,6 +129,16 @@ static NSTimeInterval PPPersonalDouble(id value) {
              wbi:(BOOL)wbi
       extraHeaders:(NSDictionary *)extraHeaders
          error:(NSError **)error {
+    return [self getJSONPath:path params:params wbi:wbi extraHeaders:extraHeaders outCode:NULL error:error];
+}
+
+- (id)getJSONPath:(NSString *)path
+           params:(NSDictionary *)params
+              wbi:(BOOL)wbi
+       extraHeaders:(NSDictionary *)extraHeaders
+          outCode:(NSInteger *)outCode
+            error:(NSError **)error {
+    if (outCode != NULL) *outCode = -1;
     NSDictionary *signedParams = params;
     if (wbi) {
         NSError *signError = nil;
@@ -126,8 +158,24 @@ static NSTimeInterval PPPersonalDouble(id value) {
                                                        statusCode:&status
                                                             error:&requestError];
     if (error != NULL) *error = requestError;
-    if (requestError != nil || ![json isKindOfClass:[NSDictionary class]]) return nil;
-    if (PPPersonalInteger([json objectForKey:@"code"]) != 0) return nil;
+    if (requestError != nil || ![json isKindOfClass:[NSDictionary class]]) {
+        if (error != NULL && *error == nil) {
+            *error = [NSError errorWithDomain:@"com.piliplus.ios6.personal" code:-1 userInfo:@{NSLocalizedDescriptionKey: @"invalid response"}];
+        }
+        return nil;
+    }
+    NSInteger apiCode = PPPersonalInteger([json objectForKey:@"code"]);
+    if (outCode != NULL) *outCode = apiCode;
+    if (apiCode != 0) {
+        // v1.2.1 (bug 4 root cause): a non-zero business code used to be
+        // collapsed into "no data, no error". Propagate a real NSError so the
+        // list UI can show a retry state instead of a silent empty page.
+        if (error != NULL) {
+            NSString *msg = PPPersonalString([json objectForKey:@"message"]) ?: PPPersonalString([json objectForKey:@"msg"]) ?: @"request rejected";
+            *error = [NSError errorWithDomain:@"com.piliplus.ios6.personal" code:apiCode userInfo:@{NSLocalizedDescriptionKey: msg}];
+        }
+        return nil;
+    }
     return json;
 }
 
@@ -147,17 +195,72 @@ static NSTimeInterval PPPersonalDouble(id value) {
 }
 
 - (NSArray *)toViewItemsWithError:(NSError **)error {
-    id json = [self getJSONPath:@"/x/v2/history/toview/web" params:nil wbi:YES extraHeaders:nil error:error];
+    return [self toViewItemsWithPage:1 hasMore:NULL error:error];
+}
+
+// v1.2.1 (bug 4): watch-later endpoint is WBI-signed and requires the query
+// parameters the original PiliPlus sends (UserHttp.seeYouLater): pn, ps,
+// viewed, key, asc, need_split, web_location. The previous code passed
+// `params:nil` with wbi:YES: a nil parameter dictionary cannot be WBI-signed,
+// so the request never left the device and the page was always empty.
+- (NSArray *)toViewItemsWithPage:(NSInteger)page hasMore:(BOOL *)hasMore error:(NSError **)error {
+    if (hasMore != NULL) *hasMore = NO;
+    NSInteger pg = page > 0 ? page : 1;
+#ifdef ENABLE_AUTOTEST
+    {
+        BOOL synthetic = NO;
+        @synchronized([PPPersonalAPI class]) {
+            gPPToViewRequestCount += 1;
+            if (gPPToViewSyntheticFailures > 0) { gPPToViewSyntheticFailures -= 1; synthetic = YES; }
+        }
+        if (synthetic) {
+            _toViewLastAPICode = -9999;
+            if (error != NULL) *error = [NSError errorWithDomain:@"com.piliplus.ios6.personal" code:-9999 userInfo:@{NSLocalizedDescriptionKey: @"synthetic autotest failure"}];
+            return @[];
+        }
+    }
+#endif
+    NSDictionary *params = @{
+        @"pn": @(pg), @"ps": @20, @"viewed": @0, @"key": @"", @"asc": @"false",
+        @"need_split": @"true", @"web_location": @333.881
+    };
+    NSInteger code = -1;
+    NSError *requestError = nil;
+    id json = [self getJSONPath:@"/x/v2/history/toview/web"
+                         params:params
+                            wbi:YES
+                  extraHeaders:@{@"Referer": @"https://www.bilibili.com/"}
+                       outCode:&code
+                         error:&requestError];
+    _toViewLastAPICode = code;
+    if (error != NULL) *error = requestError;
+    if ([[requestError domain] isEqualToString:@"com.piliplus.ios6.personal"] && [requestError code] == -9999) return @[];
     NSDictionary *data = ([json isKindOfClass:[NSDictionary class]]) ? [json objectForKey:@"data"] : nil;
+    if (![data isKindOfClass:[NSDictionary class]]) {
+        if (json != nil && error != NULL && *error == nil) {
+            *error = [NSError errorWithDomain:@"com.piliplus.ios6.personal" code:code userInfo:@{NSLocalizedDescriptionKey: @"missing data"}];
+        }
+        return @[];
+    }
     NSArray *list = ([data isKindOfClass:[NSDictionary class]]) ? [data objectForKey:@"list"] : nil;
+    if (list != nil && ![list isKindOfClass:[NSArray class]]) list = nil;
     NSMutableArray *items = [NSMutableArray array];
     for (id raw in list) {
         if (![raw isKindOfClass:[NSDictionary class]]) continue;
         PPUserVideoItem *item = [[PPUserVideoItem alloc] initWithDictionary:raw];
         if ([item.bvid length] > 0) [items addObject:item];
     }
+    if (hasMore != NULL) {
+        NSInteger total = PPPersonalInteger([data objectForKey:@"count"]);
+        *hasMore = ([items count] >= 20) || (total > pg * 20);
+    }
+    if (json == nil && error != NULL && *error == nil) {
+        *error = [NSError errorWithDomain:@"com.piliplus.ios6.personal" code:code userInfo:@{NSLocalizedDescriptionKey: @"request failed"}];
+    }
     return [items copy];
 }
+
+- (NSInteger)toViewLastAPICode { return _toViewLastAPICode; }
 
 - (NSArray *)favFoldersWithMid:(long long)mid error:(NSError **)error {
     id json = [self getJSONPath:@"/x/v3/fav/folder/created/list-all"

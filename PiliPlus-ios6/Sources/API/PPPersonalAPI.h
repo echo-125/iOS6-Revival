@@ -27,6 +27,19 @@
 + (instancetype)sharedAPI;
 - (NSArray *)historyItemsWithError:(NSError **)error;
 - (NSArray *)toViewItemsWithError:(NSError **)error;
+// v1.2.1: watch-later with proper paging (GET /x/v2/history/toview/web, WBI signed
+// params pn/ps/viewed/key/asc/need_split/web_location, cookie required). Returns
+// an empty array on failure or when the account's list is genuinely empty; in
+// the failure case *error is non-nil (use -toViewLastAPICode for the API code).
+- (NSArray *)toViewItemsWithPage:(NSInteger)page hasMore:(BOOL *)hasMore error:(NSError **)error;
+- (NSInteger)toViewLastAPICode;
+#ifdef ENABLE_AUTOTEST
++ (NSInteger)ppAutotestToViewRequestCount;
++ (void)ppAutotestResetToViewCounters;
+// Test hook: the next `failCount` watch-later requests fail immediately with a
+// synthetic error (no network) so the UI failure/retry state machine can be driven.
++ (void)ppAutotestSetToViewSyntheticFailures:(NSInteger)failCount;
+#endif
 - (NSArray *)favFoldersWithMid:(long long)mid error:(NSError **)error;
 - (NSArray *)favResourcesInFolder:(long long)folderID page:(NSInteger)page hasMore:(BOOL *)hasMore error:(NSError **)error;
 - (NSDictionary *)validateCookieHeader:(NSString *)cookieHeader error:(NSError **)error;
