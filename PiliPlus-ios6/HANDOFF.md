@@ -1,46 +1,65 @@
 # HANDOFF — PiliPlus-ios6 接手快照
 
-> 更新：2026-12-18 · 版本 **v1.3.1（以空间换时间加载优化，正式封版）** · 分支 `perf/v1.3.0` · 基线 `49caac48`。
+> 更新：2026-12-18 · 版本 **v1.3.2（搜索页打磨 + iOS 6 拟物玻璃图标，正式封版并合回 `main`）** · 当前分支 **`main`** · 工作区干净。
+> 依赖：`LegacyNetworkKit` 冻结 **`eb85009`**（v1.3.0/v1.3.1/v1.3.2 均零改动）。
 
 ## 1. 当前状态
-- 版本：**1.3.1**（`control` / `Resources/Info.plist` 同步，CFBundleVersion=7）。
-- 依赖：`LegacyNetworkKit` 保持 **`eb85009`**，本轮最终零改动（无独立 LNK Commit）。
-- 正式包：`packages/com.piliplus.ios6_1.3.1_iphoneos-arm.deb`，**2,275,462 B**，SHA-256 `cf870a52b7ca634514dd66c0ffc9852e4166f604d9089eb7205c2c48bc528aa1`。归档 `.theos/evidence/v1.3.1/PiliPlusIOS6_1.3.1_release.deb`。
-- 自测包：`.theos/evidence/v1.3.1/PiliPlusIOS6_1.3.1_autotest.deb`；双模式 verify 五门禁全绿，8 类禁用符号全 0。
-- 真机 `192.168.1.101`：正式版 1.3.1 已安装，trigger 已清，`uiopen piliplus://` 前台（`UIKitApplication:com.piliplus.ios6[0xd93]`）；账号文件 MD5 `220a53f23b0e1efe0c1cb17f1a925745`、1392 B 不变；装机后 CrashReporter 新增 0。
-- 本地提交见 `git log -1`；`git status --short` 为空；未 `git push`，未关机。
+- 版本：**1.3.2**；`control` / `Resources/Info.plist` 同步，`CFBundleShortVersionString=1.3.2`，`CFBundleVersion=8`，`UIPrerenderedIcon=<true/>`，4 个 `CFBundleIconFiles`。
+- 正式包：`packages/com.piliplus.ios6_1.3.2_iphoneos-arm.deb`，**2,312,716 B**，SHA-256 `4f6f87b4f14081fda1bbfdbfe8ef8f3122f0453da3f8ffa5d91aa272199e8f20`。归档副本 `.theos/evidence/v1.3.2/PiliPlusIOS6_1.3.2_release.deb`（同 SHA-256）。
+- 自测包：最终 1.3.2 自测版已跑完全部回归；SHA-256 记录于 `.theos/evidence/v1.3.2/autotest.sha256`（`51005f83…a9539`），**未长期保留 autotest `.deb`**（可随时重编）。
+- 双模式 `verify.sh`：**均 PASS**，`five gates green`；正式 `build_mode=0 PPAutotestRunner=0 trigger=0`；自测 `build_mode=1 PPAutotestRunner=2 trigger=1`。新增 4 尺寸图标像素校验（57/114/29/58）、`UIPrerenderedIcon`/4 项 `CFBundleIconFiles`/`CFBundleVersion=8`、12 组搜索资源检查全部 PASS。
+- 真机 `192.168.1.101`：正式版 **1.3.2** 已安装；`su mobile -c /usr/bin/uicache` 已执行（rc=0）；trigger 已清；`uiopen 'piliplus://'` 拉起前台：`UIKitApplication:com.piliplus.ios6[0x4c3a]`（PID 31563），设备日志 19:29:49 `launch` / `becameActive`。
+- 账号：`PPAccounts.plist` 1392 B，安装前后 MD5 `220a53f23b0e1efe0c1cb17f1a925745` 不变（仅核对元数据/哈希）。
+- CrashReporter：全部模式及正式装机后新增 **0**。未 `git push`；未关机。
 
-## 2. v1.3.1 保留的改动
-1. **视频 RAM LRU**：`PPVideoAccelCache` 新增 24 MB 分块 RAM LRU（256KB 对齐、每 key 最多接收 4 MB、`clearRAMCache`），热起播/Seek 先走内存，磁盘记账/串行 I/O/2MB 在途预算保持。
-2. **2 MB 头部预取 + 代理无缝续流**：`PPVideoDetailViewController` 在当前 Ready 后（及相关到达时）预测下一 P/相关推荐 playurl 并预拉 2 MB 头部；`PPVideoProxyServer` 对完整声明 206 的 Range 先发送缓存前缀，再用 `bytes=(start+served)-end` 续传，永不截断 206。
-3. **预取生命周期**：仅 Ready 后触发；退出详情/Seek/失败/内存警告取消；关闭自动连播时只解析 playurl 不预拉头部。
-4. **图片 48 MB 池**：`PPImageCache` 内存池默认 48MB/300 项，真实位图字节 O(1) 记账；`PPImageView` 拆为 10 并发下载队列 + 3 并发 ImageIO 解码队列，复用取消；JSON 结果与滚动前瞻低优先级预取，in-flight URL 去重。
-5. **内存安全阀**：`PPAppDelegate` 与全部列表/详情控制器 `didReceiveMemoryWarning` 清空图片池、视频 RAM、取消预取并 `malloc_zone_pressure_relief`。
+## 2. Git 交付
+- `perf/v1.3.0` 上的 v1.3.2 提交：**`e11f9bac53f9436965d54b1d0c5c1717c928bf40`**（*PiliPlus-ios6: release v1.3.2 with polished search pages and iOS 6 glass icon*）。提交链：`a9edea9` → `49caac4`（v1.3.0）→ `4ec2ffa`（v1.3.1）→ `e11f9ba`（v1.3.2）。
+- 合并提交：**`c732de912e8612efc0985f957df5ebf8b383fcaa`**（*Merge perf/v1.3.0 (v1.3.0 -> v1.3.2) into main*，父提交 `1e01b99` + `e11f9ba`）。
+- **基线偏差**：动手时 `main` 已在 `a9edea9` 之上有本地提交 `1e01b99`（*use logo.png as the app icon*，MorningHub Dev）；采用 `--no-ff` 合并保留它，**保留 `PiliPlus-ios6/logo.png`**；4 个图标 PNG 与 `scripts/make_assets.py` 的冲突按本轮任务书采用新的 v1.3.2 玻璃图标设计（新 `make_assets.py` 不引用 logo）。合并后 `main` 相对 `perf/v1.3.0` 仅多 `logo.png`。
+- 本地分支：`perf/v1.3.0` 已删除；`git branch` 仅剩 `main`（当前）与两笔与本轮无关的既有分支 `feat/v1.1-native-ui-alarm-fix`、`ui/ios6-native-polish`（未动）。`git worktree list` 仅主工作区。文档提交见 `git log -1`（`main` 最新提交）。
+- 说明：`origin/main` 仅作跟踪引用；本地 `main` 领先若干提交，**未 push**。
 
-## 3. 最终 3 轮中位数（baseline3 vs final3）
-- 图片冷前 6：`1032.2 → 745.2 ms`（-27.8%）；冷 30 张：`1728.8 → 1660.7 ms`（-3.9%）；冷 P50：`1032.2 → 964.9 ms`（-6.5%）；冷首张：`673.8 → 641.5 ms`（-4.8%）；磁盘热 30 张 `174.2 → 184.4 ms` 持平。
-- 体感双列首页首屏 6 张：`1685.8 → 1459.3 ms`（-13.4%）；滚走回顶 14–15ms。
-- 360P 冷起播：`1889.5 → 1627.7 ms`（-13.9%）；360P 热：`961.2 → 1062.9 ms`（+10.6%，CDN 波动）；720P 冷 `1554.1 → 2450.2 ms`、热 `898.7 → 1212.6 ms`（本轮 CDN 明显变慢，未提升）。
-- 观看 4 秒后预测切集：`3975.6 → 1825.2 ms`（-54.1%）；原生立即切集 `3650.6 → 4743.8 ms`（无预取窗口，CDN 503/慢节点影响，未提升）；Seek `1044.2 → 1102.5 ms` 基本持平。
-- 内存警告：图片 RAM 8.60MB→0、视频 RAM 6.29MB→0、RSS 62.9→55.9MB（-7.0MB）。
+## 3. v1.3.2 落地内容
+### 3.1 搜索页（`PPSearchViewController` / `PPHotSearchRankViewController`）
+1. **顶部 48 pt 白色搜索栏**（y=0，底部 1 物理像素 `#E5E5E5`）：保留 `UISearchBar` 实例与全部 delegate/返回键/占位符契约；`search_bar_bg.png` 白底、`search_field_bg.png` `#F2F3F5` 可拉伸胶囊、`search_icon.png` 放大镜；右侧 `搜索` 58×44 pt 粉色粗体，与输入框中心偏差 0。空输入默认词搜索不变。
+2. **卡片化初始页**（页面 `#F4F4F4`）：每块 = 54 pt header（顶部 10 pt 透明间隔 + 44 pt 白卡标题行）+ 白卡内容（左右内缩 12 pt，1 物理像素 `#E5E5E5` 直角边线）。**区块 footer 高度为 0**：iOS 6 plain table 的 footer 会吸底/错位出灰条；10 pt 间距由下一块 header 的透明顶条形成。标题行粉色 3×14 pt 细竖条 + 14.5 pt 粗体标题。
+3. **搜索历史**：`_history` 非空才出现；`清空` 72×44 pt；内容为流式换行胶囊 `PPSearchHistoryTagsCell`：可拉伸 `search_tag_bg.png`（`#F4F5F7`，视觉 30 pt 胶囊居中于 44 pt 触控按钮），`#333333` 13 pt，超长 `NSLineBreakByTruncatingTail`；最多 **3 行 / 10 条**（`PPSearchHistoryLayout` 同时算出 cell 高度 = 实际行数 × 44 pt）。**swipe-to-delete 已禁用**（一行多标签无法映射单条），`清空` 保留。
+4. **搜索发现**：`换一换` 92×44 pt（`search_refresh.png` 图标 + 粉色文字）；`PPSearchDiscoverCell` 2 列等宽（卡内左右 8 pt、列距 10 pt、每格 135×44 pt），按钮底图 `search_discover_bg.png` / 按下 `search_discover_bg_hl.png`，文字 #333 13 pt 左对齐、尾部省略；按钮直接是 `contentView` 子视图（保持 v121 测试约定）。
+5. **热搜前 10 + 入口**：`PPHotWordCell` 新增样式枚举 `PPHotWordStyleLanding`（40 pt）/ `PPHotWordStyleRankCard`（44 pt）/ 旧兼容；首页热词 40 pt 紧凑单列卡片行、序号固定 34 pt 列居中（1 `#FB7299`、2 `#FF6B00`、3 `#F5A623` 粗体；4–10 `#999999` 常规；前 3 词条粗体 14 pt，其余 13.5 pt）；右侧 28×18 pt 纯色微标：`热`=`search_badge_hot.png`（粉）、`新`=`search_badge_new.png`（橙）；`recommend_reason` 含“新”→新，非空→热；右边界统一 x=270 pt（rank 页 x=256 pt）；底部 `PPSearchHotEntryCell` 通栏按钮 `查看完整榜单 ›` 296×44 pt（`search_entry_bg.png`/`_hl`）。`完整榜单 ›` 快捷入口在 `热搜` 标题行右侧 92×44 pt。
+6. **完整热搜榜单**（`PPHotSearchRankViewController`）：保持粉色导航栏 + `热搜榜单`；背景 `#F4F4F4`，顶部 10 pt inset；51 条数据；`PPHotWordCell` rank-card 样式：44 pt 行、白卡内缩 12 pt、首行上边线/末行下边线/行间细分隔；置顶行 `_rankBadgeView`（`search_badge_top.png` 34×18 pt）+ `_rankLabel` 白色 `置顶`；普通行按同一调色板与固定列；右侧 `›` 箭头 x=288 pt；下拉刷新、Loading、失败可点重试、点词返回并搜索均保留。所有 KVC 入口 `_rankLabel/_wordLabel/_tableView/_items/_loading/_refreshControl` 保持，v121 不回归。
+7. **结果态**：分段/综合/时长/双列/`contentInset.bottom=49` 未改；`updateLayoutForState` 在结果态恢复 white/grouped 背景和原生分隔线。
+8. **离线渲染断言**：`v132` 遍历 459 个自绘视图，`cornerRadius>0 && masksToBounds==YES` = **0**；胶囊/标签全部用预渲染 PNG。旧筛选按钮 `layer.cornerRadius` 无 `masksToBounds`，不计离屏且保持原样。
 
-## 4. 瓶颈与取舍
-- 3,638 ms 切集主因不是 `resetPlayerInstance`（约 4–10ms）或 playurl（缓存命中约 10–200ms），而是 prepare 后 AVPlayer 多段 Range（0-1、0-N、786432-N、1507328-N、196608-1507327 等）逐条等待上游 CDN；预测预取可显著缓解（watch4 -54%），但无预取窗口的立即切集仍受 CDN 主导。
-- 图片瓶颈为下载等待与解码绑在 6 槽 + 10MB 旧内存池 + Cell 上屏才请求；双队列/48MB/预取/in-flight 去重后首屏与 P50 改善，但冷 CDN 首包仍约 640ms。
-- 回退：4 MB 预取（过慢拖慢切换）、起播前预取（抢占媒体线程）、过小缓存前缀续流、mapped 图片 I/O（小文件变慢）；v1.3.0 已淘汰的共享 CA/HTTP2/Host 归一/回环保活/全局限流未重走。
+### 3.2 iOS 6 拟物玻璃图标（`scripts/make_assets.py`）
+- `render_app_icon(size)`：按目标尺寸 4× 超采样（512 预览 = 2048²）→ LANCZOS；层序为三停渐变 `#FF85A9/#FB7299/#E04E7B` → 顶柔光/底暗边 → 圆角内高光镶边 → 悬浮投影 → 圆头斜天线 + 微支脚 → 白色立体机身（顶白到底微冷灰）→ 深粉内凹屏幕（深红边框、顶部内阴影、玻璃 sheen）→ 白色 `^ ^` 眼睛（投影）→ 柔和腮红 → 上半 40% 弧形玻璃高光（避开屏幕/眼睛，克制不透灰）。
+- 输出 4 个 **不透明 RGB** 图标：57/114/29/58；另存 `.theos/evidence/v1.3.2/icon_preview_512.png`（圆角预览）与 `icon_preview_512_square.png`。
+- `Info.plist` 保持 4 个 `CFBundleIconFiles` 与 `UIPrerenderedIcon=<true/>`；`verify.sh` 新增 IHDR 宽高断言与 plist/资源校验；`make_assets.py` 末尾 `verify_app_icons()` 校验 Resources 内 4 尺寸为 RGB 且像素精确。
 
-## 5. 回归
-- `bugfix` 19/19：`drops=0 unrecovered=0 max_main_wait=7ms peak_rss=61.9MB`；
-- `switch5` 9/9：`peak=48.1MB delta2to5=9.1MB depth=2→1 active=0`；
-- `v121` 34/34、`v120` 41/41、`v111` 12/12（live=0）、`hotstart` 7/7、`failover` 6/6、`screens` 7/7（24 张）；
-- `perf` 最终 3 轮各 17/17（含内存警告 3 断言）；所有模式与装机后 CrashReporter 新增 0。
+### 3.3 搜索预渲染资源（`scripts/make_assets.py - generate_search_assets`）
+`search_bar_bg`、`search_field_bg`、`search_tag_bg`、`search_discover_bg`、`search_discover_bg_hl`、`search_badge_hot`、`search_badge_new`、`search_badge_top`、`search_entry_bg`、`search_entry_bg_hl`、`search_refresh`、`search_icon`，均 @1x+@2x（24 个 PNG，全部入库 `Resources/`）。
 
-## 6. 证据与文档
-- 完整报告：`.theos/evidence/v1.3.1/V1_3_1_PERF_REPORT.md`。
-- 数据：`baseline3/run{1,2,3}`、`final3/run{1,2,3}`、`perf_medians.json`、`regression/mode_*`、`verify_*.txt`、`device_*.txt`。
-- 文档：`docs/ARCHITECTURE.md`、`docs/FEATURE_SCOPE.md`、`docs/LESSONS_AND_GUARDRAILS.md`、`docs/BENCHMARKS_AND_RELEASE.md`、`docs/DEV_AND_TESTING.md`。
+## 4. 真机回归（v1.3.2 最终自测包）
+| 模式 | 结果 | 关键数据 |
+|---|---|---|
+| `v132`（新增） | **20/20 PASS** | 15 项专项 + 5 项基础；覆盖搜索栏 48 pt/按钮 58×44/居中/粉色/粗体、#F4F4F4 画布与 3 个卡片头、历史胶囊（7 枚/3 行/44 pt 可点/长词省略/无圆角 layer）、历史点击搜索、发现 2 列等宽 + 刷新按钮/图标/点击搜索、热搜 1–10 配色/粗体/微标/右对齐、入口 296×44、榜单 51 条/置顶微标/统一配色/箭头对齐/下拉刷新、零离屏 0/459、包内图标 57/114/29/58 与 plist 版本/预渲染标记。 |
+| `v121` | 34/34 PASS | 清晰度三态、播控、评论、稍后再看、空间排序、搜索默认词/发现/热搜全部通过。 |
+| `bugfix` | 19/19 PASS | `samples=50 drops=0 unrecovered=0 max_main_wait_ms=2 peak_rss_mb=62.8`；`actual_rate=1.00`。 |
+| `switch5` | 9/9 PASS | `first=30.3 second=39.6 last=47.8 peak=47.8 delta2to5=8.1 depth_last=2 depth_after=1 active=0`。 |
+| `v120` | 41/41 PASS | 竖屏、HUD、图标、按频道排版、默认值、缓存记账等全部通过。 |
+| `screens` | 7/7 PASS | 24 张真机截图。 |
+| CrashReporter | **新增 0** | 各模式 before=82/after=82/new=0；正式装机后仍为 0。 |
 
-## 7. 红线
-- 直播 PoC 延后；不改搜索页布局/图标或其他 UI；不做永久裁剪功能；不动其他子项目、根 scripts/docs、flutter。
-- 不读取/覆盖账号文件内容；不输出 Cookie/Token；不 `git push`，不关机。
-- 不得重新引入已证伪实验；代理严格完整 Range 声明 + 无缝续流，禁止截断 206；内存警告必须释放全部新增 RAM。
+## 5. 证据、清理与文档
+- 合成图：`.theos/evidence/v1.3.2/PiliPlusIOS6_v1.3.2_contact_sheet.png`（2788×2396，8 格：搜索初始页 / 搜索发现 / 热搜 1–8 / 搜索结果 / 完整榜单 / 热搜 6–10+入口 / 图标 512 预览 / 验收摘要含真实 4 尺寸图标）。
+- 单屏原图：`.theos/evidence/v1.3.2/screens/`（v132 6 张 + screens 回归 24 张 = 30 张）。
+- 完整验收报告：`.theos/evidence/v1.3.2/V1_3_2_REPORT.md`；日志 `mode_*`、`verify_*.txt`、`device_*`、`device_app/`、`icon_preview_*`、`release.sha256`、`autotest.sha256`。
+- 历史性能基线文字报告（仅保留两份）：`.theos/evidence/v1.3.0/V1_3_0_PERF_REPORT.md`、`.theos/evidence/v1.3.1/V1_3_1_PERF_REPORT.md`。
+- **清理前后**：`.theos` 151.55 MB / 871 files + `packages` 15.77 MB / 7 files = **167.32 MB / 175,444,130 B** → `.theos` 15.49 MB / 83 files + `packages` 2.21 MB / 1 file = **17.70 MB / 18,557,386 B**（释放 156,886,744 B ≈ 149.62 MiB，-89.42%）。
+- 保留 `.deb` 仅 2 个副本：`packages/com.piliplus.ios6_1.3.2_iphoneos-arm.deb` 与 `.theos/evidence/v1.3.2/PiliPlusIOS6_1.3.2_release.deb`（同哈希）；无 autotest.deb。旧版本 evidence 目录、v1.3.0/v1.3.1 下的 `optimized3/`、`baseline/`、`regression/` 等历史子目录、`.theos/{obj,_,_tmp,swift,LegacyNetworkKit,fakeroot}`、全部临时脚本/日志/预览图、根残留 `.theos/`、`PiliPlus-ios6/evidence/` 均删除。
+- 文档：本轮同时更新 `README.md`、`HANDOFF.md`、`docs/{ARCHITECTURE,FEATURE_SCOPE,LESSONS_AND_GUARDRAILS,BENCHMARKS_AND_RELEASE,DEV_AND_TESTING}.md`；已提交到 `main`（最新提交见 `git log -1`）。`git status --short` 为空。
+
+## 6. 红线（继续保持）
+- 直播 PoC 延后；不改播放器/代理/缓存核心；`LegacyNetworkKit` 冻结 `eb85009`；不动其他子项目、根 `scripts/`、根 `docs/`、`templates/`、`/mnt/d/workspace/flutter/`。
+- 不读取/输出账号内容、Cookie/Token；不覆盖 `PPAccounts.plist`；不 `git push`；不关机。
+- 不重新引入已证伪实验（共享 X509_STORE、SSL_SESSION 跨 CTX、HTTP/2、Host 归一、回环 Keep-Alive、全局 4/6 限流、4 MB/起播前预取、图片 mapped I/O、ShouldCache 直接解码）。
+- 搜索页新红线：标签/胶囊/微标一律用 `make_assets.py` 预渲染 PNG；列表与标签按钮禁止 `layer.cornerRadius + masksToBounds`；iOS 6 plain table 不要返回 footer 高度（用 header 顶条做间隔）；`UISearchBar` 实例、`_searchButton`、热词 `_rankLabel/_wordLabel`、11 行热词区（10+入口）、`v121` 发现/热搜 KVC 契约不得破坏。

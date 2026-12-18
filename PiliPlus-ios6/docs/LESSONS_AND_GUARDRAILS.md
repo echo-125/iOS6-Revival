@@ -8,8 +8,10 @@
 | 3 | 签名 | `ldid` 输出 `Hash choices=sha1` |
 | 4 | 禁用符号 | `NSURLSession`、`MPRemoteCommandCenter`、`UIVisualEffectView`、`NSLayoutConstraint`、`CIQRCodeGenerator`、`UIAlertController`、`WKWebView`、`NSProgress` 计数全 0 |
 | 5 | 包格式 | `.deb` 的 `data.tar.gz` 为 gzip；`ca-bundle.crt` 随包；`LegacyNetworkKit` 静态链接 |
-- 额外：`ENABLE_AUTOTEST=0` 时无测试符号（`PPAutotestRunner=0`、`trigger=0`）；`player_*` 图标/scrims/占位图/tab_selection 随包；`control` 与 `Info.plist` 版本一致（v1.3.1）；`Info.plist CFBundleVersion=7`。
-- 资源门禁：`python scripts/make_assets.py` 自动 `verify_fullscreen_glyphs()`（四边中点 alpha==0、臂长 25–28%、缺口 ≥40%）；`v120` 真机再读包内图标校验中点像素。
+- 额外（v1.3.2）：`ENABLE_AUTOTEST=0` 时无测试符号（`PPAutotestRunner=0`、`trigger=0`）；`player_*` 图标/scrims/占位图/tab_selection 随包；`control` 与 `Info.plist` 版本一致（**v1.3.2**）；`Info.plist CFBundleVersion=8`。
+- **图标门禁（v1.3.2 新增）**：`.app` 内 `Icon.png`=57×57、`Icon@2x.png`=114×114、`Icon-Small.png`=29×29、`Icon-Small@2x.png`=58×58（`verify.sh` 直接读 PNG IHDR 宽高，含 PNG 类型与存在性断言）；`UIPrerenderedIcon=<true/>`；4 个 `CFBundleIconFiles` 齐全；`make_assets.py - verify_app_icons()` 另外断言 Resources 四尺寸为不透明 RGB。**图标生成器不引用 `logo.png`**（该源资产在合并时保留，但不得切回 logo 方案）。
+- **搜索资源门禁（v1.3.2 新增）**：`verify.sh` 断言 `.app` 包含 12 组搜索位图 @1x+@2x（`search_bar_bg/search_field_bg/search_tag_bg/search_discover_bg/search_discover_bg_hl/search_badge_hot/search_badge_new/search_badge_top/search_entry_bg/search_entry_bg_hl/search_refresh/search_icon`）；缺一即失败。
+- 资源生成：`python scripts/make_assets.py` 自动 `verify_fullscreen_glyphs()`（四边中点 alpha==0、臂长 25–28%、缺口 ≥40%）+ `verify_app_icons()`；`v120` 真机再读包内图标校验中点像素。
 
 ## 2. 防回归铁律（现象 → 根因 → 现行防护）
 
@@ -86,3 +88,16 @@
 - **4 MB 预取已证伪**：完成过慢且拖慢切换（watch4 3507ms），保持 2 MB 窗口；图片 mapped I/O 对小 JPEG 变慢，保持普通读取。
 - **图片 in-flight 去重**：预取与可见 Cell 共用 `_inFlightKeys`，避免重复下载；取消预取必须同时清空 in-flight 标记，防止等待者死锁（超时 5s 兜底）。
 - **禁止重走已淘汰路线**：共享 X509_STORE、回环 Keep-Alive、Host 归一、HTTP/2、全局 4/6 下载限流在 v1.3.0 已证伪，不得仅凭理论再次引入。
+
+## 8. v1.3.2 搜索页 / iOS 6 图标防回归
+- **保留 `UISearchBar` 实例，不用 `UITextField` 替换**：v121 通过 KVC 取 `_searchBar`、递归找内部 `UITextField` 断言 `enablesReturnKeyAutomatically=NO`，并检查 `_searchButton` 标题/尺寸/命中；本轮只做外观定制：`setBackgroundImage:`（`search_bar_bg.png` 白色可拉伸）、`setSearchFieldBackgroundImage:forState:`（`search_field_bg.png`，`#F2F3F5` 胶囊，caps `14,14,14,14`）、`setImage:forSearchBarIcon:UISearchBarIconSearch state:`（`search_icon.png`）。搜索栏 48 pt、y=0；`_searchButton` 58×44 pt 与 `_searchBar` 中心对齐；`_tableView.frame.origin.y` Idle 为 48（结果态 90）。任何改动都要重跑 v121 与 v132。
+- **iOS 6 plain `UITableView` 不要返回 section footer 高度（关键坑）**：本轮曾用 `heightForFooterInSection=10` + 灰色 footer 视图做卡片间距，真机截图发现 footer 会吸底/错位，形成横贯屏幕、盖住发现/热搜文字的灰条（像素级复现于 20/20b/20c/20d 截图）。修复：footer 高度恒 0，10 pt 间距放进下一块 header 顶部透明条（header 总高 54 = 10 + 44）。若未来调间距，只改 header，不加 footer。
+- **历史行高必须等于实际可用行数 × 44**：`PPSearchHistoryLayout` 在换行时 `row += 1`，若随后因 `row >= 3` 直接 break，返回的 `outRows` 不能写 `row+1`（会多算一行 → cell 底部空白 44 pt，v132 首次失败 `cellH=176 lines=3`）。用 `usedRows = row + 1` 只在成功放置标签时更新；VC `heightForRowAtIndexPath` 与 cell `layoutSubviews` 必须调用同一函数、同一宽度（`cardW - 2*12`）和同一 `maxCount=10`。
+- **胶囊触控区不得缩水**：视觉胶囊 30 pt，但按钮 frame 高度必须 44 pt（`pill` 的背景 `UIImageView` 在按钮内 y=7、高 30）；宽度 ≥44 pt、x 在 `24…296` 内容区内、不越卡；长标签 `NSLineBreakByTruncatingTail` 且上限 272 pt。每颗胶囊 `addTarget:…TouchUpInside`；`firstPill` 顺序靠 `addSubview`（不要 `insertSubview:aboveSubview:`，会反序）。`onSelectWord` 用 weakSelf 回调 `searchWithKeyword:`。
+- **按钮/胶囊/微标的圆角只能来自 PNG**：不得在滚动列表/标签/微标上用 `layer.cornerRadius + masksToBounds`；底图全部 `make_assets.py` 生成 @1x+@2x；`search_badge_hot/new/top` 为 28×18 / 34×18 pt 预渲染纯色圆角底 + UILabel 白字（置顶白字 9.5 pt、热/新 10.5 pt）。`v132` 审计 459 个自绘视图 = 0；旧筛选按钮仅 `layer.cornerRadius` 无 `masksToBounds`，不算离屏，保持 v1.2.1 结果态外观。
+- **保留 v121 的视图/KVC 契约**：`_history` 仍是 `NSMutableArray`；`_searchButton`、`_searchBar`、`_tableView`、`_stateFooter` 命名不变；`hot section` 必须 `numberOfRows==11`（10 热词 + 1 入口）且 `tableFooterView==nil`；入口 cell 里必须有标题含“完整榜单”的 UIButton（高≥44、可命中；实际标题 `查看完整榜单 ›`）；`PPHotWordCell` 仍暴露 `_rankLabel`、`_wordLabel`（UILabel 指针，v121 KVC 读取）；`_rankLabel` 对置顶行仍文本 `置顶`、普通行数字；`完整热搜榜单` 的 `_items` 必须先 `top_list` 后 `list`（v121 期望 row0 置顶、row2 排名 3）；发现 cell 的 `contentView.subviews` 中必须直接含左/右两个 44 pt UIButton（第一个可见的即左词），`onSelectWord` 回调 `keyword`；`viewForHeaderInSection:` 返回高≥44 且含文本 `搜索发现` 的 header，`换一换` 按钮标题含“换一换”、高≥44、可命中；`heightForHeaderInSection` 全部 54（≥44）。
+- **发现/榜单配色与微标归一**：`PPHotRankTint` 1=#FB7299、2=#FF6B00、3=#F5A623、其余 #999999；首页 1–10 用 `displayRank` 或 `hot.rank`（>0 时），榜单用 `hot.rank`（API 含 top_list 时 list 首项可能从 2 开始，不强行改号）。`PPHotBadgeGlyph`：trim 后为空→无微标；含“新”→`新`（橙 `search_badge_new`）；否则→`热`（粉 `search_badge_hot`）。首页微标右边界 x=270，榜单 badge x=256、箭头 x=288；不要改变导致重叠（`wordLabel.maxX ≤ badge.minX`）。
+- **不要把首页热词改回两列**：任务书要求优先评估 320 pt 可读性；实测单列 40 pt（10 条）+ 44 pt 入口可读性/信息密度最佳，且 v121 依赖 11 行；保持单列。
+- **合并 `main` 的实际基线偏差**：`main` 当时已多出 `1e01b99`（logo.png 作为图标），与任务书的 `a9edea9` 不同。必须 `--no-ff` 合并，保留 `logo.png`；4 个 `Resources/Icon*.png` 与 `make_assets.py` 的冲突采用 v1.3.2 新设计（`git checkout --theirs` → `git add`），再 `git branch -d perf/v1.3.0`。不要 reset/强推/丢弃他人提交；合并后 `main` 相对 `perf/v1.3.0` 只允许 `logo.png` 差异，`LegacyNetworkKit` 对 `eb85009` 零差异。
+- **清理不要误删交付物**：`.theos/evidence/v1.3.2/` 全部证据（合成图、30 张单屏原图、报告、release deb 副本、verify 日志、mode 日志、device_app 图标/plist、图标预览）与 `packages/com.piliplus.ios6_1.3.2_iphoneos-arm.deb` 必留；v1.3.0/v1.3.1 只留两份 `V1_3_x_PERF_REPORT.md`；任何 `autotest.deb`、旧版本 evidence、obj/_/_tmp/swift/LegacyNetworkKit/fakeroot、临时脚本/日志、根残留 `.theos` 与项目 `evidence/` 临时目录全部删除；`git worktree prune`。
+- **v132 自测模式**：编译仅在 `ENABLE_AUTOTEST=1`；Runner 分支 `v132` → `PPBugfixTester runV132WithRunner:`；20 项 = 5 基础 + 15 专项；截图 `20/20b/20c/20d/21/22` 写入 `/var/mobile/piliplus_shots/`；测试会临时覆盖 `PPSearchHistory` 并在 `@finally` 恢复（`screens` 模式本来就会清历史）；重启/重跑前后用 `scripts/autotest.sh v132`。v132 的 `_searchBar` 背景/胶囊断言依赖新增的 12 组 PNG 在 .app 内。

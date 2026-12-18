@@ -2,7 +2,17 @@
 
 > 设备：iPhone 4s / iOS 6.1.3 / armv7 / 512MB / 320×480@2x。以下数据均为真机实测，**不含任何账号隐私信息**（证据截图在本地 `.theos/evidence/` 按开发期约定保留原始昵称/UID）。
 
-## 0. v1.3.1 性能封版（3 轮中位数，`49caac48` → v1.3.1）
+## 0. v1.3.2 封版（搜索页打磨 + iOS 6 拟物玻璃图标；已合回 `main`）
+- 代码提交：`e11f9bac53f9436965d54b1d0c5c1717c928bf40`（`perf/v1.3.0` 上，接在 `4ec2ffa` v1.3.1 后）；合并提交：`c732de912e8612efc0985f957df5ebf8b383fcaa`（`main`，父 `1e01b99` + `e11f9ba`）。**基线偏差**：动手时 `main` 已有 `1e01b99`（logo.png 图标），合并保留 `logo.png`，图标冲突按任务书采用新玻璃图标设计；`perf/v1.3.0` 已删；未 push。`LegacyNetworkKit` 对 `eb85009` 零改动。
+- 正式包：`packages/com.piliplus.ios6_1.3.2_iphoneos-arm.deb`，**2,312,716 B**，SHA-256 `4f6f87b4f14081fda1bbfdbfe8ef8f3122f0453da3f8ffa5d91aa272199e8f20`；归档副本 `.theos/evidence/v1.3.2/PiliPlusIOS6_1.3.2_release.deb`（同哈希）。`CFBundleVersion=8`。自测包 SHA-256 `51005f83…a9539`（归档仅保留哈希，不保留 autotest.deb）。
+- 双模式 `verify.sh` 均 `VERIFY PASSED: five gates green`：正式 `build_mode=0 PPAutotestRunner=0 trigger=0`；自测 `build_mode=1 PPAutotestRunner=2 trigger=1`；8 类禁用符号全 0；图标 57/114/29/58 像素 PASS；`UIPrerenderedIcon=true`、4 项 `CFBundleIconFiles`、12 组搜索资源 PASS。
+- 真机回归（v1.3.2 最终自测包）：`v132` **20/20**（15 专项 + 5 基础）、`v121` 34/34、`bugfix` **19/19**（`drops=0 unrecovered=0 max_main_wait=2ms peak_rss=62.8MB`）、`switch5` **9/9**（`first=30.3 second=39.6 last=47.8 peak=47.8 delta2to5=8.1 depth=2→1 active=0`）、`v120` 41/41、`screens` 7/7（24 张）。CrashReporter 各模式前后 82/82、新增 **0**；正式装机后新增 0。
+- 搜索专项关键数据：搜索栏 `48pt@y0`、按钮 `58x44`、中心偏差 0.00；卡片头 `54 pt`×3、画布 `#F4F4F4`；历史 `132 pt / 3 行 / 7 枚`（含超长尾部省略，44 pt 触控、`#333` 13 pt）；发现 `2` 格等宽、列距 `10`、`换一换` 44 pt + 图标可命中；热搜 `1热 2热 3热 4- … 10热`、微标右边界 `x=270`；入口 `296×44`；榜单 `51` 条、置顶 1、微标 `x=256`、箭头 `x=288`；**零离屏 `cornerRadius+masksToBounds=0`（459 视图）**；包内图标 `57x57/114x114/29x29/58x58`。
+- 正式装机：`dpkg` 版本 1.3.2、`uicache rc=0`、trigger 已清、`UIKitApplication:com.piliplus.ios6[0x4c3a]`（PID 31563）前台；设备 IP 图标与 `Resources/` SHA-256 一致、设备 plist 版本 1.3.2/build 8/`UIPrerenderedIcon=True`；`PPAccounts.plist` 1392 B / MD5 `220a53f23b0e1efe0c1cb17f1a925745` 安装前后不变。证据：`.theos/evidence/v1.3.2/`（合成图 2788×2396、30 张单屏原图、`V1_3_2_REPORT.md`、`mode_*`、`verify_*.txt`、`device_*`）。
+- **清理统计**：清理前 `.theos` 151.55 MB / 871 files（158,909,190 B）+ `packages` 15.77 MB / 7 files（16,534,940 B）= **167.32 MB / 175,444,130 B**；清理后 `.theos` 15.49 MB / 83 files（16,244,670 B）+ `packages` 2.21 MB / 1 file（2,312,716 B）= **17.70 MB / 18,557,386 B**；释放 **156,886,744 B（≈149.62 MiB，-89.42%）**。保留文件清单见 `HANDOFF.md` §5 与 `V1_3_2_REPORT.md` §6。
+- 本轮搜索页/图标规范与取舍见 `FEATURE_SCOPE.md` §5.2、`ARCHITECTURE.md` §2.5/§2.7、`LESSONS_AND_GUARDRAILS.md` §8；v132 测试说明见 `DEV_AND_TESTING.md`。
+
+## 0A. v1.3.1 性能封版（3 轮中位数，`49caac48` → v1.3.1）
 - 正式包：`packages/com.piliplus.ios6_1.3.1_iphoneos-arm.deb`，**2,275,462 B**，SHA-256 `cf870a52b7ca634514dd66c0ffc9852e4166f604d9089eb7205c2c48bc528aa1`。
 - 自测：最终 `final3/run{1,2,3}` 各 17/17；基线 `baseline3/run{1,2,3}` 各 17/17。
 
@@ -40,6 +50,7 @@
 | **v1.2.1** | 点播交互与搜索体验精修：清晰度切换修复、播控去底块、评论去表情码、稍后再看修复、UP 空间排序、搜索默认词一键搜索、完整热搜榜单二级页、搜索发现。 |
 | **v1.3.0** | 真机数据驱动性能优化：列表 aid+cid 并行取流、10 分钟热 playurl 缓存、场景化 75q 图片、ImageIO 后台位图解码、图片 operation 复用取消。 |
 | **v1.3.1** | 以空间换时间：48MB 图片池、下载/解码双队列与 JSON/滚动预取、24MB 视频 RAM LRU、2MB 首部预取与代理无缝续流、Ready 后预测下一集、全控制器内存警告释放。 |
+| **v1.3.2** | 搜索页打磨（卡片化初始页、流式历史胶囊、2 列发现网格、热搜分层配色+微标、完整榜单精修）+ 4× 超采样 iOS 6 拟物玻璃图标（57/114/29/58）+ 图标/资源门禁；合回 `main` 并清理 `.theos`/`packages`（167.32→17.70 MB）。 |
 
 ## 1A. v1.3.0 性能封版（3 轮中位数）
 - 基线：`a9edea9` 隔离 worktree，仅移植同一 perf 驱动，旧产品仍串行 `/view → playurl` 且使用 320×200 默认 JPEG；优化版为同一最终候选二进制。每轮均为 30 张真实图片 + 4 次起播 + Seek + 原地切集。

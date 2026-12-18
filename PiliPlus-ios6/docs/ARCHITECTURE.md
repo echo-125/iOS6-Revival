@@ -1,7 +1,7 @@
 # ARCHITECTURE — 架构与协议设计
 
-> 适用版本：PiliPlus-ios6 **v1.3.1**（armv7 / iOS 6.1.3）。
-> 依赖基线：`LegacyNetworkKit` 保持 `eb85009`（v1.3.0/v1.3.1 零改动；共享 CA 实验无收益已回退）。
+> 适用版本：PiliPlus-ios6 **v1.3.2**（armv7 / iOS 6.1.3；已从 `perf/v1.3.0` 合回 `main`）。
+> 依赖基线：`LegacyNetworkKit` 保持 `eb85009`（v1.3.0/v1.3.1/v1.3.2 零改动；共享 CA 实验无收益已回退）。
 
 ## 1. 目录与模块职责
 | 目录 | 职责 |
@@ -11,9 +11,9 @@
 | `Sources/API/` | `PPAPIConstants`、`PPFeedAPI`（v1.2.1：热搜榜单/搜索发现/默认词真实关键词/空间排序 + 自测请求记录）、`PPReplyAPI`（`PPCleanCommentMessage` 表情码清理）、`PPAuthAPI`、`PPDynamicAPI`、`PPProfileAPI`、`PPPersonalAPI`（v1.2.1：稍后再看 WBI 参数与分页/错误码回传）、`PPVideoAPI`（`dimension`）。 |
 | `Sources/Media/` | `PPVideoProxyServer`（完整 206 + 缓存前缀无缝续流）、`PPVideoAccelCache`（256 MB 磁盘 + 24 MB RAM LRU + 2 MB 首部预取）、`PPPlayerController`（固定 1.0x，seek/后台看门狗收敛）。 |
 | `Sources/Image/` | `PPImageCache`（场景化 JPG 75q、48 MB 内存池/真实位图字节 O(1) 记账、ImageIO 后台解码、磁盘 128 MB、JSON/滚动前瞻预取与 in-flight 去重）、`PPImageView`（10 并发下载队列 + 3 并发解码队列、复用取消、URL+generation 防过期、零 layer 圆角头像）。 |
-| `Sources/UI/` | 4-Tab 根控制器与页面；`PPSearchViewController`（v1.2.1 三段式搜索首页 + 搜索按钮/默认词）；`PPHotSearchRankViewController`（完整热搜榜单二级页）；`PPQualityMenuView`（v1.2.1 回调生命周期修复）；`PPStateFooterView`（空 Idle 隐藏）；`PPSpaceViewController`（投稿排序栏）；`PPUserVideoListViewController`（稍后再看分页/刷新/重试）；`PPTheme`（已移除 emojiText 映射）。 |
-| `Sources/Debug/` | 仅 `ENABLE_AUTOTEST=1` 编译：Runner、Phase1A/1B/2/3、Bugfix（`p1`/`switch5`/`hotstart`/`failover`/`qn80`/`screens`/`v120`/`v121`）。 |
-| `scripts/` | 构建、门禁、部署、自测、打包、资源生成（全屏图标像素校验）。 |
+| `Sources/UI/` | 4-Tab 根控制器与页面；`PPSearchViewController`（v1.3.2 卡片化搜索初始页：48 pt 搜索栏、流式历史胶囊、2 列发现网格、热搜前 10 + 完整榜单入口；结果态保持 v1.2.1）；`PPHotSearchRankViewController`（v1.3.2 `PPHotWordCell` 统一排名配色/微标/轻箭头 + 51 条榜单页）；`PPQualityMenuView`（v1.2.1 回调生命周期修复）；`PPStateFooterView`（空 Idle 隐藏）；`PPSpaceViewController`（投稿排序栏）；`PPUserVideoListViewController`（稍后再看分页/刷新/重试）；`PPTheme`（已移除 emojiText 映射）。 |
+| `Sources/Debug/` | 仅 `ENABLE_AUTOTEST=1` 编译：Runner、Phase1A/1B/2/3、Bugfix（`p1`/`switch5`/`hotstart`/`failover`/`qn80`/`screens`/`v120`/`v121`/`v132`）。`v132` 为 v1.3.2 搜索页 + 图标专项（15 项专项 + 5 项基础）。 |
+| `scripts/` | 构建、门禁、部署、自测、打包、资源生成（`make_assets.py`：4× 超采样 iOS 6 玻璃图标、12 组搜索可拉伸 PNG、全屏图标像素校验、`verify_app_icons()`）。 |
 
 ## 2. 核心数据流
 
@@ -41,21 +41,35 @@
 - `PPReplyAPI` 的 `PPReplyItem -initWithDictionary:` 对 `content.message` 调用 `PPCleanCommentMessage(message, content.emote)`：1) 若 `content.emote` 为字典，按 key 长度降序从文本中剔除所有 key；2) 兜底正则扫描剩余 `[...]`，仅当为“明确的 B 站表情码”（含 `_` 或经典表情名集合；普通 `[1]`/`[某资料]` 保留）才剔除；3) 折叠连续空白并 trim；4) 原文本非空但清理后为空 → 返回“（仅表情）”。主楼与楼中楼同路径。
 - `PPCommentCell` 直接渲染 `reply.message`；`PPTheme` 不再有 `emojiText:`。
 
-### 2.5 搜索（v1.2.1）
-- 搜索首页（`PPSearchStateIdle`）：`UITableView` 普通样式，三段自定义顺序：
-  1. **搜索历史**（`_history` 非空才存在）：44pt 头栏“搜索历史” + 右侧“清空”按钮(44pt)；行高 44。
-  2. **搜索发现**（`discoverWordsWithError:`）：44pt 头栏“搜索发现” + 右侧“换一换”；数据行由 `PPSearchDiscoverCell` 提供两个 148×44pt 文本标签按钮（clearColor）。
-  3. **B站热搜**（`hotSearchWordsWithLimit:10`）：头栏 30pt“B站热搜”；10 行 `PPHotWordCell`（序号/关键词/可选热标签）+ 末行“完整榜单 ›”按钮（`PPHotRankEntryCell` 内 44pt 按钮）。切换 `PPSearchState` 时 `updateLayoutForState` 仅对 Results 挂 `_stateFooter`，Idle/Suggestions 时 `tableFooterView=nil`。
-- `submitSearchFromBar`（右侧“搜索”按钮与键盘搜索键共用）：输入为空/全空白时依次取 `_defaultQueryKeyword`（`/x/web-interface/wbi/search/default` 的 `name`）→ `_defaultKeyword`（`show_name`）→ 首条热搜 → 首条发现词；然后 `searchWithKeyword:`。`UISearchBar` 内部 `UITextField.enablesReturnKeyAutomatically=NO`。
-- 接口（只读，均带类型防御）：
-  - 默认词：`GET /x/web-interface/wbi/search/default`（WBI 签名空参）→ `data.name`（真实关键词）/`data.show_name`（展示）。
-  - 热搜榜：`GET https://api.bilibili.com/x/v2/search/trending/ranking?limit=N` → `data.list[]`（`keyword, show_name, icon, recommend_reason, position...`）与 `data.top_list[]`；`limit=10` 用于首页，`limit=50` + `includeTop=YES` 用于完整榜单（合计 51 条）；解析为 `PPFeedHotWord{rank,keyword,showName,tagText,isTop}`；首页榜单失败时回退 `https://s.search.bilibili.com/main/hotword`。
-  - 搜索发现：`GET https://app.bilibili.com/x/v2/search/recommend?build=8430300&channel=master&version=8.43.0&c_locale=zh_CN&mobi_app=android&platform=android&s_locale=zh_CN&from=2` → `data.list[]`（`keyword, show_name, title`）解析为 `PPFeedDiscoverWord{keyword,showName,reasonText}`；与原版 PiliPlus `SearchHttp.searchRecommend` 一致。`换一换` 重新请求，若顺序相同则对半轮转以产生可见变化。
-- `PPHotSearchRankViewController`：二级页，标题“热搜榜单”，`UITableView` 行高 44 + `UIRefreshControl` + `PPLoadingOverlayView` + `PPStateFooterView`（失败可重试）；行由 `PPHotWordCell` 显示序号/置顶、`showName`、标签文本（`recommend_reason` 优先，`icon` 非空显示“热”）；点击行调用 `onSelectKeyword(keyword)`（搜索页立即 `searchWithKeyword:`）后 pop。
+### 2.5 搜索（v1.3.2）
+- **状态机**：`PPSearchStateIdle / Suggestions / Results`；`updateLayoutForState` 在结果态恢复原生白/分组列表背景与分隔线，在 Idle/Suggestions 用 `[PPTheme groupBackground]`（`#F4F4F4`）画布并关闭系统分隔线；Results 才挂 `_stateFooter`，Idle/Suggestions 保持 `tableFooterView=nil`。
+- **顶部 48 pt 搜索栏**：`_searchBackdrop` 纯白 48 pt（y=0）+ 底部 `PPSearchHairline()`（@2x 0.5 pt = 1 物理像素）`#E5E5E5`；`_searchBar` 保持 `UISearchBar` 实例（frame `(0,2,width-58,44)`），`backgroundImage = resizable(search_bar_bg)`、`searchFieldBackgroundImage(Normal/Highlighted) = resizable(search_field_bg, caps 14)`（`#F2F3F5` 全圆角 30 pt）、`setImage:forSearchBarIcon:UISearchBarIconSearch` 用 `search_icon.png`；`_searchButton` 58×44 pt（`(width-58,2)`）粉色 14.5 pt 粗体；placeholder 仍由 `loadDiscoveryWords` 设为 `大家都在搜：<show_name>`；内部 `UITextField.enablesReturnKeyAutomatically=NO` 由递归查找设置。`_controls` y=48（结果态表 y=90），表 y=48（Idle/Suggestions）。
+- **卡片骨架**：`PPSearchSectionHeaderHeight=54`（`PPSearchCardGap=10` 透明顶条 + 44 pt 白卡标题行）；`landingHeaderForKind:width:` 返回每块 header：白卡内缩 `PPSearchCardInset=12`、1 物理像素 `#E5E5E5` 上/下/左/右线与标题行底分隔、粉色 3×14 pt 竖条、14.5 pt 粗体标题与右侧 44 pt 高操作按钮。**不实现 section footer（高度恒 0）**：iOS 6 plain table 的 footer 会吸底/错位成灰条并遮住内容；10 pt 间距由 header 顶条形成。所有行 cell 白色 `_cardView` 内缩 12 pt，自身画左右（及末行底）边线。
+- **搜索历史** `PPSearchHistoryTagsCell`：只有 `_history` 非空才有该 section，`numberOfRows=1`；`PPSearchHistoryLayout(words, contentWidth, frames, maxCount=10, &rows)` 用 `sizeWithFont:constrainedToSize:lineBreakMode:` 计算每枚胶囊宽（`max(44, textW+24)`，上限 = 内容宽 `320-24-24=272`），纯 C 流式换行，最多 3 行；VC 行高 = 实际行数 × 44；cell 内每枚胶囊是一个 44 pt 高 `UIButton`（tag=i，`onSelectWord` 回调），可视胶囊 `search_tag_bg.png`（resizable caps 16）为 30 pt 高、垂直居中；`#333333` 13 pt、`NSLineBreakByTruncatingTail`。`清空` 72×44 pt 调 `clearHistoryTapped` 清 NSUserDefaults 并刷新；因多标签同行，`canEditRowAtIndexPath:` 返回 `NO`（不使用整行 swipe-delete）。
+- **搜索发现** `PPSearchDiscoverCell`：`numberOfRows = ceil(discoverCount/2)`，行高 44；`_leftButton/_rightButton` 直接是 `contentView` 子视图（v121 测试直接遍历取第一个可见 UIButton）；frame 在 `layoutSubviews` 用 `(cardW - 16 - 10)/2 = 135 pt`，x=20 与 165；`backgroundImage` 为 `search_discover_bg`/`search_discover_bg_hl`（resizable caps 12，`#F7F8FA`），文字 `#333333` 13 pt、左对齐、`contentEdgeInsets(0,12,0,8)`、尾部省略；`换一换` 92×44 pt（title+`search_refresh.png`），`refreshDiscover` 重新请求并在顺序相同时半轮转。
+- **热搜前 10 + 入口**：`numberOfRows = hotCount + 1`（固定 11，v121 用 rows==11 找 hot section）。`PPHotWordCell` 的 `configureWithHotWord:displayRank:style:topEdge:bottomEdge:`：`PPHotWordStyleLanding` 行高 40、无箭头、`cardX=12`、rank 列 x=17 宽 34 居中、word x=53、右侧 badge 28×18 位于 x=270；`PPHotWordStyleRankCard` 行高 44、有 `›`（x=288）与 badge（x=256）、首末行上下边线、非末行细分隔线。统一词表 `PPHotRankTint` 1=#FB7299、2=#FF6B00、3=#F5A623、默认 #999999；`PPHotBadgeGlyph` 把 API `tagText` 归一为 新/热（含“新”→新，否则非空→热）；置顶行 `_rankBadgeView`（`search_badge_top` 34×18）+ `_rankLabel` 白色“置顶”；普通 top3 粗体/较大。`PPSearchHotEntryCell` 内含 `_entryButton`（tag 7788，`onTap`→`openHotRank`），296×44 pt，标题 `查看完整榜单 ›`，底图 `search_entry_bg(_hl)`。`热搜` 标题行右侧 `完整榜单 ›` 亦调 `openHotRankTapped:`。
+- **完整热搜榜单** `PPHotSearchRankViewController`：`_tableView.rowHeight=44`、无系统分隔线、背景 `#F4F4F4`、`contentInset(10,0,10,0)`、`alwaysBounceVertical=YES`；`cellForRow` 用 `PPHotWordStyleRankCard` 并按首/末行传边线；`reloadHotRank` 拉 `hotSearchWordsWithLimit:50 includeTop:YES` 合并 `top_list`（共 51 条）→`_items`；`_refreshControl`、`_loadingOverlay`、`_footerView`（失败可点重试）不变；`didSelectRow` 先 `onSelectKeyword(keyword)` 再 `popViewControllerAnimated:`。
+- **数据接口（只读、带类型防御，沿用 v1.2.1）**：默认词 `GET /x/web-interface/wbi/search/default`（WBI 空参）`data.name`（真实关键词）/`show_name`（展示）；热搜 `GET https://api.bilibili.com/x/v2/search/trending/ranking?limit=N`（`data.list` + `includeTop` 时 `data.top_list`，首页失败回退 `s.search.bilibili.com/main/hotword`）；发现 `GET https://app.bilibili.com/x/v2/search/recommend?...android params` → `data.list[]`。`submitSearchFromBar` 空输入回退顺序：`_defaultQueryKeyword`（name）→ `_defaultKeyword`（show_name）→ 首条热搜 → 首条发现词。
 
 ### 2.6 稍后再看 / UP 空间（v1.2.1）
 - `PPPersonalAPI -toViewItemsWithPage:hasMore:error:`：`GET /x/v2/history/toview/web`，WBI 签名参数 `{pn, ps:20, viewed:0, key:"", asc:"false", need_split:"true", web_location:333.881}`（与原版 `UserHttp.seeYouLater` 一致），自动带登录 Cookie；`getJSONPath:...outCode:error:` 将业务码回传并生成 NSError；解析 `data.list[]`（`stat.view`、`owner.name`、`progress` 等兼容），`hasMore = items>=20 || data.count > pn*20`。`PPUserVideoListViewController`：`_tableView.alwaysBounceVertical=YES`；ToView/Fav 均支持 `loadNextPageIfNeeded`；`refreshTriggered:` 在 `_loading` 时排队 `_pendingReload` 并立即 `endRefreshing`；失败时 `_emptyLabel` 显示网络提示、`_stateFooter` Failed 可点重试。
 - `PPFeedAPI -spaceVideosWithMid:page:order:error:`：`/x/space/wbi/arc/search` WBI 参数 `order=pubdate|click`（另有 `mid,ps:30,tid:0,pn,keyword:"",platform:"web",order_avoided:"true",web_location:333.1387` 与随机 dm 参数）。`PPSpaceViewController`：`_sortBar` 高 32pt（白底、底部 0.5pt 分隔），`_countLabel` 左“投稿 N”；`_newestButton/_clickButton` 为加在 `self.view` 的 88×44 按钮（center 与 32pt 条对齐，可超出条体捕获触摸）；`selectSortOrder:` 清空 `_items`、`_page=1`、`_hasMore=YES`、`_loadToken++`、显示 `PPLoadingOverlayView`，0.35s `NSTimer` 后 `loadCardAndFirstPage`；`loadCardAndFirstPage`/`loadMore` 均带 token 校验与 `@sortOrder` 捕获；`_stateFooter` 失败态可重试。
+
+### 2.7 v1.3.2 搜索/图标资源生成（`scripts/make_assets.py`）
+- **应用图标** `render_app_icon(size)`：4× 超采样绘制 → `Image.LANCZOS` 降采样；返回值 `convert('RGB')`（不透明满幅，由 iOS 6 遮罩圆角）。层序：三停渐变底 → 顶柔光（alpha 0→46）/底暗边（alpha 0→42）→ 圆角内高光镶边（模糊 0.0018S）→ 悬浮/接触投影（模糊 0.020S/0.005S）→ 圆头天线（宽 0.052S）+ 微支脚 → 白机身渐变（#FFFFFF→#E2E9F2）→ 顶部内高光/底部内暗边 → 深粉屏幕（外凹边 #B22854、内屏 #F680A4→#D13E70、顶部投射阴影、玻璃 sheen）→ 白色 `^ ^` 眼睛（带投影）+ 腮红 → 上半 40% 椭圆玻璃高光（alpha ≤60）+ 细弧边（alpha ≤120）。`generate_app_icons()` 输出 4 尺寸 + `icon_preview_512.png`（圆角遮罩）/`_square.png`；`verify_app_icons()` 断言 Resources 四尺寸为 RGB 且像素精确。
+- **搜索位图** `generate_search_assets()`：`_rounded_asset(name, w, h, radius, fill)` 以 4× 超采样生成 @1x/@2x 两套 PNG；`_generate_search_refresh_icon()` 8× 采样粉色圆弧箭头（14×14 pt）；`_generate_search_magnifier_icon()` 8× 采样 `#848A93` 放大镜（15×15 pt）。全部资源随 `.app` 打包，由 `verify.sh` 检查 12 组齐全。
+- **门禁** `verify.sh`：五项硬门禁之外，新增搜索位图资源存在性、4 尺寸图标 IHDR 宽高断言、`UIPrerenderedIcon=true`、`CFBundleIconFiles` 4 项声明、`CFBundleVersion=8`、LNK 静态链接、`ca-bundle.crt` 与播放器资源检查。
+
+### 2.8 v1.3.x 性能架构速查
+| 层 | 落地机制 | 真机 3 轮中位数（摘自 v1.3.0 / v1.3.1 报告） |
+|---|---|---|
+| 视频入口 | 列表 `aid+cid` 透传；`/view` 与 `playurl` 并行；无 cid 串行回退；结果校验 cid/qn；`playurl` 600 s 缓存（bvid+cid+qn+accountKey，最多 32 项） | 360P 冷 `playurl` 540.0→315.5 ms（-41.5%）；热 `playurl` 331.1→28.2 ms（-91.5%）；360P 热起播 1253.6→834.3 ms（-33.4%，v1.3.0） |
+| 视频缓存/预取 | 24 MB RAM LRU（256 KB 分块，256 KB 对齐，每 key 顺序接收≤4 MB）+ 磁盘 256 MB；代理完整声明 206，缓存前缀直接用 `bytes=(start+served)-end` 续流；Ready 后预测下一 P/相关推荐 2 MB 前缀预取；退出/Seek/失败/内存警告取消 | 观看 4 s 后预测切集 3975.6→1825.2 ms（-54.1%）；续流前缀约 3 ms 回响应头；原生立即切集 3650.6→4743.8 ms（CDN 波动，未提升） |
+| 图片尺寸/解码 | 单列 `@240w_150h_1c_75q`、双列 `@300w_188h_1c_75q`、动态 320×180、头像 96/160、查看器 640；ImageIO 后台 `CGImageSourceCreateImageAtIndex` + 位图上下文展开 | 平均字节 -12.2%（v1.3.0）；主线程单张约 0.8 ms；冷/热主线程累计 -84.3%/-85.2%；主线程零惰性解码 |
+| 图片池/调度 | 48 MB/300 项内存池（`CGImageGetWidth×Height×4` 记账）；10 并发下载队列 + 3 并发 ImageIO 解码队列；复用 cancel；URL+diameter+generation 防过期；in-flight URL 去重；JSON 返回与滚动前瞻低优先级预取 | 冷前 6 张 1539.9→1160.3 ms（v1.3.0，-24.6%）→745.2 ms（v1.3.1，相对 1032.2 ms 的 v1.3.0 基线 -27.8%）；双列首屏 1685.8→1459.3 ms（-13.4%） |
+| 内存安全阀 | `applicationDidReceiveMemoryWarning:` 与所有控制器 `didReceiveMemoryWarning` 清空图片池、视频 RAM、取消预取并 `malloc_zone_pressure_relief` | 图片 RAM 8.60→0 MB，视频 RAM 6.29→0 MB，RSS 62.9→55.9 MB（-7.0 MB） |
+
+> 已证伪并回退：共享 X509_STORE、SSL_SESSION 跨 CTX、HTTP/2（未编入）、i0/i1/i2 Host 归一、回环 Keep-Alive、全局 4/6 并发限流、4 MB/起播前预取、图片 mapped I/O、ShouldCache 直接解码/位图复制。完整 A/B 数据与口径见 `BENCHMARKS_AND_RELEASE.md` 与两份历史性能报告。
 
 ## 3. 协议与媒体红线
 - API：`Accept-Encoding: gzip`，禁止 `br`。
