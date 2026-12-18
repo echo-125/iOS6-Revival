@@ -28,6 +28,9 @@
 - (NSDictionary *)registerUpstreamPlaylistURL:(NSString *)url
                                       headers:(NSDictionary *)headers
                                        roomId:(NSString *)roomId;
+// v1.4.0 cold start: hand a freshly fetched upstream media playlist to the
+// session so AVPlayer's first index.m3u8 request is answered from memory.
+- (BOOL)seedPlaylistCacheForToken:(NSString *)token data:(NSData *)data finalURL:(NSString *)finalURL;
 - (void)invalidateToken:(NSString *)token;
 - (void)invalidateAll;
 

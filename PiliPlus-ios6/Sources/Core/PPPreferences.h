@@ -36,6 +36,9 @@ typedef NS_ENUM(NSInteger, PPLayoutChannel) {
 @property (nonatomic, assign) NSInteger doubleTapSeekSeconds;// 5/10/15/20
 @property (nonatomic, assign) NSInteger imageCacheLimitMB;   // 32/64/128/256, default 128
 @property (nonatomic, assign) NSInteger videoCacheLimitMB;   // 64/128/256/512, default 256
+// v1.4.0: independent live-list layout switch (factory default ON / double
+// column, matching the original PiliPlus live page density).
+@property (nonatomic, assign) BOOL liveDoubleColumn;
 
 // v1.2.0: per-channel layout persistence. Reading falls back to the legacy
 // global PPLayoutDoubleColumn key (migration), then to single column (NO).

@@ -62,7 +62,9 @@
         UIButton *row = [UIButton buttonWithType:UIButtonTypeCustom];
         row.frame = CGRectMake(0.0, 4.0 + rowH * (CGFloat)i, panelW, rowH);
         row.tag = qn;
-        NSString *label = (qn == 64) ? @"720P" : (qn == 16 ? @"360P" : [NSString stringWithFormat:@"Q%ld", (long)qn]);
+        NSString *label = self.qualityTitleBlock != nil
+            ? self.qualityTitleBlock(qn)
+            : ((qn == 64) ? @"720P" : (qn == 16 ? @"360P" : [NSString stringWithFormat:@"Q%ld", (long)qn]));
         [row setTitle:label forState:UIControlStateNormal];
         row.titleLabel.font = [PPTheme fontOfSize:13.0];
         [row setTitleColor:(qn == _current ? [PPTheme pinkColor] : [PPTheme textColor]) forState:UIControlStateNormal];

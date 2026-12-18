@@ -12,6 +12,7 @@
     NSMutableDictionary *_layoutSwitches;
     UISwitch *_autoPlayNextSwitch;
     UISwitch *_autoResumeSwitch;
+    UISwitch *_liveDoubleSwitch;
     UILabel *_footerLabel;
     BOOL _speedTesting;
     BOOL _speedCancelled;
@@ -52,6 +53,10 @@
     [_autoPlayNextSwitch addTarget:self action:@selector(autoPlayNextChanged:) forControlEvents:UIControlEventValueChanged];
     _autoResumeSwitch = [[UISwitch alloc] init];
     [_autoResumeSwitch addTarget:self action:@selector(autoResumeChanged:) forControlEvents:UIControlEventValueChanged];
+    // v1.4.0: independent live-list layout switch (factory default double column).
+    _liveDoubleSwitch = [[UISwitch alloc] init];
+    _liveDoubleSwitch.onTintColor = [PPTheme pinkColor];
+    [_liveDoubleSwitch addTarget:self action:@selector(liveDoubleColumnChanged:) forControlEvents:UIControlEventValueChanged];
     // v1.2.0: theme-pink switches (iOS 6 native onTintColor) + readable value text.
     _autoPlayNextSwitch.onTintColor = [PPTheme pinkColor];
     _autoResumeSwitch.onTintColor = [PPTheme pinkColor];
@@ -73,6 +78,7 @@
     }
     _autoPlayNextSwitch.on = p.autoPlayNext;
     _autoResumeSwitch.on = p.autoResume;
+    _liveDoubleSwitch.on = p.liveDoubleColumn;
     [_tableView reloadData];
 }
 
@@ -83,6 +89,10 @@
 }
 - (void)autoPlayNextChanged:(UISwitch *)sender { [PPPreferences sharedPreferences].autoPlayNext = sender.on; }
 - (void)autoResumeChanged:(UISwitch *)sender { [PPPreferences sharedPreferences].autoResume = sender.on; }
+- (void)liveDoubleColumnChanged:(UISwitch *)sender {
+    [PPPreferences sharedPreferences].liveDoubleColumn = sender.on;
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"PPLayoutPreferenceChangedNotification" object:nil];
+}
 
 - (NSString *)sizeStringForBytes:(unsigned long long)bytes {
     return [NSString stringWithFormat:@"%.2f MB", (double)bytes / (1024.0 * 1024.0)];
@@ -92,7 +102,7 @@
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 5;   // v1.2.0: default-speed row removed
-    if (section == 1) return (NSInteger)PPLayoutChannelCount;   // 推荐/热门/排行/每周必看/搜索结果
+    if (section == 1) return (NSInteger)PPLayoutChannelCount + 1;   // 推荐/热门/排行/每周必看/搜索结果 + 直播
     if (section == 2) return (NSInteger)[[PPPreferences orderedCDNModes] count];
     if (section == 3) return 2;
     if (section == 4) return 6;
@@ -151,13 +161,19 @@
             cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld s", (long)p.doubleTapSeekSeconds];
         }
     } else if (indexPath.section == 1) {
-        PPLayoutChannel channel = (PPLayoutChannel)indexPath.row;
-        cell.textLabel.text = [NSString stringWithFormat:@"%@ 双列宫格", [PPPreferences displayNameForLayoutChannel:channel]];
-        UISwitch *sw = [_layoutSwitches objectForKey:@(channel)];
-        if (sw != nil) {
-            sw.on = [p isDoubleColumnForChannel:channel];
-            sw.onTintColor = [PPTheme pinkColor];
-            cell.accessoryView = sw;
+        if (indexPath.row >= (NSInteger)PPLayoutChannelCount) {
+            cell.textLabel.text = @"直播 双列宫格";
+            _liveDoubleSwitch.on = p.liveDoubleColumn;
+            cell.accessoryView = _liveDoubleSwitch;
+        } else {
+            PPLayoutChannel channel = (PPLayoutChannel)indexPath.row;
+            cell.textLabel.text = [NSString stringWithFormat:@"%@ 双列宫格", [PPPreferences displayNameForLayoutChannel:channel]];
+            UISwitch *sw = [_layoutSwitches objectForKey:@(channel)];
+            if (sw != nil) {
+                sw.on = [p isDoubleColumnForChannel:channel];
+                sw.onTintColor = [PPTheme pinkColor];
+                cell.accessoryView = sw;
+            }
         }
     } else if (indexPath.section == 2) {
         NSInteger mode = [[[PPPreferences orderedCDNModes] objectAtIndex:indexPath.row] integerValue];

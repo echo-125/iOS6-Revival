@@ -149,6 +149,20 @@ else
 fi
 
 echo
+echo "=== EXTRA: v1.4.0 live UI bitmap resources inside .app ==="
+LIVE_ASSET_FAIL=0
+for base in live_tag_bg live_tag_bg_sel live_area_pill live_area_nav_sel; do
+    for suffix in "" "@2x"; do
+        if [ ! -s "$APP/${base}${suffix}.png" ]; then echo "  MISS ${base}${suffix}.png"; LIVE_ASSET_FAIL=1; fi
+    done
+done
+if [ "$LIVE_ASSET_FAIL" -eq 0 ]; then
+    echo "  PASS (4 pre-rendered live UI assets @1x + @2x bundled)"
+else
+    fail_check "live UI bitmap resources missing in .app"
+fi
+
+echo
 echo "=== EXTRA: Info.plist identity and icons ==="
 BUNDLE_ID=$(xmllint --xpath "string(//key[text()='CFBundleIdentifier']/following-sibling::string[1])" "$PLIST" 2>/dev/null)
 EXECUTABLE=$(xmllint --xpath "string(//key[text()='CFBundleExecutable']/following-sibling::string[1])" "$PLIST" 2>/dev/null)

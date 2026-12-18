@@ -19,6 +19,38 @@
 @property (nonatomic, assign) NSInteger currentQN;
 @property (nonatomic, assign) NSInteger liveStatus;
 @property (nonatomic, copy) NSArray *acceptQuality;
+@property (nonatomic, copy) NSString *liveStartTimeText;   // e.g. "2026-12-18 21:00:00"
+@property (nonatomic, assign) long long liveStartTimestamp; // unix seconds, 0 when unknown
+@end
+
+// One tag entry from the home tag bar or the "all areas" page
+// (area_entrance_v3 list item / getAreaList area_list item).
+@interface PPLiveTagItem : NSObject
+@property (nonatomic, assign) NSInteger areaId;       // area_v2_id / id
+@property (nonatomic, assign) NSInteger parentAreaId; // area_v2_parent_id / parent_id
+@property (nonatomic, copy) NSString *title;          // title / name
+@property (nonatomic, copy) NSString *pic;            // icon URL (area list page only)
+@end
+
+// One parent (big) category from /xlive/app-interface/v2/index/getAreaList.
+@interface PPLiveAreaGroup : NSObject
+@property (nonatomic, assign) NSInteger parentId;
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic, copy) NSArray *tags;            // PPLiveTagItem
+@end
+
+// One sort tab from second/getList "new_tags".
+@interface PPLiveSortTag : NSObject
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic, copy) NSString *sortType;
+@end
+
+// One page of /xlive/app-interface/v2/second/getList.
+@interface PPLiveSecondPage : NSObject
+@property (nonatomic, copy) NSArray *rooms;           // PPLiveRoomItem
+@property (nonatomic, assign) NSInteger count;
+@property (nonatomic, assign) BOOL hasMore;
+@property (nonatomic, copy) NSArray *sortTags;        // PPLiveSortTag
 @end
 
 // One codec entry from playurl_info.playurl.stream[].format[].codec[].
@@ -55,6 +87,26 @@
 // Real live feed (app-signed /xlive/app-interface/v2/index/feed, fallback
 // room/v1/room/get_user_recommend). Read-only, anonymous or active account.
 - (NSArray *)liveFeedPage:(NSInteger)page hasMore:(BOOL *)hasMore error:(NSError **)error;
+// Home tag bar entries. Tries the server's area_entrance_v3 card (feed) and
+// falls back to the original app's built-in default tag set when the card is
+// absent (anonymous sessions never receive it).
+- (NSArray *)defaultTagsWithError:(NSError **)error;
+// defaultTags with area ids filled in. The server's area_entrance_v3 entries
+// sometimes carry id 0 for both fields, in which case the sub-area name is
+// resolved through the cached getAreaList map.
+- (NSArray *)resolvedDefaultTagsWithError:(NSError **)error;
+// All big categories with their sub tags (/xlive/app-interface/v2/index/getAreaList).
+- (NSArray *)areaGroupsWithError:(NSError **)error;
+// Sub-areas of one big category (/room/v1/Area/getList?parent_id=).
+- (NSArray *)tagsForParentArea:(NSInteger)parentAreaId error:(NSError **)error;
+// One page of a category live list (/xlive/app-interface/v2/second/getList).
+- (PPLiveSecondPage *)secondPageForParentArea:(NSInteger)parentAreaId
+                                          area:(NSInteger)areaId
+                                      sortType:(NSString *)sortType
+                                          page:(NSInteger)page
+                                         error:(NSError **)error;
+// Sub tags of a category as the server reports them (partial page probe).
+- (NSArray *)sortTagsForParentArea:(NSInteger)parentAreaId area:(NSInteger)areaId error:(NSError **)error;
 // Minimal read-only room metadata (H5 info: title, uname, face, area, cover, live status).
 - (PPLiveRoomItem *)roomMetadataForRoomId:(long long)roomId error:(NSError **)error;
 // Round-robin across distinct parent areas first, then fill from the rest.

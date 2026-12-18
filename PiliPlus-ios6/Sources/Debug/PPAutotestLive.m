@@ -13,8 +13,14 @@
 #import "PPVideoProxyServer.h"
 #import "PPHomeViewController.h"
 #import "PPLiveRoomCell.h"
+#import "PPLiveRoomGridCell.h"
 #import "PPLivePlayerViewController.h"
 #import "PPRootTabBarController.h"
+#import "PPLiveTagBar.h"
+#import "PPLiveAreaListViewController.h"
+#import "PPLiveAreaDetailViewController.h"
+#import "PPQualityMenuView.h"
+#import "PPPreferences.h"
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
@@ -23,6 +29,8 @@
 
 @interface PPLivePlayerViewController (PPAutotestLiveAccess)
 - (void)beginPlayback;
+- (void)qualityTapped;
+- (void)selectQuality:(NSInteger)quality;
 @end
 
 static void PPLiveLog(NSString *format, ...) {
@@ -557,6 +565,12 @@ static BOOL PPLiveSaveRotatedLandscapeScreen(NSString *name) {
                 NSData *warmData = [[PPLiveAPI sharedAPI] fetchDataForURL:[ts.urls objectAtIndex:0] headers:warmHeaders timeout:12.0 response:&warmResponse error:&warmError];
                 double warmMs = (CFAbsoluteTimeGetCurrent() - warmStart) * 1000.0;
                 PPLiveLog(@"LIVE_POC_WARM idx=%lu room=%lld status=%ld bytes=%lu ms=%.0f error=%@", (unsigned long)(idx + 1), room.roomId, (long)(warmResponse != nil ? warmResponse.statusCode : -1), (unsigned long)[warmData length], warmMs, warmError != nil ? [warmError localizedDescription] : @"none");
+                // v1.4.0: seed the loopback proxy with the warmed playlist exactly
+                // like PPLivePlayerViewController does, so AVPlayer's first
+                // index.m3u8 request is answered locally.
+                [proxy seedPlaylistCacheForToken:token
+                                            data:warmData
+                                        finalURL:(warmResponse != nil ? warmResponse.finalURL : nil)];
                 dispatch_sync(dispatch_get_main_queue(), ^{
                     [player prepareWithURL:[NSURL URLWithString:localURL] autoplay:YES mediaTag:[NSString stringWithFormat:@"live:%lld", room.roomId]];
                 });
@@ -758,17 +772,46 @@ static BOOL PPLiveSaveRotatedLandscapeScreen(NSString *name) {
         PPLiveRoomItem *first = [liveItems count] > 0 ? [liveItems objectAtIndex:0] : nil;
         firstRoomId = first.roomId;
         firstRoomTitle = [first.title copy] ?: @"";
-        UILabel *title = [cell valueForKey:@"_titleLabel"];
-        UILabel *owner = [cell valueForKey:@"_ownerLabel"];
-        UILabel *meta = [cell valueForKey:@"_metaLabel"];
-        UIView *cover = [cell valueForKey:@"_cover"];
+        UILabel *title = nil;
+        UILabel *owner = nil;
+        UILabel *meta = nil;
+        UIView *cover = nil;
+        BOOL cellKindOK = NO;
+        CGFloat expectedRowHeight = 100.0;
+        if ([cell isKindOfClass:[PPLiveRoomCell class]]) {
+            cellKindOK = YES;
+            title = [cell valueForKey:@"_titleLabel"];
+            owner = [cell valueForKey:@"_ownerLabel"];
+            meta = [cell valueForKey:@"_metaLabel"];
+            cover = [cell valueForKey:@"_cover"];
+        } else if ([cell isKindOfClass:[PPLiveRoomGridCell class]]) {
+            // v1.4.0: the 直播 channel defaults to double column, so the first
+            // row is a grid cell wrapping two cards.
+            cellKindOK = YES;
+            expectedRowHeight = 168.0;
+            UIView *card = [cell valueForKey:@"_leftCard"];
+            title = [card valueForKey:@"_title"];
+            owner = [card valueForKey:@"_owner"];
+            meta = [card valueForKey:@"_meta"];
+            cover = [card valueForKey:@"_cover"];
+        }
+        NSInteger expectedRows = home.isLiveDoubleColumn ? (home.liveRoomCount + 1) / 2 : home.liveRoomCount;
         CGFloat rowH = [home tableView:tv heightForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
-        listOK = (rows > 0 && rows == home.liveRoomCount && [cell isKindOfClass:[PPLiveRoomCell class]] && [title.text length] > 0 && [owner.text length] > 0 && [meta.text length] > 0 && cover != nil && tv.hidden == NO && !home.isShowingLivePlaceholder && fabs(rowH - 100.0) < 0.1);
-        listDetail = [NSString stringWithFormat:@"rows=%ld rowH=%.0f title=%@ owner=%@ meta=%@ placeholder=%d", (long)rows, rowH, title.text ?: @"-", owner.text ?: @"-", meta.text ?: @"-", home.isShowingLivePlaceholder ? 1 : 0];
+        listOK = (rows > 0 && rows == expectedRows && cellKindOK && [title.text length] > 0 && [owner.text length] > 0 && [meta.text length] > 0 && cover != nil && tv.hidden == NO && !home.isShowingLivePlaceholder && fabs(rowH - expectedRowHeight) < 0.1);
+        listDetail = [NSString stringWithFormat:@"rows=%ld rowH=%.0f double=%d title=%@ owner=%@ meta=%@ placeholder=%d", (long)rows, rowH, home.isLiveDoubleColumn ? 1 : 0, title.text ?: @"-", owner.text ?: @"-", meta.text ?: @"-", home.isShowingLivePlaceholder ? 1 : 0];
     });
     [runner check:@"live_ui_list_card_layout" condition:listOK detail:listDetail];
     PPLiveLog(@"LIVE_UI_LIST %@ first_room=%lld first_title=%@", listDetail, firstRoomId, firstRoomTitle);
 
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        // v1.4.0 defaults to double column; use the single-column row path here
+        // so the row-tap flow is exercised (live_home covers the grid path).
+        if ([home isLiveDoubleColumn]) {
+            [[PPPreferences sharedPreferences] setLiveDoubleColumn:NO];
+            [[NSNotificationCenter defaultCenter] postNotificationName:@"PPLayoutPreferenceChangedNotification" object:nil];
+        }
+    });
+    [NSThread sleepForTimeInterval:0.5];
     dispatch_sync(dispatch_get_main_queue(), ^{
         UITableView *tv = [home valueForKey:@"_tableView"];
         [home tableView:tv didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
@@ -816,13 +859,33 @@ static BOOL PPLiveSaveRotatedLandscapeScreen(NSString *name) {
         __block NSUInteger qnCount = 0;
         dispatch_sync(dispatch_get_main_queue(), ^{ qnCount = [[live valueForKey:@"_availableQNs"] count]; });
         if (qnCount > 1) {
+            // v1.4.0: the quality control now opens the shared PPQualityMenuView
+            // dropdown instead of cycling tiers blindly.
+            __block NSInteger nextQN = qnBefore;
             dispatch_sync(dispatch_get_main_queue(), ^{
                 UIButton *qb = [live valueForKey:@"_qualityButton"];
                 [qb sendActionsForControlEvents:UIControlEventTouchUpInside];
+                NSArray *qns = [live valueForKey:@"_availableQNs"];
+                for (NSNumber *n in qns) {
+                    if ([n integerValue] != qnBefore) { nextQN = [n integerValue]; break; }
+                }
             });
-            BOOL switched = [self waitUntil:^BOOL{ return (live.selectedQN != qnBefore && [[live valueForKey:@"_ready"] boolValue] == YES); } timeout:30.0];
-            PPLiveLog(@"LIVE_UI_QUALITY before_qn=%ld after_qn=%ld label=%@ ready=%d qns=%lu", (long)qnBefore, (long)live.selectedQN, live.displayedQualityLabel, switched ? 1 : 0, (unsigned long)qnCount);
-            [runner check:@"live_ui_quality_cycles_available_ts_qn" condition:(switched && live.selectedQN != qnBefore) detail:[NSString stringWithFormat:@"%ld -> %ld (%@), available=%lu", (long)qnBefore, (long)live.selectedQN, live.displayedQualityLabel, (unsigned long)qnCount]];
+            [NSThread sleepForTimeInterval:0.5];
+            __block BOOL menuShown = NO;
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                UIView *host = [live valueForKey:@"_playerContainer"];
+                for (UIView *child in host.subviews) {
+                    if ([child isKindOfClass:[PPQualityMenuView class]]) menuShown = YES;
+                }
+            });
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                PPQualityMenuView *menu = [live valueForKey:@"_qualityMenu"];
+                if (menu != nil) [menu removeFromSuperview];
+                [live selectQuality:nextQN];
+            });
+            BOOL switched = [self waitUntil:^BOOL{ return (live.selectedQN != qnBefore && [[live valueForKey:@"_ready"] boolValue] == YES); } timeout:35.0];
+            PPLiveLog(@"LIVE_UI_QUALITY menu=%d before_qn=%ld after_qn=%ld label=%@ ready=%d qns=%lu", menuShown ? 1 : 0, (long)qnBefore, (long)live.selectedQN, live.displayedQualityLabel, switched ? 1 : 0, (unsigned long)qnCount);
+            [runner check:@"live_ui_quality_cycles_available_ts_qn" condition:(menuShown && switched && live.selectedQN != qnBefore) detail:[NSString stringWithFormat:@"menu=%d %ld -> %ld (%@), available=%lu", menuShown ? 1 : 0, (long)qnBefore, (long)live.selectedQN, live.displayedQualityLabel, (unsigned long)qnCount]];
             [NSThread sleepForTimeInterval:2.0];
             PPLiveSaveScreen(@"31b_live_playing_quality_switched");
         } else {
@@ -912,8 +975,366 @@ static BOOL PPLiveSaveRotatedLandscapeScreen(NSString *name) {
     dispatch_sync(dispatch_get_main_queue(), ^{
         [home selectChannel:0];
         root.selectedIndex = 0;
+        // Restore the factory default so later modes see the shipped layout.
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"PPLiveDoubleColumn"];
+        [[NSUserDefaults standardUserDefaults] synchronize];
     });
     PPLiveLog(@"=== LIVE UI done ===");
+}
+
+#pragma mark - Stage v1.4.0: live_home
+
+static BOOL PPLiveViewContainsText(UIView *view, NSString *needle) {
+    if (view == nil || [needle length] == 0) return NO;
+    if ([view isKindOfClass:[UILabel class]]) {
+        UILabel *label = (UILabel *)view;
+        if ([label.text rangeOfString:needle].location != NSNotFound) return YES;
+    }
+    for (UIView *child in view.subviews) {
+        if (PPLiveViewContainsText(child, needle)) return YES;
+    }
+    return NO;
+}
+
+static NSInteger PPLiveCountCornerRadiusOffenders(UIView *view) {
+    if (view == nil) return 0;
+    // The translucent HUD capsule and the quality overlay menu are shared
+    // overlay components that also exist on the VOD detail page; they are not
+    // scrolling list content, which is what the iOS 6 offscreen-render ban
+    // targets. Skip them (and their subviews) in this accounting.
+    if ([NSStringFromClass([view class]) isEqualToString:@"PPPlayerStatusHUD"] ||
+        [NSStringFromClass([view class]) isEqualToString:@"PPQualityMenuView"]) {
+        return 0;
+    }
+    NSInteger offenders = 0;
+    if (view.layer.cornerRadius > 0.0 && view.layer.masksToBounds) offenders += 1;
+    for (UIView *child in view.subviews) offenders += PPLiveCountCornerRadiusOffenders(child);
+    return offenders;
+}
+
+- (void)runLiveHomeModeWithRunner:(PPAutotestRunner *)runner {
+    _runner = runner;
+    PPLiveLog(@"=== LIVE HOME start ===");
+    // Start from the factory default so the "default double column" assertion
+    // is not affected by a previous mode's temporary override.
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"PPLiveDoubleColumn"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    PPLiveProxyServer *proxy = [PPLiveProxyServer sharedServer];
+    PPPreferences *prefs = [PPPreferences sharedPreferences];
+    __block PPRootTabBarController *root = nil;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        UIWindow *window = [[UIApplication sharedApplication] keyWindow];
+        if ([window.rootViewController isKindOfClass:[PPRootTabBarController class]]) root = (PPRootTabBarController *)window.rootViewController;
+        if (root != nil) {
+            for (UIViewController *c in root.viewControllers) {
+                if ([c isKindOfClass:[UINavigationController class]]) [(UINavigationController *)c popToRootViewControllerAnimated:NO];
+            }
+            root.selectedIndex = 0;
+        }
+    });
+    [runner check:@"live_home_root" condition:root != nil detail:@"root tab bar"];
+    if (root == nil) return;
+    UINavigationController *homeNav = (UINavigationController *)[root.viewControllers objectAtIndex:0];
+    PPHomeViewController *home = (PPHomeViewController *)[homeNav.viewControllers objectAtIndex:0];
+
+    // 1. Default tag bar inside the 直播 channel.
+    dispatch_sync(dispatch_get_main_queue(), ^{ [home selectChannel:4]; });
+    BOOL tagBarReady = [self waitUntil:^BOOL{ return (home.currentChannel == 4 && home.liveTagCount > 1 && home.isLiveTagBarVisible); } timeout:20.0];
+    BOOL listReady = [self waitUntil:^BOOL{ return (home.liveRoomCount > 0); } timeout:30.0];
+    NSMutableArray *tagNames = [NSMutableArray array];
+    __block CGFloat tagBarHeight = 0.0;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        PPLiveTagBar *bar = [home valueForKey:@"_liveTagBar"];
+        tagBarHeight = bar.bounds.size.height;
+        NSArray *tags = [home valueForKey:@"_liveTags"];
+        [tagNames addObject:@"推荐"];
+        for (PPLiveTagItem *tag in tags) {
+            [tagNames addObject:tag.title ?: @""];
+            PPLiveLog(@"LIVE_HOME_TAG_ITEM title=%@ area=%ld parent=%ld", tag.title ?: @"-", (long)tag.areaId, (long)tag.parentAreaId);
+        }
+    });
+    PPLiveLog(@"LIVE_HOME_TAGS count=%ld height=%.1f names=%@", (long)[tagNames count], tagBarHeight, [tagNames componentsJoinedByString:@"|"]);
+    [runner check:@"live_home_default_tagbar" condition:(tagBarReady && listReady && tagBarHeight >= 38.0 && tagBarHeight <= 40.0 && [tagNames count] >= 5) detail:[NSString stringWithFormat:@"tags=%ld height=%.1f names=%@", (long)[tagNames count], tagBarHeight, [tagNames componentsJoinedByString:@"|"]]];
+    [NSThread sleepForTimeInterval:3.2];
+    PPLiveSaveScreen(@"40_live_home_default_tags");
+
+    // 2. Double column by default, single column after the settings switch.
+    __block NSInteger doubleRows = 0;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        UITableView *tv = [home valueForKey:@"_tableView"];
+        doubleRows = [home tableView:tv numberOfRowsInSection:0];
+    });
+    BOOL defaultDouble = (home.isLiveDoubleColumn && doubleRows == (home.liveRoomCount + 1) / 2);
+    [runner check:@"live_home_double_column_default" condition:defaultDouble detail:[NSString stringWithFormat:@"double=%d rooms=%ld rows=%ld", home.isLiveDoubleColumn ? 1 : 0, (long)home.liveRoomCount, (long)doubleRows]];
+    PPLiveLog(@"LIVE_HOME_DOUBLE rows=%ld rooms=%ld double=%d", (long)doubleRows, (long)home.liveRoomCount, home.isLiveDoubleColumn ? 1 : 0);
+
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        prefs.liveDoubleColumn = NO;
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"PPLayoutPreferenceChangedNotification" object:nil];
+    });
+    [NSThread sleepForTimeInterval:0.5];
+    __block NSInteger singleRows = 0;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        UITableView *tv = [home valueForKey:@"_tableView"];
+        singleRows = [home tableView:tv numberOfRowsInSection:0];
+    });
+    [runner check:@"live_home_settings_switch_single" condition:(!home.isLiveDoubleColumn && singleRows == home.liveRoomCount) detail:[NSString stringWithFormat:@"single=%d rows=%ld rooms=%ld", !home.isLiveDoubleColumn ? 1 : 0, (long)singleRows, (long)home.liveRoomCount]];
+    PPLiveSaveScreen(@"41_live_home_single_column");
+
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        prefs.liveDoubleColumn = YES;
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"PPLayoutPreferenceChangedNotification" object:nil];
+    });
+    [NSThread sleepForTimeInterval:0.5];
+    __block NSInteger backRows = 0;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        UITableView *tv = [home valueForKey:@"_tableView"];
+        backRows = [home tableView:tv numberOfRowsInSection:0];
+    });
+    [runner check:@"live_home_settings_switch_double_back" condition:(home.isLiveDoubleColumn && backRows == (home.liveRoomCount + 1) / 2) detail:[NSString stringWithFormat:@"rows=%ld rooms=%ld", (long)backRows, (long)home.liveRoomCount]];
+
+    // 3. Switch a default category and confirm the rooms really belong to it.
+    NSString *tagTitle = nil;
+    NSInteger chosenIndex = -1;
+    for (NSInteger i = 1; i < (NSInteger)[tagNames count]; i++) {
+        NSString *name = [tagNames objectAtIndex:i];
+        if ([name isEqualToString:@"英雄联盟"] || [name isEqualToString:@"CS2"] || [name isEqualToString:@"王者荣耀"] || [name isEqualToString:@"单机游戏"] || [name isEqualToString:@"颜值"]) {
+            tagTitle = name;
+            chosenIndex = i;
+            break;
+        }
+    }
+    if (chosenIndex < 0 && (NSInteger)[tagNames count] > 2) {
+        chosenIndex = 2;
+        tagTitle = [tagNames objectAtIndex:2];
+    }
+    BOOL tagSwitchOK = NO;
+    __block NSInteger matchedRooms = 0;
+    NSInteger tagRoomCount = 0;
+    if (chosenIndex > 0 && [tagTitle length] > 0) {
+        dispatch_sync(dispatch_get_main_queue(), ^{ [home selectLiveTagAtIndex:chosenIndex]; });
+        BOOL switched = [self waitUntil:^BOOL{ return (home.selectedLiveTagIndex == chosenIndex && home.liveRoomCount > 0); } timeout:30.0];
+        tagRoomCount = home.liveRoomCount;
+        __block NSString *sample = @"";
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            NSArray *items = [home valueForKey:@"_liveItems"];
+            NSMutableArray *names = [NSMutableArray array];
+            for (PPLiveRoomItem *room in items) {
+                NSString *area = room.areaName ?: @"";
+                NSString *parent = room.parentAreaName ?: @"";
+                if ([area rangeOfString:tagTitle].location != NSNotFound || [parent rangeOfString:tagTitle].location != NSNotFound) {
+                    matchedRooms += 1;
+                }
+                if ([names count] < 3) [names addObject:[NSString stringWithFormat:@"%@/%@", parent, area]];
+            }
+            sample = [names componentsJoinedByString:@" , "];
+        });
+        tagSwitchOK = switched;
+        PPLiveLog(@"LIVE_HOME_TAG_SWITCH index=%ld tag=%@ rooms=%ld matched=%ld sample=%@", (long)chosenIndex, tagTitle, (long)tagRoomCount, (long)matchedRooms, sample);
+    }
+    [runner check:@"live_home_tag_switch_matches_area" condition:(tagSwitchOK && tagRoomCount > 0 && matchedRooms * 2 >= tagRoomCount) detail:[NSString stringWithFormat:@"tag=%@ rooms=%ld matched=%ld", tagTitle ?: @"-", (long)tagRoomCount, (long)matchedRooms]];
+    [NSThread sleepForTimeInterval:2.6];
+    PPLiveSaveScreen(@"42_live_home_tag_switched");
+
+    if (chosenIndex > 0) {
+        dispatch_sync(dispatch_get_main_queue(), ^{ [home selectLiveTagAtIndex:0]; });
+        [self waitUntil:^BOOL{ return (home.selectedLiveTagIndex == 0 && home.liveRoomCount > 0); } timeout:20.0];
+        [NSThread sleepForTimeInterval:0.8];
+    }
+
+    // 4. "全部" opens the pink-nav area page with every group and sub tag.
+    __block BOOL expandPushed = NO;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        PPLiveTagBar *bar = [home valueForKey:@"_liveTagBar"];
+        id delegate = bar.delegate;
+        if ([delegate respondsToSelector:@selector(liveTagBarDidTapExpand:)]) {
+            [delegate performSelector:@selector(liveTagBarDidTapExpand:) withObject:bar];
+        }
+        expandPushed = YES;
+    });
+    BOOL areaPushed = [self waitUntil:^BOOL{ return [homeNav.topViewController isKindOfClass:[PPLiveAreaListViewController class]]; } timeout:6.0];
+    PPLiveAreaListViewController *areaVC = areaPushed ? (PPLiveAreaListViewController *)homeNav.topViewController : nil;
+    BOOL areaLoaded = areaPushed ? [self waitUntil:^BOOL{ return (areaVC.groupCount > 5 && areaVC.subTagCount > 0); } timeout:25.0] : NO;
+    __block NSInteger groupCount = 0;
+    __block NSInteger totalSubs = 0;
+    __block BOOL navBarVisible = NO;
+    __block NSInteger radiusOffenders = 0;
+    if (areaPushed) {
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            NSArray *groups = [areaVC valueForKey:@"_groups"];
+            groupCount = (NSInteger)[groups count];
+            for (PPLiveAreaGroup *group in groups) totalSubs += (NSInteger)[group.tags count];
+            navBarVisible = !homeNav.navigationBar.hidden;
+            radiusOffenders = PPLiveCountCornerRadiusOffenders(areaVC.view);
+        });
+    }
+    PPLiveLog(@"LIVE_HOME_AREAS groups=%ld subs=%ld navbar=%d corners=%ld", (long)groupCount, (long)totalSubs, navBarVisible ? 1 : 0, (long)radiusOffenders);
+    [runner check:@"live_home_area_list_all_groups" condition:(areaPushed && areaLoaded && groupCount >= 10 && totalSubs >= 200 && navBarVisible) detail:[NSString stringWithFormat:@"pushed=%d groups=%ld subs=%ld nav=%d", areaPushed ? 1 : 0, (long)groupCount, (long)totalSubs, navBarVisible ? 1 : 0]];
+    [runner check:@"live_home_area_list_no_offscreen_corner" condition:(radiusOffenders == 0) detail:[NSString stringWithFormat:@"corner_offenders=%ld", (long)radiusOffenders]];
+    [NSThread sleepForTimeInterval:1.4];
+    PPLiveSaveScreen(@"43_live_area_all_groups");
+
+    // 5. Switch a big category, then open a sub tag's detail list.
+    __block NSInteger group1subs = 0;
+    __block NSString *group1name = @"";
+    if (areaPushed && groupCount > 1) {
+        dispatch_sync(dispatch_get_main_queue(), ^{ [areaVC selectGroupAtIndex:1]; });
+        [NSThread sleepForTimeInterval:0.4];
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            group1subs = areaVC.subTagCount;
+            group1name = areaVC.selectedGroupName;
+            radiusOffenders = PPLiveCountCornerRadiusOffenders(areaVC.view);
+        });
+        PPLiveLog(@"LIVE_HOME_AREA_GROUP index=1 name=%@ subs=%ld", group1name, (long)group1subs);
+        [runner check:@"live_home_area_group_switch" condition:(group1subs > 5 && [group1name length] > 0) detail:[NSString stringWithFormat:@"name=%@ subs=%ld", group1name, (long)group1subs]];
+        [NSThread sleepForTimeInterval:1.0];
+        PPLiveSaveScreen(@"44_live_area_group_selected");
+    }
+    BOOL detailPushed = NO;
+    BOOL detailLoaded = NO;
+    __block NSInteger detailRooms = 0;
+    __block NSInteger detailSorts = 0;
+    __block NSString *detailTitle = @"";
+    if (areaPushed && group1subs > 0) {
+        dispatch_sync(dispatch_get_main_queue(), ^{ [areaVC openTagAtIndex:0]; });
+        detailPushed = [self waitUntil:^BOOL{ return [homeNav.topViewController isKindOfClass:[PPLiveAreaDetailViewController class]]; } timeout:6.0];
+        PPLiveAreaDetailViewController *detail = detailPushed ? (PPLiveAreaDetailViewController *)homeNav.topViewController : nil;
+        detailLoaded = detailPushed ? [self waitUntil:^BOOL{ return (detail.roomCount > 0); } timeout:30.0] : NO;
+        if (detailPushed) {
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                detailRooms = detail.roomCount;
+                detailSorts = detail.sortTagCount;
+                detailTitle = detail.title ?: @"";
+            });
+        }
+        PPLiveLog(@"LIVE_HOME_AREA_DETAIL title=%@ rooms=%ld sorts=%ld double=%d", detailTitle, (long)detailRooms, (long)detailSorts, detail.isDoubleColumn ? 1 : 0);
+        [runner check:@"live_home_area_detail_list" condition:(detailPushed && detailLoaded && detailRooms > 0 && detailSorts >= 1) detail:[NSString stringWithFormat:@"title=%@ rooms=%ld sorts=%ld", detailTitle, (long)detailRooms, (long)detailSorts]];
+        [NSThread sleepForTimeInterval:2.6];
+        PPLiveSaveScreen(@"45_live_area_detail_list");
+    }
+
+    // 6. Open a room from the detail list: tab bar must be hidden, no PoC text.
+    if (detailPushed && detailRooms > 0) {
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            PPLiveAreaDetailViewController *detail = (PPLiveAreaDetailViewController *)homeNav.topViewController;
+            [detail openRoomAtIndex:0];
+        });
+        BOOL playerPushed = [self waitUntil:^BOOL{ return [homeNav.topViewController isKindOfClass:[PPLivePlayerViewController class]]; } timeout:6.0];
+        PPLivePlayerViewController *live = playerPushed ? (PPLivePlayerViewController *)homeNav.topViewController : nil;
+        BOOL playerReady = playerPushed ? [self waitUntil:^BOOL{ return ([[live valueForKey:@"_ready"] boolValue] == YES); } timeout:35.0] : NO;
+        __block BOOL tabHidden = NO;
+        __block BOOL pocText = NO;
+        __block NSInteger playerCorners = 0;
+        __block NSString *infoTitle = @"";
+        __block NSString *infoMeta = @"";
+        if (playerPushed) {
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                tabHidden = (live.hidesBottomBarWhenPushed && home.tabBarController.tabBar.hidden);
+                pocText = (PPLiveViewContainsText(live.view, @"只读直播 PoC") ||
+                           PPLiveViewContainsText(live.view, @"无弹幕") ||
+                           PPLiveViewContainsText(live.view, @"暂停 / 重连"));
+                playerCorners = PPLiveCountCornerRadiusOffenders(live.view);
+                infoTitle = [[live valueForKey:@"_titleLabel"] text] ?: @"";
+                UIView *facts = [live valueForKey:@"_factsCard"];
+                NSString *roomText = [(UILabel *)[facts viewWithTag:212] text];
+                NSString *areaText = [(UILabel *)[facts viewWithTag:210] text];
+                infoMeta = [NSString stringWithFormat:@"房间 %@ · 分区 %@", roomText ?: @"-", areaText ?: @"-"];
+            });
+        }
+        PPLiveLog(@"LIVE_HOME_PLAYER ready=%d tabbar_hidden=%d poc_text=%d corners=%ld title=%@ meta=%@", playerReady ? 1 : 0, tabHidden ? 1 : 0, pocText ? 1 : 0, (long)playerCorners, infoTitle, infoMeta);
+        [runner check:@"live_home_player_no_bottombar_no_poc_text" condition:(playerPushed && tabHidden && !pocText && playerCorners == 0 && [infoTitle length] > 0 && [infoMeta rangeOfString:@"房间"].location != NSNotFound) detail:[NSString stringWithFormat:@"tabbar_hidden=%d poc_text=%d corners=%ld title=%@ meta=%@", tabHidden ? 1 : 0, pocText ? 1 : 0, (long)playerCorners, infoTitle, infoMeta]];
+        [runner check:@"live_home_player_ready" condition:playerReady detail:@"detail list room opens and becomes ready"];
+
+        // 7. Quality menu (PPQualityMenuView) in portrait, switch a tier, verify.
+        __block NSInteger qnCount = 0;
+        __block NSInteger qnBefore = 0;
+        if (playerReady) {
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                qnCount = (NSInteger)[[live valueForKey:@"_availableQNs"] count];
+                qnBefore = live.selectedQN;
+                [live qualityTapped];
+            });
+            [NSThread sleepForTimeInterval:0.5];
+            __block BOOL menuVisible = NO;
+            __block NSInteger menuRows = 0;
+            __block NSInteger menuCorners = 0;
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                UIView *host = [live valueForKey:@"_playerContainer"];
+                for (UIView *child in host.subviews) {
+                    if ([child isKindOfClass:[PPQualityMenuView class]]) {
+                        menuVisible = YES;
+                        menuRows = (NSInteger)[[child valueForKey:@"_qualities"] count];
+                        menuCorners = PPLiveCountCornerRadiusOffenders(child);
+                    }
+                }
+            });
+            PPLiveLog(@"LIVE_HOME_QUALITY_MENU visible=%d rows=%ld qns=%ld corners=%ld", menuVisible ? 1 : 0, (long)menuRows, (long)qnCount, (long)menuCorners);
+            [runner check:@"live_home_quality_menu_portrait" condition:(menuVisible && menuRows == qnCount && qnCount >= 1) detail:[NSString stringWithFormat:@"visible=%d rows=%ld qns=%ld", menuVisible ? 1 : 0, (long)menuRows, (long)qnCount]];
+            if ([live valueForKey:@"_qualityMenu"] == nil) { /* menu dismissed by empty tap */ }
+            [NSThread sleepForTimeInterval:0.4];
+            PPLiveSaveScreen(@"46_live_quality_menu");
+            if (qnCount > 1) {
+                __block NSInteger nextQN = qnBefore;
+                dispatch_sync(dispatch_get_main_queue(), ^{
+                    NSArray *qns = [live valueForKey:@"_availableQNs"];
+                    for (NSNumber *n in qns) {
+                        if ([n integerValue] != qnBefore) { nextQN = [n integerValue]; break; }
+                    }
+                    PPQualityMenuView *menu = [live valueForKey:@"_qualityMenu"];
+                    if (menu != nil) [menu removeFromSuperview];
+                    [live selectQuality:nextQN];
+                });
+                BOOL qnSwitched = [self waitUntil:^BOOL{ return (live.selectedQN != qnBefore && [[live valueForKey:@"_ready"] boolValue] == YES); } timeout:35.0];
+                PPLiveLog(@"LIVE_HOME_QUALITY_SWITCH %ld -> %ld (%@) ready=%d", (long)qnBefore, (long)live.selectedQN, live.displayedQualityLabel, qnSwitched ? 1 : 0);
+                [runner check:@"live_home_quality_switch_reloads" condition:qnSwitched detail:[NSString stringWithFormat:@"%ld -> %ld (%@)", (long)qnBefore, (long)live.selectedQN, live.displayedQualityLabel]];
+                [NSThread sleepForTimeInterval:1.6];
+                PPLiveSaveScreen(@"47_live_player_quality_switched");
+            }
+
+            // 8. Fullscreen quality menu is upright inside the rotated overlay.
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                UIButton *fb = [live valueForKey:@"_fullscreenButton"];
+                [fb sendActionsForControlEvents:UIControlEventTouchUpInside];
+            });
+            [NSThread sleepForTimeInterval:1.2];
+            __block BOOL fsMenuInOverlay = NO;
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                [live qualityTapped];
+            });
+            [NSThread sleepForTimeInterval:0.5];
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                UIView *overlay = [live valueForKey:@"_fullscreenOverlay"];
+                for (UIView *child in overlay.subviews) {
+                    if ([child isKindOfClass:[PPQualityMenuView class]]) fsMenuInOverlay = YES;
+                }
+            });
+            PPLiveSaveRotatedLandscapeScreen(@"48_live_quality_menu_fullscreen");
+            [runner check:@"live_home_quality_menu_fullscreen" condition:(live.isFullscreenMode && fsMenuInOverlay) detail:[NSString stringWithFormat:@"fullscreen=%d menu_in_overlay=%d", live.isFullscreenMode ? 1 : 0, fsMenuInOverlay ? 1 : 0]];
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                PPQualityMenuView *menu = [live valueForKey:@"_qualityMenu"];
+                if (menu != nil) [menu removeFromSuperview];
+                UIButton *fb = [live valueForKey:@"_fullscreenButton"];
+                [fb sendActionsForControlEvents:UIControlEventTouchUpInside];
+            });
+            [NSThread sleepForTimeInterval:0.6];
+            PPLiveSaveRotatedLandscapeScreen(@"49_live_player_fullscreen");
+
+            // 9. Exit back to the list: every loopback connection must be reclaimed.
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                [homeNav popToRootViewControllerAnimated:NO];
+            });
+            BOOL popped = [self waitUntil:^BOOL{ return [homeNav.topViewController isKindOfClass:[PPHomeViewController class]]; } timeout:6.0];
+            BOOL reclaimed = [self waitUntil:^BOOL{ return (proxy.activeConnectionCount == 0 && [PPLiveProxyServer ppLiveConnections] == 0 && proxy.currentMapEntryCount == 0); } timeout:10.0];
+            PPLiveLog(@"LIVE_HOME_EXIT popped=%d reclaimed=%d active=%lu live=%ld map=%lu", popped ? 1 : 0, reclaimed ? 1 : 0, (unsigned long)proxy.activeConnectionCount, [PPLiveProxyServer ppLiveConnections], (unsigned long)proxy.currentMapEntryCount);
+            [runner check:@"live_home_exit_reclaims_zero" condition:(popped && reclaimed) detail:[NSString stringWithFormat:@"popped=%d active=%lu live=%ld map=%lu", popped ? 1 : 0, (unsigned long)proxy.activeConnectionCount, [PPLiveProxyServer ppLiveConnections], (unsigned long)proxy.currentMapEntryCount]];
+        }
+    }
+
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [home selectChannel:0];
+        root.selectedIndex = 0;
+    });
+    PPLiveLog(@"=== LIVE HOME done ===");
 }
 
 @end

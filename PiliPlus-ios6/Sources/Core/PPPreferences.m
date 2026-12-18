@@ -14,6 +14,7 @@ static NSString * const PPLegacyDefaultSpeedKey = @"PPVideoDefaultSpeed";
 static NSString * const PPDoubleTapSeekKey = @"PPVideoDoubleTapSeek";
 static NSString * const PPImageCacheLimitKey = @"PPImageCacheLimitMB";
 static NSString * const PPVideoCacheLimitKey = @"PPVideoAccelCacheLimitMB";
+static NSString * const PPLiveDoubleColumnKey = @"PPLiveDoubleColumn";
 
 // v1.2.0 factory defaults.
 static const NSInteger PPDefaultQualityValue = 16;          // 360P
@@ -233,6 +234,19 @@ static BOOL PPCaseContains(NSString *value, NSString *needle) {
 - (void)setVideoCacheLimitMB:(NSInteger)videoCacheLimitMB {
     if (!(videoCacheLimitMB == 64 || videoCacheLimitMB == 128 || videoCacheLimitMB == 256 || videoCacheLimitMB == 512)) videoCacheLimitMB = PPDefaultVideoCacheLimitMB;
     [[NSUserDefaults standardUserDefaults] setInteger:videoCacheLimitMB forKey:PPVideoCacheLimitKey];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
+#pragma mark - Live layout (v1.4.0)
+
+- (BOOL)liveDoubleColumn {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    if ([d objectForKey:PPLiveDoubleColumnKey] == nil) return YES;
+    return [d boolForKey:PPLiveDoubleColumnKey];
+}
+
+- (void)setLiveDoubleColumn:(BOOL)liveDoubleColumn {
+    [[NSUserDefaults standardUserDefaults] setBool:liveDoubleColumn forKey:PPLiveDoubleColumnKey];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 

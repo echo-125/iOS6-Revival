@@ -85,6 +85,12 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
 @property (nonatomic, strong) NSMutableDictionary *urlToKey;  // upstream URL -> key
 @property (nonatomic, strong) NSMutableArray *order;
 @property (nonatomic, assign) NSInteger nextID;
+// v1.4.0 cold-start shortcut: the playlist fetched while registering the
+// session is kept for a couple of seconds so AVPlayer's first index.m3u8
+// request is answered locally instead of paying a second upstream round trip.
+@property (nonatomic, strong) NSData *cachedPlaylistData;
+@property (nonatomic, copy) NSString *cachedPlaylistFinalURL;
+@property (nonatomic, assign) NSTimeInterval cachedPlaylistAt;
 @end
 
 @implementation PPLiveProxySession
@@ -328,12 +334,29 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
     session.urlToKey = [NSMutableDictionary dictionary];
     session.order = [NSMutableArray array];
     session.nextID = 0;
+    session.cachedPlaylistAt = 0.0;
     [_lock lock];
     [_sessions setObject:session forKey:session.token];
     unsigned short port = _port;
     [_lock unlock];
     NSString *localURL = [NSString stringWithFormat:@"http://127.0.0.1:%u/live/%@/index.m3u8", (unsigned int)port, session.token];
     return @{@"token": session.token, @"localURL": localURL};
+}
+
+- (BOOL)seedPlaylistCacheForToken:(NSString *)token data:(NSData *)data finalURL:(NSString *)finalURL {
+    if ([token length] == 0 || [data length] == 0) return NO;
+    [_lock lock];
+    PPLiveProxySession *session = [_sessions objectForKey:token];
+    BOOL ok = NO;
+    if (session != nil) {
+        session.cachedPlaylistData = data;
+        session.cachedPlaylistFinalURL = [finalURL length] > 0 ? finalURL : session.indexURL;
+        session.cachedPlaylistAt = CFAbsoluteTimeGetCurrent();
+        ok = YES;
+    }
+    [_lock unlock];
+    PPLiveProxyATLog(@"LIVE_PROXY_SEED token=%@ bytes=%lu ok=%d", token, (unsigned long)[data length], ok ? 1 : 0);
+    return ok;
 }
 
 - (void)invalidateToken:(NSString *)token {
@@ -610,11 +633,34 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
     }
     LNKResponse *response = nil;
     NSError *fetchError = nil;
+    NSData *data = nil;
+    NSString *cachedFinalURL = nil;
+    // Give the asynchronous warm fetch a brief head start (it normally lands in
+    // 80-500 ms), so AVPlayer's very first playlist request is answered locally
+    // instead of racing a second multi-second upstream round trip.
+    if (isIndex && [_session.cachedPlaylistData length] == 0) {
+        CFAbsoluteTime warmWaitStart = CFAbsoluteTimeGetCurrent();
+        while ((CFAbsoluteTimeGetCurrent() - warmWaitStart) < 1.5) {
+            if ([_session.cachedPlaylistData length] > 0) break;
+            [NSThread sleepForTimeInterval:0.02];
+        }
+    }
+    if (isIndex && [_session.cachedPlaylistData length] > 0 &&
+        (CFAbsoluteTimeGetCurrent() - _session.cachedPlaylistAt) <= 3.0) {
+        data = _session.cachedPlaylistData;
+        cachedFinalURL = _session.cachedPlaylistFinalURL;
+        _session.cachedPlaylistData = nil;
+        _session.cachedPlaylistFinalURL = nil;
+        _session.cachedPlaylistAt = 0.0;
+        PPLiveProxyATLog(@"LIVE_PROXY_PLAYLIST_CACHE_HIT token=%@ file=%@ bytes=%lu", _session.token, file, (unsigned long)[data length]);
+    }
     CFAbsoluteTime fetchStart = CFAbsoluteTimeGetCurrent();
-    NSData *data = [[PPLiveAPI sharedAPI] fetchDataForURL:upstream headers:_session.headers timeout:PPLiveProxyPlaylistTimeout response:&response error:&fetchError];
+    if (data == nil) {
+        data = [[PPLiveAPI sharedAPI] fetchDataForURL:upstream headers:_session.headers timeout:PPLiveProxyPlaylistTimeout response:&response error:&fetchError];
+    }
     double fetchMs = (CFAbsoluteTimeGetCurrent() - fetchStart) * 1000.0;
     (void)fetchMs;
-    NSInteger status = response != nil ? response.statusCode : -1;
+    NSInteger status = (data != nil && cachedFinalURL != nil && response == nil) ? 200 : (response != nil ? response.statusCode : -1);
     PPLiveProxyATLog(@"LIVE_PROXY_PLAYLIST_FETCH token=%@ file=%@ status=%ld bytes=%lu ms=%.0f", _session.token, file, (long)status, (unsigned long)[data length], fetchMs);
     if (fetchError != nil || status != 200 || [data length] == 0) {
         NSString *reason = [NSString stringWithFormat:@"playlist upstream status=%ld err=%@", (long)status, fetchError != nil ? [fetchError localizedDescription] : @"none"];
@@ -625,7 +671,7 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
     }
     NSString *body = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     if (body == nil) body = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding] ?: @"";
-    NSString *finalURL = response.finalURL != nil ? response.finalURL : upstream;
+    NSString *finalURL = response.finalURL != nil ? response.finalURL : (cachedFinalURL != nil ? cachedFinalURL : upstream);
     NSString *rewritten = [_proxy rewritePlaylist:body baseURL:finalURL session:_session];
     NSData *outData = [rewritten dataUsingEncoding:NSUTF8StringEncoding];
     PPLiveProxyATLog(@"LIVE_PROXY_PLAYLIST_BODY token=%@ file=%@ body=%@", _session.token, file, [rewritten stringByReplacingOccurrencesOfString:@"\n" withString:@" | "]);

@@ -51,6 +51,10 @@ PP_SOURCES = \
 	Sources/UI/PPSearchViewController.m \
 	Sources/UI/PPLivePlayerViewController.m \
 	Sources/UI/PPLiveRoomCell.m \
+	Sources/UI/PPLiveRoomGridCell.m \
+	Sources/UI/PPLiveTagBar.m \
+	Sources/UI/PPLiveAreaListViewController.m \
+	Sources/UI/PPLiveAreaDetailViewController.m \
 	Sources/UI/PPHotSearchRankViewController.m \
 	Sources/UI/PPDynamicsViewController.m \
 	Sources/UI/PPMeViewController.m \
