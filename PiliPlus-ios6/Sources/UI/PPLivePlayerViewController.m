@@ -102,6 +102,7 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
     NSUInteger _startGeneration;
     BOOL _ready;
     BOOL _starting;
+    BOOL _needsPlayerReset;
     BOOL _wantsPlayback;
     BOOL _visible;
     BOOL _isFullscreenMode;
@@ -378,14 +379,19 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
 - (void)installPlayerHandlers {
     PPPlayerController *player = [PPPlayerController sharedController];
     __weak PPLivePlayerViewController *weakSelf = self;
+    // Bind every handler to the current attempt generation. A late error or
+    // completion from a superseded attempt (failover / manual reconnect / room
+    // switch) must not clobber the newer attempt's HUD or state.
+    NSUInteger generation = _startGeneration;
     player.readyHandler = ^(NSTimeInterval milliseconds) {
         (void)milliseconds;
         dispatch_async(dispatch_get_main_queue(), ^{
             PPLivePlayerViewController *ss = weakSelf;
-            if (ss == nil) return;
+            if (ss == nil || ss->_startGeneration != generation) return;
             PPLivePlayerATLog(@"LIVE_VC_READY room=%lld", ss->_roomId);
             ss->_ready = YES;
             ss->_starting = NO;
+            ss->_needsPlayerReset = NO;
             [ss->_statusHUD hide];
             [ss updatePlayPauseImage];
         });
@@ -393,10 +399,15 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
     player.errorHandler = ^(NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             PPLivePlayerViewController *ss = weakSelf;
-            if (ss == nil) return;
+            if (ss == nil || ss->_startGeneration != generation) return;
             PPLivePlayerATLog(@"LIVE_VC_ERROR room=%lld error=%@ domain=%@ code=%ld underlying=%@", ss->_roomId, [error localizedDescription] ?: @"-", error.domain ?: @"-", (long)error.code, [error.userInfo objectForKey:NSUnderlyingErrorKey] ?: @"-");
             ss->_ready = NO;
             ss->_starting = NO;
+            // iOS 6: once an AVPlayerItem has failed, replacing the item in place
+            // can leave AVPlayer stuck (-11819) so every retry fails immediately.
+            // Rebuild the AVPlayer instance before the next prepare (same guard
+            // the VOD controller uses on route retry).
+            ss->_needsPlayerReset = YES;
             if ([ss failoverToNextCDN]) return;
             [ss->_statusHUD showErrorText:@"直播连接中断\n点击重连"];
             [ss updatePlayPauseImage];
@@ -406,16 +417,17 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
         (void)currentTime; (void)duration; (void)loadedFraction;
         dispatch_async(dispatch_get_main_queue(), ^{
             PPLivePlayerViewController *ss = weakSelf;
-            if (ss != nil) [ss updatePlayPauseImage];
+            if (ss != nil && ss->_startGeneration == generation) [ss updatePlayPauseImage];
         });
     };
     player.completionHandler = ^{
         dispatch_async(dispatch_get_main_queue(), ^{
             PPLivePlayerViewController *ss = weakSelf;
-            if (ss == nil) return;
+            if (ss == nil || ss->_startGeneration != generation) return;
             PPLivePlayerATLog(@"LIVE_VC_COMPLETION room=%lld", ss->_roomId);
             ss->_ready = NO;
             ss->_starting = NO;
+            ss->_needsPlayerReset = YES;
             [ss->_statusHUD showErrorText:@"直播已结束\n点击重连"];
             [ss updatePlayPauseImage];
         });
@@ -446,6 +458,13 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
 - (void)stopPlayerAndToken {
     _ready = NO;
     _starting = NO;
+    // A failed live item can leave the shared AVPlayer stuck on iOS 6 (-11819).
+    // Reset it on teardown too, so the next room/VOD controller (which starts
+    // with a fresh _needsPlayerReset=NO) does not inherit the broken instance.
+    if (_needsPlayerReset) {
+        _needsPlayerReset = NO;
+        [[PPPlayerController sharedController] resetPlayerInstance];
+    }
     [[PPPlayerController sharedController] stop];
     if ([_playbackToken length] > 0) {
         [[PPLiveProxyServer sharedServer] invalidateToken:_playbackToken];
@@ -474,11 +493,22 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
     PPLivePlayerATLog(@"LIVE_VC_BEGIN room=%lld window=%d requested_qn=%ld cdn=%ld", rid, self.view.window != nil ? 1 : 0, (long)qn, (long)_cdnIndex);
     _startGeneration += 1;
     NSUInteger generation = _startGeneration;
+    // Rebind the shared player's handlers to this attempt so a stale callback
+    // from a superseded attempt (failover / manual reconnect / room switch)
+    // cannot overwrite the current attempt's state or HUD.
+    [self installPlayerHandlers];
     _ready = NO;
     _starting = YES;
     // Single-player rule: tear the shared player down synchronously BEFORE any
     // async prepare below, so a late callback from the previous room/quality can
     // never start a second AVPlayer (the echo/延音 root cause).
+    // If a previous item failed (or the reinstall hit the -11819 stuck state),
+    // rebuild the AVPlayer instance before the next prepare; stop() alone only
+    // swaps the item and is not enough on iOS 6.
+    if (_needsPlayerReset) {
+        _needsPlayerReset = NO;
+        [[PPPlayerController sharedController] resetPlayerInstance];
+    }
     [[PPPlayerController sharedController] stop];
     if ([_playbackToken length] > 0) {
         [[PPLiveProxyServer sharedServer] invalidateToken:_playbackToken];
@@ -564,7 +594,20 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
             }
             dispatch_async(dispatch_get_main_queue(), ^{
                 PPLivePlayerViewController *ss = weakSelf;
-                if (ss == nil || generation != ss->_startGeneration || !ss->_wantsPlayback || !ss->_visible) return;
+                if (ss == nil || generation != ss->_startGeneration || !ss->_wantsPlayback) return;
+                // Not on screen yet (the round trip beat viewDidAppear), or never
+                // will be: a push+pop inside one run loop makes UIKit skip
+                // viewWillDisappear, so a discarded controller still has
+                // _wantsPlayback=YES and would otherwise seed the shared proxy and
+                // compete with the room that is actually playing.
+                // Do not run any side effects here, but release the attempt so
+                // viewDidAppear's restart condition fires instead of leaving the
+                // HUD spinning forever on _starting=YES (the original stall).
+                if (!ss->_visible) {
+                    ss->_starting = NO;
+                    ss->_wantsPlayback = NO;
+                    return;
+                }
                 ss->_starting = NO;
                 PPLivePlayerATLog(@"LIVE_VC_PLAYINFO room=%lld code=%ld live=%ld ts=%d qn=%ld accept=%lu warm_cdn=%ld", rid,
                                   (long)info.apiCode, (long)info.liveStatus, ts != nil ? 1 : 0, (long)chosen,

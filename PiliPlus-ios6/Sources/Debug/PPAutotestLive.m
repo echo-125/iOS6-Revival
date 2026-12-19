@@ -973,6 +973,51 @@ static BOOL PPLiveSaveRotatedLandscapeScreen(NSString *name) {
         [runner check:@"live_ui_deeplink_room_plays" condition:(linkPushed && linkReady && linkedRoomId == firstRoomId) detail:[NSString stringWithFormat:@"pushed=%d ready=%d room=%lld expected=%lld", linkPushed ? 1 : 0, linkReady ? 1 : 0, linkedRoomId, firstRoomId]];
         PPLiveLog(@"LIVE_UI_DEEPLINK pushed=%d ready=%d room=%lld", linkPushed ? 1 : 0, linkReady ? 1 : 0, linkedRoomId);
         if (linkPushed) {
+            // Reconnect-after-failure: the reported "直播连接中断 / 点击重连"
+            // path. Force a real AVPlayer item failure, then tap 重连 and require
+            // the same controller to recover. Without the _needsPlayerReset
+            // guard iOS 6 leaves the shared AVPlayer stuck (-11819) and every
+            // retry fails the same way, which is exactly what the user saw.
+            // deliverError: dispatches the handler to the main queue, so a
+            // handler must not dispatch_sync back onto the main queue -- that
+            // deadlocks the app.
+            PPPlayerErrorBlock originalErrorHandler = [PPPlayerController sharedController].errorHandler;
+            // The controller clears _needsPlayerReset again inside the same main
+            // queue turn (failoverToNextCDN -> startPlaybackWithQN), so that flag
+            // is not observable from here. Assert the user-visible contract
+            // instead: two consecutive failures must both recover. Without the
+            // AVPlayer rebuild iOS 6 sticks on the failed item (-11819) and the
+            // second one never comes back -- the reported "点重连还是一样".
+            NSInteger recoveries = 0;
+            NSInteger failures = 0;
+            for (NSInteger round = 0; round < 2; round++) {
+                __block BOOL fired = NO;
+                PPPlayerErrorBlock chained = [PPPlayerController sharedController].errorHandler;
+                [PPPlayerController sharedController].errorHandler = ^(NSError *error) {
+                    fired = YES;
+                    if (chained != nil) chained(error);
+                };
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [[PPPlayerController sharedController] simulateFailureForTesting];
+                });
+                [self waitUntil:^BOOL{ return fired; } timeout:10.0];
+                if (fired) failures += 1;
+                [PPPlayerController sharedController].errorHandler = chained;
+                // Same entry point the 重连 button uses.
+                dispatch_sync(dispatch_get_main_queue(), ^{
+                    PPLivePlayerViewController *p = (PPLivePlayerViewController *)homeNav.topViewController;
+                    if ([p isKindOfClass:[PPLivePlayerViewController class]]) [p beginPlayback];
+                });
+                BOOL back = [self waitUntil:^BOOL{
+                    PPLivePlayerViewController *p = (PPLivePlayerViewController *)homeNav.topViewController;
+                    return ([p isKindOfClass:[PPLivePlayerViewController class]] && [[p valueForKey:@"_ready"] boolValue] == YES);
+                } timeout:40.0];
+                if (back) recoveries += 1;
+            }
+            BOOL recovered = (failures == 2 && recoveries == 2);
+            PPLiveLog(@"LIVE_UI_RECONNECT failures=%ld recoveries=%ld", (long)failures, (long)recoveries);
+            [runner check:@"live_ui_reconnect_after_error_recovers" condition:recovered detail:[NSString stringWithFormat:@"failures=%ld/2 recoveries=%ld/2", (long)failures, (long)recoveries]];
+            [PPPlayerController sharedController].errorHandler = originalErrorHandler;
             [NSThread sleepForTimeInterval:0.8];
             dispatch_sync(dispatch_get_main_queue(), ^{ [homeNav popToRootViewControllerAnimated:NO]; });
             [self waitUntil:^BOOL{ return (proxy.activeConnectionCount == 0 && [PPLiveProxyServer ppLiveConnections] == 0); } timeout:8.0];

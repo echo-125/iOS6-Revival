@@ -105,6 +105,8 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
 @interface PPLiveProxyServer () {
     int _listenFD;
     BOOL _running;
+    BOOL _acceptThreadAlive;
+    NSUInteger _acceptGeneration;
     unsigned short _port;
     NSLock *_lock;
     NSMutableDictionary *_sessions;
@@ -132,6 +134,7 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
 - (void)noteUpstreamFailure:(NSString *)reason;
 - (void)setLastError:(NSString *)message;
 - (void)connectionFinished:(PPLiveProxyConnection *)connection;
+- (void)acceptLoop:(NSNumber *)generationNumber;
 @end
 
 @interface PPLiveProxyConnection : NSObject {
@@ -211,8 +214,17 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
 
 - (BOOL)startWithError:(NSError **)error {
     [_lock lock];
-    if (_running) { [_lock unlock]; return YES; }
+    if (_running && _acceptThreadAlive && _listenFD >= 0) { [_lock unlock]; return YES; }
+    // A previous accept thread may have exited on its own (transient accept
+    // failure): never trust _running alone, release any stale socket and rebind.
+    int staleFD = _listenFD;
+    _listenFD = -1;
+    _running = NO;
+    _acceptThreadAlive = NO;
+    _acceptGeneration += 1;   // invalidate any lingering old accept thread immediately
+    _port = 0;
     [_lock unlock];
+    if (staleFD >= 0) { shutdown(staleFD, SHUT_RDWR); close(staleFD); }
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
         if (error != NULL) *error = [NSError errorWithDomain:@"com.piliplus.ios6.liveproxy" code:1 userInfo:@{NSLocalizedDescriptionKey: @"socket creation failed"}];
@@ -242,26 +254,42 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
     _listenFD = fd;
     _port = actualPort;
     _running = YES;
+    _acceptThreadAlive = YES;
+    _acceptGeneration += 1;
+    NSUInteger generation = _acceptGeneration;
     [_lock unlock];
-    NSThread *thread = [[NSThread alloc] initWithTarget:self selector:@selector(acceptLoop) object:nil];
+    NSThread *thread = [[NSThread alloc] initWithTarget:self selector:@selector(acceptLoop:) object:@(generation)];
     [thread setStackSize:512 * 1024];
     [thread start];
     return YES;
 }
 
-- (void)acceptLoop {
+- (void)acceptLoop:(NSNumber *)generationNumber {
+    NSUInteger generation = [generationNumber unsignedIntegerValue];
     @autoreleasepool {
         while (YES) {
             [_lock lock];
             int listenFD = _listenFD;
             BOOL running = _running;
+            NSUInteger currentGeneration = _acceptGeneration;
             [_lock unlock];
-            if (!running || listenFD < 0) break;
+            if (!running || listenFD < 0 || currentGeneration != generation) break;
             struct sockaddr_in client;
             socklen_t length = sizeof(client);
             int clientFD = accept(listenFD, (struct sockaddr *)&client, &length);
             if (clientFD < 0) {
-                if (errno == EINTR) continue;
+                int acceptErrno = errno;
+                if (acceptErrno == EINTR) continue;
+                // Transient accept failures (ECONNABORTED/EMFILE/ENFILE/ENOBUFS)
+                // must not kill the listener: exiting while _running stays YES
+                // makes startWithError: return "already running" forever, so every
+                // later live session gets a dead loopback port (AVPlayer "直播连接中断",
+                // and retry does the same). Back off briefly; only exit on EBADF/EINVAL
+                // or when stop() has already cleared _running.
+                if (acceptErrno == ECONNABORTED || acceptErrno == EMFILE || acceptErrno == ENFILE || acceptErrno == ENOBUFS || acceptErrno == ENOMEM) {
+                    [NSThread sleepForTimeInterval:0.05];
+                    continue;
+                }
                 break;
             }
             int one = 1;
@@ -279,7 +307,7 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
             timeout.tv_usec = 0;
             setsockopt(clientFD, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
             [_lock lock];
-            if (!_running || [_connections count] >= (NSUInteger)PPLiveProxyMaxConnections) {
+            if (!_running || _acceptGeneration != generation || [_connections count] >= (NSUInteger)PPLiveProxyMaxConnections) {
                 [_lock unlock];
                 close(clientFD);
                 continue;
@@ -290,6 +318,13 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
             [_lock unlock];
             [connection start];
         }
+        // The listener thread is gone: clear the liveness flag so the next
+        // startWithError: rebinds instead of reporting a dead proxy as ready.
+        // Guard with the generation so a stale thread exiting after stop()+start()
+        // cannot clear the flag of the new listener.
+        [_lock lock];
+        if (_acceptGeneration == generation) _acceptThreadAlive = NO;
+        [_lock unlock];
     }
 }
 
@@ -298,6 +333,8 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
     int fd = _listenFD;
     _listenFD = -1;
     _running = NO;
+    _acceptThreadAlive = NO;
+    _acceptGeneration += 1;
     NSArray *connections = [_connections allObjects];
     [_connections removeAllObjects];
     [_sessions removeAllObjects];

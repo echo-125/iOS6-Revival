@@ -260,6 +260,20 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
     [self deliverError:error];
 }
 
+#ifdef ENABLE_AUTOTEST
+- (void)simulateFailureForTesting {
+    _wantsPlayback = NO;
+    _playing = NO;
+    _ready = NO;
+    _seeking = NO;
+    [self stopPlaybackWatchdog];
+    NSError *error = [NSError errorWithDomain:@"com.piliplus.ios6.player"
+                                         code:2
+                                     userInfo:@{NSLocalizedDescriptionKey: @"autotest injected failure"}];
+    [self deliverError:error];
+}
+#endif
+
 - (void)playerItemDidPlayToEnd:(NSNotification *)notification {
     (void)notification;
     _wantsPlayback = NO;

@@ -46,5 +46,10 @@ typedef void (^PPPlayerCompletionBlock)(void);
 - (void)setPlaybackRateValue:(float)rate;
 - (void)seekToTime:(NSTimeInterval)time completion:(PPPlayerSeekBlock)completion;
 - (void)stop;
+#ifdef ENABLE_AUTOTEST
+// Autotest only: deliver an error through the real failure path so the
+// reconnect-after-error flow can be exercised on device.
+- (void)simulateFailureForTesting;
+#endif
 
 @end
