@@ -214,8 +214,8 @@ iOS 6.1.3 真机无法运行 XCUITest / instruments，项目采用「App 内置�
 ### 仓库状态
 
 - 远程：`https://github.com/echo-125/iOS6-Revival.git`（`origin/main`）
-- 当前基线：`main` @ `f76882f`（tag `v1.4.1`，PiliPlus-ios6 v1.4.1 发布提交）；与 `origin/main` 在基线时对齐。
-- 本轮新增的文档与清理提交仅保存在本地 `main`，**未 `git push`**；查看本地与远端差异：`python scripts/remote_diff.py`。
+- `main` 与 `origin/main` 同步；最新应用发布标签为 `v1.4.1`（PiliPlus-ios6 v1.4.1 基线提交 `f76882f`）。
+- 查看本地与远端差异：`python scripts/remote_diff.py`。
 - 本地保留但不入库：`AGENT.md`、`DailyNews/`、`yozora/`、`kumone-ios6/Kumone-LocalAudioProxy-Feasibility.md`、各项目 `.mh_secrets`、`packages/`、`.theos/`、`evidence/`。
 
 ---
@@ -266,8 +266,8 @@ See the Chinese section above for the full tree; top-level entries are `docs/`, 
 ### Repository Status
 
 - Remote: `https://github.com/echo-125/iOS6-Revival.git` (`origin/main`).
-- Baseline: `main` @ `f76882f` (tag `v1.4.1`), aligned with `origin/main` at baseline time.
-- The documentation and cleanup commits from this round exist only on the local `main` branch; **nothing was pushed**.
+- `main` is synchronized with `origin/main`; the latest app release tag is `v1.4.1` (PiliPlus-ios6 v1.4.1 baseline `f76882f`).
+- Use `python scripts/remote_diff.py` to inspect local vs. remote differences.
 ---
 
 <a id="agent-guide"></a>
@@ -355,7 +355,7 @@ D:\workspace\agent\ios6\  （WSL2: /mnt/d/workspace/agent/ios6）
 5. **内存必须有硬安全阀**：有界队列（1–2 MB 在途上限）、48 MB 图片池（按真实位图字节记账）、24 MB 视频 RAM LRU、POSIX fd 引用计数、`SO_NOSIGPIPE`、工作线程 256 KB 栈、`NSRunLoopCommonModes` 看门狗；全站 `didReceiveMemoryWarning` 立即清空缓存并 `malloc_zone_pressure_relief`。
 6. **先基线、先探针、再优化**：3 轮中位数 A/B；分段打点；诚实记录未提升项与离群值；已证伪项（共享 X509_STORE、HTTP/2、Host 归一、回环 Keep-Alive、全局 4/6 限流、4 MB/起播前预取、mapped I/O、ShouldCache 直接解码、首片 `.ts` 预取）不得重走。
 7. **双模式构建 + 真机门禁**：`ENABLE_AUTOTEST=0/1` 物理隔离，正式包 `PPAutotestRunner=0`、`trigger=0`、无 `-ISources/Debug`；`verify.sh` 五项硬门禁（ARMv7 PIE / 6.0+6.1 / SHA-1 / 14 类禁用符号三路扫描 / gzip）+ 图标 IHDR 像素与版本一致性；**只验 `.deb` 内二进制**；真机 runner 断言 + CrashReporter 差量 0。
-8. **诚实汇报 + 零凭据泄露**：不编造数字，过程记录与归档日志分开标注；文档只写占位符；不读/写/提交 `.mh_secrets`、账号文件、Cookie/Token；只做本地提交，不 push、不关机。
+8. **诚实汇报 + 零凭据泄露**：不编造数字，过程记录与归档日志分开标注；文档只写占位符；不读/写/提交 `.mh_secrets`、账号文件、Cookie/Token；未经明确授权不 `git push`、不关机。
 
 ### 4. 在其他老机型上做类似项目的起手式（Porting Recipe）
 
