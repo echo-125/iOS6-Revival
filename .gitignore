@@ -16,6 +16,9 @@ layout/Library/
 
 # 本地 Agent 规范，不纳入版本控制
 AGENT.md
+
+# Claude Code 本地权限配置（含本机路径与调试命令），不入库
+.claude/
 # Kumone 的可行性分析是本地调研材料，不随仓库分发
 kumone-ios6/Kumone-LocalAudioProxy-Feasibility.md
 

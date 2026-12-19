@@ -3,3 +3,7 @@
 packages/
 evidence/
 *.log
+
+# Agent-maintained changelog: version history and root-cause notes stay local,
+# README.md carries the published-facing description only.
+CHANGELOG.md
