@@ -9,7 +9,7 @@
 | 4 | 禁用符号 | `NSURLSession`、`MPRemoteCommandCenter`、`UIVisualEffectView`、`NSLayoutConstraint`、`CIQRCodeGenerator`、`UIAlertController`、`WKWebView`、`NSProgress` 计数全 0 |
 | 5 | 包格式 | `.deb` 的 `data.tar.gz` 为 gzip；`ca-bundle.crt` 随包；`LegacyNetworkKit` 静态链接 |
 - 额外（v1.3.2）：`ENABLE_AUTOTEST=0` 时无测试符号（`PPAutotestRunner=0`、`trigger=0`）；`player_*` 图标/scrims/占位图/tab_selection 随包；`control` 与 `Info.plist` 版本一致（**v1.3.2**）；`Info.plist CFBundleVersion=8`。
-- **图标门禁（v1.3.2 新增）**：`.app` 内 `Icon.png`=57×57、`Icon@2x.png`=114×114、`Icon-Small.png`=29×29、`Icon-Small@2x.png`=58×58（`verify.sh` 直接读 PNG IHDR 宽高，含 PNG 类型与存在性断言）；`UIPrerenderedIcon=<true/>`；4 个 `CFBundleIconFiles` 齐全；`make_assets.py - verify_app_icons()` 另外断言 Resources 四尺寸为不透明 RGB。**图标生成器不引用 `logo.png`**（该源资产在合并时保留，但不得切回 logo 方案）。
+- **图标门禁（v1.3.2 新增）**：`.app` 内 `Icon.png`=57×57、`Icon@2x.png`=114×114、`Icon-Small.png`=29×29、`Icon-Small@2x.png`=58×58（`verify.sh` 直接读 PNG IHDR 宽高，含 PNG 类型与存在性断言）；`UIPrerenderedIcon=true` 计数为 0（iOS 6 上该键会禁用 SpringBoard 圆角遮罩，图标显示为正方形）；4 个 `CFBundleIconFiles` 齐全；`make_assets.py - verify_app_icons()` 另外断言 Resources 四尺寸为不透明 RGB。**图标生成器不引用 `logo.png`**（该源资产在合并时保留，但不得切回 logo 方案）。
 - **搜索资源门禁（v1.3.2 新增）**：`verify.sh` 断言 `.app` 包含 12 组搜索位图 @1x+@2x（`search_bar_bg/search_field_bg/search_tag_bg/search_discover_bg/search_discover_bg_hl/search_badge_hot/search_badge_new/search_badge_top/search_entry_bg/search_entry_bg_hl/search_refresh/search_icon`）；缺一即失败。
 - 资源生成：`python scripts/make_assets.py` 自动 `verify_fullscreen_glyphs()`（四边中点 alpha==0、臂长 25–28%、缺口 ≥40%）+ `verify_app_icons()`；`v120` 真机再读包内图标校验中点像素。
 
@@ -119,4 +119,4 @@
 - **不要用 `usleep` 轮询做并发去重**：`PPImageCache` 已改为 `NSCondition`；任何新增等待都必须可被取消/内存警告广播唤醒。
 - **单网络线程是隐形瓶颈**：`LNKClient` 每个实例一条 curl_multi 线程；直播与点播必须分实例，否则 playlist 会排在大分片后面（实测冷起播差 27%）。
 - **failover 的索引必须传递**：只在错误回调里改 `_cdnIndex`、而起播流程又从 0 开始探测，等于容灾失效；必须显式传入 `preferredCDNIndex` 并从该索引起环绕。
-- **`UIPrerenderedIcon` 在 `CFBundleIcons` 内会重复出现**：`verify.sh` 的计数断言要用 `>=1` 而非 `==1`。
+- **`UIPrerenderedIcon=true` 在 iOS 6 上会跳过圆角遮罩**：v1.4.1 桌面截图显示 PiliPlus 图标为正方形；根因是该键让 SpringBoard 认为图标已预渲染（含形状）。修复：删除顶层与 `CFBundleIcons` 内的该键，保留满幅不透明 RGB 方形图标，由 SpringBoard 套标准圆角；`verify.sh` 断言 true 计数为 0，`v132` 自测同样断言。

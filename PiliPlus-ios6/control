@@ -1,5 +1,5 @@
 Package: com.piliplus.ios6
 Name: PiliPlusIOS6
-Version: 1.4.1
+Version: 1.4.2
 Architecture: iphoneos-arm
-Description: PiliPlus native iOS 6.1.3 client (v1.4.1: fixes SpringBoard icon refresh, replaces image dedup polling with a condition wait, isolates the live HLS network client, fixes live CDN failover indexing and removes scrolling-area offscreen rounding)
+Description: PiliPlus native iOS 6.1.3 client (v1.4.2: removes UIPrerenderedIcon so iOS 6 SpringBoard applies the standard rounded app icon mask)

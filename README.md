@@ -42,7 +42,7 @@
 
 | 项目 | 定位 | 当前版本 / 真机状态 | 对 LegacyNetworkKit 的依赖 | 关键说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| [PiliPlus-ios6](PiliPlus-ios6/) | **旗舰参考实现**：原生 B 站客户端，点播 MP4 + 只读 HLS 直播双回环代理 | **v1.4.1**（`f76882f` / tag `v1.4.1`）；正式包 2,405,950 B；9 模式 195 项断言全过；CrashReporter 新增 0 | 静态依赖，冻结 `eb85009` | 媒体链路最复杂、A/B 验证最系统、双模式门禁与自动化真机回归最完备；详见下方「标杆意义与反向沉淀」 |
+| [PiliPlus-ios6](PiliPlus-ios6/) | **旗舰参考实现**：原生 B 站客户端，点播 MP4 + 只读 HLS 直播双回环代理 | **v1.4.2**（tag `v1.4.2`，iOS 6 图标圆角遮罩修复）；正式包 2,405,954 B；双模式 verify 全绿；前版 v1.4.1 9 模式 195 项断言全过、CrashReporter 新增 0 | 静态依赖，冻结 `eb85009` | 媒体链路最复杂、A/B 验证最系统、双模式门禁与自动化真机回归最完备；详见下方「标杆意义与反向沉淀」 |
 | [MorningHubIOS6](MorningHubIOS6/) | 多源科技早报闹钟 + 资讯阅读 + 云主机监控 + 床头模式 + 锁屏自动播报 | **v1.2.2**（tag `morninghub-ios6-v1.2.2-sealed`）；正式包 4,062,846 B；229 项断言 0 失败；CrashReporter 零新增 | App 与 `mh_alarmd` 链接 LNK；`mh_sync` 仅 Foundation | 后端地址/密钥由本地 `.mh_secrets` 提供，不入库；4-Tab 原生浅色 UI |
 | [lumone-ios6](lumone-ios6/) | 网易云音乐客户端 + 本地回环音频代理 + RTC 音乐闹钟 | **v2.0.0 已封版**；正式包 2,365,096 B；`suite=all` 140/140；主线程切歌 8.13 ms；RSS 50.45/52.03 MB | 静态依赖 | Obsidian Studio 暗夜 UI；与 Kumone 同机共存；`LumoneAlarmHook.dylib` |
 | [kumone-ios6](kumone-ios6/) | 独立直连网易云音乐客户端 + 熄屏 RTC 音乐闹钟（Lumone 前身） | **v1.3.1**；正式包 398,702 B；已上真机（历史总览记录全量回归 68/68） | 不依赖 LNK；系统 `NSURLConnection` + `eapi` | 双 `AVPlayer` 待命预载、云盘、三层歌词；`KumoneAlarmHook.dylib`；与 Lumone 共存 |
@@ -54,7 +54,7 @@
 
 ```text
 底层公共基座
-  LegacyNetworkKit (eb85009) ──静态链接──┬──> PiliPlus-ios6      (v1.4.1)
+  LegacyNetworkKit (eb85009) ──静态链接──┬──> PiliPlus-ios6      (v1.4.2)
   templates/project + scripts/           ├──> MorningHubIOS6    (v1.2.2)
   docs/ (方法学 + 工程手册)               ├──> lumone-ios6       (v2.0.0)
                                          └──> WeatherIOS6       (0.0.1)
@@ -73,7 +73,7 @@
 
 - **媒体链路最复杂**：点播单文件 MP4（Range/206、缓存前缀续流、多候选容灾）与只读直播 HLS（`.m3u8` 实时重写、64 条滑动窗口、`.ts` 零落盘直通）两套本地回环代理共存；48 MB 图片池 + 10 下载 / 3 解码双队列；多账号 `playurl` 缓存隔离。
 - **性能 A/B 最系统**：3 轮中位数 A/B、固定测量口径、分段打点、诚实证伪清单；24 MB 视频 RAM LRU + 2 MB 头部预取 + 完整 206 无缝续流（观看 4 s 后切集 −54.1%）；图片冷前 6 张 −27.8%、主线程累计 −84%～−85%；内存警告 RSS −7.0 MB。
-- **双模式门禁与真机自动化最完备**：`ENABLE_AUTOTEST=0/1` 物理隔离；`verify.sh` 五项硬门禁 + 14 类 iOS 7+ 禁用符号三路扫描 + 图标 IHDR 像素尺寸 + 版本一致性；v1.4.1 九模式 195 项断言全过、CrashReporter 新增 0。
+- **双模式门禁与真机自动化最完备**：`ENABLE_AUTOTEST=0/1` 物理隔离；`verify.sh` 五项硬门禁 + 14 类 iOS 7+ 禁用符号三路扫描 + 图标 IHDR 像素尺寸 + 版本一致性；v1.4.1 九模式 195 项断言全过、CrashReporter 新增 0；v1.4.2 修复 iOS 6 图标圆角遮罩并完成真机部署。
 - **反向沉淀到总项目**：PiliPlus 的实战把三类底座加固固化为跨项目规范——**递归锁 `CURLSH` 只共享 DNS**、**`LNKMediaStream` 完成/取消后清空回调**、**应用日志上限/轮转**；同时沉淀出「控制面 / 点播 / 直播」通道隔离、回环代理 206 铁律、`NSCondition` 去重、双模式门禁、SpringBoard 图标缓存失效等可直接惠及全部新老 App 的范式。系统化整理见 [docs/LEGACY_CLIENT_ENGINEERING_PLAYBOOK.md](docs/LEGACY_CLIENT_ENGINEERING_PLAYBOOK.md)。
 - **边界**：直播严格只读（无弹幕/聊天/礼物/写交互）；`DSH_FULL_REVIEW` 中的 P1-04（合并双代理）与 P1-05（拆详情页巨类）按红线保留为后续技术债。
 
@@ -141,7 +141,7 @@ bash scripts/deploy.sh         # 各项目脚本；PiliPlus 会额外清图标�
 - iOS 6 OpenSSH 需指定 `-o KexAlgorithms=+diffie-hellman-group1-sha1,diffie-hellman-group14-sha1 -o HostKeyAlgorithms=+ssh-rsa` 与 `ConnectTimeout=25`，且 `scp` 必须带 `-O`（传统协议）；
 - `uiopen` 需在设备**亮屏解锁**状态下触发；
 - 修改 `Info.plist`、图标、新增资源或安装/更新 `KumoneAlarmHook.dylib` / `LumoneAlarmHook.dylib` 后，必须走完整 `.deb` 安装并执行 `su mobile -c /usr/bin/uicache`（插件首次装入需 Respring 一次）；
-- 仅改图标 PNG 可能被 SpringBoard 位图缓存命中旧图：需改变 plist 缓存身份并删除 `com.apple.IconsCache/<bundle>*` → `uicache` → `sbreload`（PiliPlus v1.4.1 已验证）。
+- 仅改图标 PNG 可能被 SpringBoard 位图缓存命中旧图：需改变 plist 缓存身份并删除 `com.apple.IconsCache/<bundle>*` → `uicache` → `sbreload`（PiliPlus v1.4.1 验证缓存失效，v1.4.2 修正圆角遮罩）。
 
 #### 4. 真机自测机制
 
@@ -161,7 +161,7 @@ iOS 6.1.3 真机无法运行 XCUITest / instruments，项目采用「App 内置�
 - [docs/UI_POLISH_ACCEPTANCE.md](docs/UI_POLISH_ACCEPTANCE.md) — MorningHubIOS6 v1.2–v1.2.2 UI 原生化打磨验收与封版记录
 - [LegacyNetworkKit/README.md](LegacyNetworkKit/README.md) — 现代 HTTPS 库的接口、TLS 校验策略与依赖构建的四个坑
 - [LegacyNetworkKit/REPORT.md](LegacyNetworkKit/REPORT.md) — P0–P4 实施报告：体积数据、真机 13+8 项验收、已知局限
-- [PiliPlus-ios6/README.md](PiliPlus-ios6/README.md) — v1.4.1 功能、实测数据与构建/自测命令
+- [PiliPlus-ios6/README.md](PiliPlus-ios6/README.md) — v1.4.2 功能、图标修复、实测数据与构建/自测命令
 - [PiliPlus-ios6/HANDOFF.md](PiliPlus-ios6/HANDOFF.md) — 最终接手快照、技术债与红线
 - [PiliPlus-ios6/docs/ARCHITECTURE.md](PiliPlus-ios6/docs/ARCHITECTURE.md) — 目录职责、点播/直播回环代理、缓存与播放器约束
 - [PiliPlus-ios6/docs/BENCHMARKS_AND_RELEASE.md](PiliPlus-ios6/docs/BENCHMARKS_AND_RELEASE.md) — 版本演进、3 轮 A/B 与清理统计
@@ -189,7 +189,7 @@ iOS 6.1.3 真机无法运行 XCUITest / instruments，项目采用「App 内置�
 │   ├── prebuilt/                   ← OpenSSL + curl + zlib 静态库与头文件
 │   ├── resources/ca-bundle.crt     ← 根证书（运行时资源）
 │   └── LegacyNetworkKit.mk         ← 一键接入片段
-├── PiliPlus-ios6/                  ← 旗舰参考实现：B 站点播 + 只读直播（v1.4.1）
+├── PiliPlus-ios6/                  ← 旗舰参考实现：B 站点播 + 只读直播（v1.4.2）
 │   ├── README.md / HANDOFF.md      ← 版本状态、实测数据、接手快照
 │   ├── docs/                       ← ARCHITECTURE / FEATURE_SCOPE / LESSONS / BENCHMARKS / DEV_AND_TESTING
 │   ├── Sources/                    ← App / Core / API / Media / Image / UI / Debug（按 ENABLE_AUTOTEST 隔离）
@@ -214,7 +214,7 @@ iOS 6.1.3 真机无法运行 XCUITest / instruments，项目采用「App 内置�
 ### 仓库状态
 
 - 远程：`https://github.com/echo-125/iOS6-Revival.git`（`origin/main`）
-- `main` 与 `origin/main` 同步；最新应用发布标签为 `v1.4.1`（PiliPlus-ios6 v1.4.1 基线提交 `f76882f`）。
+- `main` 与 `origin/main` 同步；最新应用发布标签为 `v1.4.2`（PiliPlus-ios6 图标圆角遮罩修复）。
 - 查看本地与远端差异：`python scripts/remote_diff.py`。
 - 本地保留但不入库：`AGENT.md`、`DailyNews/`、`yozora/`、`kumone-ios6/Kumone-LocalAudioProxy-Feasibility.md`、各项目 `.mh_secrets`、`packages/`、`.theos/`、`evidence/`。
 
@@ -232,7 +232,7 @@ This repository is an **iOS 6 Revival monorepo**: a shared modern-TLS network fo
 ### Architecture at a Glance
 
 - **Shared base layer**: `LegacyNetworkKit` (frozen at `eb85009`), `templates/project`, root `scripts/`, and root `docs/`.
-- **Application matrix**: `PiliPlus-ios6` (v1.4.1, flagship media reference), `MorningHubIOS6` (v1.2.2), `lumone-ios6` (v2.0.0 sealed), `kumone-ios6` (v1.3.1), `WeatherIOS6` (0.0.1).
+- **Application matrix**: `PiliPlus-ios6` (v1.4.2, flagship media reference), `MorningHubIOS6` (v1.2.2), `lumone-ios6` (v2.0.0 sealed), `kumone-ios6` (v1.3.1), `WeatherIOS6` (0.0.1).
 - **Isolation**: one app per subdirectory; do not modify `LegacyNetworkKit` or other subprojects while working on one app; never read/print/commit `.mh_secrets`, account plists, cookies, or tokens.
 
 ### Projects
@@ -240,7 +240,7 @@ This repository is an **iOS 6 Revival monorepo**: a shared modern-TLS network fo
 | Project | Role | Status | LegacyNetworkKit |
 | :--- | :--- | :--- | :--- |
 | [LegacyNetworkKit](LegacyNetworkKit/) | Modern TLS/HTTP static library (OpenSSL 3.5.8 + libcurl 8.23 + zlib 1.3.2) | Frozen `eb85009`; 21 device checks (13 core + 8 Weather integration) | — |
-| [PiliPlus-ios6](PiliPlus-ios6/) | Native Bilibili client: VOD MP4 + read-only HLS live via loopback proxies | **v1.4.1** (`f76882f` / tag `v1.4.1`); 9 modes / 195 assertions pass; CrashReporter delta 0 | Static, frozen `eb85009` |
+| [PiliPlus-ios6](PiliPlus-ios6/) | Native Bilibili client: VOD MP4 + read-only HLS live via loopback proxies | **v1.4.2** (tag `v1.4.2`, iOS 6 icon mask fix); dual-mode verify green; v1.4.1 baseline 9 modes / 195 assertions pass | Static, frozen `eb85009` |
 | [MorningHubIOS6](MorningHubIOS6/) | Multi-source tech briefing alarm + news reader + host monitor + bedside mode | **v1.2.2**; 229 assertions / 0 failures | App + `mh_alarmd` link LNK |
 | [lumone-ios6](lumone-ios6/) | NetEase Cloud Music client + loopback audio proxy + RTC alarm | **v2.0.0 sealed**; `suite=all` 140/140; 8.13 ms track switch | Static |
 | [kumone-ios6](kumone-ios6/) | Standalone direct-connect NetEase client + alarm tweak | **v1.3.1**; device-verified | No (system NSURLConnection + eapi) |
@@ -266,7 +266,7 @@ See the Chinese section above for the full tree; top-level entries are `docs/`, 
 ### Repository Status
 
 - Remote: `https://github.com/echo-125/iOS6-Revival.git` (`origin/main`).
-- `main` is synchronized with `origin/main`; the latest app release tag is `v1.4.1` (PiliPlus-ios6 v1.4.1 baseline `f76882f`).
+- `main` is synchronized with `origin/main`; the latest app release tag is `v1.4.2` (PiliPlus-ios6 icon mask fix).
 - Use `python scripts/remote_diff.py` to inspect local vs. remote differences.
 ---
 
@@ -288,7 +288,7 @@ D:\workspace\agent\ios6\  （WSL2: /mnt/d/workspace/agent/ios6）
 │   └── docs/                 skill-ios6-jailbreak-app.md / LEGACY_CLIENT_ENGINEERING_PLAYBOOK.md / 索引
 │
 ├── 上层独立应用矩阵（一项目一目录，互不越界）
-│   ├── PiliPlus-ios6/        v1.4.1  旗舰参考实现：点播 MP4 + 只读 HLS 直播（LNK eb85009）
+│   ├── PiliPlus-ios6/        v1.4.2  旗舰参考实现：点播 MP4 + 只读 HLS 直播（LNK eb85009）
 │   ├── MorningHubIOS6/       v1.2.2  早报闹钟 + 资讯 + 监控 + 床头（LNK）
 │   ├── lumone-ios6/          v2.0.0  网易云 + 回环音频代理 + RTC 闹钟（LNK）
 │   ├── kumone-ios6/          v1.3.1  直连网易云 + 双播放器 + RTC 闹钟（不接 LNK）

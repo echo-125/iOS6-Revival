@@ -1,9 +1,16 @@
 # HANDOFF — PiliPlus-ios6 接手快照
 
-> 更新：2026-12-19 · 版本 **v1.4.1（图标刷新修复 / 直播网络隔离 / Review 收口）** · 当前分支 **`main`** · 工作区干净。
-> 依赖：`LegacyNetworkKit` 冻结 **`eb85009`**（v1.3.0 → v1.4.0 全程零改动）。
+> 更新：2026-12-19 · 版本 **v1.4.2（iOS 6 图标圆角遮罩修复）** · 当前分支 **`main`** · 工作区干净。
+> 依赖：`LegacyNetworkKit` 冻结 **`eb85009`**（v1.3.0 → v1.4.2 全程零改动）。
 
-## 0. v1.4.1 速览（最近一轮）
+## 0. v1.4.2 速览（最近一轮）
+- 版本 **1.4.2** / `CFBundleVersion=11`；正式包 `packages/com.piliplus.ios6_1.4.2_iphoneos-arm.deb`，**2,405,954 B**，SHA-256 `3a8a2a9428f5576f044e5cc5b42b644ebb54c9226d39436fae1b15667c22a172`。
+- **根因**：`Info.plist` 的 `UIPrerenderedIcon=true` 会让 iOS 6 SpringBoard 认为图标已预渲染（含形状），跳过标准圆角遮罩，桌面显示为正方形（v1.4.1 桌面截图已复现）。
+- **修复**：删除顶层与 `CFBundleIcons/CFBundlePrimaryIcon` 内的 `UIPrerenderedIcon`；图标仍为满幅不透明 RGB 方形，由 SpringBoard 套标准圆角；`verify.sh` 与 `v132` 自测改为断言 `UIPrerenderedIcon=true` 计数为 0。
+- **验证**：双模式 `verify.sh` 均 `VERIFY PASSED: five gates green`（`UIPrerenderedIconTrue=0`）；正式版 `build_mode=0 PPAutotestRunner=0 trigger=0`。
+- **真机部署**：已覆盖安装到设备（1.4.1 → 1.4.2）；设备 `/Applications/PiliPlusIOS6.app/Info.plist` 无 `UIPrerenderedIcon`，`CFBundleShortVersionString=1.4.2` / `CFBundleVersion=11`；SpringBoard 图标缓存重建为 `com.piliplus.ios6_CFBundleIcon[15]`。
+
+## 0b. v1.4.1 速览（历史）
 - 版本 **1.4.1** / `CFBundleVersion=10`；正式包 **2,405,950 B**，SHA-256 `c800cd0cac34c2768f5accc395dc72df58741217d9f13ff2d6866be40efe7093`。
 - **图标刷新**：SpringBoard 缓存以「bundle id + 图标列表」为键，重装不清缓存 → 旧图长期驻留。已在 `Info.plist` 增补 `CFBundleIconFile`/`CFBundleIcons`，并让 `deploy.sh` 清 `com.apple.IconsCache/com.piliplus.ios6*` + `uicache` + `sbreload`，部署即生效；真机桌面截图与缓存位图解码验证通过。
 - **直播独立 `LNKClient`**：A/B 各 3 轮，`ReadyToPlay` 中位数 9910→7214 ms（−27.2%），区间收窄，稳态卡顿 2→0，RSS 增量 ≤1.8 MB，零崩溃 → 保留；`/var/mobile/piliplus_liveclient.off` 为回退开关。

@@ -7,10 +7,10 @@ python scripts/make_assets.py                                        # Windows P
 ENABLE_AUTOTEST=0 bash scripts/build.sh && bash scripts/verify.sh   # 正式版
 ENABLE_AUTOTEST=1 bash scripts/build.sh && bash scripts/verify.sh   # 自测版
 ```
-- 通过标准：`VERIFY PASSED: five gates green`；正式版 `build_mode=0 PPAutotestRunner=0 trigger=0`；自测版 `build_mode=1 PPAutotestRunner=2 trigger=1`；`control Version=1.3.2  Info.plist CFBundleShortVersionString=1.3.2`、`CFBundleVersion=8`。
+- 通过标准：`VERIFY PASSED: five gates green`；正式版 `build_mode=0 PPAutotestRunner=0 trigger=0`；自测版 `build_mode=1 PPAutotestRunner=2 trigger=1`；`control Version=1.4.2  Info.plist CFBundleShortVersionString=1.4.2`、`CFBundleVersion=11`。
 - 构建日志：`.theos/build-autotest-0.log` / `-1.log`（每次构建重建）。
 - 资源：`python scripts/make_assets.py`（Windows Python + Pillow）生成新 iOS 6 玻璃图标（4× 超采样 + LANCZOS，57/114/29/58 + 512 预览）、12 组搜索位图（@1x/@2x）、tab/播放器图形，并自动执行 `verify_fullscreen_glyphs()` 与 `verify_app_icons()`。
-- v1.3.2 额外门禁：`.app` 内图标 IHDR 像素 = `57x57 / 114x114 / 29x29 / 58x58`；`UIPrerenderedIcon=true`；4 个 `CFBundleIconFiles`；`CFBundleVersion=8`；12 组搜索资源 `@1x + @2x` 齐全（详见 `verify.sh` 输出）。
+- 图标额外门禁（v1.3.2 引入，v1.4.2 当前值）：`.app` 内图标 IHDR 像素 = `57x57 / 114x114 / 29x29 / 58x58`；`UIPrerenderedIcon=true` 计数为 0（否则 iOS 6 不套圆角遮罩）；4 个 `CFBundleIconFiles`；`CFBundleVersion=11`；12 组搜索资源 `@1x + @2x` 齐全（详见 `verify.sh` 输出）。
 - 注意：`grep -E ... | head` 管道会让失败退出码被 `head` 吞掉；脚本串接时用 `set -o pipefail` 或先直接跑 `build.sh` 再判断输出。
 - 清理后 `.theos/obj/_` 等构建中间目录已删除；再次构建会重新生成，收尾时可按 `HANDOFF.md` §5 清单再次清理（保留 `evidence/v1.3.2` 与两份历史性能报告）。
 
@@ -42,7 +42,7 @@ bash scripts/autotest.sh <mode>
 | `p1` | P1/P2 逐项：设置/缓存淘汰/meta/日期/评论头栏/竖横屏清晰度/CDN 测速/44pt 热区。 |
 | `v120` | v1.2.0 专项 41 项：维度解析、竖屏详情/全屏/菜单、HUD clear、全屏图标像素、看门狗、我的页、按频道排版、默认 360P/256MB/128MB、缓存记账/无锁 I/O（emoji 断言在 v1.2.1 更新为去表情码口径）。 |
 | `v121` | **v1.2.1 专项 34 项**：①清晰度三态真实点击切换（竖屏详情 360→720 / 横屏全屏 720→360 / 竖屏全屏 360→720，hitTest+selectedQN+HUD+进度保持）；②评论表情码剔除（emote 字典/兜底/纯表情/普通方括号保留/真实主评论与楼中楼）；③播放按钮 clearColor 且 ≥44pt/无 pill；④稍后再看 API 真实条数 + 列表渲染 + 下拉刷新真实请求 + 失败重试 + 点条目播放；⑤UP 空间排序（pubdate/click 请求记录、32pt 条、44pt 按钮、清空+overlay+防抖）；⑥空输入默认词搜索（按钮 + 键盘回调、enablesReturnKeyAutomatically=NO）；⑦热搜前10 + 完整榜单按钮（无 footer）+ 二级页 51 条 + 粉色导航栏 + 点词返回搜索；⑧搜索发现 2 列渲染 + 换一换 + 点词搜索。 |
-| `v132` | **v1.3.2 专项 15 项 + 5 项基础 = 20 项**：①落地页加载（hot=10, discover=12）；②48 pt 白色搜索栏/胶囊底图/放大镜/58×44 搜索按钮/中心对齐/粉色粗体/占位符/表 y=48；③`#F4F4F4` 画布 + 3 个 54 pt 卡片头（白卡/边线/无系统分隔线）；④历史流式胶囊（3 行 7 枚、44 pt 可点、`#333` 13 pt、PNG 胶囊、长词尾部省略、无圆角 layer、清空 44 pt、行高=行数×44）；⑤点历史胶囊搜索；⑥发现 2 列等宽 135×44、列距 10、`换一换` 92×44 + 图标可命中；⑦点发现词搜索；⑧热搜 1–10 配色/粗体/微标/右对齐（badgeX=270）、40 pt 行高、词条不重叠；⑨入口 `查看完整榜单 ›` 296×44 可命中；⑩推入榜单页 51 条；⑪榜单行配色/置顶微标/箭头对齐（badgeX=256, arrowX=288）/行高 44；⑫下拉刷新重载；⑬零离屏圆角审计（459 视图 = 0）；⑭包内 4 尺寸图标像素 57/114/29/58；⑮plist 版本 1.3.2/build 8/`UIPrerenderedIcon=1`/4 图标声明。截图：`20_v132_search_landing_history`、`20b_v132_search_landing_discover`、`20c_v132_search_landing_hot_top`、`20d_v132_search_landing_hot_bottom`、`21_v132_search_results`、`22_v132_hot_rank`。 |
+| `v132` | **v1.3.2 专项 15 项 + 5 项基础 = 20 项**：①落地页加载（hot=10, discover=12）；②48 pt 白色搜索栏/胶囊底图/放大镜/58×44 搜索按钮/中心对齐/粉色粗体/占位符/表 y=48；③`#F4F4F4` 画布 + 3 个 54 pt 卡片头（白卡/边线/无系统分隔线）；④历史流式胶囊（3 行 7 枚、44 pt 可点、`#333` 13 pt、PNG 胶囊、长词尾部省略、无圆角 layer、清空 44 pt、行高=行数×44）；⑤点历史胶囊搜索；⑥发现 2 列等宽 135×44、列距 10、`换一换` 92×44 + 图标可命中；⑦点发现词搜索；⑧热搜 1–10 配色/粗体/微标/右对齐（badgeX=270）、40 pt 行高、词条不重叠；⑨入口 `查看完整榜单 ›` 296×44 可命中；⑩推入榜单页 51 条；⑪榜单行配色/置顶微标/箭头对齐（badgeX=256, arrowX=288）/行高 44；⑫下拉刷新重载；⑬零离屏圆角审计（459 视图 = 0）；⑭包内 4 尺寸图标像素 57/114/29/58；⑮plist 版本/构建号/`UIPrerenderedIcon=0`（该键在 iOS 6 上会禁用 SpringBoard 圆角遮罩）/4 图标声明。截图：`20_v132_search_landing_history`、`20b_v132_search_landing_discover`、`20c_v132_search_landing_hot_top`、`20d_v132_search_landing_hot_bottom`、`21_v132_search_results`、`22_v132_hot_rank`。 |
 | `perf` | 性能基准：30 张真实图片冷/磁盘热、双列首页首屏 6 张体感与滚动回顶；360P/720P 冷/热起播、Seek、原生切集、观看 4 秒后预测切集、内存警告释放断言（图片 RAM/视频 RAM 归零与 RSS）。 |
 | `netprobe` | 强制 `Connection: close` 的 API/图片域新 TLS 握手微基准（仅实验诊断）。 |
 | `hostprobe` | 10 个真实封面路径 × i0/i1/i2 可用性和内容一致性探测（仅实验诊断）。 |
@@ -99,7 +99,9 @@ piliplus://home
 
 **验收注意**：`live_home` 会临时把 `PPLiveDoubleColumn` 设为 YES/NO 再复位；`live_ui` 会用单列路径并恢复出厂默认；`live_poc` 每轮会真实切换 3–4 个在线直播间，网络抖动导致的单房失败会计入 `ready`，请以 `stalls / 回收 / VOD 零写入` 三项为硬指标。
 
-## 12. v1.4.1 新增自测与运维流程
+## 12. v1.4.1/v1.4.2 新增自测与运维流程
+
+- **v1.4.2 图标圆角修复**：删除 `Info.plist` 的 `UIPrerenderedIcon`（顶层与 `CFBundleIcons` 内均删除），让 SpringBoard 套标准圆角；`verify.sh` 断言 `UIPrerenderedIcon=true` 计数为 0；`v132` 自测的 `v132_icon_plist_prerendered_version` 同步改为 `!prerendered`，版本/构建号为 `1.4.2/11`。
 
 - `live_home` 增至 **32 项**：新增 `live_home_detail_bottom_not_overlapped`、`live_home_area_bottom_not_overlapped`，并在冻结分页后滚动到底截图（`45b_live_area_detail_bottom`、`43b_live_area_grid_bottom`）。
 - **直播客户端 A/B**：`touch /var/mobile/piliplus_liveclient.off` 走共享 media client（基线），删除该文件走独立 live client（实验）；原始日志见 `.theos/evidence/v1.4.1/logs/ab_*.log`。

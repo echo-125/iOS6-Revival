@@ -1,6 +1,6 @@
 # Legacy Client Engineering Playbook
 
-> **从 `PiliPlus-ios6` v0.2 → v1.4.1 复盘的老机型客户端工程手册**
+> **从 `PiliPlus-ios6` v0.2 → v1.4.2 复盘的老机型客户端工程手册**（性能数据主体截至 v1.4.1；v1.4.2 修复 iOS 6 图标圆角遮罩）
 >
 > 适用对象：要在 **iOS 5–9 老 iPhone/iPad、旧版 Android 4–7、或低内存嵌入式 Linux 设备** 上做现代网络 / 媒体 / 原生 UI 客户端的开发者与 AI Agent。
 >
@@ -333,6 +333,7 @@ v1.4.0 直播立项时先做 10 个真实在线房间的协议探针（`live_pro
 | 9 | 搜索键盘回车行为不对 | `UISearchBar` 没有 `enablesReturnKeyAutomatically` 属性 | 递归找到内部 `UITextField` 设置；保留 `UISearchBar` 实例，不替换成裸 `UITextField` |
 | 10 | 空列表无法下拉刷新 | `UIScrollView` 内容不足一屏拉不出 `UIRefreshControl`；或 `_loading` 时直接 return 吞掉刷新 | 列表 `alwaysBounceVertical = YES`；用 `_pendingReload` 排队并在完成后 `endRefreshing` |
 | 11 | 空数据被当成加载失败 | 业务码非 0 被转成 nil 且不设 error | 解析层把业务 `code/message` 转成 NSError 并暴露最近业务码；`PPStateFooterView` 只有 Failed 才显示重试，Idle 空文本整体隐藏 |
+| 12 | 桌面图标是正方形而不是圆角矩形 | iOS 6 上 `UIPrerenderedIcon=true` 会让 SpringBoard 认为图标已预渲染（含形状），跳过标准圆角遮罩 | 图标保持满幅不透明 RGB 方形；`Info.plist` 不写 `UIPrerenderedIcon`（或设为 false）；由 SpringBoard 套标准圆角；门禁断言 true 计数为 0 |
 
 ### 4.3 SpringBoard 桌面图标缓存坑（完整解法）
 
@@ -349,7 +350,7 @@ v1.4.0 直播立项时先做 10 个真实在线房间的协议探针（`live_pro
 
 1. **`Resources/Info.plist` 增加规范键，改变缓存身份**
    - `CFBundleIconFile = Icon.png`（兼容旧解析路径）；
-   - `CFBundleIcons → CFBundlePrimaryIcon → CFBundleIconFiles = [Icon, Icon@2x]` + `UIPrerenderedIcon`（iOS 5+ 首选路径）；
+   - `CFBundleIcons → CFBundlePrimaryIcon → CFBundleIconFiles = [Icon, Icon@2x]`（iOS 5+ 首选路径；**不要加 `UIPrerenderedIcon`**）；
    - 保留原 `CFBundleIconFiles` 四项，既有门禁继续通过。
 2. **`scripts/deploy.sh` 安装后强制失效缓存**
    - `dpkg -i` 后删除 `com.apple.IconsCache/com.piliplus.ios6*` 全部条目并打印被删文件名；
@@ -357,9 +358,11 @@ v1.4.0 直播立项时先做 10 个真实在线房间的协议探针（`live_pro
    - `sbreload`（无则 `killall -9 SpringBoard`）；
    - 轮询 `launchctl list | grep com.apple.SpringBoard` 等待恢复，输出缓存状态。
 
-**验证结果**：部署后缓存出现两条新条目（`CFBundleIcon` key 与旧式 key），两者 SHA-256 相同（`b1614b02…`），解码像素为新玻璃图标；SpringBoard 上下文抓取的桌面截图显示新图标；`verify.sh` 增加图标 IHDR 像素 57/114/29/58、`UIPrerenderedIcon` 计数 `>=1`、4 项 `CFBundleIconFiles` 与 `CFBundleVersion=10` 校验。
+**验证结果**：部署后缓存出现两条新条目（`CFBundleIcon` key 与旧式 key），两者 SHA-256 相同（`b1614b02…`），解码像素为新玻璃图标；SpringBoard 上下文抓取的桌面截图显示新图标，但当时因 `UIPrerenderedIcon=true` 仍为正方形（见 §4.2 第 12 条）；`verify.sh` 增加图标 IHDR 像素 57/114/29/58、`UIPrerenderedIcon=true` 计数为 0、4 项 `CFBundleIconFiles` 与 `CFBundleVersion=10` 校验。
 
 **可复用规则**：凡是改 App 图标，不能只换 PNG；要同时改变缓存身份（plist 键/文件名列表）并在部署脚本里清 `com.apple.IconsCache/<bundle>*` → `uicache` → `sbreload`。仅 `uicache` 不够，重启也不保证立刻生效。
+
+> **圆角遮罩的连带坑（PiliPlus v1.4.1 复现、v1.4.2 修复）**：`Info.plist` 里的 `UIPrerenderedIcon=true` 在 iOS 6 上不仅关闭系统高光，还会让 SpringBoard 跳过标准圆角遮罩，桌面直接显示正方形图标。正确做法是：图标素材保持满幅不透明 RGB 方形，**不要写 `UIPrerenderedIcon`**（或确保 true 计数为 0），把圆角交给 SpringBoard；门禁与真机自测都要断言该键不存在。
 ---
 
 ## 5. 工程质量体系：双模式编译门禁 + 真机自动化验收
@@ -413,9 +416,9 @@ NSURLQueryItem  UITraitCollection
 - 12 组搜索位图 @1x+@2x、4 组直播位图 @1x+@2x 齐全；
 - `Info.plist` 身份：bundle id、可执行名、`MinimumOSVersion=6.0`、URL scheme；
 - **图标 IHDR 像素尺寸**：`Icon.png` 57×57、`Icon@2x.png` 114×114、`Icon-Small.png` 29×29、`Icon-Small@2x.png` 58×58，且为 PNG；
-- `UIPrerenderedIcon` 计数 `>=1`（`CFBundleIcons` 内可能重复出现，不能要求 `==1`）；4 项 `CFBundleIconFiles` 声明；
-- `CFBundleVersion` 与当前版本一致（v1.4.1 为 `10`）；
-- **版本号一致**：`control` 的 `Version` == `Info.plist` 的 `CFBundleShortVersionString` == 当前发布版本（v1.4.1）。
+- `UIPrerenderedIcon=true` 计数为 0（iOS 6 上该键会禁用 SpringBoard 圆角遮罩，图标显示为正方形）；4 项 `CFBundleIconFiles` 声明；
+- `CFBundleVersion` 与当前版本一致（v1.4.2 为 `11`）；
+- **版本号一致**：`control` 的 `Version` == `Info.plist` 的 `CFBundleShortVersionString` == 当前发布版本（v1.4.2）。
 
 **DrvFS / Theos 打包四件套**（所有子项目通用）：
 
@@ -519,6 +522,7 @@ PiliPlus v1.4.1 最终自测包 9 个模式、合计 **195 项断言全过**：
 | 首片 `.ts` 预取 | `prefetch_hits=0`，删除实现 | `V1_4_0_REPORT.md` |
 | 搜索页零离屏 | 459 个自绘视图，`cornerRadius+masksToBounds=0` | `V1_3_2_REPORT.md` / `v132` 自测 |
 | v1.4.1 正式包 | 2,405,950 B；SHA-256 `c800cd0cac34c2768f5accc395dc72df58741217d9f13ff2d6866be40efe7093`；`CFBundleVersion=10` | `V1_4_1_REPORT.md` |
+| v1.4.2 正式包 | 2,405,954 B；SHA-256 `3a8a2a9428f5576f044e5cc5b42b644ebb54c9226d39436fae1b15667c22a172`；`CFBundleVersion=11`；图标圆角遮罩修复 | `.theos/evidence/v1.4.2/` |
 | v1.4.1 回归 | 9 模式合计 195 项断言全过；CrashReporter 新增 0 | `V1_4_1_REPORT.md` |
 
 ## 附录 B · 仓库证据与文档索引
@@ -542,7 +546,7 @@ PiliPlus v1.4.1 最终自测包 9 个模式、合计 **195 项断言全过**：
 - `PiliPlus-ios6/.theos/evidence/v1.4.0/DSH_FULL_REVIEW.md` — 只读全项目 Review（P1 六项 / P2 十六项）。
 - `PiliPlus-ios6/.theos/evidence/v1.3.0/V1_3_0_PERF_REPORT.md`、`v1.3.1/V1_3_1_PERF_REPORT.md` — 性能基线文字报告。
 - `PiliPlus-ios6/.theos/evidence/v1.3.2/V1_3_2_REPORT.md` — 搜索页与图标验收。
-- `PiliPlus-ios6/packages/com.piliplus.ios6_1.4.1_iphoneos-arm.deb` — 最新正式包。
+- `PiliPlus-ios6/packages/com.piliplus.ios6_1.4.2_iphoneos-arm.deb` — 最新正式包（v1.4.1 包与 `.theos/evidence/v1.4.1/` 仍保留）。
 - 其他子项目 `packages/` 最新正式包与 `evidence/` 终版报告（见各项目 README）。
 
 ## 附录 C · 新老机型项目开工检查清单

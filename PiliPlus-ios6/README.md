@@ -1,7 +1,7 @@
 # PiliPlus-ios6
 
 > 原生 Objective-C 第三方 B 站客户端，面向 **iOS 6.1.3 / armv7 / iPhone 4s**；定位为**专职前台看片终端**，流畅播放优先。
-> 当前版本：**v1.4.1**（图标刷新链路修复、图片去重改条件等待、直播独立网络客户端、直播 CDN 容灾索引修复，并收口 v1.4.0 Review 高性价比项）。依赖基线：`LegacyNetworkKit` 保持 `eb85009`（零改动）。
+> 当前版本：**v1.4.2**（修复 iOS 6 桌面图标被 `UIPrerenderedIcon` 跳过圆角遮罩的问题；其余功能与 v1.4.1 一致）。依赖基线：`LegacyNetworkKit` 保持 `eb85009`（零改动）。
 
 ## 核心特性
 
@@ -15,6 +15,12 @@
 - **正式包**：`packages/com.piliplus.ios6_1.4.1_iphoneos-arm.deb`，**2,405,950 B**，SHA-256 `c800cd0cac34c2768f5accc395dc72df58741217d9f13ff2d6866be40efe7093`，`CFBundleVersion=10`。
 - **真机回归**：`live_home 32/32`、`live_poc 16/16`、`live_ui 16/16`、`live_settings 8/8`、`bugfix 19/19`、`switch5 9/9`、`v132 20/20`、`v121 34/34`、`v120 41/41`，CrashReporter 新增 **0**。
 
+
+### v1.4.2：图标圆角修复（iOS 6 标准圆角遮罩）
+- **根因**：`Info.plist` 的 `UIPrerenderedIcon=true` 会让 iOS 6 SpringBoard 认为图标已预渲染（含形状），跳过标准圆角遮罩，桌面显示为正方形；v1.4.1 桌面截图已复现。
+- **修复**：移除顶层与 `CFBundleIcons/CFBundlePrimaryIcon` 内的 `UIPrerenderedIcon`；图标仍为满幅不透明 RGB 方形，由 SpringBoard 套标准圆角；`verify.sh` 与 `v132` 自测改为断言 `UIPrerenderedIcon=true` 计数为 0。
+- **正式包**：`packages/com.piliplus.ios6_1.4.2_iphoneos-arm.deb`，**2,405,954 B**，SHA-256 `3a8a2a9428f5576f044e5cc5b42b644ebb54c9226d39436fae1b15667c22a172`，`CFBundleVersion=11`。
+- **验证与部署**：双模式 `verify.sh` 均 `VERIFY PASSED: five gates green`（`UIPrerenderedIconTrue=0`）；已覆盖安装到真机（1.4.1 → 1.4.2），`Info.plist` 无 `UIPrerenderedIcon`，SpringBoard 图标缓存已重建为 `com.piliplus.ios6_CFBundleIcon[15]`。
 
 ### v1.4.0：只读直播模块（成品级）
 - **直播首页默认标签条**：`直播` 频道在 38 pt 主频道栏下新增 39 pt 白色标签条（横向滚动胶囊 + 右侧 56 pt「全部 ▾」固定入口）。标签来源为 `xlive/app-interface/v2/index/feed` 的 `area_entrance_v3`（匿名态实测 20 项），缺卡时回落到原版 `kAreaEntrance` 14 项；服务端返回 `area_v2_id/parent_id` 为 0 的条目按名称回查 `getAreaList` 定位分区。选中态粉色粗体 + 预渲染浅粉底图，未选中 `#F4F5F7`。
@@ -66,9 +72,9 @@ ENABLE_AUTOTEST=1 bash scripts/build.sh && bash scripts/verify.sh   # 自测版
 export DEVICE_IP=192.168.1.101 DEVICE_PW="<root 密码>"
 bash scripts/deploy.sh
 ```
-- 通过标准：`VERIFY PASSED: five gates green`（armv7 PIE / 6.0 SDK 6.1 / sha1 / 8 类禁用符号全 0 / gzip deb），另含图标 57/114/29/58 像素校验、`UIPrerenderedIcon=true`、4 项 `CFBundleIconFiles`、`CFBundleVersion=8`、12 组搜索资源、`ca-bundle.crt` 与 LNK 静态链接检查。
+- 通过标准：`VERIFY PASSED: five gates green`（armv7 PIE / 6.0 SDK 6.1 / sha1 / 8 类禁用符号全 0 / gzip deb），另含图标 57/114/29/58 像素校验、无 `UIPrerenderedIcon=true`（否则 iOS 6 SpringBoard 跳过圆角遮罩）、4 项 `CFBundleIconFiles`、`CFBundleVersion=11`（v1.4.2）、14 类禁用符号全 0、12 组搜索资源、`ca-bundle.crt` 与 LNK 静态链接检查。
 - 自测：`bash scripts/autotest.sh <mode>`（`v132` 为 v1.3.2 搜索页/图标专项；`v121`、`v120`、`bugfix`、`switch5`、`screens` 为回归；完整模式表见 `docs/DEV_AND_TESTING.md`）。
-- 当前工作区已清理：仅保留 `packages/com.piliplus.ios6_1.3.2_iphoneos-arm.deb` 与 `.theos/evidence/`（详见 `HANDOFF.md`）。
+- 当前工作区已清理：`packages/` 保留最新正式包 `com.piliplus.ios6_1.4.2_iphoneos-arm.deb`（及历史 v1.4.1 包），`.theos/evidence/` 保留 v1.4.2 / v1.4.1 / v1.4.0 / v1.3.x 终版与性能证据（详见 `HANDOFF.md`）。
 
 ## 文档导航
 | 文档 | 内容 |

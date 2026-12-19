@@ -2,6 +2,12 @@
 
 > 设备：iPhone 4s / iOS 6.1.3 / armv7 / 512MB / 320×480@2x。以下数据均为真机实测，**不含任何账号隐私信息**（证据截图在本地 `.theos/evidence/` 按开发期约定保留原始昵称/UID）。
 
+## 0A. v1.4.2 图标圆角修复封版
+- 版本 **1.4.2** / `CFBundleVersion=11`；正式包 `packages/com.piliplus.ios6_1.4.2_iphoneos-arm.deb`，**2,405,954 B**，SHA-256 `3a8a2a9428f5576f044e5cc5b42b644ebb54c9226d39436fae1b15667c22a172`。
+- **根因与修复**：`UIPrerenderedIcon=true` 在 iOS 6 上会让 SpringBoard 跳过圆角遮罩，桌面显示正方形；删除顶层与 `CFBundleIcons/CFBundlePrimaryIcon` 内的该键，保留满幅不透明 RGB 方形图标，由 SpringBoard 套标准圆角。
+- **门禁/自测**：`verify.sh` 断言 `UIPrerenderedIcon=true` 计数为 0；`v132` 自测的 `v132_icon_plist_prerendered_version` 改为 `!prerendered`，版本/构建号 `1.4.2/11`。
+- **验证/部署**：双模式 `verify.sh` 均 `VERIFY PASSED: five gates green`（`UIPrerenderedIconTrue=0`）；已覆盖安装真机 1.4.1 → 1.4.2，设备 `Info.plist` 无该键，SpringBoard 图标缓存重建为 `com.piliplus.ios6_CFBundleIcon[15]`。
+
 ## 0. v1.3.2 封版（搜索页打磨 + iOS 6 拟物玻璃图标；已合回 `main`）
 - 代码提交：`e11f9bac53f9436965d54b1d0c5c1717c928bf40`（`perf/v1.3.0` 上，接在 `4ec2ffa` v1.3.1 后）；合并提交：`c732de912e8612efc0985f957df5ebf8b383fcaa`（`main`，父 `1e01b99` + `e11f9ba`）。**基线偏差**：动手时 `main` 已有 `1e01b99`（logo.png 图标），合并保留 `logo.png`，图标冲突按任务书采用新玻璃图标设计；`perf/v1.3.0` 已删；未 push。`LegacyNetworkKit` 对 `eb85009` 零改动。
 - 正式包：`packages/com.piliplus.ios6_1.3.2_iphoneos-arm.deb`，**2,312,716 B**，SHA-256 `4f6f87b4f14081fda1bbfdbfe8ef8f3122f0453da3f8ffa5d91aa272199e8f20`；归档副本 `.theos/evidence/v1.3.2/PiliPlusIOS6_1.3.2_release.deb`（同哈希）。`CFBundleVersion=8`。自测包 SHA-256 `51005f83…a9539`（归档仅保留哈希，不保留 autotest.deb）。
