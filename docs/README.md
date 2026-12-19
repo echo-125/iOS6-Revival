@@ -9,7 +9,7 @@
 | 文档 | 内容 | 适合谁 |
 | :--- | :--- | :--- |
 | [skill-ios6-jailbreak-app.md](skill-ios6-jailbreak-app.md) | 从零搭建 Theos / iPhoneOS 6.1 SDK / 交叉工具链，10 文件工程模板，iOS 6 API 账本，真机自测与部署排障。 | 第一次接手 iOS 6 工程的开发者与 AI Agent |
-| [LEGACY_CLIENT_ENGINEERING_PLAYBOOK.md](LEGACY_CLIENT_ENGINEERING_PLAYBOOK.md) | 从 `PiliPlus-ios6` v0.2 → v1.4.2 复盘的六模块工程手册：现代 TLS 网络层与通道隔离、点播/直播回环代理、512 MB 性能方法论、iOS 6 UI 陷阱、双模式门禁与真机自动化、跨老机型迁移表。 | 要在老机型上做媒体/网络客户端的开发者与 AI Agent |
+| [LEGACY_CLIENT_ENGINEERING_PLAYBOOK.md](LEGACY_CLIENT_ENGINEERING_PLAYBOOK.md) | 从 `PiliPlus-ios6` v0.2 → v1.4.3 复盘的六模块工程手册：现代 TLS 网络层与通道隔离、点播/直播回环代理、512 MB 性能方法论、iOS 6 UI 陷阱、双模式门禁与真机自动化、跨老机型迁移表。 | 要在老机型上做媒体/网络客户端的开发者与 AI Agent |
 | [UI_POLISH_ACCEPTANCE.md](UI_POLISH_ACCEPTANCE.md) | `MorningHubIOS6` v1.2 / v1.2.1 / v1.2.2 纯 UI 原生化打磨验收报告与封版记录（历史专项报告）。 | 查 MorningHub UI 验收细节与 iOS 6 原生控件经验 |
 | [IMG_0153.PNG](IMG_0153.PNG) · [IMG_0154.PNG](IMG_0154.PNG) · [IMG_0155.PNG](IMG_0155.PNG) · [IMG_0156.PNG](IMG_0156.PNG) | 总 README 展示用的真机截图（KumoneIOS6 / MyWeather）。 | 首次了解项目观感 |
 
@@ -26,7 +26,7 @@
 
 | 项目 | 入口文档 | 架构 / 专项文档 |
 | :--- | :--- | :--- |
-| PiliPlus-ios6（v1.4.2，旗舰参考实现） | [README.md](../PiliPlus-ios6/README.md) · [HANDOFF.md](../PiliPlus-ios6/HANDOFF.md) | [ARCHITECTURE.md](../PiliPlus-ios6/docs/ARCHITECTURE.md) · [FEATURE_SCOPE.md](../PiliPlus-ios6/docs/FEATURE_SCOPE.md) · [LESSONS_AND_GUARDRAILS.md](../PiliPlus-ios6/docs/LESSONS_AND_GUARDRAILS.md) · [BENCHMARKS_AND_RELEASE.md](../PiliPlus-ios6/docs/BENCHMARKS_AND_RELEASE.md) · [DEV_AND_TESTING.md](../PiliPlus-ios6/docs/DEV_AND_TESTING.md) |
+| PiliPlus-ios6（v1.4.3，旗舰参考实现） | [README.md](../PiliPlus-ios6/README.md) · [HANDOFF.md](../PiliPlus-ios6/HANDOFF.md) | [ARCHITECTURE.md](../PiliPlus-ios6/docs/ARCHITECTURE.md) · [FEATURE_SCOPE.md](../PiliPlus-ios6/docs/FEATURE_SCOPE.md) · [LESSONS_AND_GUARDRAILS.md](../PiliPlus-ios6/docs/LESSONS_AND_GUARDRAILS.md) · [BENCHMARKS_AND_RELEASE.md](../PiliPlus-ios6/docs/BENCHMARKS_AND_RELEASE.md) · [DEV_AND_TESTING.md](../PiliPlus-ios6/docs/DEV_AND_TESTING.md) |
 | MorningHubIOS6（v1.2.2） | [README.md](../MorningHubIOS6/README.md) | 验收报告见本目录 [UI_POLISH_ACCEPTANCE.md](UI_POLISH_ACCEPTANCE.md) |
 | lumone-ios6（v2.0.0 封版） | [README.md](../lumone-ios6/README.md) | 音频回环代理、单播放器复用、图标管线与硬门禁 |
 | kumone-ios6（v1.3.1） | [README.md](../kumone-ios6/README.md) | 直连 eapi、双 AVPlayer 预载、RTC 闹钟 |

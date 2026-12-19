@@ -58,7 +58,7 @@
 ### 2.7 v1.3.2 搜索/图标资源生成（`scripts/make_assets.py`）
 - **应用图标** `render_app_icon(size)`：4× 超采样绘制 → `Image.LANCZOS` 降采样；返回值 `convert('RGB')`（不透明满幅，由 iOS 6 遮罩圆角）。层序：三停渐变底 → 顶柔光（alpha 0→46）/底暗边（alpha 0→42）→ 圆角内高光镶边（模糊 0.0018S）→ 悬浮/接触投影（模糊 0.020S/0.005S）→ 圆头天线（宽 0.052S）+ 微支脚 → 白机身渐变（#FFFFFF→#E2E9F2）→ 顶部内高光/底部内暗边 → 深粉屏幕（外凹边 #B22854、内屏 #F680A4→#D13E70、顶部投射阴影、玻璃 sheen）→ 白色 `^ ^` 眼睛（带投影）+ 腮红 → 上半 40% 椭圆玻璃高光（alpha ≤60）+ 细弧边（alpha ≤120）。`generate_app_icons()` 输出 4 尺寸 + `icon_preview_512.png`（圆角遮罩）/`_square.png`；`verify_app_icons()` 断言 Resources 四尺寸为 RGB 且像素精确。
 - **搜索位图** `generate_search_assets()`：`_rounded_asset(name, w, h, radius, fill)` 以 4× 超采样生成 @1x/@2x 两套 PNG；`_generate_search_refresh_icon()` 8× 采样粉色圆弧箭头（14×14 pt）；`_generate_search_magnifier_icon()` 8× 采样 `#848A93` 放大镜（15×15 pt）。全部资源随 `.app` 打包，由 `verify.sh` 检查 12 组齐全。
-- **门禁** `verify.sh`：五项硬门禁之外，新增搜索位图资源存在性、4 尺寸图标 IHDR 宽高断言、`UIPrerenderedIcon=true` 计数为 0（SpringBoard 负责圆角遮罩）、`CFBundleIconFiles` 4 项声明、`CFBundleVersion=8`、LNK 静态链接、`ca-bundle.crt` 与播放器资源检查。
+- **门禁** `verify.sh`：五项硬门禁之外，新增搜索位图资源存在性、4 尺寸图标 IHDR 宽高断言、`UIPrerenderedIcon=true` 与 `CFBundleIcons` 计数为 0、真实 App 位于 `/var/mobile/LegacyApps` 且 `postinst` 建 `/Applications` 软链（SpringBoard 负责圆角遮罩）、`CFBundleIconFiles` 4 项声明、`CFBundleVersion=12`（v1.4.3）、LNK 静态链接、`ca-bundle.crt` 与播放器资源检查。
 
 ### 2.8 v1.3.x 性能架构速查
 | 层 | 落地机制 | 真机 3 轮中位数（摘自 v1.3.0 / v1.3.1 报告） |

@@ -17,6 +17,11 @@ include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = PiliPlusIOS6
 
+# v1.4.3: install the real bundle under /var/mobile/LegacyApps (data partition) and
+# symlink /Applications/PiliPlusIOS6.app in postinst. On iOS 6, a real bundle directly
+# in /Applications is treated as a system app and SpringBoard skips the rounded icon mask.
+PiliPlusIOS6_INSTALL_PATH = /var/mobile/LegacyApps
+
 PP_SOURCES = \
 	Sources/App/main.m \
 	Sources/App/PPAppDelegate.m \

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Only remove the /Applications symlink on real removal; never on upgrade.
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+	if [ -L /Applications/PiliPlusIOS6.app ]; then
+		rm -f /Applications/PiliPlusIOS6.app
+	fi
+fi
+exit 0

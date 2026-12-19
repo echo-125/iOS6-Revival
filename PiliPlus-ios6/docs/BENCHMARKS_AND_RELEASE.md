@@ -2,7 +2,14 @@
 
 > 设备：iPhone 4s / iOS 6.1.3 / armv7 / 512MB / 320×480@2x。以下数据均为真机实测，**不含任何账号隐私信息**（证据截图在本地 `.theos/evidence/` 按开发期约定保留原始昵称/UID）。
 
-## 0A. v1.4.2 图标圆角修复封版
+## 0A. v1.4.3 图标圆角修复封版（数据分区安装 + 软链）
+- 版本 **1.4.3** / `CFBundleVersion=12`；正式包 `packages/com.piliplus.ios6_1.4.3_iphoneos-arm.deb`，**2,406,330 B**，SHA-256 `0028d0f71b3ab1ede3f6d6af912c23409cfc4c9bd3f106524a9f596b70db9015`。
+- **完整根因**：`UIPrerenderedIcon=true` 会禁用圆角遮罩；但 v1.4.2 移除该键后图标仍为正方形。真机截图与缓存 alpha 证实：真实 App 包直接位于 `/Applications` 时，iOS 6 SpringBoard 把它当系统 App，不套标准圆角遮罩。
+- **修复**：`Makefile` 设 `PiliPlusIOS6_INSTALL_PATH = /var/mobile/LegacyApps`；`postinst` 建 `/Applications/PiliPlusIOS6.app -> /var/mobile/LegacyApps/PiliPlusIOS6.app` 软链；`Info.plist` 仅保留 `CFBundleIconFiles` + `CFBundleIconFile`；`deb_pack.sh` 扫描 staging 中所有 `*.app` 设置可执行位；`verify.sh` 校验数据分区布局与 postinst 软链。
+- **实测**：数据分区安装后缓存键为 `com.piliplus.ios6_defaultRole-Icon.png_Icon@2x.png_Icon-Small.png_Icon-Small@2x.png-15`，alpha 对角为 0×7 → 1 → 166 → 255，与 MorningHub/Lumone 标准圆角一致。
+- **验证/部署**：双模式 `verify.sh` 均 `VERIFY PASSED: five gates green`；已覆盖安装真机 1.4.2 → 1.4.3，`/Applications/PiliPlusIOS6.app` 为软链，设备 `Info.plist` 为 1.4.3/12。
+
+## 0B. v1.4.2 图标圆角修复封版（历史，已由 v1.4.3 补全）
 - 版本 **1.4.2** / `CFBundleVersion=11`；正式包 `packages/com.piliplus.ios6_1.4.2_iphoneos-arm.deb`，**2,405,954 B**，SHA-256 `3a8a2a9428f5576f044e5cc5b42b644ebb54c9226d39436fae1b15667c22a172`。
 - **根因与修复**：`UIPrerenderedIcon=true` 在 iOS 6 上会让 SpringBoard 跳过圆角遮罩，桌面显示正方形；删除顶层与 `CFBundleIcons/CFBundlePrimaryIcon` 内的该键，保留满幅不透明 RGB 方形图标，由 SpringBoard 套标准圆角。
 - **门禁/自测**：`verify.sh` 断言 `UIPrerenderedIcon=true` 计数为 0；`v132` 自测的 `v132_icon_plist_prerendered_version` 改为 `!prerendered`，版本/构建号 `1.4.2/11`。

@@ -1,7 +1,7 @@
 # PiliPlus-ios6
 
 > 原生 Objective-C 第三方 B 站客户端，面向 **iOS 6.1.3 / armv7 / iPhone 4s**；定位为**专职前台看片终端**，流畅播放优先。
-> 当前版本：**v1.4.2**（修复 iOS 6 桌面图标被 `UIPrerenderedIcon` 跳过圆角遮罩的问题；其余功能与 v1.4.1 一致）。依赖基线：`LegacyNetworkKit` 保持 `eb85009`（零改动）。
+> 当前版本：**v1.4.3**（修复 iOS 6 桌面图标圆角：移除 `UIPrerenderedIcon`/`CFBundleIcons`，并把真实 App 装到 `/var/mobile/LegacyApps` + `/Applications` 软链，让 SpringBoard 套标准圆角遮罩）。依赖基线：`LegacyNetworkKit` 保持 `eb85009`（零改动）。
 
 ## 核心特性
 
@@ -16,7 +16,14 @@
 - **真机回归**：`live_home 32/32`、`live_poc 16/16`、`live_ui 16/16`、`live_settings 8/8`、`bugfix 19/19`、`switch5 9/9`、`v132 20/20`、`v121 34/34`、`v120 41/41`，CrashReporter 新增 **0**。
 
 
-### v1.4.2：图标圆角修复（iOS 6 标准圆角遮罩）
+### v1.4.3：iOS 6 图标圆角修复（数据分区安装 + 软链）
+- **完整根因**：除了 `Info.plist` 的 `UIPrerenderedIcon=true` 会禁用圆角遮罩外，**真实 App 包直接位于 `/Applications` 时，iOS 6 SpringBoard 会把它当作系统 App**（系统 App 图标通常已预渲染），不套标准圆角遮罩；v1.4.2 移除该键后图标仍为正方形，移动真机截图与图标缓存 alpha 通道（仅 2px 顶边留白、无圆角）均证实这一点。
+- **修复**：`Makefile` 设置 `PiliPlusIOS6_INSTALL_PATH = /var/mobile/LegacyApps`；`postinst` 把 `/Applications/PiliPlusIOS6.app` 建为指向数据分区真实 bundle 的软链；`Info.plist` 保持无 `UIPrerenderedIcon`、无 `CFBundleIcons`，仅用 `CFBundleIconFiles` + `CFBundleIconFile`；`verify.sh` 断言 deb 内无 `/Applications` 实体 App、`postinst` 含软链逻辑、`UIPrerenderedIcon`/`CFBundleIcons` 计数均为 0。
+- **实测**：安装到 `/var/mobile/LegacyApps` + 软链后，SpringBoard 缓存键变为 `com.piliplus.ios6_defaultRole-Icon.png_Icon@2x.png_Icon-Small.png_Icon-Small@2x.png-15`，缓存 alpha 通道为与 MorningHub/Lumone 一致的标准圆角（对角 alpha 0×7 → 1 → 166 → 255）。
+- **正式包**：`packages/com.piliplus.ios6_1.4.3_iphoneos-arm.deb`，**2,406,330 B**，SHA-256 `0028d0f71b3ab1ede3f6d6af912c23409cfc4c9bd3f106524a9f596b70db9015`，`CFBundleVersion=12`。
+- **验证与部署**：双模式 `verify.sh` 均 `VERIFY PASSED: five gates green`；已覆盖安装真机 1.4.2 → 1.4.3，`/Applications/PiliPlusIOS6.app` 为软链，设备 `Info.plist` 为 1.4.3/12 且无 `UIPrerenderedIcon`/`CFBundleIcons`。
+
+### v1.4.2：图标圆角修复（历史，已由 v1.4.3 补全）
 - **根因**：`Info.plist` 的 `UIPrerenderedIcon=true` 会让 iOS 6 SpringBoard 认为图标已预渲染（含形状），跳过标准圆角遮罩，桌面显示为正方形；v1.4.1 桌面截图已复现。
 - **修复**：移除顶层与 `CFBundleIcons/CFBundlePrimaryIcon` 内的 `UIPrerenderedIcon`；图标仍为满幅不透明 RGB 方形，由 SpringBoard 套标准圆角；`verify.sh` 与 `v132` 自测改为断言 `UIPrerenderedIcon=true` 计数为 0。
 - **正式包**：`packages/com.piliplus.ios6_1.4.2_iphoneos-arm.deb`，**2,405,954 B**，SHA-256 `3a8a2a9428f5576f044e5cc5b42b644ebb54c9226d39436fae1b15667c22a172`，`CFBundleVersion=11`。
@@ -72,9 +79,9 @@ ENABLE_AUTOTEST=1 bash scripts/build.sh && bash scripts/verify.sh   # 自测版
 export DEVICE_IP=192.168.1.101 DEVICE_PW="<root 密码>"
 bash scripts/deploy.sh
 ```
-- 通过标准：`VERIFY PASSED: five gates green`（armv7 PIE / 6.0 SDK 6.1 / sha1 / 8 类禁用符号全 0 / gzip deb），另含图标 57/114/29/58 像素校验、无 `UIPrerenderedIcon=true`（否则 iOS 6 SpringBoard 跳过圆角遮罩）、4 项 `CFBundleIconFiles`、`CFBundleVersion=11`（v1.4.2）、14 类禁用符号全 0、12 组搜索资源、`ca-bundle.crt` 与 LNK 静态链接检查。
+- 通过标准：`VERIFY PASSED: five gates green`（armv7 PIE / 6.0 SDK 6.1 / sha1 / 8 类禁用符号全 0 / gzip deb），另含图标 57/114/29/58 像素校验、无 `UIPrerenderedIcon=true` 且无 `CFBundleIcons`、4 项 `CFBundleIconFiles`、`CFBundleVersion=12`（v1.4.3）、14 类禁用符号全 0、12 组搜索资源、`ca-bundle.crt` 与 LNK 静态链接检查；并校验 deb 内真实 App 位于 `/var/mobile/LegacyApps/PiliPlusIOS6.app`、`postinst` 创建 `/Applications` 软链。
 - 自测：`bash scripts/autotest.sh <mode>`（`v132` 为 v1.3.2 搜索页/图标专项；`v121`、`v120`、`bugfix`、`switch5`、`screens` 为回归；完整模式表见 `docs/DEV_AND_TESTING.md`）。
-- 当前工作区已清理：`packages/` 保留最新正式包 `com.piliplus.ios6_1.4.2_iphoneos-arm.deb`（及历史 v1.4.1 包），`.theos/evidence/` 保留 v1.4.2 / v1.4.1 / v1.4.0 / v1.3.x 终版与性能证据（详见 `HANDOFF.md`）。
+- 当前工作区已清理：`packages/` 保留最新正式包 `com.piliplus.ios6_1.4.3_iphoneos-arm.deb`（及历史 v1.4.2 / v1.4.1 包），`.theos/evidence/` 保留 v1.4.3 / v1.4.2 / v1.4.1 / v1.4.0 / v1.3.x 终版与性能证据（详见 `HANDOFF.md`）。
 
 ## 文档导航
 | 文档 | 内容 |

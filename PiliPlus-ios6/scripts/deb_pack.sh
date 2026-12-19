@@ -36,13 +36,18 @@ exec fakeroot -- bash -c '
     shift 2
     find "$staging" -type d -exec chmod 0755 {} +
     find "$staging" -type f -exec chmod 0644 {} +
-    if [[ -f "$staging/DEBIAN/postinst" ]]; then
-        chmod 0755 "$staging/DEBIAN/postinst"
-    fi
-    for exe in "$staging"/Applications/*.app/*; do
-        if [[ -f "$exe" && "$(basename "$exe")" == "$(basename "$(dirname "$exe")" .app)" ]]; then
-            chmod 0755 "$exe"
+    for script in preinst postinst prerm postrm; do
+        if [[ -f "$staging/DEBIAN/$script" ]]; then
+            chmod 0755 "$staging/DEBIAN/$script"
         fi
     done
+    # v1.4.3: the real app lives under /var/mobile/LegacyApps, not /Applications.
+    # Find every *.app bundle in staging and mark the binary whose name matches the bundle.
+    while IFS= read -r -d "" appdir; do
+        bin="$appdir/$(basename "$appdir" .app)"
+        if [[ -f "$bin" ]]; then
+            chmod 0755 "$bin"
+        fi
+    done < <(find "$staging" -type d -name "*.app" -print0)
     exec "$dmpl" "$@"
 ' _ "$DMPL" "$staging" "$@"

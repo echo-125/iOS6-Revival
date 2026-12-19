@@ -1,4 +1,28 @@
 #!/bin/sh
-# Refresh SpringBoard icon cache after dpkg installation.
+# PiliPlus-ios6 v1.4.3: real bundle lives under /var/mobile/LegacyApps (data partition);
+# /Applications/PiliPlusIOS6.app is a symlink. On iOS 6 SpringBoard only applies the
+# standard rounded icon mask to non-system app bundles; a real bundle directly in
+# /Applications is treated as a system app and keeps a square RGB icon.
+
+LEGACY_APP=/var/mobile/LegacyApps/PiliPlusIOS6.app
+LINK=/Applications/PiliPlusIOS6.app
+
+mkdir -p /var/mobile/LegacyApps
+chmod 0755 /var/mobile/LegacyApps
+
+if [ -d "$LEGACY_APP" ]; then
+	find "$LEGACY_APP" -type d -exec /bin/chmod 0755 {} + >/dev/null 2>&1 || true
+	find "$LEGACY_APP" -type f -exec /bin/chmod 0644 {} + >/dev/null 2>&1 || true
+	/bin/chmod 0755 "$LEGACY_APP/PiliPlusIOS6" >/dev/null 2>&1 || true
+	/bin/chown -R mobile:mobile "$LEGACY_APP" >/dev/null 2>&1 || true
+fi
+
+# Remove an old real bundle from /Applications before creating the symlink.
+if [ -e "$LINK" ] && [ ! -L "$LINK" ]; then
+	rm -rf "$LINK"
+fi
+ln -sfn "$LEGACY_APP" "$LINK"
+
+# Refresh SpringBoard icon cache after installation.
 su mobile -c /usr/bin/uicache >/dev/null 2>&1 || /usr/bin/uicache >/dev/null 2>&1 || true
 exit 0
