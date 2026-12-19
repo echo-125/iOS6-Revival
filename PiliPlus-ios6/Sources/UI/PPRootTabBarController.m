@@ -178,7 +178,7 @@ static BOOL PPNavBarHiddenForViewController(UIViewController *controller) {
     }
     UINavigationController *searchNav = [self navigationControllerAtIndex:1];
     if ([searchNav.topViewController isKindOfClass:[PPSearchViewController class]]) {
-        [searchNav.topViewController viewWillAppear:NO];
+        [(PPSearchViewController *)searchNav.topViewController applyLayoutPreference];
     }
 }
 

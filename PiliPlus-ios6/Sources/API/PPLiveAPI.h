@@ -105,8 +105,6 @@
                                       sortType:(NSString *)sortType
                                           page:(NSInteger)page
                                          error:(NSError **)error;
-// Sub tags of a category as the server reports them (partial page probe).
-- (NSArray *)sortTagsForParentArea:(NSInteger)parentAreaId area:(NSInteger)areaId error:(NSError **)error;
 // Minimal read-only room metadata (H5 info: title, uname, face, area, cover, live status).
 - (PPLiveRoomItem *)roomMetadataForRoomId:(long long)roomId error:(NSError **)error;
 // Round-robin across distinct parent areas first, then fill from the rest.
@@ -125,8 +123,25 @@
                     timeout:(NSTimeInterval)timeout
                    response:(LNKResponse **)outResponse
                       error:(NSError **)error;
+// v1.4.1 (review P1-01): same call, routed to the dedicated live LNKClient when
+// available (falls back to the shared media client when the A/B marker exists).
+- (NSData *)fetchDataForURL:(NSString *)url
+                    headers:(NSDictionary *)headers
+                    timeout:(NSTimeInterval)timeout
+                   response:(LNKResponse **)outResponse
+                      error:(NSError **)error
+            usingLiveClient:(BOOL)useLiveClient;
 
 // Media-client stream (segment pass-through for the live proxy).
+- (LNKMediaStream *)mediaStreamForURL:(NSString *)url
+                              headers:(NSDictionary *)headers
+                              timeout:(NSTimeInterval)timeout
+                       connectTimeout:(NSTimeInterval)connectTimeout
+                          bufferBytes:(NSUInteger)bufferBytes
+                           onResponse:(void (^)(LNKMediaResponse *response))onResponse
+                               onData:(void (^)(NSData *chunk))onData
+                           onComplete:(void (^)(NSError *error))onComplete
+                      usingLiveClient:(BOOL)useLiveClient;
 - (LNKMediaStream *)mediaStreamForURL:(NSString *)url
                               headers:(NSDictionary *)headers
                               timeout:(NSTimeInterval)timeout

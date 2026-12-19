@@ -34,6 +34,9 @@ static const int PPLiveProxyMaxConnections = 16;
 static const size_t PPLiveProxyMaxRequestBytes = 8192;
 static const NSUInteger PPLiveProxyMaxMapEntries = 64;
 static const NSTimeInterval PPLiveProxySessionTTL = 3600.0;
+// v1.4.1 (review P2-06): a slow prepare may ask for the seeded playlist after
+// more than 3 s; keep it for 10 s, still consumed exactly once.
+static const NSTimeInterval PPLiveProxySeedTTL = 10.0;
 static const NSTimeInterval PPLiveProxyPlaylistTimeout = 10.0;
 static const NSTimeInterval PPLiveProxySegmentTimeout = 8.0;
 static const NSTimeInterval PPLiveProxySegmentConnectTimeout = 5.0;
@@ -117,6 +120,7 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
     NSUInteger _maxMapEntryCount;
     NSString *_lastError;
     NSUInteger _seededPlaylistHitCount;
+    NSUInteger _seededPlaylistExpiredCount;
     NSUInteger _playlistSequenceRegressionCount;
 }
 - (PPLiveProxySession *)sessionForToken:(NSString *)token;
@@ -368,7 +372,15 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
     [_lock lock];
     PPLiveProxySession *session = [_sessions objectForKey:token];
     if (session != nil && [session.cachedPlaylistData length] > 0 &&
-        (CFAbsoluteTimeGetCurrent() - session.cachedPlaylistAt) <= 3.0) {
+        (CFAbsoluteTimeGetCurrent() - session.cachedPlaylistAt) > PPLiveProxySeedTTL) {
+        session.cachedPlaylistData = nil;
+        session.cachedPlaylistFinalURL = nil;
+        session.cachedPlaylistAt = 0.0;
+        _seededPlaylistExpiredCount += 1;
+        PPLiveProxyATLog(@"LIVE_PROXY_SEED_EXPIRED token=%@ total=%lu", token, (unsigned long)_seededPlaylistExpiredCount);
+    }
+    if (session != nil && [session.cachedPlaylistData length] > 0 &&
+        (CFAbsoluteTimeGetCurrent() - session.cachedPlaylistAt) <= PPLiveProxySeedTTL) {
         data = session.cachedPlaylistData;
         if (outFinalURL != NULL) *outFinalURL = session.cachedPlaylistFinalURL;
         // One-shot: consuming the seed must leave nothing behind for the next
@@ -395,6 +407,13 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
 - (NSUInteger)playlistSequenceRegressionCount {
     [_lock lock];
     NSUInteger value = _playlistSequenceRegressionCount;
+    [_lock unlock];
+    return value;
+}
+
+- (NSUInteger)seededPlaylistExpiredCount {
+    [_lock lock];
+    NSUInteger value = _seededPlaylistExpiredCount;
     [_lock unlock];
     return value;
 }
@@ -592,7 +611,10 @@ static NSString *PPLiveProxyRandomToken(NSUInteger bytes) {
 }
 
 - (void)start {
-    [NSThread detachNewThreadSelector:@selector(run) toTarget:self withObject:nil];
+    // v1.4.1 (review P1-06): bounded stack for every connection thread.
+    NSThread *worker = [[NSThread alloc] initWithTarget:self selector:@selector(run) object:nil];
+    [worker setStackSize:256 * 1024];
+    [worker start];
 }
 
 - (void)shutdown {

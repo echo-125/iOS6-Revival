@@ -98,3 +98,9 @@ piliplus://home
 运行方式：`bash .theos/live_runmode.sh <mode>`（归档日志）或 `bash .theos/live_runmode2.sh <mode>`（额外抓取设备日志）。截图写入 `/var/mobile/piliplus_shots/`，用 `.theos/live_pull_shots.sh` 拉回。
 
 **验收注意**：`live_home` 会临时把 `PPLiveDoubleColumn` 设为 YES/NO 再复位；`live_ui` 会用单列路径并恢复出厂默认；`live_poc` 每轮会真实切换 3–4 个在线直播间，网络抖动导致的单房失败会计入 `ready`，请以 `stalls / 回收 / VOD 零写入` 三项为硬指标。
+
+## 12. v1.4.1 新增自测与运维流程
+
+- `live_home` 增至 **32 项**：新增 `live_home_detail_bottom_not_overlapped`、`live_home_area_bottom_not_overlapped`，并在冻结分页后滚动到底截图（`45b_live_area_detail_bottom`、`43b_live_area_grid_bottom`）。
+- **直播客户端 A/B**：`touch /var/mobile/piliplus_liveclient.off` 走共享 media client（基线），删除该文件走独立 live client（实验）；原始日志见 `.theos/evidence/v1.4.1/logs/ab_*.log`。
+- **桌面图标验证**：`scripts/deploy.sh` 会自动清 `com.apple.IconsCache/com.piliplus.ios6*` + `uicache` + `sbreload`；如需截图取证，可用 SpringBoard 上下文的 `sbshot` 工具（`UIGetScreenImage`）配合临时 `IconState.plist`（务必先备份、用完还原）。

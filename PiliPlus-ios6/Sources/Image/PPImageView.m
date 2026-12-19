@@ -107,11 +107,9 @@ static NSOperationQueue *PPImageViewDecodeQueue(void) {
             PPImageCache *cache = [PPImageCache sharedCache];
             BOOL owner = [cache beginInFlightForNormalizedURL:normalizedKey];
             if (!owner) {
-                NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5.0];
-                while (!weakDownload.isCancelled && [cache imageForURLString:normalizedKey] == nil &&
-                       [cache isInFlightForNormalizedURL:normalizedKey] && [deadline timeIntervalSinceNow] > 0.0) {
-                    usleep(15000);
-                }
+                // v1.4.1 (review P1-02): sleep on the owner's condition instead of
+                // spinning for up to 5 s; cancelLoading wakes us immediately.
+                [cache waitForInFlightURL:normalizedKey timeout:10.0 cancelled:^BOOL{ return weakDownload.isCancelled; }];
             }
             if (weakDownload.isCancelled) { if (owner) [cache endInFlightForNormalizedURL:normalizedKey]; return; }
             PPImageFetchResult *result = [cache fetchImageDataFromSourceURL:expected width:width height:height forceReload:NO error:NULL];

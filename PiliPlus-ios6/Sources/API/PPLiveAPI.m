@@ -436,8 +436,7 @@ static NSArray *PPLiveFallbackTagTriples(void) {
         result.rooms = rooms;
         result.count = (NSInteger)PPLiveInteger([data objectForKey:@"count"]);
         result.sortTags = sortTags;
-        result.hasMore = ([rooms count] > 0);
-        if (requestError == nil) requestError = nil;
+        result.hasMore = ([rooms count] > 0);   // count is a sentinel; page fullness decides
     } else if (requestError == nil) {
         requestError = [NSError errorWithDomain:@"PPLiveAPI"
                                            code:(NSInteger)PPLiveInteger([json objectForKey:@"code"])
@@ -447,10 +446,6 @@ static NSArray *PPLiveFallbackTagTriples(void) {
     return result;
 }
 
-- (NSArray *)sortTagsForParentArea:(NSInteger)parentAreaId area:(NSInteger)areaId error:(NSError **)error {
-    PPLiveSecondPage *page = [self secondPageForParentArea:parentAreaId area:areaId sortType:nil page:1 error:error];
-    return page != nil ? (page.sortTags ?: @[]) : @[];
-}
 
 - (NSArray *)liveFeedPage:(NSInteger)page hasMore:(BOOL *)hasMore error:(NSError **)error {
     NSInteger pg = page > 0 ? page : 1;
@@ -659,6 +654,10 @@ static NSString *PPLiveBuildURL(NSString *host, NSString *base, NSString *extra)
 }
 
 - (NSData *)fetchDataForURL:(NSString *)url headers:(NSDictionary *)headers timeout:(NSTimeInterval)timeout response:(LNKResponse **)outResponse error:(NSError **)error {
+    return [self fetchDataForURL:url headers:headers timeout:timeout response:outResponse error:error usingLiveClient:YES];
+}
+
+- (NSData *)fetchDataForURL:(NSString *)url headers:(NSDictionary *)headers timeout:(NSTimeInterval)timeout response:(LNKResponse **)outResponse error:(NSError **)error usingLiveClient:(BOOL)useLiveClient {
     if ([url length] == 0) {
         if (error != NULL) *error = [NSError errorWithDomain:@"PPLiveAPI" code:-1 userInfo:@{NSLocalizedDescriptionKey: @"empty URL"}];
         return nil;
@@ -680,7 +679,9 @@ static NSString *PPLiveBuildURL(NSString *host, NSString *base, NSString *extra)
     // with image/cover downloads and API traffic, and a busy control queue made
     // the first live playlist wait ~10 s in the UI flow. The media client only
     // carries live playlists/segments (and nothing from the VOD cache).
-    LNKTask *task = [[PPNetworkClient sharedClient].mediaClient sendRequest:request completion:^(LNKResponse *response, NSData *data, NSError *transportError) {
+    PPNetworkClient *client = [PPNetworkClient sharedClient];
+    LNKClient *lnk = (useLiveClient && client.liveClientEnabled && client.liveClient != nil) ? client.liveClient : client.mediaClient;
+    LNKTask *task = [lnk sendRequest:request completion:^(LNKResponse *response, NSData *data, NSError *transportError) {
         resultData = [data copy];
         resultResponse = response;
         resultError = transportError;
@@ -701,6 +702,10 @@ static NSString *PPLiveBuildURL(NSString *host, NSString *base, NSString *extra)
 }
 
 - (LNKMediaStream *)mediaStreamForURL:(NSString *)url headers:(NSDictionary *)headers timeout:(NSTimeInterval)timeout connectTimeout:(NSTimeInterval)connectTimeout bufferBytes:(NSUInteger)bufferBytes onResponse:(void (^)(LNKMediaResponse *response))onResponse onData:(void (^)(NSData *chunk))onData onComplete:(void (^)(NSError *error))onComplete {
+    return [self mediaStreamForURL:url headers:headers timeout:timeout connectTimeout:connectTimeout bufferBytes:bufferBytes onResponse:onResponse onData:onData onComplete:onComplete usingLiveClient:YES];
+}
+
+- (LNKMediaStream *)mediaStreamForURL:(NSString *)url headers:(NSDictionary *)headers timeout:(NSTimeInterval)timeout connectTimeout:(NSTimeInterval)connectTimeout bufferBytes:(NSUInteger)bufferBytes onResponse:(void (^)(LNKMediaResponse *response))onResponse onData:(void (^)(NSData *chunk))onData onComplete:(void (^)(NSError *error))onComplete usingLiveClient:(BOOL)useLiveClient {
     [[PPNetworkClient sharedClient] prepare];
     if ([url length] == 0) return nil;
     LNKRequest *request = [LNKRequest requestWithURL:url method:LNKMethodGET];
@@ -716,7 +721,9 @@ static NSString *PPLiveBuildURL(NSString *host, NSString *base, NSString *extra)
         }
     }
     if (!hasEncoding) [request setHeader:@"identity" forName:@"Accept-Encoding"];
-    return [[PPNetworkClient sharedClient].mediaClient mediaStreamRequest:request
+    PPNetworkClient *streamClient = [PPNetworkClient sharedClient];
+    LNKClient *lnkStream = (useLiveClient && streamClient.liveClientEnabled && streamClient.liveClient != nil) ? streamClient.liveClient : streamClient.mediaClient;
+    return [lnkStream mediaStreamRequest:request
                                                                onResponse:^(LNKMediaResponse *response) {
         if (onResponse != NULL) onResponse(response);
     } onData:^(NSData *chunk) {

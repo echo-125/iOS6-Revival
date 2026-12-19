@@ -753,11 +753,19 @@ static void *PPVideoCacheIOQueueKey = &PPVideoCacheIOQueueKey;
     __block long long total = 0;
     result = [self ramReadForHash:hash offset:offset maxLength:maxLength outLength:&served outTotalLength:&total];
     if (result == nil) {
-        dispatch_sync(_ioQueue, ^{
+        // v1.4.1 (review P2-14): re-entrant safety — a caller already on the IO
+        // queue would deadlock on dispatch_sync(_ioQueue).
+        if ([self onIOQueue]) {
             @autoreleasepool {
                 result = [self readCachedDataOnIOForHash:hash offset:offset maxLength:maxLength outLength:&served outTotalLength:&total];
             }
-        });
+        } else {
+            dispatch_sync(_ioQueue, ^{
+                @autoreleasepool {
+                    result = [self readCachedDataOnIOForHash:hash offset:offset maxLength:maxLength outLength:&served outTotalLength:&total];
+                }
+            });
+        }
         if (result != nil) [self ramPopulateFromDiskResult:result hash:hash offset:offset served:served total:total];
     }
     // RAM path already reset the result; keep hit/miss accounting in one place.

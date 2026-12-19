@@ -728,7 +728,7 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     _handlingFailure = NO;
     [self installPlayerCallbacks];
     PPVideoProxyServer *proxy = [PPVideoProxyServer sharedServer];
-    NSDictionary *registration = [proxy registerURLs:route.candidateURLs headers:nil contentType:@"video/mp4" cacheKey:[self mediaKey]];
+    NSDictionary *registration = [proxy registerURLs:route.candidateURLs contentType:@"video/mp4" cacheKey:[self mediaKey]];
     NSString *localURL = [registration objectForKey:@"localURL"];
     _sessionToken = [[registration objectForKey:@"token"] copy];
     if ([localURL length] == 0) {
@@ -1491,12 +1491,15 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
             if ([label length] > 10) label = [[label substringToIndex:10] stringByAppendingString:@"…"];
             [button setTitle:label forState:UIControlStateNormal];
             button.titleLabel.font = [PPTheme fontOfSize:11.0];
-            button.layer.cornerRadius = 4.0;
+            // v1.4.1 (review P2-10): pre-rendered pills instead of layer.cornerRadius
+            // inside the horizontally scrolling part strip.
+            UIImage *pillNormal = [[UIImage imageNamed:@"v141_pill_28"] resizableImageWithCapInsets:UIEdgeInsetsMake(0.0, 6.0, 0.0, 6.0)];
+            UIImage *pillSelected = [[UIImage imageNamed:@"v141_pill_28_pink"] resizableImageWithCapInsets:UIEdgeInsetsMake(0.0, 6.0, 0.0, 6.0)];
             if ((NSInteger)i == _pageIndex) {
-                button.backgroundColor = [PPTheme pinkColor];
+                [button setBackgroundImage:pillSelected forState:UIControlStateNormal];
                 [button setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
             } else {
-                button.backgroundColor = [PPTheme pageBackground];
+                [button setBackgroundImage:pillNormal forState:UIControlStateNormal];
                 [button setTitleColor:[PPTheme secondaryTextColor] forState:UIControlStateNormal];
             }
             [button addTarget:self action:@selector(pageTapped:) forControlEvents:UIControlEventTouchUpInside];

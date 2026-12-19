@@ -319,11 +319,13 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
         return;
     }
     if (_playbackWatchdog == nil) {
-        _playbackWatchdog = [NSTimer scheduledTimerWithTimeInterval:0.5
-                                                             target:self
-                                                           selector:@selector(playbackWatchdogFired:)
-                                                           userInfo:nil
-                                                            repeats:YES];
+        _playbackWatchdog = [NSTimer timerWithTimeInterval:0.5
+                                                   target:self
+                                                 selector:@selector(playbackWatchdogFired:)
+                                                 userInfo:nil
+                                                  repeats:YES];
+        // v1.4.1 (review P2-08): also fire while a scroll view tracks touches.
+        [[NSRunLoop mainRunLoop] addTimer:_playbackWatchdog forMode:NSRunLoopCommonModes];
     }
 }
 

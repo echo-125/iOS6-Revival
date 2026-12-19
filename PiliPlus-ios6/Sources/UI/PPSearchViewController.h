@@ -15,4 +15,6 @@
 - (NSArray *)displayedDiscoverWords;
 - (void)refreshDiscover;
 - (void)submitSearchFromBar;
+// v1.4.1: re-read the search layout preference without faking a lifecycle call.
+- (void)applyLayoutPreference;
 @end

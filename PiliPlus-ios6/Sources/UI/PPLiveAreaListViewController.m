@@ -80,6 +80,28 @@ static const CGFloat PPLiveAreaPillHeight = 40.0;
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self.navigationController setNavigationBarHidden:NO animated:NO];
+    [self updateBottomInset];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self updateBottomInset];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [self updateBottomInset];
+}
+
+// v1.4.1 (review P1-03): on iOS 6 hidesBottomBarWhenPushed is not honoured for
+// these secondary pages, so the last pill row was hidden under the tab bar.
+- (void)updateBottomInset {
+    UITabBar *bar = self.tabBarController.tabBar;
+    CGFloat bottom = (bar != nil && !bar.hidden) ? bar.bounds.size.height : 0.0;
+    UIEdgeInsets inset = UIEdgeInsetsMake(0.0, 0.0, bottom, 0.0);
+    if (UIEdgeInsetsEqualToEdgeInsets(_gridScrollView.contentInset, inset)) return;
+    _gridScrollView.contentInset = inset;
+    _gridScrollView.scrollIndicatorInsets = inset;
 }
 
 - (NSInteger)groupCount { return (NSInteger)[_groups count]; }

@@ -162,7 +162,7 @@ static void PPAT1ALog(NSString *format, ...) {
     PPAT1ALog(@"PHASE1A_CACHE_AFTER_PLAY usage=%llu hits=%lu misses=%lu chunk_len=%lu total=%lld", cacheDiag.currentDiskUsageBytes, (unsigned long)cacheDiag.hitCount, (unsigned long)cacheDiag.missCount, (unsigned long)diagLen, diagTotal);
     if (diagCached != nil) {
         PPVideoProxyServer *diagProxy = [PPVideoProxyServer sharedServer];
-        NSDictionary *diagReg = [diagProxy registerURLs:routeA.candidateURLs headers:nil contentType:@"video/mp4" cacheKey:nil];
+        NSDictionary *diagReg = [diagProxy registerURLs:routeA.candidateURLs contentType:@"video/mp4" cacheKey:nil];
         NSString *diagLocal = [diagReg objectForKey:@"localURL"];
         if ([diagLocal length] > 0) {
             NSMutableURLRequest *diagReq = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:diagLocal]];
@@ -332,7 +332,7 @@ static void PPAT1ALog(NSString *format, ...) {
     PPVideoPlayRouteResult *cacheRoute = routeA != nil ? routeA : routeAfterAFailure;
     NSArray *cacheCandidates = cacheRoute != nil ? cacheRoute.candidateURLs : @[];
     PPVideoProxyServer *proxy = [PPVideoProxyServer sharedServer];
-    NSDictionary *cacheReg = [proxy registerURLs:cacheCandidates headers:nil contentType:@"video/mp4" cacheKey:testCacheKey];
+    NSDictionary *cacheReg = [proxy registerURLs:cacheCandidates contentType:@"video/mp4" cacheKey:testCacheKey];
     NSString *cacheLocal = [cacheReg objectForKey:@"localURL"];
     [_runner check:@"accel_cache_proxy_session" condition:([cacheLocal length] > 0) detail:nil];
     NSInteger cacheStatus1 = -1;

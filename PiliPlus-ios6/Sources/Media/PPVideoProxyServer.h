@@ -18,11 +18,12 @@
 
 // Registers one AVPlayerItem resource. URLs are tried in order when an upstream
 // attempt fails before response headers have been sent.
+// v1.4.1 (review P2-04): per-session HTTP headers were accepted but ignored;
+// upstream requests use PPNetworkClient's default header set, so the parameter
+// is gone to stop implying otherwise.
 - (NSDictionary *)registerURLs:(NSArray *)candidateURLs
-                       headers:(NSDictionary *)headers
                    contentType:(NSString *)contentType;
 - (NSDictionary *)registerURLs:(NSArray *)candidateURLs
-                       headers:(NSDictionary *)headers
                    contentType:(NSString *)contentType
                       cacheKey:(NSString *)cacheKey;
 - (NSString *)localURLForToken:(NSString *)token;

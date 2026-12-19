@@ -176,3 +176,26 @@
 - `com.piliplus.ios6_1.4.0_iphoneos-arm.deb`，2,397,262 B，SHA-256 `bcf0d0cdd381c7e7b0a09c9e03d111c99c98f69eadbff62f41dfe7bf4aa859eb`；
 - 自测包 SHA-256 `0cbe9810e5fbfa1a5b74158f9f362476065ac674e25040087fa4f020f98472ac`（按保留规则不进 v1.4.0 证据目录）；
 - 装机二进制 SHA-256 `a795c339a04f2911b023450b844814b6eccdf4a7b83b833d317d286920489ad5`（4,158,688 B）。
+
+## 13. v1.4.1 实测与发布数据
+
+### 13.1 直播独立 LNKClient A/B（各 3 轮 `live_poc` × 3 房）
+
+| 指标 | 基线（共享 media client） | 独立 live client | 变化 |
+|---|---:|---:|---:|
+| `warm_ms` 中位数 | 6641 | 5254 | −20.9% |
+| `first_m3u8` 中位数 | 6944 | 5833 | −16.0% |
+| `ReadyToPlay` 中位数 | 9910 | **7214** | **−27.2%** |
+| `ReadyToPlay` 区间 | 2452–13778 | 1822–12387 | 收窄 |
+| 稳态 `stalls` | 0/0/2 | 0/0/0 | — |
+| RSS 起止 | 56.9→56.5 / 53.7→53.5 / 56.2→56.1 | 45.0→56.8 / 56.7→56.5 / 53.5→53.4 | 增量 ≤1.8 MB |
+
+结论：保留独立客户端；`/var/mobile/piliplus_liveclient.off` 可回退。
+
+### 13.2 发布物
+- `com.piliplus.ios6_1.4.1_iphoneos-arm.deb`，2,405,950 B，SHA-256 `c800cd0cac34c2768f5accc395dc72df58741217d9f13ff2d6866be40efe7093`，`CFBundleVersion=10`。
+- 自测包（未留存）：SHA-256 `769169a046b30d19cad550f7262fd5a3bda54fb8c4b64eb3008ba0c35140fea2`。
+- 双模式 `verify.sh`：`build_mode=1/0` 均 `VERIFY PASSED: five gates green`；禁用符号扩至 14 类全 0。
+
+### 13.3 回归
+`live_home 32/32`、`live_poc 16/16`、`live_ui 16/16`、`live_settings 8/8`、`bugfix 19/19`、`switch5 9/9`、`v132 20/20`、`v121 34/34`、`v120 41/41`；CrashReporter 新增 0。

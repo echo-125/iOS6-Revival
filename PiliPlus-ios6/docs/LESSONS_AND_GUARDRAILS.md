@@ -112,3 +112,11 @@
 - **`area_entrance_v3` 条目可能 id 全 0**：必须按名称回查 `getAreaList` 补 `area_v2_id/parent_id`，否则会退化成「全网混合列表」。
 - **`verify.sh` 的版本/CFBundleVersion 门禁要随版本走**：升 1.4.0 时必须同步 `control`、`Info.plist`、`verify.sh` 的 `CFBundleVersion=9` 和 `v132` 回归里的版本断言，否则门禁会误报。
 - **清理边界**：保留 `packages/com.piliplus.ios6_1.4.0_iphoneos-arm.deb`、`.theos/evidence/v1.4.0/` 与历史 `v1.3.0/v1.3.1/v1.3.2` 报告；删除 `obj/_/artifacts/live-poc/live-v140-preview`、autotest deb、旧 1.3.2 deb 与散落临时脚本。
+
+## v1.4.1 新增护栏
+
+- **iOS 6 图标缓存不会因重装失效**：SpringBoard 以「bundle id + 图标文件名列表」缓存位图。升级图标后必须删 `com.apple.IconsCache/com.piliplus.ios6*` 并 `sbreload`；只 `uicache` 不够。改 `CFBundleIconFiles` 列表或新增 `CFBundleIcons` 也会生成新缓存 key，可作为第二道保险。
+- **不要用 `usleep` 轮询做并发去重**：`PPImageCache` 已改为 `NSCondition`；任何新增等待都必须可被取消/内存警告广播唤醒。
+- **单网络线程是隐形瓶颈**：`LNKClient` 每个实例一条 curl_multi 线程；直播与点播必须分实例，否则 playlist 会排在大分片后面（实测冷起播差 27%）。
+- **failover 的索引必须传递**：只在错误回调里改 `_cdnIndex`、而起播流程又从 0 开始探测，等于容灾失效；必须显式传入 `preferredCDNIndex` 并从该索引起环绕。
+- **`UIPrerenderedIcon` 在 `CFBundleIcons` 内会重复出现**：`verify.sh` 的计数断言要用 `>=1` 而非 `==1`。

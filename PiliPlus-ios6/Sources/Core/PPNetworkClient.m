@@ -48,6 +48,7 @@ static BOOL PPWaitForSemaphore(dispatch_semaphore_t semaphore, NSTimeInterval ti
     NSString *_caBundlePath;
     LNKClient *_controlClient;
     LNKClient *_mediaClient;
+    LNKClient *_liveClient;
 }
 @end
 
@@ -77,6 +78,10 @@ static BOOL PPWaitForSemaphore(dispatch_semaphore_t semaphore, NSTimeInterval ti
 - (NSString *)caBundlePath { return _caBundlePath; }
 - (LNKClient *)controlClient { [self prepare]; return _controlClient; }
 - (LNKClient *)mediaClient { [self prepare]; return _mediaClient; }
+- (LNKClient *)liveClient { [self prepare]; return _liveClient; }
+- (BOOL)liveClientEnabled {
+    return ![[NSFileManager defaultManager] fileExistsAtPath:@"/var/mobile/piliplus_liveclient.off"];
+}
 
 - (void)prepare {
     @synchronized (self) {
@@ -95,10 +100,12 @@ static BOOL PPWaitForSemaphore(dispatch_semaphore_t semaphore, NSTimeInterval ti
 
         _controlClient = [LNKClient clientWithCABundlePath:_caBundlePath];
         _mediaClient = [LNKClient clientWithCABundlePath:_caBundlePath];
+        _liveClient = [LNKClient clientWithCABundlePath:_caBundlePath];
         [LNKClient setLogEnabled:[[NSFileManager defaultManager] fileExistsAtPath:@"/var/mobile/LNK.timing.on"]]; // timing log gated by marker file (no creds)
         [_controlClient start];
         [_mediaClient start];
-        _legacyNetworkKitLinked = (_controlClient != nil && _mediaClient != nil);
+        [_liveClient start];
+        _legacyNetworkKitLinked = (_controlClient != nil && _mediaClient != nil && _liveClient != nil);
         _prepared = YES;
     }
 }

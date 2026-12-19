@@ -346,6 +346,17 @@ def generate_search_assets():
     _generate_search_magnifier_icon()
 
 
+def generate_v141_pill_assets():
+    """v1.4.1 (review P2-10): the last two scrolling-area pills (search sort /
+    duration buttons, video-detail part buttons) must not use
+    layer.cornerRadius. Render them as stretchable PNGs instead."""
+    # 36 pt tall search filter pills (#F4F4F4, 18 pt cap radius)
+    _rounded_asset('v141_pill_36', 44, 36, 18, (244, 244, 244, 255))
+    # 28 pt tall part buttons in the detail page (radius 4 as before)
+    _rounded_asset('v141_pill_28', 40, 28, 4, (244, 244, 244, 255))
+    _rounded_asset('v141_pill_28_pink', 40, 28, 4, (251, 114, 153, 255))
+
+
 def generate_live_assets():
     """v1.4.0 live UI bitmaps: every capsule/pill is a pre-rendered PNG so the
     live tag bar, sort tabs and area pills never use layer cornerRadius +
@@ -555,6 +566,7 @@ def main():
     generate_app_icons()
     generate_search_assets()
     generate_live_assets()
+    generate_v141_pill_assets()
     for kind in ['home', 'search', 'dynamics', 'me']:
         tab_icon(kind, 30, kind).save(os.path.join(RES, 'tab_%s.png' % kind))
         tab_icon(kind, 60, kind).save(os.path.join(RES, 'tab_%s@2x.png' % kind))

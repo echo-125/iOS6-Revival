@@ -112,6 +112,27 @@ static const CGFloat PPLiveDetailSortPillHeight = 26.0;
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self.navigationController setNavigationBarHidden:NO animated:NO];
+    [self updateBottomInset];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self updateBottomInset];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [self updateBottomInset];
+}
+
+// v1.4.1 (review P1-03): keep the last live row fully visible above the tab bar.
+- (void)updateBottomInset {
+    UITabBar *bar = self.tabBarController.tabBar;
+    CGFloat bottom = (bar != nil && !bar.hidden) ? bar.bounds.size.height : 0.0;
+    UIEdgeInsets inset = UIEdgeInsetsMake(0.0, 0.0, bottom, 0.0);
+    if (UIEdgeInsetsEqualToEdgeInsets(_tableView.contentInset, inset)) return;
+    _tableView.contentInset = inset;
+    _tableView.scrollIndicatorInsets = inset;
 }
 
 - (NSInteger)roomCount { return (NSInteger)[_rooms count]; }

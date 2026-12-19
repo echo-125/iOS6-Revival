@@ -45,6 +45,10 @@
 - (BOOL)beginInFlightForNormalizedURL:(NSString *)normalizedURL;
 - (void)endInFlightForNormalizedURL:(NSString *)normalizedURL;
 - (BOOL)isInFlightForNormalizedURL:(NSString *)normalizedURL;
+// v1.4.1: sleep-based wait for another loader's in-flight bitmap (no 15 ms spin).
+- (void)waitForInFlightURL:(NSString *)normalizedURL
+                   timeout:(NSTimeInterval)timeout
+                 cancelled:(BOOL (^)(void))isCancelled;
 - (void)storeImage:(UIImage *)image forURLString:(NSString *)urlString;
 // v1.2.0 (audit P2-4): CPU pre-clipped circular avatar bitmap rendered once on
 // the background fetch queue. Returned image is already round, so views never

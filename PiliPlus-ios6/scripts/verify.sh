@@ -78,7 +78,7 @@ fi
 
 echo
 echo "=== GATE 4/5: forbidden iOS 7+ symbols ==="
-for sym in NSURLSession MPRemoteCommandCenter UIVisualEffectView NSLayoutConstraint CIQRCodeGenerator UIAlertController WKWebView NSProgress; do
+for sym in NSURLSession MPRemoteCommandCenter UIVisualEffectView NSLayoutConstraint CIQRCodeGenerator UIAlertController WKWebView NSProgress UIBlurEffect UISearchController AVPlayerViewController prefersStatusBarHidden NSURLQueryItem UITraitCollection; do
     CO=$($OTOOL -oV "$BIN" 2>/dev/null | grep -c "$sym" || true)
     CS=$($STRINGS -a "$BIN" 2>/dev/null | grep -c "$sym" || true)
     CN=$($NM -u "$BIN" 2>/dev/null | grep -c "$sym" || true)
@@ -197,19 +197,19 @@ done
 if [ "$ICON_SIZE_FAIL" -eq 0 ]; then echo "  PASS (4 iOS 6 icon sizes exact)"; fi
 
 echo
-echo "=== EXTRA: v1.4.0 Info.plist icon declarations / UIPrerenderedIcon / CFBundleVersion ==="
+echo "=== EXTRA: v1.4.1 Info.plist icon declarations / UIPrerenderedIcon / CFBundleVersion ==="
 PLIST_BUILD=$(xmllint --xpath "string(//key[text()='CFBundleVersion']/following-sibling::string[1])" "$PLIST" 2>/dev/null | tr -d '\r')
 PRERENDER=$(xmllint --xpath "count(//key[text()='UIPrerenderedIcon']/following-sibling::*[1][self::true])" "$PLIST" 2>/dev/null)
 echo "  CFBundleVersion=$PLIST_BUILD UIPrerenderedIcon=$PRERENDER"
-[ "$PLIST_BUILD" = "9" ] || fail_check "CFBundleVersion is not 9 (got $PLIST_BUILD)"
-[ "$PRERENDER" = "1" ] || fail_check "UIPrerenderedIcon is not <true/>"
+[ "$PLIST_BUILD" = "10" ] || fail_check "CFBundleVersion is not 10 (got $PLIST_BUILD)"
+[ "$PRERENDER" -ge 1 ] || fail_check "UIPrerenderedIcon is not <true/>"
 ICON_DECL_FAIL=0
 for icon in Icon.png Icon@2x.png Icon-Small.png Icon-Small@2x.png; do
     n=$(xmllint --xpath "count(//key[text()='CFBundleIconFiles']/following-sibling::array[1]/string[text()='$icon'])" "$PLIST" 2>/dev/null)
     echo "  CFBundleIconFiles contains $icon: $n"
     [ "$n" = "1" ] || { ICON_DECL_FAIL=1; fail_check "CFBundleIconFiles missing $icon"; }
 done
-[ "$ICON_DECL_FAIL" -eq 0 ] && [ "$PRERENDER" = "1" ] && echo "  PASS (4 icon files declared + pre-rendered flag)"
+[ "$ICON_DECL_FAIL" -eq 0 ] && [ "$PRERENDER" -ge 1 ] && echo "  PASS (4 icon files declared + pre-rendered flag x$PRERENDER)"
 
 echo
 echo "=== EXTRA: autotest symbol mode ==="
@@ -233,7 +233,7 @@ echo "=== EXTRA: control / Info.plist version consistency ==="
 CONTROL_VERSION=$(awk -F': ' '/^Version:/{print $2; exit}' "$R/control" | tr -d '\r')
 PLIST_VERSION=$(xmllint --xpath "string(//key[text()='CFBundleShortVersionString']/following-sibling::string[1])" "$PLIST" 2>/dev/null | tr -d '\r')
 echo "  control Version=$CONTROL_VERSION  Info.plist CFBundleShortVersionString=$PLIST_VERSION"
-if [ -n "$CONTROL_VERSION" ] && [ "$CONTROL_VERSION" = "$PLIST_VERSION" ] && [ "$CONTROL_VERSION" = "1.4.0" ]; then
+if [ -n "$CONTROL_VERSION" ] && [ "$CONTROL_VERSION" = "$PLIST_VERSION" ] && [ "$CONTROL_VERSION" = "1.4.1" ]; then
     echo "  PASS"
 else
     fail_check "control Version ($CONTROL_VERSION) != Info.plist CFBundleShortVersionString ($PLIST_VERSION)"

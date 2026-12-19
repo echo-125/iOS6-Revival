@@ -107,7 +107,7 @@ static NSString *PPAT3PNGSizeCheck(NSString *path, NSUInteger expectedPixels) {
     NSTimeInterval finalSeekMs = 0.0;
     for (int attempt = 0; attempt < 2 && !overallOK; attempt++) {
         @autoreleasepool {
-            NSDictionary *registration = [proxy registerURLs:route.candidateURLs headers:nil contentType:@"video/mp4" cacheKey:nil];
+            NSDictionary *registration = [proxy registerURLs:route.candidateURLs contentType:@"video/mp4" cacheKey:nil];
             NSString *localURL = [registration objectForKey:@"localURL"];
             NSString *token = [[registration objectForKey:@"token"] copy];
             if ([localURL length] == 0) { [NSThread sleepForTimeInterval:0.5]; continue; }

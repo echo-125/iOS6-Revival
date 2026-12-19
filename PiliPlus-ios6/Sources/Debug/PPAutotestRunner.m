@@ -565,7 +565,7 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
     NSUInteger switchesBefore = proxy.upstreamSwitchCount;
     NSMutableArray *failoverCandidates = [NSMutableArray arrayWithObject:@"http://127.0.0.1:1/unreachable.mp4"];
     [failoverCandidates addObjectsFromArray:result.candidateURLs];
-    NSDictionary *failoverRegistration = [proxy registerURLs:failoverCandidates headers:nil contentType:@"video/mp4"];
+    NSDictionary *failoverRegistration = [proxy registerURLs:failoverCandidates contentType:@"video/mp4"];
     NSString *failoverURL = [failoverRegistration objectForKey:@"localURL"];
     NSHTTPURLResponse *failoverResponse = nil;
     NSError *failoverError = nil;
@@ -585,7 +585,7 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
     NSString *failoverToken = [failoverRegistration objectForKey:@"token"];
     if ([failoverToken length] > 0) [proxy invalidateToken:failoverToken];
 
-    NSDictionary *registration = [proxy registerURLs:result.candidateURLs headers:nil contentType:@"video/mp4"];
+    NSDictionary *registration = [proxy registerURLs:result.candidateURLs contentType:@"video/mp4"];
     NSString *localURL = [registration objectForKey:@"localURL"];
     [self check:@"proxy_session_registered" condition:([localURL length] > 0) detail:nil];
     if ([localURL length] == 0) return nil;
@@ -848,7 +848,7 @@ static NSString *PPATHeaderValue(NSHTTPURLResponse *response, NSString *name) {
     long created0 = [PPVideoProxyServer ppConnectionsCreated];
     if (best != nil) {
         PPVideoProxyServer *proxy = [PPVideoProxyServer sharedServer];
-        NSDictionary *reg = [proxy registerURLs:best.candidateURLs headers:nil contentType:@"video/mp4"];
+        NSDictionary *reg = [proxy registerURLs:best.candidateURLs contentType:@"video/mp4"];
         NSString *localURL = [reg objectForKey:@"localURL"];
         NSString *token = [reg objectForKey:@"token"];
         if ([localURL length] > 0) {

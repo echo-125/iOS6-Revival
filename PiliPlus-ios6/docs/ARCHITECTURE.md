@@ -106,3 +106,10 @@
 
 ### 13.4 音频连续性
 `PPLiveProxyServer` 只允许种子 playlist 被消费一次（`takeSeededPlaylistForToken:` 原子取走并置空），并解析 `#EXT-X-MEDIA-SEQUENCE:` 做单调性统计；回退会累加 `playlistSequenceRegressionCount` 并在自测中断言为 0，避免 AVPlayer 重播已播窗口造成回声。
+
+## 14. v1.4.1 变更（图标部署链路与直播网络隔离）
+
+- **图标部署链路**：`Info.plist` 同时提供 `CFBundleIconFiles`（兼容）与 `CFBundleIcons → CFBundlePrimaryIcon`（iOS 5+ 首选）以及 `CFBundleIconFile`；SpringBoard 以「bundle id + 图标文件名列表」缓存位图，因此 `scripts/deploy.sh` 在 `dpkg -i` 后必须删除 `com.apple.IconsCache/com.piliplus.ios6*`、执行 `uicache`、再 `sbreload` 并等待 SpringBoard 恢复，部署才"立刻可见"。
+- **三条 LNK 通道**：`_controlClient`（API/图片）、`_mediaClient`（点播代理 + 2 MB 预取）、`_liveClient`（直播 playlist + 分片）。直播全部走 `_liveClient`；银弹开关 `/var/mobile/piliplus_liveclient.off` 存在时回落 `_mediaClient`。
+- **图片并发模型**：`PPImageCache` 用 `NSCondition` 做 in-flight 等待（`waitForInFlightURL:timeout:cancelled:`），owner 完成/取消时广播；`PPImageView` 不再轮询。
+- **直播 CDN 容灾**：`PPLivePlayerViewController` 的 `startPlaybackWithQN:preferredCDNIndex:` 从指定索引环绕探测（每个节点 3 s，全部失败再 12 s 宽限），failover 传递递增索引。

@@ -76,6 +76,8 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     NSUInteger _memoryTotal;
     NSMutableSet *_prefetchKeys;
     NSMutableSet *_inFlightKeys;
+    NSMutableDictionary *_inFlightConditions;   // v1.4.1: url -> NSCondition (no busy polling)
+    NSTimeInterval _lastDiskEvictAt;
     NSUInteger _prefetchGeneration;
 }
 - (NSString *)imageCacheDirectory;
@@ -123,6 +125,8 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
         _avatarMemoryCache = [[NSMutableDictionary alloc] init];
         _prefetchKeys = [[NSMutableSet alloc] init];
         _inFlightKeys = [[NSMutableSet alloc] init];
+    _inFlightConditions = [[NSMutableDictionary alloc] init];
+    _lastDiskEvictAt = 0.0;
         _prefetchGeneration = 1;
         // v1.3.1: aggressive RAM pool (real decoded bitmap bytes). 48 MB holds
         // roughly 250-300 Retina covers/avatars on the 512 MB device.
@@ -163,6 +167,11 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     unsigned long long limit = _maxDiskBytes > 0 ? _maxDiskBytes : 128ULL * 1024ULL * 1024ULL;
     unsigned long long usage = [self currentDiskUsageBytes];
     if (usage <= limit) return;
+    // v1.4.1 (review P2-13): while a burst of writes keeps us over the limit,
+    // do not rescan the directory for every single image.
+    NSTimeInterval now = CFAbsoluteTimeGetCurrent();
+    if (now - _lastDiskEvictAt < 2.0) return;
+    _lastDiskEvictAt = now;
     NSFileManager *fm = [NSFileManager defaultManager];
     NSMutableArray *files = [NSMutableArray array];
     for (NSString *name in [fm contentsOfDirectoryAtPath:directory error:NULL]) {
@@ -216,11 +225,20 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
         _memoryTotal = (_memoryTotal >= old) ? (_memoryTotal - old) : 0;
         [_memoryOrder removeObject:urlString];
     }
+    // v1.4.1 (review P2-12): a single image larger than the whole pool must not
+    // pin itself in memory; the pool is also allowed to drain to zero entries.
+    if (effectiveCost > _maxMemoryBytes) {
+        [_memoryCache removeObjectForKey:urlString];
+        [_memoryCosts removeObjectForKey:urlString];
+        [_memoryOrder removeObject:urlString];
+        [_lock unlock];
+        return;
+    }
     [_memoryCache setObject:image forKey:urlString];
     [_memoryCosts setObject:@(effectiveCost) forKey:urlString];
     [_memoryOrder addObject:urlString];
     _memoryTotal += effectiveCost;
-    while (([_memoryOrder count] > _maxMemoryCount || _memoryTotal > _maxMemoryBytes) && [_memoryOrder count] > 1) {
+    while (([_memoryOrder count] > _maxMemoryCount || _memoryTotal > _maxMemoryBytes) && [_memoryOrder count] > 0) {
         NSString *victim = [_memoryOrder objectAtIndex:0];
         NSNumber *costValue = [_memoryCosts objectForKey:victim];
         NSUInteger vc = costValue != nil ? [costValue unsignedIntegerValue] : 0;
@@ -342,7 +360,15 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     _prefetchGeneration += 1;
     [_prefetchKeys removeAllObjects];
     [_inFlightKeys removeAllObjects];
+    NSArray *conditions = [_inFlightConditions allValues];
+    [_inFlightConditions removeAllObjects];
     [_lock unlock];
+    // v1.4.1: never leave a waiter blocked when the owner was cancelled.
+    for (NSCondition *condition in conditions) {
+        [condition lock];
+        [condition broadcast];
+        [condition unlock];
+    }
     [PPImagePrefetchQueue() cancelAllOperations];
 }
 
@@ -350,7 +376,12 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     if ([normalizedURL length] == 0) return YES;
     [_lock lock];
     BOOL acquired = ![_inFlightKeys containsObject:normalizedURL];
-    if (acquired) [_inFlightKeys addObject:normalizedURL];
+    if (acquired) {
+        [_inFlightKeys addObject:normalizedURL];
+        if ([_inFlightConditions objectForKey:normalizedURL] == nil) {
+            [_inFlightConditions setObject:[[NSCondition alloc] init] forKey:normalizedURL];
+        }
+    }
     [_lock unlock];
     return acquired;
 }
@@ -359,7 +390,38 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     if ([normalizedURL length] == 0) return;
     [_lock lock];
     [_inFlightKeys removeObject:normalizedURL];
+    NSCondition *condition = [_inFlightConditions objectForKey:normalizedURL];
+    [_inFlightConditions removeObjectForKey:normalizedURL];
     [_lock unlock];
+    if (condition != nil) {
+        [condition lock];
+        [condition broadcast];
+        [condition unlock];
+    }
+}
+
+// v1.4.1 (review P1-02): block on the owner's condition (sleep, not spin) and
+// wake as soon as the bitmap is published, the owner is cancelled, or the
+// timeout expires. Called from a background download operation only.
+- (void)waitForInFlightURL:(NSString *)normalizedURL
+                   timeout:(NSTimeInterval)timeout
+                 cancelled:(BOOL (^)(void))isCancelled {
+    if ([normalizedURL length] == 0) return;
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
+    while (YES) {
+        BOOL imageInMemory = NO;
+        [_lock lock];
+        NSCondition *condition = [_inFlightConditions objectForKey:normalizedURL];
+        BOOL inFlight = [_inFlightKeys containsObject:normalizedURL];
+        imageInMemory = ([_memoryCache objectForKey:normalizedURL] != nil);
+        [_lock unlock];
+        if (condition == nil || !inFlight || imageInMemory) return;
+        if (isCancelled != NULL && isCancelled()) return;
+        if ([deadline timeIntervalSinceNow] <= 0.0) return;
+        [condition lock];
+        [condition waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.25]];
+        [condition unlock];
+    }
 }
 
 - (BOOL)isInFlightForNormalizedURL:(NSString *)normalizedURL {

@@ -36,6 +36,7 @@
 // Read-only counters for the acceptance asserts.
 @property (nonatomic, assign, readonly) NSUInteger seededPlaylistHitCount;
 @property (nonatomic, assign, readonly) NSUInteger playlistSequenceRegressionCount;
+@property (nonatomic, assign, readonly) NSUInteger seededPlaylistExpiredCount;
 - (void)invalidateToken:(NSString *)token;
 - (void)invalidateAll;
 

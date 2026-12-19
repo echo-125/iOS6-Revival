@@ -366,12 +366,11 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
     }
 }
 
-- (NSDictionary *)registerURLs:(NSArray *)candidateURLs headers:(NSDictionary *)headers contentType:(NSString *)contentType {
-    return [self registerURLs:candidateURLs headers:headers contentType:contentType cacheKey:nil];
+- (NSDictionary *)registerURLs:(NSArray *)candidateURLs contentType:(NSString *)contentType {
+    return [self registerURLs:candidateURLs contentType:contentType cacheKey:nil];
 }
 
-- (NSDictionary *)registerURLs:(NSArray *)candidateURLs headers:(NSDictionary *)headers contentType:(NSString *)contentType cacheKey:(NSString *)cacheKey {
-    (void)headers;
+- (NSDictionary *)registerURLs:(NSArray *)candidateURLs contentType:(NSString *)contentType cacheKey:(NSString *)cacheKey {
     NSMutableArray *sanitized = [NSMutableArray array];
     if ([candidateURLs isKindOfClass:[NSArray class]]) {
         for (id candidate in candidateURLs) {
@@ -400,6 +399,20 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
     session.cacheGeneration = [cacheKey length] > 0 ? [[PPVideoAccelCache sharedCache] generation] : 0;
     session.expiresAt = CFAbsoluteTimeGetCurrent() + PPProxySessionTTL;
     [_lock lock];
+    // v1.4.1 (review P2-05): bounded session table, expired entries dropped here
+    // as well as on lookup, so a leaked token cannot pin memory forever.
+    if ([_sessions count] >= 32) {
+        NSTimeInterval now = CFAbsoluteTimeGetCurrent();
+        NSMutableArray *expired = [NSMutableArray array];
+        for (NSString *key in _sessions) {
+            PPVideoProxySession *existing = [_sessions objectForKey:key];
+            if (existing.expiresAt <= now) [expired addObject:key];
+        }
+        for (NSString *key in expired) [_sessions removeObjectForKey:key];
+        while ([_sessions count] >= 32) {
+            [_sessions removeObjectForKey:[[_sessions allKeys] objectAtIndex:0]];
+        }
+    }
     [_sessions setObject:session forKey:token];
     unsigned short port = _port;
     [_lock unlock];
@@ -521,7 +534,10 @@ static void PPProxyParseContentRange(NSString *value, unsigned long long *startO
 - (BOOL)forcedStop { @synchronized (self) { return _cancelReason != nil && [_cancelReason isEqualToString:@"proxy stop"]; } }
 
 - (void)start {
-    [NSThread detachNewThreadSelector:@selector(run) toTarget:self withObject:nil];
+    // v1.4.1 (review P1-06): bounded stack for every connection thread.
+    NSThread *worker = [[NSThread alloc] initWithTarget:self selector:@selector(run) object:nil];
+    [worker setStackSize:256 * 1024];
+    [worker start];
 }
 
 - (BOOL)sendFullRangeHeaders:(unsigned long long)start end:(unsigned long long)end total:(long long)total requested:(NSUInteger)requested {

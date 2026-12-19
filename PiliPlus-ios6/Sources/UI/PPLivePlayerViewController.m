@@ -65,6 +65,7 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
 
 @interface PPLivePlayerViewController ()
 - (void)beginPlayback;
+- (void)startPlaybackWithQN:(NSInteger)qn preferredCDNIndex:(NSInteger)preferredIndex;
 @end
 
 @implementation PPLivePlayerViewController {
@@ -434,10 +435,11 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
 // works, so we retry there before surfacing an error.
 - (BOOL)failoverToNextCDN {
     if (_cdnIndex + 1 >= (NSInteger)[_cdnCandidates count]) return NO;
-    _cdnIndex += 1;
-    PPLivePlayerATLog(@"LIVE_VC_FAILOVER room=%lld index=%ld of=%lu", _roomId, (long)_cdnIndex, (unsigned long)[_cdnCandidates count]);
+    NSInteger nextIndex = _cdnIndex + 1;
+    _cdnIndex = nextIndex;
+    PPLivePlayerATLog(@"LIVE_VC_FAILOVER room=%lld index=%ld of=%lu", _roomId, (long)nextIndex, (unsigned long)[_cdnCandidates count]);
     [_statusHUD showText:@"正在切换备用线路..."];
-    [self startPlaybackWithQN:_selectedQN];
+    [self startPlaybackWithQN:_selectedQN preferredCDNIndex:nextIndex];
     return YES;
 }
 
@@ -459,6 +461,10 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
 }
 
 - (void)startPlaybackWithQN:(NSInteger)qn {
+    [self startPlaybackWithQN:qn preferredCDNIndex:0];
+}
+
+- (void)startPlaybackWithQN:(NSInteger)qn preferredCDNIndex:(NSInteger)preferredIndex {
     long long rid = _roomId;
     if (rid <= 0) {
         [_statusHUD showErrorText:@"无效的直播间\n点击重连"];
@@ -518,7 +524,11 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
             NSString *warmFinalURL = nil;
             NSString *warmURL = nil;
             NSInteger warmIndex = -1;
-            for (NSInteger i = 0; i < (NSInteger)[candidates count] && i < 3 && [warmData length] == 0; i++) {
+            // v1.4.1 (review P2-07): start at the preferred node so a failover
+            // retry does not immediately hit the same broken edge again.
+            NSInteger candidateCount = (NSInteger)[candidates count];
+            for (NSInteger step = 0; step < candidateCount && step < 3 && [warmData length] == 0; step++) {
+                NSInteger i = (preferredIndex + step) % (candidateCount > 0 ? candidateCount : 1);
                 NSString *candidate = [candidates objectAtIndex:i];
                 CFAbsoluteTime warmStart = CFAbsoluteTimeGetCurrent();
                 LNKResponse *warmResponse = nil;

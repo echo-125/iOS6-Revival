@@ -1349,6 +1349,32 @@ static NSInteger PPLiveCountCornerRadiusOffenders(UIView *view) {
     PPLiveLog(@"LIVE_HOME_AREAS groups=%ld subs=%ld navbar=%d corners=%ld", (long)groupCount, (long)totalSubs, navBarVisible ? 1 : 0, (long)radiusOffenders);
     [runner check:@"live_home_area_list_all_groups" condition:(areaPushed && areaLoaded && groupCount >= 10 && totalSubs >= 200 && navBarVisible) detail:[NSString stringWithFormat:@"pushed=%d groups=%ld subs=%ld nav=%d", areaPushed ? 1 : 0, (long)groupCount, (long)totalSubs, navBarVisible ? 1 : 0]];
     [runner check:@"live_home_area_list_no_offscreen_corner" condition:(radiusOffenders == 0) detail:[NSString stringWithFormat:@"corner_offenders=%ld", (long)radiusOffenders]];
+
+    // v1.4.1 (review P1-03): same check for the left-rail/all-areas page.
+    if (areaPushed) {
+        __block CGFloat gridInset = 0.0;
+        __block BOOL gridBarVisible = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            UITabBar *bar = areaVC.tabBarController.tabBar;
+            gridBarVisible = (bar != nil && !bar.hidden);
+            UIScrollView *grid = [areaVC valueForKey:@"_gridScrollView"];
+            gridInset = grid.contentInset.bottom;
+            CGFloat maxOffset = MAX(0.0, grid.contentSize.height - grid.bounds.size.height + grid.contentInset.bottom);
+            [grid setContentOffset:CGPointMake(0.0, maxOffset) animated:NO];
+        });
+        for (NSInteger pass = 0; pass < 3; pass++) {
+            [NSThread sleepForTimeInterval:0.7];
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                UIScrollView *grid = [areaVC valueForKey:@"_gridScrollView"];
+                CGFloat maxOffset = MAX(0.0, grid.contentSize.height - grid.bounds.size.height + grid.contentInset.bottom);
+                if (fabs(grid.contentOffset.y - maxOffset) > 1.0) [grid setContentOffset:CGPointMake(0.0, maxOffset) animated:NO];
+            });
+        }
+        [NSThread sleepForTimeInterval:0.5];
+        PPLiveLog(@"LIVE_HOME_AREA_BOTTOM tabbar=%d inset=%.0f", gridBarVisible ? 1 : 0, gridInset);
+        [runner check:@"live_home_area_bottom_not_overlapped" condition:(!gridBarVisible || gridInset > 0.0) detail:[NSString stringWithFormat:@"tabbar=%d inset=%.0f", gridBarVisible ? 1 : 0, gridInset]];
+        PPLiveSaveScreen(@"43b_live_area_grid_bottom");
+    }
     [NSThread sleepForTimeInterval:1.4];
     PPLiveSaveScreen(@"43_live_area_all_groups");
 
@@ -1387,6 +1413,48 @@ static NSInteger PPLiveCountCornerRadiusOffenders(UIView *view) {
         }
         PPLiveLog(@"LIVE_HOME_AREA_DETAIL title=%@ rooms=%ld sorts=%ld double=%d", detailTitle, (long)detailRooms, (long)detailSorts, detail.isDoubleColumn ? 1 : 0);
         [runner check:@"live_home_area_detail_list" condition:(detailPushed && detailLoaded && detailRooms > 0 && detailSorts >= 1) detail:[NSString stringWithFormat:@"title=%@ rooms=%ld sorts=%ld", detailTitle, (long)detailRooms, (long)detailSorts]];
+
+        // v1.4.1 (review P1-03): the last row must stay above the tab bar.
+        if (detailPushed) {
+            __block CGFloat detailInset = 0.0;
+            __block CGFloat lastRowMaxY = 0.0;
+            __block CGFloat tabBarMinY = 0.0;
+            __block BOOL tabBarVisible = NO;
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                PPLiveAreaDetailViewController *detail = (PPLiveAreaDetailViewController *)homeNav.topViewController;
+                // Stop the footer paging so "bottom" is a finite, observable state.
+                [detail setValue:@NO forKey:@"_hasMore"];
+                UITableView *tv = [detail valueForKey:@"_tableView"];
+                UITabBar *bar = detail.tabBarController.tabBar;
+                tabBarVisible = (bar != nil && !bar.hidden);
+                tabBarMinY = tabBarVisible ? bar.frame.origin.y : detail.view.bounds.size.height;
+                detailInset = tv.contentInset.bottom;
+                CGFloat maxOffset = MAX(0.0, tv.contentSize.height - tv.bounds.size.height + tv.contentInset.bottom);
+                [tv setContentOffset:CGPointMake(0.0, maxOffset) animated:NO];
+            });
+            for (NSInteger pass = 0; pass < 4; pass++) {
+                [NSThread sleepForTimeInterval:0.8];
+                dispatch_sync(dispatch_get_main_queue(), ^{
+                    PPLiveAreaDetailViewController *detail = (PPLiveAreaDetailViewController *)homeNav.topViewController;
+                    UITableView *tv = [detail valueForKey:@"_tableView"];
+                    CGFloat maxOffset = MAX(0.0, tv.contentSize.height - tv.bounds.size.height + tv.contentInset.bottom);
+                    if (fabs(tv.contentOffset.y - maxOffset) > 1.0) [tv setContentOffset:CGPointMake(0.0, maxOffset) animated:NO];
+                });
+            }
+            [NSThread sleepForTimeInterval:0.6];
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                PPLiveAreaDetailViewController *detail = (PPLiveAreaDetailViewController *)homeNav.topViewController;
+                UITableView *tv = [detail valueForKey:@"_tableView"];
+                NSArray *cells = [tv visibleCells];
+                for (UITableViewCell *cell in cells) {
+                    CGFloat maxY = CGRectGetMaxY(cell.frame) - tv.contentOffset.y;
+                    if (maxY > lastRowMaxY) lastRowMaxY = maxY;
+                }
+            });
+            PPLiveLog(@"LIVE_HOME_DETAIL_BOTTOM tabbar=%d tabbar_y=%.0f inset=%.0f last_row_maxY=%.0f", tabBarVisible ? 1 : 0, tabBarMinY, detailInset, lastRowMaxY);
+            [runner check:@"live_home_detail_bottom_not_overlapped" condition:(!tabBarVisible || (detailInset >= tabBarMinY - 1.0 && lastRowMaxY <= tabBarMinY + 1.0)) detail:[NSString stringWithFormat:@"tabbar=%d y=%.0f inset=%.0f lastMaxY=%.0f", tabBarVisible ? 1 : 0, tabBarMinY, detailInset, lastRowMaxY]];
+            PPLiveSaveScreen(@"45b_live_area_detail_bottom");
+        }
         [NSThread sleepForTimeInterval:2.6];
         PPLiveSaveScreen(@"45_live_area_detail_list");
     }

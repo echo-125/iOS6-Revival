@@ -24,6 +24,12 @@ typedef void (^PPNetworkMediaCompleteBlock)(NSError *error);
 @property (nonatomic, copy, readonly) NSString *caBundlePath;
 @property (nonatomic, strong, readonly) LNKClient *controlClient;
 @property (nonatomic, strong, readonly) LNKClient *mediaClient;
+// v1.4.1 (review P1-01): dedicated client for the live HLS path so its playlist
+// and segment transfers do not queue behind VOD proxy/prefetch work.
+@property (nonatomic, strong, readonly) LNKClient *liveClient;
+// A/B switch: <c>/var/mobile/piliplus_liveclient.off</c> forces the shared media
+// client (measurement + rollback), anything else keeps the isolated client.
+@property (nonatomic, assign, readonly) BOOL liveClientEnabled;
 
 + (instancetype)sharedClient;
 - (void)prepare;

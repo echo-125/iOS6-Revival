@@ -564,8 +564,8 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
     _durationButton = [UIButton buttonWithType:UIButtonTypeCustom];
     _durationButton.frame = CGRectMake(width - 108.0, 5.0, 100.0, 36.0);
     _durationButton.titleLabel.font = [PPTheme fontOfSize:11.5];
-    _durationButton.backgroundColor = [PPTheme groupBackground];
-    _durationButton.layer.cornerRadius = 16.0;
+    // v1.4.1 (review P2-10): pre-rendered stretchable pill, no layer cornerRadius.
+    [_durationButton setBackgroundImage:[[UIImage imageNamed:@"v141_pill_36"] resizableImageWithCapInsets:UIEdgeInsetsMake(0.0, 18.0, 0.0, 18.0)] forState:UIControlStateNormal];
     [_durationButton setTitleColor:[PPTheme textColor] forState:UIControlStateNormal];
     [_durationButton addTarget:self action:@selector(durationTapped) forControlEvents:UIControlEventTouchUpInside];
     [_controls addSubview:_durationButton];
@@ -574,8 +574,7 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
     sortButton.frame = CGRectMake(width - 108.0 - 62.0, 5.0, 58.0, 36.0);
     [sortButton setTitle:@"综合 ▾" forState:UIControlStateNormal];
     sortButton.titleLabel.font = [PPTheme fontOfSize:11.5];
-    sortButton.backgroundColor = [PPTheme groupBackground];
-    sortButton.layer.cornerRadius = 16.0;
+    [sortButton setBackgroundImage:[[UIImage imageNamed:@"v141_pill_36"] resizableImageWithCapInsets:UIEdgeInsetsMake(0.0, 18.0, 0.0, 18.0)] forState:UIControlStateNormal];
     [sortButton setTitleColor:[PPTheme textColor] forState:UIControlStateNormal];
     [sortButton addTarget:self action:@selector(sortButtonTapped:) forControlEvents:UIControlEventTouchUpInside];
     [_controls addSubview:sortButton];
@@ -653,13 +652,16 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    BOOL wantedDouble = [[PPPreferences sharedPreferences] isDoubleColumnForChannel:PPLayoutChannelSearch];
-    if (wantedDouble != _doubleColumn) {
-        _doubleColumn = wantedDouble;
-        [_tableView reloadData];
-    }
+    [self applyLayoutPreference];
     [self updateLayoutForState];
     if (_state == PPSearchStateIdle) [self reloadData];
+}
+
+- (void)applyLayoutPreference {
+    BOOL wantedDouble = [[PPPreferences sharedPreferences] isDoubleColumnForChannel:PPLayoutChannelSearch];
+    if (wantedDouble == _doubleColumn) return;
+    _doubleColumn = wantedDouble;
+    [_tableView reloadData];
 }
 
 - (void)dealloc {

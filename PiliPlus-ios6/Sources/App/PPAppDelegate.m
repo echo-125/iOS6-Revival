@@ -12,7 +12,13 @@
 
 static NSString * const PPAppLogPath = @"/var/mobile/PiliPlusIOS6.log";
 
+static const unsigned long long PPAppLogMaxBytes = 1024ULL * 1024ULL;
+
 static void PPAppendLogLine(NSString *line) {
+    NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:PPAppLogPath error:NULL];
+    if (attributes != nil && [attributes fileSize] > PPAppLogMaxBytes) {
+        [[NSFileManager defaultManager] removeItemAtPath:PPAppLogPath error:NULL];
+    }
     NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
     [formatter setDateFormat:@"HH:mm:ss"];
     NSString *stamped = [NSString stringWithFormat:@"[%@] %@\n", [formatter stringFromDate:[NSDate date]], line];

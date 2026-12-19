@@ -1,9 +1,20 @@
 # PiliPlus-ios6
 
 > 原生 Objective-C 第三方 B 站客户端，面向 **iOS 6.1.3 / armv7 / iPhone 4s**；定位为**专职前台看片终端**，流畅播放优先。
-> 当前版本：**v1.4.0**（只读直播模块：默认标签分类 + 全部分类浏览 + 回环 HLS 代理 + 默认最低画质/可配置清晰度）。依赖基线：`LegacyNetworkKit` 保持 `eb85009`（零改动）。
+> 当前版本：**v1.4.1**（图标刷新链路修复、图片去重改条件等待、直播独立网络客户端、直播 CDN 容灾索引修复，并收口 v1.4.0 Review 高性价比项）。依赖基线：`LegacyNetworkKit` 保持 `eb85009`（零改动）。
 
 ## 核心特性
+
+### v1.4.1：图标刷新修复 + 直播网络隔离 + Review 收口
+- **桌面图标不更新（真机反馈）根因**：iOS 6 SpringBoard 的图标位图缓存以「bundle id + 图标文件名列表」为键；v1.3.2→v1.4.0 的 `CFBundleIconFiles` 未变，重装不会让缓存失效，旧 `deploy.sh` 只跑 `uicache`（刷新注册、不清图标缓存），所以桌面沿用旧位图直到 SpringBoard 重建缓存。
+- **修复**：`Info.plist` 增补 `CFBundleIconFile` 与 `CFBundleIcons/CFBundlePrimaryIcon`（新缓存身份）；`scripts/deploy.sh` 安装后删除 `com.apple.IconsCache/com.piliplus.ios6*` → `uicache` → `sbreload` → 轮询等待 SpringBoard，部署即生效、无需重启设备。真机桌面截图与缓存位图解码均已验证为新玻璃图标。
+- **直播独立 `LNKClient`**：直播 playlist 与 `.ts` 走专用网络线程，不再与点播代理/2 MB 预取争抢。真机 A/B（各 3 轮 × 3 房）：`ReadyToPlay` 中位数 **9910 → 7214 ms（−27.2%）**，`warm` 6641→5254 ms，区间 2452–13778 → 1822–12387 ms，稳态卡顿 2→0，RSS 增量 ≤1.8 MB，零新增崩溃 → 保留（`/var/mobile/piliplus_liveclient.off` 可一键回退）。
+- **图片去重不再轮询**：`PPImageCache` 新增 `NSCondition` 等待，移除 `usleep(15000)` 5 秒自旋；取消/内存警告会广播唤醒。
+- **直播 CDN 容灾索引修复**：failover 的递增索引现在真正传入起播流程并从该节点开始环绕探测，不再重撞坏节点；seed playlist TTL 放宽到 10 s（仍消费一次即销毁）并新增过期计数。
+- **Review 收口**：滚动区最后两处 `layer.cornerRadius` 改为预渲染 PNG；代理工作线程 256 KB 栈；会话表上限与过期清理；`cachedDataForMediaKey:` 自锁保护；看门狗挂 `NSRunLoopCommonModes`；生产构建移除 `-ISources/Debug`；禁用符号门禁扩至 14 类；应用日志 1 MB 截断。
+- **正式包**：`packages/com.piliplus.ios6_1.4.1_iphoneos-arm.deb`，**2,405,950 B**，SHA-256 `c800cd0cac34c2768f5accc395dc72df58741217d9f13ff2d6866be40efe7093`，`CFBundleVersion=10`。
+- **真机回归**：`live_home 32/32`、`live_poc 16/16`、`live_ui 16/16`、`live_settings 8/8`、`bugfix 19/19`、`switch5 9/9`、`v132 20/20`、`v121 34/34`、`v120 41/41`，CrashReporter 新增 **0**。
+
 
 ### v1.4.0：只读直播模块（成品级）
 - **直播首页默认标签条**：`直播` 频道在 38 pt 主频道栏下新增 39 pt 白色标签条（横向滚动胶囊 + 右侧 56 pt「全部 ▾」固定入口）。标签来源为 `xlive/app-interface/v2/index/feed` 的 `area_entrance_v3`（匿名态实测 20 项），缺卡时回落到原版 `kAreaEntrance` 14 项；服务端返回 `area_v2_id/parent_id` 为 0 的条目按名称回查 `getAreaList` 定位分区。选中态粉色粗体 + 预渲染浅粉底图，未选中 `#F4F5F7`。
@@ -26,7 +37,7 @@
 - **完整热搜榜单页**（`PPHotSearchRankViewController`）：标准粉色导航栏 + 标题 `热搜榜单`；`limit=50` 合并 `top_list` 共 51 条；`置顶` 粉色微标（34×18 pt）、1–3 名高亮、4–50 名浅灰等宽列；右侧 `热`/`新` 微标（x=256 pt）+ `›` 轻箭头（x=288 pt）；下拉刷新、统一 Loading、失败可点重试、点词返回并立即搜索均保留。
 - **全新 iOS 6 拟物玻璃 APP 图标**：`scripts/make_assets.py` 以 **4× 超采样 + LANCZOS** 绘制：`#FF85A9 → #FB7299 → #E04E7B` 三停樱花粉渐变、上部柔光/底部微暗边、内高光镶边、纯白圆润小电视、斜角圆头天线、深粉内凹屏幕、`^ ^` 表情、微支脚、柔和投影、克制的上半 40% 弧形玻璃高光（不遮挡小电视）。输出 4 个不透明 RGB 尺寸：`Icon.png` 57×57、`Icon@2x.png` 114×114、`Icon-Small.png` 29×29、`Icon-Small@2x.png` 58×58；`Info.plist` 声明 4 个 `CFBundleIconFiles` 且 `UIPrerenderedIcon=<true/>`。
 - **预渲染搜索位图**：`search_bar_bg / search_field_bg / search_tag_bg / search_discover_bg(_hl) / search_badge_hot / search_badge_new / search_badge_top / search_entry_bg(_hl) / search_refresh / search_icon` 共 12 组 @1x+@2x；滚动列表与胶囊按钮零 `layer.cornerRadius + masksToBounds`（真机审计 459 个视图 = 0）。
-- **门禁增强**：`scripts/verify.sh` 校验 `.app` 内 4 个图标的像素尺寸严格为 57/114/29/58，`UIPrerenderedIcon=true`、4 个 `CFBundleIconFiles`、`CFBundleVersion=8` 及 12 组搜索资源齐全；双模式（自测/正式）`VERIFY PASSED: five gates green`。
+- **门禁增强**：`scripts/verify.sh` 校验 `.app` 内 4 个图标的像素尺寸严格为 57/114/29/58，`UIPrerenderedIcon=true`、4 个 `CFBundleIconFiles`（当时为 `CFBundleVersion=8`，v1.4.1 起为 10）及 12 组搜索资源齐全；双模式（自测/正式）`VERIFY PASSED: five gates green`。
 - **真机回归（v1.3.2 自测包）**：`v132` 20/20（15 项专项 + 5 项基础）、`v121` 34/34、`bugfix` 19/19（`drops=0 unrecovered=0 max_main_wait=2ms peak_rss=62.8MB`）、`switch5` 9/9（`active=0 peak=47.8MB Δ2→5=8.1MB`）、`v120` 41/41、`screens` 7/7（24 张）；CrashReporter 新增 **0**。
 - **正式包**：`packages/com.piliplus.ios6_1.3.2_iphoneos-arm.deb`，**2,312,716 B**，SHA-256 `4f6f87b4f14081fda1bbfdbfe8ef8f3122f0453da3f8ffa5d91aa272199e8f20`；`CFBundleVersion=8`。
 

@@ -1,9 +1,16 @@
 # HANDOFF — PiliPlus-ios6 接手快照
 
-> 更新：2026-12-19 · 版本 **v1.4.0（只读直播模块成品化）** · 当前分支 **`main`** · 工作区干净。
+> 更新：2026-12-19 · 版本 **v1.4.1（图标刷新修复 / 直播网络隔离 / Review 收口）** · 当前分支 **`main`** · 工作区干净。
 > 依赖：`LegacyNetworkKit` 冻结 **`eb85009`**（v1.3.0 → v1.4.0 全程零改动）。
 
-## 0. v1.4.0 速览（最近一轮）
+## 0. v1.4.1 速览（最近一轮）
+- 版本 **1.4.1** / `CFBundleVersion=10`；正式包 **2,405,950 B**，SHA-256 `c800cd0cac34c2768f5accc395dc72df58741217d9f13ff2d6866be40efe7093`。
+- **图标刷新**：SpringBoard 缓存以「bundle id + 图标列表」为键，重装不清缓存 → 旧图长期驻留。已在 `Info.plist` 增补 `CFBundleIconFile`/`CFBundleIcons`，并让 `deploy.sh` 清 `com.apple.IconsCache/com.piliplus.ios6*` + `uicache` + `sbreload`，部署即生效；真机桌面截图与缓存位图解码验证通过。
+- **直播独立 `LNKClient`**：A/B 各 3 轮，`ReadyToPlay` 中位数 9910→7214 ms（−27.2%），区间收窄，稳态卡顿 2→0，RSS 增量 ≤1.8 MB，零崩溃 → 保留；`/var/mobile/piliplus_liveclient.off` 为回退开关。
+- **Review 收口**：P1-02（图片条件等待）、P1-03（二级页底部遮挡）、P1-06（线程栈）、P2-01…P2-16 全部落实；明确未做 P1-04/P1-05。
+- 回归 9 模式全绿（`live_home` 已扩到 32 项），CrashReporter 新增 0；`.theos` 实测 16 MB（此前的 <10 MB 口径已修正）。
+
+## 0b. v1.4.0 速览（历史）
 - 版本 **1.4.0**：`control` / `Resources/Info.plist` 同步，`CFBundleShortVersionString=1.4.0`、`CFBundleVersion=9`。
 - 正式包 `packages/com.piliplus.ios6_1.4.0_iphoneos-arm.deb`，**2,397,262 B**，SHA-256 `bcf0d0cdd381c7e7b0a09c9e03d111c99c98f69eadbff62f41dfe7bf4aa859eb`；归档副本 `.theos/evidence/v1.4.0/com.piliplus.ios6_1.4.0_iphoneos-arm.deb`（同哈希）。
 - 装机校验：设备 `/Applications/PiliPlusIOS6.app/PiliPlusIOS6` SHA-256 `a795c339…89ad5`（4,158,688 B）= 正式 deb 内二进制。
@@ -20,7 +27,7 @@
 
 ## 1. v1.3.2 历史状态（已被 v1.4.0 取代，留档）
 - 版本：**1.3.2**；`control` / `Resources/Info.plist` 同步，`CFBundleShortVersionString=1.3.2`，`CFBundleVersion=8`，`UIPrerenderedIcon=<true/>`，4 个 `CFBundleIconFiles`。
-- 正式包：`packages/com.piliplus.ios6_1.3.2_iphoneos-arm.deb`，**2,312,716 B**，SHA-256 `4f6f87b4f14081fda1bbfdbfe8ef8f3122f0453da3f8ffa5d91aa272199e8f20`。归档副本 `.theos/evidence/v1.3.2/PiliPlusIOS6_1.3.2_release.deb`（同 SHA-256）。
+- 正式包：`packages/com.piliplus.ios6_1.3.2_iphoneos-arm.deb`，**2,312,716 B**，SHA-256 `4f6f87b4f14081fda1bbfdbfe8ef8f3122f0453da3f8ffa5d91aa272199e8f20`（**历史值**；该版本 deb 与 evidence 归档副本已在 v1.4.0/v1.4.1 清理中删除，仅保留文字报告）。
 - 自测包：最终 1.3.2 自测版已跑完全部回归；SHA-256 记录于 `.theos/evidence/v1.3.2/autotest.sha256`（`51005f83…a9539`），**未长期保留 autotest `.deb`**（可随时重编）。
 - 双模式 `verify.sh`：**均 PASS**，`five gates green`；正式 `build_mode=0 PPAutotestRunner=0 trigger=0`；自测 `build_mode=1 PPAutotestRunner=2 trigger=1`。新增 4 尺寸图标像素校验（57/114/29/58）、`UIPrerenderedIcon`/4 项 `CFBundleIconFiles`/`CFBundleVersion=8`、12 组搜索资源检查全部 PASS。
 - 真机 `192.168.1.101`：正式版 **1.3.2** 已安装；`su mobile -c /usr/bin/uicache` 已执行（rc=0）；trigger 已清；`uiopen 'piliplus://'` 拉起前台：`UIKitApplication:com.piliplus.ios6[0x4c3a]`（PID 31563），设备日志 19:29:49 `launch` / `becameActive`。
