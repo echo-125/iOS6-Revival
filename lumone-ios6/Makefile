@@ -39,6 +39,8 @@ LM_SOURCES = \
 	Sources/Providers/NetEase/LMNetEaseProvider.m \
 	Sources/Providers/NetEase/LMNetEaseAuth.m \
 	Sources/Providers/Unblock/LMUnblockAggregator.m \
+	Sources/Providers/Unblock/LMSourceBodian.m \
+	Sources/Providers/Unblock/LMSourceMigu.m \
 	Sources/Providers/Unblock/LMSourcePyNcmd.m \
 	Sources/Providers/Unblock/LMSourceKuwo.m \
 	Sources/Providers/Unblock/LMSourceKugou.m \

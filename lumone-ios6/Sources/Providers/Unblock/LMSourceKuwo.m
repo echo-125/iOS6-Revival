@@ -76,7 +76,9 @@
 						? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
 					stream = [stream stringByTrimmingCharactersInSet:
 						[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-					if ([stream length] == 0 || [stream rangeOfString:@"http"].location != 0) {
+					if ([stream length] == 0 ||
+						[stream rangeOfString:@"http"].location != 0 ||
+						[stream rangeOfString:@"/nf/resource/"].location != NSNotFound) {
 						if (completion) completion(nil, e);
 						return;
 					}

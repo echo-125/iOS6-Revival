@@ -1640,6 +1640,8 @@ static BOOL LMViewTreeContainsClass(UIView *root, Class cls) {
 	LMCheck(@"p5_reject_duration", ![LMUnblockAggregator isAcceptableCandidate:@"晴天" artist:@"周杰伦" duration:280000 expected:exp], @"duration");
 
 	NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+	[d setBool:NO forKey:@"lumone.source.bodian.enabled"];
+	[d setBool:NO forKey:@"lumone.source.migu.enabled"];
 	[d setBool:NO forKey:@"lumone.source.pyncmd.enabled"];
 	[d setBool:NO forKey:@"lumone.source.kuwo.enabled"];
 	[d setBool:NO forKey:@"lumone.source.kugou.enabled"];
@@ -1670,6 +1672,8 @@ static BOOL LMViewTreeContainsClass(UIView *root, Class cls) {
 	LMCheck(@"p5_aggregator_mock", (mr != nil && [mr.source isEqualToString:@"mock"]),
 		[NSString stringWithFormat:@"source=%@", mr.source ?: @"nil"]);
 
+	[d setBool:YES forKey:@"lumone.source.bodian.enabled"];
+	[d setBool:YES forKey:@"lumone.source.migu.enabled"];
 	[d setBool:YES forKey:@"lumone.source.pyncmd.enabled"];
 	[d setBool:YES forKey:@"lumone.source.kuwo.enabled"];
 	[d setBool:YES forKey:@"lumone.source.kugou.enabled"];
@@ -1979,6 +1983,102 @@ static BOOL LMViewTreeContainsClass(UIView *root, Class cls) {
 		(queueBefore != nil && indexBefore >= -1), @"queue readable");
 }
 
+- (void)testUnblockLive {
+	[[LMDiagnostics shared] log:@"=== unblock live verification ==="];
+	LMTrack *t1 = [[LMTrack alloc] init];
+	t1.provider = @"netease"; t1.providerTrackID = @"186016"; t1.trackId = 186016; t1.trackIdString = @"186016";
+	t1.name = @"晴天"; t1.artist = @"周杰伦"; t1.durationMs = 269000;
+	LMTrack *t2 = [[LMTrack alloc] init];
+	t2.provider = @"netease"; t2.providerTrackID = @"185709"; t2.trackId = 185709; t2.trackIdString = @"185709";
+	t2.name = @"稻香"; t2.artist = @"周杰伦"; t2.durationMs = 223000;
+	LMTrack *t3 = [[LMTrack alloc] init];
+	t3.provider = @"netease"; t3.providerTrackID = @"347230"; t3.trackId = 347230; t3.trackIdString = @"347230";
+	t3.name = @"海阔天空"; t3.artist = @"Beyond"; t3.durationMs = 324000;
+
+	// 1. Per-source diagnostic on 晴天
+	for (id<LMResourceSource> src in [[LMUnblockAggregator shared] allSources]) {
+		NSString *sid = src.sourceID ?: @"-";
+		__block BOOL done = NO;
+		__block LMPlaybackResource *got = nil;
+		__block NSError *gotErr = nil;
+		NSTimeInterval t0 = CFAbsoluteTimeGetCurrent();
+		[src resolveTrack:t1 completion:^(LMPlaybackResource *r, NSError *e) {
+			got = r;
+			gotErr = e;
+			done = YES;
+		}];
+		LMPumpUntilBool(&done, 12.0);
+		double ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
+		NSURL *u = got.urlString ? [NSURL URLWithString:got.urlString] : nil;
+		BOOL placeholder = (got.urlString && [got.urlString rangeOfString:@"/nf/resource/"].location != NSNotFound);
+		[[LMDiagnostics shared] log:@"UNBLOCK_SRC id=%@ enabled=%d ok=%d placeholder=%d br=%ld host=%@ ms=%.0f err=%@",
+			sid, src.isEnabled ? 1 : 0, (got != nil && !placeholder) ? 1 : 0,
+			placeholder ? 1 : 0, (long)got.bitrate, [u host] ?: @"-", ms, gotErr.localizedDescription ?: @"-"];
+		if ([sid isEqualToString:@"bodian"] || [sid isEqualToString:@"migu"]) {
+			LMCheck([NSString stringWithFormat:@"unblock_src_%@", sid],
+				(got != nil && !placeholder),
+				[NSString stringWithFormat:@"host=%@ br=%ld ms=%.0f", [u host] ?: @"-", (long)got.bitrate, ms]);
+		}
+	}
+
+	// 2. Aggregator resolution on 3 VIP tracks + real proxy/AVPlayer playback on 晴天
+	NSArray *targets = @[t1, t2, t3];
+	LMPlaybackResource *playRes = nil;
+	for (NSUInteger i = 0; i < [targets count]; i++) {
+		LMTrack *tr = [targets objectAtIndex:i];
+		__block BOOL done = NO;
+		__block LMPlaybackResource *got = nil;
+		NSTimeInterval t0 = CFAbsoluteTimeGetCurrent();
+		[[LMUnblockAggregator shared] resolveTrack:tr completion:^(LMPlaybackResource *r, NSError *e) {
+			(void)e;
+			got = r;
+			done = YES;
+		}];
+		LMPumpUntilBool(&done, 12.0);
+		double ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
+		NSURL *u = got.urlString ? [NSURL URLWithString:got.urlString] : nil;
+		BOOL ok = (got != nil && [got.urlString length] > 0 &&
+			[got.urlString rangeOfString:@"/nf/resource/"].location == NSNotFound);
+		LMCheck([NSString stringWithFormat:@"unblock_agg_%lu", (unsigned long)i],
+			ok,
+			[NSString stringWithFormat:@"%@ src=%@ br=%ld host=%@ ms=%.0f",
+				tr.name, got.source ?: @"nil", (long)got.bitrate, [u host] ?: @"-", ms]);
+		if (i == 0 && ok) playRes = got;
+	}
+
+	if (playRes != nil) {
+		[[LMAudioProxy shared] ensureRunning];
+		NSDictionary *reg = [[LMAudioProxy shared] registerURL:playRes.urlString
+			headers:playRes.requiredHeaders
+			trackId:t1.providerTrackID
+			contentType:(playRes.mime ?: @"audio/mpeg")];
+		NSString *localStr = [reg objectForKey:@"localURL"];
+		NSURL *localURL = localStr ? [NSURL URLWithString:localStr] : nil;
+		__block BOOL readyDone = NO;
+		__block BOOL readyOK = NO;
+		__block NSTimeInterval dur = 0;
+		__block NSError *readyErr = nil;
+		[[LMMediaEngine shared] loadURL:localURL autoPlay:YES
+			completion:^(BOOL ok, NSTimeInterval readyMs, NSError *error) {
+				(void)readyMs;
+				readyOK = ok;
+				readyErr = error;
+				dur = [[LMMediaEngine shared] duration];
+				readyDone = YES;
+			}];
+		LMPumpUntilBool(&readyDone, 20.0);
+		[self p3Pump:2.0];
+		if (dur <= 0) dur = [[LMMediaEngine shared] duration];
+		NSTimeInterval cur = [[LMMediaEngine shared] currentTime];
+		LMCheck(@"unblock_avplayer_ready",
+			(readyOK && dur > 120.0),
+			[NSString stringWithFormat:@"src=%@ dur=%.2f t=%.2f err=%@",
+				playRes.source ?: @"-", dur, cur, readyErr.localizedDescription ?: @"-"]);
+		[[LMMediaEngine shared] stop];
+		[[LMAudioProxy shared] invalidateAll];
+	}
+}
+
 - (void)runWithMode:(NSString *)mode root:(LMRootTabController *)root {
 	gChecks = 0;
 	gFailures = 0;
@@ -2027,9 +2127,11 @@ static BOOL LMViewTreeContainsClass(UIView *root, Class cls) {
 	} else if ([mode isEqualToString:@"p5"]) {
 		[self testP5Probe];
 		[self testP5Alarm];
+	} else if ([mode isEqualToString:@"unblock"]) {
+		[self testUnblockLive];
 	}
 
-	if (root != nil) {
+	if (root != nil && ![mode isEqualToString:@"unblock"]) {
 		[self testUIWithRoot:root];
 	}
 

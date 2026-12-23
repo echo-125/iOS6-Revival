@@ -102,9 +102,11 @@ enum {
 		@"note": @"官方 eapi，始终启用", @"kind": @"netease"}];
 	for (id<LMResourceSource> source in [[LMUnblockAggregator shared] allSources]) {
 		NSString *sid = source.sourceID ?: @"";
-		NSString *note = [sid isEqualToString:@"pyncmd"] ? @"第三方解锁源 · pyncmd"
+		NSString *note = [sid isEqualToString:@"bodian"] ? @"第三方解锁源 · 波点"
+			: ([sid isEqualToString:@"migu"] ? @"第三方解锁源 · 咪咕"
+			: ([sid isEqualToString:@"pyncmd"] ? @"第三方解锁源 · pyncmd"
 			: ([sid isEqualToString:@"kuwo"] ? @"第三方解锁源 · 酷我"
-			: ([sid isEqualToString:@"kugou"] ? @"第三方解锁源 · 酷狗" : @"第三方解锁源"));
+			: ([sid isEqualToString:@"kugou"] ? @"第三方解锁源 · 酷狗" : @"第三方解锁源"))));
 		[rows addObject:@{@"id": sid, @"name": source.displayName ?: sid,
 			@"note": note, @"kind": @"unblock"}];
 	}
@@ -170,9 +172,15 @@ enum {
 	cell.noteLabel.text = [NSString stringWithFormat:@"%@ · %@", statusText,
 		[source objectForKey:@"note"]];
 	cell.noteLabel.textColor = LMColorTextMuted();
-	NSString *key = [NSString stringWithFormat:@"lumone.source.%@.enabled", sid];
-	BOOL enabled = ([[NSUserDefaults standardUserDefaults] objectForKey:key] != nil)
-		? [[NSUserDefaults standardUserDefaults] boolForKey:key] : [sid isEqualToString:@"netease"];
+	BOOL enabled = [sid isEqualToString:@"netease"];
+	if (!enabled) {
+		for (id<LMResourceSource> s in [[LMUnblockAggregator shared] allSources]) {
+			if ([s.sourceID isEqualToString:sid]) {
+				enabled = s.isEnabled;
+				break;
+			}
+		}
+	}
 	cell.toggle.on = enabled;
 	cell.toggle.enabled = ![sid isEqualToString:@"netease"];
 	// The switch reports through this tag; it is stable per row and only read

@@ -179,11 +179,13 @@ static BOOL LMArtistsMatch(NSString *candidate, NSString *expected) {
 				if (resource != nil) {
 					NSString *u = resource.urlString ?: @"";
 					NSString *lu = [u lowercaseString];
-					// Lossless formats are rejected: AVFoundation on iOS 6 cannot
-					// decode them, and a flac URL here silently plays nothing.
+					// Lossless formats and Kuwo's 11 s placeholder clip are rejected:
+					// AVFoundation on iOS 6 cannot decode FLAC/OGG/APE, and
+					// /nf/resource/ is a spoken "please use Kuwo Music" clip.
 					if ([lu rangeOfString:@".flac"].location == NSNotFound &&
 						[lu rangeOfString:@".ogg"].location == NSNotFound &&
-						[lu rangeOfString:@".ape"].location == NSNotFound) {
+						[lu rangeOfString:@".ape"].location == NSNotFound &&
+						[lu rangeOfString:@"/nf/resource/"].location == NSNotFound) {
 						acceptable = YES;
 					}
 				}

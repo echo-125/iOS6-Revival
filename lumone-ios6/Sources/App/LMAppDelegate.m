@@ -8,6 +8,8 @@
 #import "LMProviderRegistry.h"
 #import "LMNetEaseProvider.h"
 #import "LMUnblockAggregator.h"
+#import "LMSourceBodian.h"
+#import "LMSourceMigu.h"
 #import "LMSourcePyNcmd.h"
 #import "LMSourceKuwo.h"
 #import "LMSourceKugou.h"
@@ -46,9 +48,11 @@
 
 	[[LMProviderRegistry shared] registerProvider:[LMNetEaseProvider shared]];
 	// Unlock sources (P5): enabled/priority read from NSUserDefaults.
-	[[LMUnblockAggregator shared] registerSource:[[LMSourcePyNcmd alloc] init]];
+	[[LMUnblockAggregator shared] registerSource:[[LMSourceBodian alloc] init]];
+	[[LMUnblockAggregator shared] registerSource:[[LMSourceMigu alloc] init]];
 	[[LMUnblockAggregator shared] registerSource:[[LMSourceKuwo alloc] init]];
 	[[LMUnblockAggregator shared] registerSource:[[LMSourceKugou alloc] init]];
+	[[LMUnblockAggregator shared] registerSource:[[LMSourcePyNcmd alloc] init]];
 	// Two independent network clients (control + media) are started here; their
 	// coexistence is the R06 check at runtime and in the self-test.
 	[[LMNetworkClient controlClient] start];
