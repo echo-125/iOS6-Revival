@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+@class LNKTask;
 @class LNKResponse;
 @class LNKMediaResponse;
 @class LNKMediaStream;
@@ -131,6 +132,12 @@
                    response:(LNKResponse **)outResponse
                       error:(NSError **)error
             usingLiveClient:(BOOL)useLiveClient;
+// Async variant returning an LNKTask so concurrent CDN probes can cancel losers.
+- (LNKTask *)fetchDataAsyncForURL:(NSString *)url
+                          headers:(NSDictionary *)headers
+                          timeout:(NSTimeInterval)timeout
+                  usingLiveClient:(BOOL)useLiveClient
+                       completion:(void (^)(NSData *data, LNKResponse *response, NSError *error))completion;
 
 // Media-client stream (segment pass-through for the live proxy).
 - (LNKMediaStream *)mediaStreamForURL:(NSString *)url

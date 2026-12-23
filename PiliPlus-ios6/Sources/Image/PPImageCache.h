@@ -1,5 +1,7 @@
 #import <UIKit/UIKit.h>
 
+@class LNKTask;
+
 @interface PPImageFetchResult : NSObject
 @property (nonatomic, copy, readonly) NSString *sourceURL;
 @property (nonatomic, copy, readonly) NSString *normalizedURL;
@@ -36,6 +38,14 @@
                                         height:(NSInteger)height
                                     forceReload:(BOOL)forceReload
                                          error:(NSError **)error;
+// Cancellable variant used by PPImageView so scrolling offscreen cancels the
+// underlying LNKTask instead of pinning a download queue slot.
+- (PPImageFetchResult *)fetchImageDataFromSourceURL:(NSString *)sourceURL
+                                              width:(NSInteger)width
+                                             height:(NSInteger)height
+                                        forceReload:(BOOL)forceReload
+                                        taskHandler:(void (^)(LNKTask *task))taskHandler
+                                              error:(NSError **)error;
 - (UIImage *)decodeImageResult:(PPImageFetchResult *)result width:(NSInteger)width height:(NSInteger)height;
 - (UIImage *)imageForURLString:(NSString *)urlString;
 // v1.3.1: low-priority prefetch (JSON arrival / scroll-ahead).

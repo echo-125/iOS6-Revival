@@ -450,35 +450,53 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     __weak PPVideoDetailViewController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         @autoreleasepool {
-            __block PPVideoViewInfo *view = nil;
-            __block NSArray *probed = nil;
+            PPVideoViewInfo *view = nil;
             if (parallel) {
-                dispatch_group_t group = dispatch_group_create();
-                dispatch_group_async(group, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-                    view = [[PPVideoAPI sharedAPI] viewInfoForBVID:bvid error:NULL];
+                dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                    NSArray *earlyProbed = [[PPVideoAPI sharedAPI] probePlayUrlsWithAid:initialAid bvid:bvid cid:initialCid qn:initialQN error:NULL];
 #ifdef ENABLE_AUTOTEST
-                    PPPerfTraceMark(@"view_done", [NSString stringWithFormat:@"ok=%d", view != nil ? 1 : 0]);
+                    PPPerfTraceMark(@"playurl_done", [NSString stringWithFormat:@"parallel=1 routes=%lu", (unsigned long)[earlyProbed count]]);
 #endif
+                    if ([earlyProbed count] == 0) return;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        PPVideoDetailViewController *ss = weakSelf;
+                        if (ss == nil || ![ss->_bvid isEqualToString:bvid]) return;
+                        if (ss->_selectedQN != initialQN) return;
+                        if (ss->_viewInfo != nil || ss->_loadingPlayback || ss->_currentRoute != nil) return;
+                        NSArray *ordered = [ss orderedPlayableRoutesFromProbed:earlyProbed];
+                        if ([ordered count] == 0) return;
+                        ss->_currentCid = initialCid;
+                        ss->_ended = NO;
+                        if ([[PPPreferences sharedPreferences] autoResume]) {
+                            ss->_cloudResumeApplied = NO;
+                            NSTimeInterval local = [[PPProgressStore sharedStore] resumePositionForBvid:bvid cid:initialCid];
+                            NSTimeInterval position = local;
+                            if (ss->_hasCloudProgress && ss->_cloudProgress > position) position = ss->_cloudProgress;
+                            ss->_pendingSeekTime = (position >= 3.0) ? position : 0.0;
+                            ss->_pendingSeekPending = (ss->_pendingSeekTime >= 3.0);
+                            ss->_autoPlayOnReady = YES;
+                        }
+                        ss->_routes = ordered;
+                        ss->_routeCursor = 0;
+                        ss->_loadingPlayback = NO;
+                        [ss tryNextRoute];
+                    });
                 });
-                dispatch_group_async(group, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-                    probed = [[PPVideoAPI sharedAPI] probePlayUrlsWithAid:initialAid bvid:bvid cid:initialCid qn:initialQN error:NULL];
-                });
-                dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
-#ifdef ENABLE_AUTOTEST
-                PPPerfTraceMark(@"playurl_done", [NSString stringWithFormat:@"parallel=1 routes=%lu", (unsigned long)[probed count]]);
-#endif
-            } else {
-                view = [[PPVideoAPI sharedAPI] viewInfoForBVID:bvid error:NULL];
-#ifdef ENABLE_AUTOTEST
-                PPPerfTraceMark(@"view_done", [NSString stringWithFormat:@"ok=%d", view != nil ? 1 : 0]);
-#endif
             }
+            view = [[PPVideoAPI sharedAPI] viewInfoForBVID:bvid error:NULL];
+#ifdef ENABLE_AUTOTEST
+            PPPerfTraceMark(@"view_done", [NSString stringWithFormat:@"ok=%d", view != nil ? 1 : 0]);
+#endif
             dispatch_async(dispatch_get_main_queue(), ^{
                 PPVideoDetailViewController *strongSelf = weakSelf;
-                if (strongSelf == nil) return;
+                if (strongSelf == nil || ![strongSelf->_bvid isEqualToString:bvid]) return;
                 if (view == nil) {
-                    strongSelf->_overlayTitleLabel.text = @"加载失败";
-                    [strongSelf->_statusHUD showErrorText:@"视频信息加载失败，点击重试"];
+                    if (strongSelf->_currentRoute == nil && !strongSelf->_loadingPlayback) {
+                        strongSelf->_overlayTitleLabel.text = @"加载失败";
+                        [strongSelf->_statusHUD showErrorText:@"视频信息加载失败，点击重试"];
+                    } else {
+                        strongSelf->_overlayTitleLabel.text = @"信息加载失败";
+                    }
                     return;
                 }
                 strongSelf->_viewInfo = view;
@@ -491,17 +509,14 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
                     }
                 }
                 strongSelf->_currentCid = [strongSelf currentPageCID];
-                if ([probed count] > 0 && strongSelf->_currentCid == initialCid && strongSelf->_selectedQN == initialQN) {
-                    strongSelf->_prefetchedPlayResults = probed;
-                    strongSelf->_prefetchedCID = initialCid;
-                    strongSelf->_prefetchedQN = initialQN;
-                }
                 strongSelf->_overlayTitleLabel.text = [strongSelf currentPageTitle];
                 [strongSelf applyPortraitLayoutForCurrentPage];
                 [strongSelf rebuildInfoContent];
                 [strongSelf updateSegmentTitles];
                 [strongSelf reloadComments];
-                [strongSelf startPlaybackForCurrentPageUsingResume:YES];
+                if (strongSelf->_currentRoute == nil && !strongSelf->_loadingPlayback) {
+                    [strongSelf startPlaybackForCurrentPageUsingResume:YES];
+                }
                 [strongSelf loadRelatedAndCloudAsync];
             });
         }
@@ -620,6 +635,21 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     };
 }
 
+- (NSArray *)orderedPlayableRoutesFromProbed:(NSArray *)probed {
+    NSMutableArray *ordered = [NSMutableArray array];
+    NSInteger routePref = [[PPPreferences sharedPreferences] routePreference];
+    NSArray *names = (routePref == 2) ? @[@"A", @"C", @"B"] : @[@"C", @"A", @"B"]; // 0/1 TV-first, 2 Web-first
+    for (NSString *name in names) {
+        for (PPVideoPlayRouteResult *r in probed) {
+            if ([r.routeName isEqualToString:name] && [[PPVideoAPI class] isPlayableRoute:r]) {
+                [ordered addObject:r];
+                break;
+            }
+        }
+    }
+    return [ordered copy];
+}
+
 - (void)startPlaybackForCurrentPageUsingResume:(BOOL)useResume {
     if (_viewInfo == nil || _loadingPlayback) return;
     _loadingPlayback = YES;
@@ -663,29 +693,31 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
 #ifdef ENABLE_AUTOTEST
     PPPerfTraceMark(prefetched != nil ? @"playurl_reuse" : @"playurl_start", [NSString stringWithFormat:@"qn=%ld cid=%lld", (long)qn, cid]);
 #endif
+    if (prefetched != nil) {
+        NSArray *ordered = [self orderedPlayableRoutesFromProbed:prefetched];
+        _routes = ordered;
+        _routeCursor = 0;
+        _loadingPlayback = NO;
+        PPDetailATLog(@"DETAIL_ROUTES count=%lu names=%@", (unsigned long)[ordered count], [[ordered valueForKey:@"routeName"] componentsJoinedByString:@","]);
+        if ([ordered count] == 0) {
+            [_statusHUD showErrorText:@"网络异常，点击重试"];
+            return;
+        }
+        [self tryNextRoute];
+        return;
+    }
     __weak PPVideoDetailViewController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         @autoreleasepool {
-            NSArray *probed = prefetched;
-            if (probed == nil) probed = [[PPVideoAPI sharedAPI] probePlayUrlsWithAid:aid bvid:bvid cid:cid qn:qn error:NULL];
+            NSArray *probed = [[PPVideoAPI sharedAPI] probePlayUrlsWithAid:aid bvid:bvid cid:cid qn:qn error:NULL];
 #ifdef ENABLE_AUTOTEST
             PPPerfTraceMark(@"playurl_done", [NSString stringWithFormat:@"routes=%lu", (unsigned long)[probed count]]);
 #endif
-            NSMutableArray *ordered = [NSMutableArray array];
-            NSInteger routePref = [[PPPreferences sharedPreferences] routePreference];
-            NSArray *names = (routePref == 2) ? @[@"A", @"C", @"B"] : @[@"C", @"A", @"B"]; // 0/1 TV-first, 2 Web-first
-            for (NSString *name in names) {
-                for (PPVideoPlayRouteResult *r in probed) {
-                    if ([r.routeName isEqualToString:name] && [[PPVideoAPI class] isPlayableRoute:r]) {
-                        [ordered addObject:r];
-                        break;
-                    }
-                }
-            }
             dispatch_async(dispatch_get_main_queue(), ^{
                 PPVideoDetailViewController *strongSelf = weakSelf;
                 if (strongSelf == nil) return;
-                strongSelf->_routes = [ordered copy];
+                NSArray *ordered = [strongSelf orderedPlayableRoutesFromProbed:probed];
+                strongSelf->_routes = ordered;
                 strongSelf->_routeCursor = 0;
                 strongSelf->_loadingPlayback = NO;
                 PPDetailATLog(@"DETAIL_ROUTES count=%lu names=%@", (unsigned long)[ordered count], [[ordered valueForKey:@"routeName"] componentsJoinedByString:@","]);
@@ -834,7 +866,11 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     }
     if ([prefetchCandidates count] > 0) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [[PPVideoAccelCache sharedCache] schedulePrefetchWithMediaKey:prefetchKey candidates:prefetchCandidates];
+            PPVideoDetailViewController *ss = weakSelf;
+            if (ss == nil || ss->_routeGeneration != generation) return;
+            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+                [[PPVideoAccelCache sharedCache] schedulePrefetchWithMediaKey:prefetchKey candidates:prefetchCandidates];
+            });
         });
     }
 }

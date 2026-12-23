@@ -2,6 +2,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import "PPImageCache.h"
 #import "PPTheme.h"
+#import "LegacyNetworkKit.h"
 
 static NSOperationQueue *PPImageViewDownloadQueue(void) {
     static NSOperationQueue *queue = nil;
@@ -30,6 +31,7 @@ static NSOperationQueue *PPImageViewDecodeQueue(void) {
     UIImageView *_brokenView;
     NSBlockOperation *_downloadOperation;
     NSBlockOperation *_decodeOperation;
+    LNKTask *_activeTask;
     NSUInteger _requestGeneration;
 }
 
@@ -59,18 +61,48 @@ static NSOperationQueue *PPImageViewDecodeQueue(void) {
 }
 
 - (void)dealloc {
+    LNKTask *task = nil;
+    @synchronized (self) {
+        task = _activeTask;
+        _activeTask = nil;
+    }
+    [task cancel];
     [_downloadOperation cancel];
     [_decodeOperation cancel];
 }
 
 - (void)cancelLoading {
     _requestGeneration += 1;
+    LNKTask *task = nil;
+    @synchronized (self) {
+        task = _activeTask;
+        _activeTask = nil;
+    }
+    [task cancel];
     [_downloadOperation cancel];
     [_decodeOperation cancel];
     _downloadOperation = nil;
     _decodeOperation = nil;
     _requestedURLString = @"";
     if (self.onLoadingStateChanged) self.onLoadingStateChanged(NO);
+}
+
+- (void)attachTask:(LNKTask *)task forGeneration:(NSUInteger)generation {
+    BOOL shouldCancel = NO;
+    @synchronized (self) {
+        if (generation != _requestGeneration) {
+            shouldCancel = YES;
+        } else {
+            _activeTask = task;
+        }
+    }
+    if (shouldCancel) [task cancel];
+}
+
+- (void)clearTaskForGeneration:(NSUInteger)generation {
+    @synchronized (self) {
+        if (generation == _requestGeneration) _activeTask = nil;
+    }
 }
 
 - (void)setImageURLString:(NSString *)urlString width:(NSInteger)width height:(NSInteger)height {
@@ -112,7 +144,15 @@ static NSOperationQueue *PPImageViewDecodeQueue(void) {
                 [cache waitForInFlightURL:normalizedKey timeout:10.0 cancelled:^BOOL{ return weakDownload.isCancelled; }];
             }
             if (weakDownload.isCancelled) { if (owner) [cache endInFlightForNormalizedURL:normalizedKey]; return; }
-            PPImageFetchResult *result = [cache fetchImageDataFromSourceURL:expected width:width height:height forceReload:NO error:NULL];
+            PPImageFetchResult *result = [cache fetchImageDataFromSourceURL:expected width:width height:height forceReload:NO taskHandler:^(LNKTask *task) {
+                PPImageView *ss = weakSelf;
+                if (ss != nil) [ss attachTask:task forGeneration:generation];
+                else [task cancel];
+            } error:NULL];
+            {
+                PPImageView *ss = weakSelf;
+                if (ss != nil) [ss clearTaskForGeneration:generation];
+            }
             if (result == nil) { if (owner) [cache endInFlightForNormalizedURL:normalizedKey]; }
             if (weakDownload.isCancelled || result == nil) return;
             if (result.image != nil) {
@@ -133,7 +173,10 @@ static NSOperationQueue *PPImageViewDecodeQueue(void) {
             __weak NSBlockOperation *weakDecode = nil;
             NSBlockOperation *decode = [NSBlockOperation blockOperationWithBlock:^{
                 @autoreleasepool {
-                    if (weakDecode.isCancelled || weakDownload.isCancelled) return;
+                    if (weakDecode.isCancelled || weakDownload.isCancelled) {
+                        if (owner) [cache endInFlightForNormalizedURL:normalizedKey];
+                        return;
+                    }
                     UIImage *image = [cache decodeImageResult:result width:width height:height];
                     if (owner) [cache endInFlightForNormalizedURL:normalizedKey];
                     if (weakDecode.isCancelled || weakDownload.isCancelled) return;
@@ -205,22 +248,79 @@ static NSOperationQueue *PPImageViewDecodeQueue(void) {
     NSBlockOperation *operation = [NSBlockOperation blockOperationWithBlock:^{
         @autoreleasepool {
             if (weakOperation.isCancelled) return;
-            UIImage *avatar = [cache avatarImageForURLString:expected diameter:wantedDiameter];
-            if (weakOperation.isCancelled) return;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                PPImageView *strongSelf = weakSelf;
-                if (strongSelf == nil || generation != strongSelf->_requestGeneration || strongSelf.avatarDiameter != wantedDiameter || ![strongSelf.requestedURLString isEqualToString:expected]) return;
-                strongSelf->_downloadOperation = nil;
-                if (avatar == nil) {
-                    strongSelf->_placeholderView.hidden = YES;
-                    strongSelf->_brokenView.hidden = NO;
-                } else {
-                    strongSelf.image = avatar;
+            BOOL owner = [cache beginInFlightForNormalizedURL:normalized];
+            if (!owner) {
+                [cache waitForInFlightURL:normalized timeout:10.0 cancelled:^BOOL{ return weakOperation.isCancelled; }];
+            }
+            if (weakOperation.isCancelled) {
+                if (owner) [cache endInFlightForNormalizedURL:normalized];
+                return;
+            }
+            UIImage *cachedRound = [cache circularAvatarForURLString:normalized diameter:wantedDiameter];
+            if (cachedRound != nil) {
+                if (owner) [cache endInFlightForNormalizedURL:normalized];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    PPImageView *strongSelf = weakSelf;
+                    if (strongSelf == nil || generation != strongSelf->_requestGeneration || strongSelf.avatarDiameter != wantedDiameter || ![strongSelf.requestedURLString isEqualToString:expected]) return;
+                    strongSelf->_downloadOperation = nil;
+                    strongSelf->_decodeOperation = nil;
+                    strongSelf.image = cachedRound;
                     strongSelf->_placeholderView.hidden = YES;
                     strongSelf->_brokenView.hidden = YES;
+                    if (strongSelf.onLoadingStateChanged) strongSelf.onLoadingStateChanged(NO);
+                });
+                return;
+            }
+            PPImageFetchResult *result = [cache fetchImageDataFromSourceURL:expected width:fetchSide height:fetchSide forceReload:NO taskHandler:^(LNKTask *task) {
+                PPImageView *ss = weakSelf;
+                if (ss != nil) [ss attachTask:task forGeneration:generation];
+                else [task cancel];
+            } error:NULL];
+            {
+                PPImageView *ss = weakSelf;
+                if (ss != nil) [ss clearTaskForGeneration:generation];
+            }
+            if (weakOperation.isCancelled || result == nil) {
+                if (owner) [cache endInFlightForNormalizedURL:normalized];
+                return;
+            }
+            __weak NSBlockOperation *weakDecode = nil;
+            NSBlockOperation *decode = [NSBlockOperation blockOperationWithBlock:^{
+                @autoreleasepool {
+                    if (weakDecode.isCancelled || weakOperation.isCancelled) {
+                        if (owner) [cache endInFlightForNormalizedURL:normalized];
+                        return;
+                    }
+                    UIImage *source = result.image ?: [cache decodeImageResult:result width:fetchSide height:fetchSide];
+                    if (owner) [cache endInFlightForNormalizedURL:normalized];
+                    UIImage *avatar = source != nil ? [cache circularAvatarForURLString:normalized diameter:wantedDiameter] : nil;
+                    if (weakDecode.isCancelled || weakOperation.isCancelled) return;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        PPImageView *strongSelf = weakSelf;
+                        if (strongSelf == nil || generation != strongSelf->_requestGeneration || strongSelf.avatarDiameter != wantedDiameter || ![strongSelf.requestedURLString isEqualToString:expected]) return;
+                        strongSelf->_downloadOperation = nil;
+                        strongSelf->_decodeOperation = nil;
+                        if (avatar == nil) {
+                            strongSelf->_placeholderView.hidden = YES;
+                            strongSelf->_brokenView.hidden = NO;
+                        } else {
+                            strongSelf.image = avatar;
+                            strongSelf->_placeholderView.hidden = YES;
+                            strongSelf->_brokenView.hidden = YES;
+                        }
+                        if (strongSelf.onLoadingStateChanged) strongSelf.onLoadingStateChanged(NO);
+                    });
                 }
-                if (strongSelf.onLoadingStateChanged) strongSelf.onLoadingStateChanged(NO);
+            }];
+            decode.queuePriority = NSOperationQueuePriorityVeryHigh;
+            weakDecode = decode;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                PPImageView *strongSelf = weakSelf;
+                if (strongSelf != nil && generation == strongSelf->_requestGeneration && !weakOperation.isCancelled) {
+                    strongSelf->_decodeOperation = decode;
+                }
             });
+            [PPImageViewDecodeQueue() addOperation:decode];
         }
     }];
     operation.queuePriority = NSOperationQueuePriorityVeryHigh;

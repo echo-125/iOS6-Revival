@@ -49,6 +49,7 @@ static BOOL PPWaitForSemaphore(dispatch_semaphore_t semaphore, NSTimeInterval ti
     LNKClient *_controlClient;
     LNKClient *_mediaClient;
     LNKClient *_liveClient;
+    LNKClient *_imageClient;
 }
 @end
 
@@ -78,9 +79,33 @@ static BOOL PPWaitForSemaphore(dispatch_semaphore_t semaphore, NSTimeInterval ti
 - (NSString *)caBundlePath { return _caBundlePath; }
 - (LNKClient *)controlClient { [self prepare]; return _controlClient; }
 - (LNKClient *)mediaClient { [self prepare]; return _mediaClient; }
-- (LNKClient *)liveClient { [self prepare]; return _liveClient; }
 - (BOOL)liveClientEnabled {
     return ![[NSFileManager defaultManager] fileExistsAtPath:@"/var/mobile/piliplus_liveclient.off"];
+}
+- (LNKClient *)liveClient {
+    [self prepare];
+    if (!self.liveClientEnabled) return _mediaClient;
+    @synchronized (self) {
+        if (_liveClient == nil) {
+            _liveClient = [LNKClient clientWithCABundlePath:_caBundlePath];
+            [_liveClient start];
+        }
+        return _liveClient;
+    }
+}
+- (BOOL)imageClientEnabled {
+    return ![[NSFileManager defaultManager] fileExistsAtPath:@"/var/mobile/piliplus_imageclient.off"];
+}
+- (LNKClient *)imageClient {
+    [self prepare];
+    if (!self.imageClientEnabled) return _controlClient;
+    @synchronized (self) {
+        if (_imageClient == nil) {
+            _imageClient = [LNKClient clientWithCABundlePath:_caBundlePath];
+            [_imageClient start];
+        }
+        return _imageClient;
+    }
 }
 
 - (void)prepare {
@@ -100,12 +125,12 @@ static BOOL PPWaitForSemaphore(dispatch_semaphore_t semaphore, NSTimeInterval ti
 
         _controlClient = [LNKClient clientWithCABundlePath:_caBundlePath];
         _mediaClient = [LNKClient clientWithCABundlePath:_caBundlePath];
-        _liveClient = [LNKClient clientWithCABundlePath:_caBundlePath];
+        // _liveClient and _imageClient start lazily on first use so unused paths
+        // do not keep idle curl_multi threads running.
         [LNKClient setLogEnabled:[[NSFileManager defaultManager] fileExistsAtPath:@"/var/mobile/LNK.timing.on"]]; // timing log gated by marker file (no creds)
         [_controlClient start];
         [_mediaClient start];
-        [_liveClient start];
-        _legacyNetworkKitLinked = (_controlClient != nil && _mediaClient != nil && _liveClient != nil);
+        _legacyNetworkKitLinked = (_controlClient != nil && _mediaClient != nil);
         _prepared = YES;
     }
 }
@@ -400,31 +425,44 @@ static BOOL PPWaitForSemaphore(dispatch_semaphore_t semaphore, NSTimeInterval ti
     return resultJSON;
 }
 
+- (LNKTask *)GETDataURL:(NSString *)url
+                headers:(NSDictionary *)headers
+                timeout:(NSTimeInterval)timeout
+       usingImageClient:(BOOL)useImageClient
+             completion:(void (^)(NSData *data, NSInteger statusCode, NSDictionary *responseHeaders, NSError *error))completion {
+    [self prepare];
+    LNKRequest *request = [LNKRequest requestWithURL:url];
+    request.timeout = timeout > 0.0 ? timeout : 30.0;
+    request.connectTimeout = 10.0;
+    for (NSString *name in headers) {
+        id value = [headers objectForKey:name];
+        if ([value isKindOfClass:[NSString class]]) [request setHeader:value forName:name];
+    }
+    LNKClient *client = useImageClient ? [self imageClient] : _controlClient;
+    return [client sendRequest:request completion:^(LNKResponse *response, NSData *data, NSError *transportError) {
+        if (!useImageClient) [self applyResponseCookies:response URL:url];
+        if (completion) {
+            completion([data copy], response ? response.statusCode : -1, [response.headers copy], PPSanitizedTransportError(transportError));
+        }
+    }];
+}
+
 - (NSData *)GETDataSynchronousURL:(NSString *)url
                           headers:(NSDictionary *)headers
                           timeout:(NSTimeInterval)timeout
                        statusCode:(NSInteger *)statusCode
                   responseHeaders:(NSDictionary **)responseHeaders
                             error:(NSError **)error {
-    [self prepare];
-    LNKRequest *request = [LNKRequest requestWithURL:url];
-    request.timeout = timeout > 0.0 ? timeout : 30.0;
-    request.connectTimeout = 15.0;
-    for (NSString *name in headers) {
-        id value = [headers objectForKey:name];
-        if ([value isKindOfClass:[NSString class]]) [request setHeader:value forName:name];
-    }
     dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
     __block NSData *resultData = nil;
     __block NSInteger resultStatus = -1;
     __block NSDictionary *resultHeaders = nil;
     __block NSError *resultError = nil;
-    [_controlClient sendRequest:request completion:^(LNKResponse *response, NSData *data, NSError *transportError) {
-        [self applyResponseCookies:response URL:url];
-        resultData = [data copy];
-        resultStatus = response ? response.statusCode : -1;
-        resultHeaders = [response.headers copy];
-        resultError = PPSanitizedTransportError(transportError);
+    [self GETDataURL:url headers:headers timeout:timeout usingImageClient:NO completion:^(NSData *data, NSInteger status, NSDictionary *respHeaders, NSError *transportError) {
+        resultData = data;
+        resultStatus = status;
+        resultHeaders = respHeaders;
+        resultError = transportError;
         dispatch_semaphore_signal(semaphore);
     }];
     BOOL finished = PPWaitForSemaphore(semaphore, (timeout > 0.0 ? timeout : 30.0) + 5.0);

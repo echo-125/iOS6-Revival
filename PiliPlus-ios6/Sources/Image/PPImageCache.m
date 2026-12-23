@@ -2,6 +2,7 @@
 #import "PPAPIConstants.h"
 #import "PPNetworkClient.h"
 #import "PPQueryCodec.h"
+#import "LegacyNetworkKit.h"
 #import <ImageIO/ImageIO.h>
 
 static UIImage *PPImageDecodeBitmap(NSData *data, NSInteger width, NSInteger height) {
@@ -79,6 +80,8 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     NSMutableDictionary *_inFlightConditions;   // v1.4.1: url -> NSCondition (no busy polling)
     NSTimeInterval _lastDiskEvictAt;
     NSUInteger _prefetchGeneration;
+    NSUInteger _diskGeneration;
+    dispatch_queue_t _diskIOQueue;
 }
 - (NSString *)imageCacheDirectory;
 - (void)storeImage:(UIImage *)image cost:(NSUInteger)cost forURLString:(NSString *)urlString;
@@ -125,9 +128,12 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
         _avatarMemoryCache = [[NSMutableDictionary alloc] init];
         _prefetchKeys = [[NSMutableSet alloc] init];
         _inFlightKeys = [[NSMutableSet alloc] init];
-    _inFlightConditions = [[NSMutableDictionary alloc] init];
-    _lastDiskEvictAt = 0.0;
+        _inFlightConditions = [[NSMutableDictionary alloc] init];
+        _lastDiskEvictAt = 0.0;
         _prefetchGeneration = 1;
+        _diskGeneration = 1;
+        _diskIOQueue = dispatch_queue_create("com.piliplus.ios6.imagediskio", DISPATCH_QUEUE_SERIAL);
+        dispatch_set_target_queue(_diskIOQueue, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0));
         // v1.3.1: aggressive RAM pool (real decoded bitmap bytes). 48 MB holds
         // roughly 250-300 Retina covers/avatars on the 512 MB device.
         _maxMemoryBytes = 48 * 1024 * 1024;
@@ -163,15 +169,19 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
 }
 
 - (void)evictDiskCacheIfNeeded {
+    NSTimeInterval now = CFAbsoluteTimeGetCurrent();
+    unsigned long long limit = 0;
+    [_lock lock];
+    if (now - _lastDiskEvictAt < 2.0) {
+        [_lock unlock];
+        return;
+    }
+    _lastDiskEvictAt = now;
+    limit = _maxDiskBytes > 0 ? _maxDiskBytes : 128ULL * 1024ULL * 1024ULL;
+    [_lock unlock];
     NSString *directory = [self imageCacheDirectory];
-    unsigned long long limit = _maxDiskBytes > 0 ? _maxDiskBytes : 128ULL * 1024ULL * 1024ULL;
     unsigned long long usage = [self currentDiskUsageBytes];
     if (usage <= limit) return;
-    // v1.4.1 (review P2-13): while a burst of writes keeps us over the limit,
-    // do not rescan the directory for every single image.
-    NSTimeInterval now = CFAbsoluteTimeGetCurrent();
-    if (now - _lastDiskEvictAt < 2.0) return;
-    _lastDiskEvictAt = now;
     NSFileManager *fm = [NSFileManager defaultManager];
     NSMutableArray *files = [NSMutableArray array];
     for (NSString *name in [fm contentsOfDirectoryAtPath:directory error:NULL]) {
@@ -255,6 +265,15 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
                                         height:(NSInteger)height
                                     forceReload:(BOOL)forceReload
                                          error:(NSError **)error {
+    return [self fetchImageDataFromSourceURL:sourceURL width:width height:height forceReload:forceReload taskHandler:NULL error:error];
+}
+
+- (PPImageFetchResult *)fetchImageDataFromSourceURL:(NSString *)sourceURL
+                                              width:(NSInteger)width
+                                             height:(NSInteger)height
+                                        forceReload:(BOOL)forceReload
+                                        taskHandler:(void (^)(LNKTask *task))taskHandler
+                                              error:(NSError **)error {
     NSString *normalized = [[self class] normalizedJPEGURLString:sourceURL width:width height:height];
     if ([normalized length] == 0) {
         if (error != NULL) *error = [NSError errorWithDomain:@"com.piliplus.ios6.image" code:1 userInfo:@{NSLocalizedDescriptionKey: @"invalid image URL"}];
@@ -291,10 +310,24 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
         @"Accept": @"image/jpeg,image/*;q=0.8",
         @"Accept-Encoding": @"identity"
     };
-    NSInteger status = -1;
-    NSDictionary *responseHeaders = nil;
-    NSError *requestError = nil;
-    NSData *data = [[PPNetworkClient sharedClient] GETDataSynchronousURL:normalized headers:headers timeout:30.0 statusCode:&status responseHeaders:&responseHeaders error:&requestError];
+    dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+    __block NSData *data = nil;
+    __block NSInteger status = -1;
+    __block NSDictionary *responseHeaders = nil;
+    __block NSError *requestError = nil;
+    LNKTask *task = [[PPNetworkClient sharedClient] GETDataURL:normalized headers:headers timeout:30.0 usingImageClient:YES completion:^(NSData *respData, NSInteger respStatus, NSDictionary *respHeaders, NSError *respError) {
+        data = respData;
+        status = respStatus;
+        responseHeaders = respHeaders;
+        requestError = respError;
+        dispatch_semaphore_signal(semaphore);
+    }];
+    if (taskHandler != NULL && task != nil) taskHandler(task);
+    long waitResult = dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(32.0 * NSEC_PER_SEC)));
+    if (waitResult != 0 && task != nil) {
+        [task cancel];
+        if (requestError == nil) requestError = [NSError errorWithDomain:@"com.piliplus.ios6.image" code:-1001 userInfo:@{NSLocalizedDescriptionKey: @"image download timed out"}];
+    }
     result.httpStatus = status;
     result.contentType = PPImageHeaderValue(responseHeaders, @"Content-Type") ?: @"";
     result.byteLength = [data length];
@@ -320,17 +353,33 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     result.image = image;
     if (image == nil) return nil;
     NSString *normalized = result.normalizedURL;
+    if ([normalized length] > 0) [self storeImage:image cost:0 forURLString:normalized];
     if (result.needsDiskStore && [normalized length] > 0) {
         NSString *directory = [self imageCacheDirectory];
-        if ([directory length] > 0) {
-            [[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];
-            NSString *diskPath = [self diskCachePathForURLString:normalized];
-            if ([diskPath length] > 0) [raw writeToFile:diskPath atomically:YES];
-            [self evictDiskCacheIfNeeded];
-        }
+        NSString *diskPath = [self diskCachePathForURLString:normalized];
+        NSData *diskPayload = raw;
         result.needsDiskStore = NO;
+        if ([directory length] > 0 && [diskPath length] > 0) {
+            [_lock lock];
+            NSUInteger diskGen = _diskGeneration;
+            [_lock unlock];
+            __weak PPImageCache *weakSelf = self;
+            dispatch_async(_diskIOQueue, ^{
+                @autoreleasepool {
+                    PPImageCache *ss = weakSelf;
+                    if (ss == nil) return;
+                    [ss->_lock lock];
+                    BOOL stale = (diskGen != ss->_diskGeneration);
+                    [ss->_lock unlock];
+                    if (stale) return;
+                    NSFileManager *fm = [NSFileManager defaultManager];
+                    [fm createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];
+                    [diskPayload writeToFile:diskPath atomically:YES];
+                    [ss evictDiskCacheIfNeeded];
+                }
+            });
+        }
     }
-    if ([normalized length] > 0) [self storeImage:image cost:0 forURLString:normalized];
     return image;
 }
 
@@ -350,7 +399,23 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     }
     if (result.diskCacheHit) {
         NSString *diskPath = [self diskCachePathForURLString:result.normalizedURL];
-        if (diskPath != nil) (void)[[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: [NSDate date]} ofItemAtPath:diskPath error:NULL];
+        if (diskPath != nil) {
+            [_lock lock];
+            NSUInteger diskGen = _diskGeneration;
+            [_lock unlock];
+            __weak PPImageCache *weakSelf = self;
+            dispatch_async(_diskIOQueue, ^{
+                @autoreleasepool {
+                    PPImageCache *ss = weakSelf;
+                    if (ss == nil) return;
+                    [ss->_lock lock];
+                    BOOL stale = (diskGen != ss->_diskGeneration);
+                    [ss->_lock unlock];
+                    if (stale) return;
+                    (void)[[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: [NSDate date]} ofItemAtPath:diskPath error:NULL];
+                }
+            });
+        }
     }
     return result;
 }
@@ -409,17 +474,30 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
     if ([normalizedURL length] == 0) return;
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
     while (YES) {
-        BOOL imageInMemory = NO;
+        if (isCancelled != NULL && isCancelled()) return;
+        if ([deadline timeIntervalSinceNow] <= 0.0) return;
         [_lock lock];
         NSCondition *condition = [_inFlightConditions objectForKey:normalizedURL];
         BOOL inFlight = [_inFlightKeys containsObject:normalizedURL];
-        imageInMemory = ([_memoryCache objectForKey:normalizedURL] != nil);
+        BOOL imageInMemory = ([_memoryCache objectForKey:normalizedURL] != nil);
         [_lock unlock];
         if (condition == nil || !inFlight || imageInMemory) return;
-        if (isCancelled != NULL && isCancelled()) return;
-        if ([deadline timeIntervalSinceNow] <= 0.0) return;
+        // Lock order is strictly condition -> _lock (endInFlight/cancelPrefetches
+        // always release _lock before locking condition), so re-checking state
+        // under both eliminates lost wakeups without risking deadlock.
         [condition lock];
-        [condition waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.25]];
+        [_lock lock];
+        BOOL stillWaiting = ([_inFlightConditions objectForKey:normalizedURL] == condition &&
+                             [_inFlightKeys containsObject:normalizedURL] &&
+                             [_memoryCache objectForKey:normalizedURL] == nil);
+        [_lock unlock];
+        if (!stillWaiting || (isCancelled != NULL && isCancelled())) {
+            [condition unlock];
+            return;
+        }
+        NSDate *step = [NSDate dateWithTimeIntervalSinceNow:0.25];
+        if ([step compare:deadline] == NSOrderedDescending) step = deadline;
+        [condition waitUntilDate:step];
         [condition unlock];
     }
 }
@@ -594,11 +672,28 @@ static NSString *PPImageHeaderValue(NSDictionary *headers, NSString *name) {
 
 - (void)clearDiskCache {
     NSString *directory = [self imageCacheDirectory];
-    if ([directory length] > 0) [[NSFileManager defaultManager] removeItemAtPath:directory error:NULL];
+    [_lock lock];
+    _diskGeneration += 1;
+    _lastDiskEvictAt = 0.0;
+    [_lock unlock];
+    if ([directory length] > 0) {
+        dispatch_async(_diskIOQueue, ^{
+            @autoreleasepool {
+                [[NSFileManager defaultManager] removeItemAtPath:directory error:NULL];
+            }
+        });
+    }
 }
 - (void)setMaxDiskBytes:(unsigned long long)maxDiskBytes {
+    [_lock lock];
     _maxDiskBytes = maxDiskBytes;
-    [self evictDiskCacheIfNeeded];
+    _lastDiskEvictAt = 0.0;
+    [_lock unlock];
+    dispatch_async(_diskIOQueue, ^{
+        @autoreleasepool {
+            [self evictDiskCacheIfNeeded];
+        }
+    });
 }
 
 @end

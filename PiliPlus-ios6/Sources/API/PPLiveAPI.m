@@ -657,32 +657,45 @@ static NSString *PPLiveBuildURL(NSString *host, NSString *base, NSString *extra)
     return [self fetchDataForURL:url headers:headers timeout:timeout response:outResponse error:error usingLiveClient:YES];
 }
 
-- (NSData *)fetchDataForURL:(NSString *)url headers:(NSDictionary *)headers timeout:(NSTimeInterval)timeout response:(LNKResponse **)outResponse error:(NSError **)error usingLiveClient:(BOOL)useLiveClient {
+- (LNKTask *)fetchDataAsyncForURL:(NSString *)url
+                          headers:(NSDictionary *)headers
+                          timeout:(NSTimeInterval)timeout
+                  usingLiveClient:(BOOL)useLiveClient
+                       completion:(void (^)(NSData *data, LNKResponse *response, NSError *error))completion {
     if ([url length] == 0) {
-        if (error != NULL) *error = [NSError errorWithDomain:@"PPLiveAPI" code:-1 userInfo:@{NSLocalizedDescriptionKey: @"empty URL"}];
+        if (completion) {
+            completion(nil, nil, [NSError errorWithDomain:@"PPLiveAPI" code:-1 userInfo:@{NSLocalizedDescriptionKey: @"empty URL"}]);
+        }
         return nil;
     }
     [[PPNetworkClient sharedClient] prepare];
     NSTimeInterval limit = timeout > 0.0 ? timeout : 15.0;
     LNKRequest *request = [LNKRequest requestWithURL:url];
     request.timeout = limit;
-    request.connectTimeout = 10.0;
+    request.connectTimeout = (limit < 3.0) ? limit : 3.0;
     for (NSString *name in headers) {
         id value = [headers objectForKey:name];
         if ([value isKindOfClass:[NSString class]]) [request setHeader:value forName:name];
     }
+    PPNetworkClient *client = [PPNetworkClient sharedClient];
+    LNKClient *lnk = (useLiveClient && client.liveClientEnabled && client.liveClient != nil) ? client.liveClient : client.mediaClient;
+    return [lnk sendRequest:request completion:^(LNKResponse *response, NSData *data, NSError *transportError) {
+        if (completion) completion([data copy], response, transportError);
+    }];
+}
+
+- (NSData *)fetchDataForURL:(NSString *)url headers:(NSDictionary *)headers timeout:(NSTimeInterval)timeout response:(LNKResponse **)outResponse error:(NSError **)error usingLiveClient:(BOOL)useLiveClient {
+    if ([url length] == 0) {
+        if (error != NULL) *error = [NSError errorWithDomain:@"PPLiveAPI" code:-1 userInfo:@{NSLocalizedDescriptionKey: @"empty URL"}];
+        return nil;
+    }
+    NSTimeInterval limit = timeout > 0.0 ? timeout : 15.0;
     dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
     __block NSData *resultData = nil;
     __block LNKResponse *resultResponse = nil;
     __block NSError *resultError = nil;
-    // Use the media client (not the control client): the control client is shared
-    // with image/cover downloads and API traffic, and a busy control queue made
-    // the first live playlist wait ~10 s in the UI flow. The media client only
-    // carries live playlists/segments (and nothing from the VOD cache).
-    PPNetworkClient *client = [PPNetworkClient sharedClient];
-    LNKClient *lnk = (useLiveClient && client.liveClientEnabled && client.liveClient != nil) ? client.liveClient : client.mediaClient;
-    LNKTask *task = [lnk sendRequest:request completion:^(LNKResponse *response, NSData *data, NSError *transportError) {
-        resultData = [data copy];
+    LNKTask *task = [self fetchDataAsyncForURL:url headers:headers timeout:limit usingLiveClient:useLiveClient completion:^(NSData *data, LNKResponse *response, NSError *transportError) {
+        resultData = data;
         resultResponse = response;
         resultError = transportError;
         dispatch_semaphore_signal(semaphore);
@@ -690,7 +703,7 @@ static NSString *PPLiveBuildURL(NSString *host, NSString *base, NSString *extra)
     long long waited = 0;
     while (dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC)) != 0) {
         waited += 100;
-        if (waited > (long long)((limit + 6.0) * 1000.0)) {
+        if (waited > (long long)((limit + 1.5) * 1000.0)) {
             [task cancel];
             if (resultError == nil) resultError = [NSError errorWithDomain:@"PPLiveAPI" code:-1001 userInfo:@{NSLocalizedDescriptionKey: @"live fetch timed out"}];
             break;

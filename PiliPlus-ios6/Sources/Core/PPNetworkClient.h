@@ -30,6 +30,11 @@ typedef void (^PPNetworkMediaCompleteBlock)(NSError *error);
 // A/B switch: <c>/var/mobile/piliplus_liveclient.off</c> forces the shared media
 // client (measurement + rollback), anything else keeps the isolated client.
 @property (nonatomic, assign, readonly) BOOL liveClientEnabled;
+// Dedicated lazy-started client for cover/avatar image downloads so control-plane
+// API JSON (viewInfo/playurl/playInfo) never queues behind 10 concurrent images.
+// A/B switch: <c>/var/mobile/piliplus_imageclient.off</c> falls back to controlClient.
+@property (nonatomic, strong, readonly) LNKClient *imageClient;
+@property (nonatomic, assign, readonly) BOOL imageClientEnabled;
 
 + (instancetype)sharedClient;
 - (void)prepare;
@@ -90,6 +95,12 @@ typedef void (^PPNetworkMediaCompleteBlock)(NSError *error);
                        statusCode:(NSInteger *)statusCode
                   responseHeaders:(NSDictionary **)responseHeaders
                             error:(NSError **)error;
+
+- (LNKTask *)GETDataURL:(NSString *)url
+                headers:(NSDictionary *)headers
+                timeout:(NSTimeInterval)timeout
+       usingImageClient:(BOOL)useImageClient
+             completion:(void (^)(NSData *data, NSInteger statusCode, NSDictionary *responseHeaders, NSError *error))completion;
 
 - (LNKMediaStream *)mediaStreamRequestWithURL:(NSString *)url
                                       method:(NSString *)method

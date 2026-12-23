@@ -13,8 +13,9 @@ static const NSUInteger PPVideoMaxServeBytes = 2 * 1024 * 1024;
 static const unsigned long long PPVideoRAMMaxBytes = 24ULL * 1024ULL * 1024ULL;
 static const unsigned long long PPVideoRAMPerKeyIngestMax = 4ULL * 1024ULL * 1024ULL;
 static const NSUInteger PPVideoPrefetchBytes = 2 * 1024 * 1024;
-// Orphan *.part cleanup cadence (store calls) and age threshold.
-static const NSUInteger PPVideoSweepEveryNStores = 8;
+// Orphan *.part cleanup cadence (store calls), minimum interval, and age threshold.
+static const NSUInteger PPVideoSweepEveryNStores = 64;
+static const NSTimeInterval PPVideoSweepMinInterval = 30.0;
 static const NSTimeInterval PPVideoOrphanPartMaxAge = 600.0;
 
 static void *PPVideoCacheIOQueueKey = &PPVideoCacheIOQueueKey;
@@ -41,13 +42,17 @@ static void *PPVideoCacheIOQueueKey = &PPVideoCacheIOQueueKey;
     NSMutableDictionary *_ramTotals;
     NSMutableDictionary *_ramHeads;
     NSMutableDictionary *_ramHeadStarts;
+    NSMutableDictionary *_ramHeadOffsets;
     NSMutableDictionary *_ramIngested;
+    NSMutableDictionary *_hashCache;
     NSUInteger _ramHitCount;
     unsigned long long _prefetchEpoch;
+    NSTimeInterval _lastSweepAt;
     // ---- immutable ----
     NSString *_directory;
-    // ---- I/O queue only ----
+    // ---- I/O queues ----
     dispatch_queue_t _ioQueue;
+    dispatch_queue_t _readIOQueue;
     NSUInteger _storeCounter;
 }
 @end
@@ -83,12 +88,16 @@ static void *PPVideoCacheIOQueueKey = &PPVideoCacheIOQueueKey;
         _ramTotals = [[NSMutableDictionary alloc] init];
         _ramHeads = [[NSMutableDictionary alloc] init];
         _ramHeadStarts = [[NSMutableDictionary alloc] init];
+        _ramHeadOffsets = [[NSMutableDictionary alloc] init];
         _ramIngested = [[NSMutableDictionary alloc] init];
+        _hashCache = [[NSMutableDictionary alloc] init];
         _ramBytes = 0;
         _ramHitCount = 0;
         _prefetchEpoch = 1;
+        _lastSweepAt = 0.0;
         _ioQueue = dispatch_queue_create("com.piliplus.ios6.videoaccelcache.io", DISPATCH_QUEUE_SERIAL);
         dispatch_queue_set_specific(_ioQueue, PPVideoCacheIOQueueKey, PPVideoCacheIOQueueKey, NULL);
+        _readIOQueue = dispatch_queue_create("com.piliplus.ios6.videoaccelcache.read", DISPATCH_QUEUE_SERIAL);
         NSArray *directories = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
         if ([directories count] > 0) {
             _directory = [[[directories objectAtIndex:0] stringByAppendingPathComponent:@"PPVideoAccelCache"] copy];
@@ -365,6 +374,22 @@ static void *PPVideoCacheIOQueueKey = &PPVideoCacheIOQueueKey;
     [_ramOrder addObject:key];
 }
 
+- (NSString *)cachedHashForMediaKey:(NSString *)mediaKey {
+    if ([mediaKey length] == 0) return @"";
+    [_lock lock];
+    NSString *cached = [_hashCache objectForKey:mediaKey];
+    [_lock unlock];
+    if (cached != nil) return cached;
+    NSString *hash = PPMD5Hex(mediaKey);
+    if ([hash length] > 0) {
+        [_lock lock];
+        if ([_hashCache count] > 64) [_hashCache removeAllObjects];
+        [_hashCache setObject:hash forKey:mediaKey];
+        [_lock unlock];
+    }
+    return hash;
+}
+
 // Extract aligned 256 KB chunks from sequentially ingested bytes starting at 0.
 // RAM ingest is intentionally capped per key so a long playback cannot evict
 // the startup head or bloat memory beyond the LRU budget.
@@ -379,6 +404,7 @@ static void *PPVideoCacheIOQueueKey = &PPVideoCacheIOQueueKey;
         // that already ingested 2 bytes for the same key.
         [_ramHeads removeObjectForKey:hash];
         [_ramHeadStarts setObject:@0 forKey:hash];
+        [_ramHeadOffsets setObject:@0 forKey:hash];
         [_ramIngested setObject:@0 forKey:hash];
         ingested = 0;
     }
@@ -393,42 +419,57 @@ static void *PPVideoCacheIOQueueKey = &PPVideoCacheIOQueueKey;
         head = [NSMutableData data];
         [_ramHeads setObject:head forKey:hash];
         [_ramHeadStarts setObject:@0 forKey:hash];
+        [_ramHeadOffsets setObject:@0 forKey:hash];
     }
     [head appendBytes:[data bytes] length:allow];
     [_ramIngested setObject:@(ingested + (unsigned long long)allow) forKey:hash];
     unsigned long long headStart = [[_ramHeadStarts objectForKey:hash] unsignedLongLongValue];
-    while ([head length] >= PPVideoChunkBytes) {
-        NSData *chunk = [head subdataWithRange:NSMakeRange(0, PPVideoChunkBytes)];
+    NSUInteger headOffset = [[_ramHeadOffsets objectForKey:hash] unsignedIntegerValue];
+    while ([head length] - headOffset >= PPVideoChunkBytes) {
+        NSData *chunk = [head subdataWithRange:NSMakeRange(headOffset, PPVideoChunkBytes)];
         unsigned long long index = headStart / PPVideoChunkBytes;
         [self ramPutChunkLocked:chunk hash:hash index:index total:totalLength];
-        [head replaceBytesInRange:NSMakeRange(0, PPVideoChunkBytes) withBytes:NULL length:0];
+        headOffset += PPVideoChunkBytes;
         headStart += PPVideoChunkBytes;
         [_ramHeadStarts setObject:@(headStart) forKey:hash];
     }
-    if (totalLength > 0 && headStart + (unsigned long long)[head length] == (unsigned long long)totalLength && [head length] > 0) {
-        unsigned long long index = headStart / PPVideoChunkBytes;
-        [self ramPutChunkLocked:[head copy] hash:hash index:index total:totalLength];
+    NSUInteger remaining = [head length] - headOffset;
+    if (remaining == 0) {
         [head setLength:0];
+        headOffset = 0;
+    } else if (totalLength > 0 && headStart + (unsigned long long)remaining == (unsigned long long)totalLength) {
+        unsigned long long index = headStart / PPVideoChunkBytes;
+        NSData *tail = [head subdataWithRange:NSMakeRange(headOffset, remaining)];
+        [self ramPutChunkLocked:tail hash:hash index:index total:totalLength];
+        [head setLength:0];
+        headOffset = 0;
+        remaining = 0;
+    } else if (headOffset >= 512 * 1024) {
+        [head replaceBytesInRange:NSMakeRange(0, headOffset) withBytes:NULL length:0];
+        headOffset = 0;
     }
+    [_ramHeadOffsets setObject:@(headOffset) forKey:hash];
     // Keep partial-head bytes within the total RAM budget as well.
-    if (_ramBytes + (unsigned long long)[head length] > PPVideoRAMMaxBytes) {
+    if (_ramBytes + (unsigned long long)remaining > PPVideoRAMMaxBytes) {
         [_ramHeads removeObjectForKey:hash];
         [_ramIngested removeObjectForKey:hash];
         [_ramHeadStarts removeObjectForKey:hash];
+        [_ramHeadOffsets removeObjectForKey:hash];
     }
     [_lock unlock];
 }
 
 - (NSUInteger)ramPrefixBytesForMediaKey:(NSString *)mediaKey {
     if ([mediaKey length] == 0) return 0;
-    NSString *hash = PPMD5Hex(mediaKey);
+    NSString *hash = [self cachedHashForMediaKey:mediaKey];
     [_lock lock];
     long long total = [[_ramTotals objectForKey:hash] longLongValue];
     if (total <= 0) { [_lock unlock]; return 0; }
     NSMutableData *head = [_ramHeads objectForKey:hash];
     unsigned long long headStart = [[_ramHeadStarts objectForKey:hash] unsignedLongLongValue];
+    NSUInteger headOffset = [[_ramHeadOffsets objectForKey:hash] unsignedIntegerValue];
     unsigned long long available = headStart;
-    if (head != nil) available += (unsigned long long)[head length];
+    if (head != nil && [head length] > headOffset) available += (unsigned long long)([head length] - headOffset);
     // Head may start at 0 with no chunks yet; otherwise verify chunk 0..N are present.
     unsigned long long chunkCount = headStart / PPVideoChunkBytes;
     unsigned long long contiguousChunks = 0;
@@ -453,11 +494,13 @@ static void *PPVideoCacheIOQueueKey = &PPVideoCacheIOQueueKey;
     NSMutableArray *touched = [NSMutableArray array];
     NSMutableData *head = [_ramHeads objectForKey:hash];
     unsigned long long headStart = [[_ramHeadStarts objectForKey:hash] unsignedLongLongValue];
+    NSUInteger headOffset = [[_ramHeadOffsets objectForKey:hash] unsignedIntegerValue];
+    NSUInteger headAvail = (head != nil && [head length] > headOffset) ? ([head length] - headOffset) : 0;
     unsigned long long cursor = offset;
-    if (head != nil && cursor >= headStart && cursor < headStart + (unsigned long long)[head length] && [result length] < cap) {
+    if (headAvail > 0 && cursor >= headStart && cursor < headStart + (unsigned long long)headAvail && [result length] < cap) {
         NSUInteger within = (NSUInteger)(cursor - headStart);
-        NSUInteger take = MIN((NSUInteger)[head length] - within, cap - [result length]);
-        [result appendBytes:(const unsigned char *)[head bytes] + within length:take];
+        NSUInteger take = MIN(headAvail - within, cap - [result length]);
+        [result appendBytes:(const unsigned char *)[head bytes] + headOffset + within length:take];
         cursor += take;
     }
     unsigned long long chunkIndex = cursor / PPVideoChunkBytes;
@@ -630,9 +673,11 @@ static void *PPVideoCacheIOQueueKey = &PPVideoCacheIOQueueKey;
         }
         processed += take;
     }
+    NSTimeInterval now = CFAbsoluteTimeGetCurrent();
     [_lock lock];
     _storeCounter += 1;
-    BOOL shouldSweep = (_storeCounter % PPVideoSweepEveryNStores == 0);
+    BOOL shouldSweep = (_storeCounter % PPVideoSweepEveryNStores == 0 && (now - _lastSweepAt) >= PPVideoSweepMinInterval);
+    if (shouldSweep) _lastSweepAt = now;
     unsigned long long accounted = _cachedBytes;
     unsigned long long limit = _maxDiskBytes > 0 ? _maxDiskBytes : PPVideoDefaultMaxBytes;
     [_lock unlock];
@@ -653,7 +698,7 @@ static void *PPVideoCacheIOQueueKey = &PPVideoCacheIOQueueKey;
               totalLength:(long long)totalLength
                generation:(unsigned long long)generation {
     if ([data length] == 0 || [mediaKey length] == 0) return;
-    NSString *hash = PPMD5Hex(mediaKey);
+    NSString *hash = [self cachedHashForMediaKey:mediaKey];
     NSUInteger length = [data length];
     [self ramIngestData:data offset:offset hash:hash totalLength:totalLength generation:generation];
     // v1.2.0: best-effort acceleration cache with a bounded in-flight queue.
@@ -732,8 +777,12 @@ static void *PPVideoCacheIOQueueKey = &PPVideoCacheIOQueueKey;
         index += 1;
     }
     if ([result length] == 0) return nil;
-    // LRU touch on the served chunk.
-    (void)[fm setAttributes:@{NSFileModificationDate: [NSDate date]} ofItemAtPath:chunkPath error:NULL];
+    // LRU touch on the served chunk (async on write queue so reads return immediately).
+    dispatch_async(_ioQueue, ^{
+        @autoreleasepool {
+            (void)[[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: [NSDate date]} ofItemAtPath:chunkPath error:NULL];
+        }
+    });
     if (outLength) *outLength = [result length];
     if (outTotalLength) *outTotalLength = total;
     return [result copy];
@@ -747,20 +796,20 @@ static void *PPVideoCacheIOQueueKey = &PPVideoCacheIOQueueKey;
     if (outLength) *outLength = 0;
     if (outTotalLength) *outTotalLength = 0;
     if ([mediaKey length] == 0 || maxLength == 0) return nil;
-    NSString *hash = PPMD5Hex(mediaKey);
+    NSString *hash = [self cachedHashForMediaKey:mediaKey];
     __block NSData *result = nil;
     __block NSUInteger served = 0;
     __block long long total = 0;
     result = [self ramReadForHash:hash offset:offset maxLength:maxLength outLength:&served outTotalLength:&total];
     if (result == nil) {
-        // v1.4.1 (review P2-14): re-entrant safety — a caller already on the IO
-        // queue would deadlock on dispatch_sync(_ioQueue).
+        // Dedicated read queue keeps local Range hits unblocked by pending
+        // .part writes, evictions, or orphan sweeps on _ioQueue.
         if ([self onIOQueue]) {
             @autoreleasepool {
                 result = [self readCachedDataOnIOForHash:hash offset:offset maxLength:maxLength outLength:&served outTotalLength:&total];
             }
         } else {
-            dispatch_sync(_ioQueue, ^{
+            dispatch_sync(_readIOQueue, ^{
                 @autoreleasepool {
                     result = [self readCachedDataOnIOForHash:hash offset:offset maxLength:maxLength outLength:&served outTotalLength:&total];
                 }
@@ -788,7 +837,7 @@ static void *PPVideoCacheIOQueueKey = &PPVideoCacheIOQueueKey;
 
 - (BOOL)hasCompleteFirstChunkForMediaKey:(NSString *)mediaKey {
     if ([mediaKey length] == 0) return NO;
-    NSString *hash = PPMD5Hex(mediaKey);
+    NSString *hash = [self cachedHashForMediaKey:mediaKey];
     return [[NSFileManager defaultManager] fileExistsAtPath:[self chunkPathForHash:hash index:0 part:NO]];
 }
 
@@ -863,6 +912,7 @@ static void *PPVideoCacheIOQueueKey = &PPVideoCacheIOQueueKey;
     [_ramTotals removeAllObjects];
     [_ramHeads removeAllObjects];
     [_ramHeadStarts removeAllObjects];
+    [_ramHeadOffsets removeAllObjects];
     [_ramIngested removeAllObjects];
     _ramBytes = 0;
     _ramHitCount = 0;
@@ -913,7 +963,9 @@ static void *PPVideoCacheIOQueueKey = &PPVideoCacheIOQueueKey;
     [_ramTotals removeAllObjects];
     [_ramHeads removeAllObjects];
     [_ramHeadStarts removeAllObjects];
+    [_ramHeadOffsets removeAllObjects];
     [_ramIngested removeAllObjects];
+    [_hashCache removeAllObjects];
     _ramBytes = 0;
     _ramHitCount = 0;
     [_prefetchKeys removeAllObjects];

@@ -13,6 +13,7 @@
 #import "LegacyNetworkKit.h"
 #import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
+#include <math.h>
 #include <stdarg.h>
 #ifdef ENABLE_AUTOTEST
 #import "PPAutotestLog.h"
@@ -26,6 +27,9 @@ static void PPLivePlayerATLog(NSString *format, ...) {
 #else
 #define PPLivePlayerATLog(...) ((void)0)
 #endif
+
+static const CGFloat PPLivePortraitPlayerHeight = 250.0;
+static const CGFloat PPLiveInfoContentHeight = 236.0;
 
 static NSString *PPLiveQNName(NSInteger qn) {
     switch (qn) {
@@ -70,7 +74,7 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
 
 @implementation PPLivePlayerViewController {
     UIView *_playerContainer;
-    UIView *_infoContainer;
+    UIScrollView *_infoContainer;
     UIView *_infoCard;
     UIView *_fullscreenOverlay;
     UIView *_factsCard;
@@ -106,6 +110,8 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
     BOOL _wantsPlayback;
     BOOL _visible;
     BOOL _isFullscreenMode;
+    BOOL _isPortraitVideo;
+    BOOL _orientationResolved;
     BOOL _pendingForegroundResume;
 }
 
@@ -169,8 +175,9 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
     [self layoutPlayerControlsForSize:_playerContainer.bounds.size];
 
     CGFloat infoTop = playerHeight;
-    _infoContainer = [[UIView alloc] initWithFrame:CGRectMake(0.0, infoTop, width, bounds.size.height - infoTop)];
+    _infoContainer = [[UIScrollView alloc] initWithFrame:CGRectMake(0.0, infoTop, width, MAX(0.0, bounds.size.height - infoTop))];
     _infoContainer.backgroundColor = [PPTheme groupBackground];
+    _infoContainer.contentSize = CGSizeMake(width, PPLiveInfoContentHeight);
     [self.view addSubview:_infoContainer];
 
     _infoCard = [[UIView alloc] initWithFrame:CGRectMake(12.0, 10.0, width - 24.0, 92.0)];
@@ -392,6 +399,7 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
             ss->_ready = YES;
             ss->_starting = NO;
             ss->_needsPlayerReset = NO;
+            [ss refreshOrientationFromPlayerTrack];
             [ss->_statusHUD hide];
             [ss updatePlayPauseImage];
         });
@@ -417,7 +425,9 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
         (void)currentTime; (void)duration; (void)loadedFraction;
         dispatch_async(dispatch_get_main_queue(), ^{
             PPLivePlayerViewController *ss = weakSelf;
-            if (ss != nil && ss->_startGeneration == generation) [ss updatePlayPauseImage];
+            if (ss == nil || ss->_startGeneration != generation) return;
+            if (!ss->_orientationResolved) [ss refreshOrientationFromPlayerTrack];
+            [ss updatePlayPauseImage];
         });
     };
     player.completionHandler = ^{
@@ -499,6 +509,7 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
     [self installPlayerHandlers];
     _ready = NO;
     _starting = YES;
+    _orientationResolved = NO;
     // Single-player rule: tear the shared player down synchronously BEFORE any
     // async prepare below, so a late callback from the previous room/quality can
     // never start a second AVPlayer (the echo/延音 root cause).
@@ -531,7 +542,9 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
             }
             NSArray *accept = ts != nil ? (ts.acceptQN ?: @[]) : @[];
             NSInteger chosen = PPLiveResolveQN(qn, accept);
-            if (ts != nil && chosen != probeQN) {
+            // Server often normalizes qn=80 directly to currentQN=250 with valid URLs;
+            // only re-fetch when the returned endpoint does not already match chosen.
+            if (ts != nil && ts.currentQN != chosen) {
                 PPLivePlayInfo *retry = [api playInfoForRoom:rid platform:@"web" qn:chosen error:&error];
                 PPLiveStreamEndpoint *retryTs = [retry endpointWithProtocol:@"http_hls" format:@"ts" codec:@"avc"];
                 if (retryTs != nil && [retryTs.urls count] > 0) {
@@ -548,32 +561,75 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
             }
             NSArray *candidates = ts != nil ? (ts.urls ?: @[]) : @[];
             NSDictionary *warmHeaders = @{@"User-Agent": PPAPIUserAgentWeb, @"Referer": @"https://live.bilibili.com/", @"Accept-Encoding": @"identity"};
-            // v1.4.0 cold start: probe up to 3 CDN hosts with an aggressive 3 s
-            // budget each, so one slow edge node can no longer stall ~27 s.
-            NSData *warmData = nil;
-            NSString *warmFinalURL = nil;
-            NSString *warmURL = nil;
-            NSInteger warmIndex = -1;
-            // v1.4.1 (review P2-07): start at the preferred node so a failover
-            // retry does not immediately hit the same broken edge again.
+            // Race up to 3 CDN hosts concurrently with a 3 s budget each and
+            // cancel losing probes as soon as the first valid playlist arrives.
+            __block NSData *warmData = nil;
+            __block NSString *warmFinalURL = nil;
+            __block NSString *warmURL = nil;
+            __block NSInteger warmIndex = -1;
             NSInteger candidateCount = (NSInteger)[candidates count];
-            for (NSInteger step = 0; step < candidateCount && step < 3 && [warmData length] == 0; step++) {
-                NSInteger i = (preferredIndex + step) % (candidateCount > 0 ? candidateCount : 1);
-                NSString *candidate = [candidates objectAtIndex:i];
-                CFAbsoluteTime warmStart = CFAbsoluteTimeGetCurrent();
-                LNKResponse *warmResponse = nil;
-                NSError *warmError = nil;
-                NSData *payload = [api fetchDataForURL:candidate headers:warmHeaders timeout:3.0 response:&warmResponse error:&warmError];
-                double warmMs = (CFAbsoluteTimeGetCurrent() - warmStart) * 1000.0;
-                (void)warmMs;
-                PPLivePlayerATLog(@"LIVE_VC_WARM room=%lld cdn_index=%ld status=%ld bytes=%lu ms=%.0f err=%@", rid, (long)i,
-                                  (long)(warmResponse != nil ? warmResponse.statusCode : -1), (unsigned long)[payload length], warmMs,
-                                  warmError != nil ? [warmError localizedDescription] : @"none");
-                if ([payload length] > 0 && (warmResponse == nil || warmResponse.statusCode == 200)) {
-                    warmData = payload;
-                    warmFinalURL = warmResponse.finalURL != nil ? warmResponse.finalURL : candidate;
-                    warmURL = candidate;
-                    warmIndex = i;
+            NSInteger probeCount = MIN(candidateCount, 3);
+            if (probeCount > 0) {
+                dispatch_semaphore_t raceDone = dispatch_semaphore_create(0);
+                NSLock *raceLock = [[NSLock alloc] init];
+                NSMutableArray *probeTasks = [NSMutableArray arrayWithCapacity:(NSUInteger)probeCount];
+                __block BOOL winnerFound = NO;
+                __block NSInteger pending = probeCount;
+                __block BOOL signaled = NO;
+                for (NSInteger step = 0; step < probeCount; step++) {
+                    NSInteger i = (preferredIndex + step) % candidateCount;
+                    NSString *candidate = [candidates objectAtIndex:i];
+                    CFAbsoluteTime warmStart = CFAbsoluteTimeGetCurrent();
+                    LNKTask *task = [api fetchDataAsyncForURL:candidate headers:warmHeaders timeout:3.0 usingLiveClient:YES completion:^(NSData *payload, LNKResponse *warmResponse, NSError *warmError) {
+                        double warmMs = (CFAbsoluteTimeGetCurrent() - warmStart) * 1000.0;
+                        (void)warmMs;
+                        PPLivePlayerATLog(@"LIVE_VC_WARM room=%lld cdn_index=%ld status=%ld bytes=%lu ms=%.0f err=%@", rid, (long)i,
+                                          (long)(warmResponse != nil ? warmResponse.statusCode : -1), (unsigned long)[payload length], warmMs,
+                                          warmError != nil ? [warmError localizedDescription] : @"none");
+                        BOOL ok = ([payload length] > 0 && (warmResponse == nil || warmResponse.statusCode == 200));
+                        NSArray *toCancel = nil;
+                        BOOL shouldSignal = NO;
+                        [raceLock lock];
+                        pending -= 1;
+                        if (ok && !winnerFound) {
+                            winnerFound = YES;
+                            warmData = payload;
+                            warmFinalURL = warmResponse.finalURL != nil ? warmResponse.finalURL : candidate;
+                            warmURL = candidate;
+                            warmIndex = i;
+                            toCancel = [probeTasks copy];
+                            if (!signaled) { signaled = YES; shouldSignal = YES; }
+                        } else if (pending <= 0 && !signaled) {
+                            signaled = YES;
+                            shouldSignal = YES;
+                        }
+                        [raceLock unlock];
+                        for (LNKTask *other in toCancel) {
+                            [other cancel];
+                        }
+                        if (shouldSignal) dispatch_semaphore_signal(raceDone);
+                    }];
+                    if (task != nil) {
+                        [raceLock lock];
+                        [probeTasks addObject:task];
+                        BOOL alreadyWon = winnerFound;
+                        [raceLock unlock];
+                        if (alreadyWon) [task cancel];
+                    } else {
+                        BOOL shouldSignal = NO;
+                        [raceLock lock];
+                        pending -= 1;
+                        if (pending <= 0 && !signaled) { signaled = YES; shouldSignal = YES; }
+                        [raceLock unlock];
+                        if (shouldSignal) dispatch_semaphore_signal(raceDone);
+                    }
+                }
+                dispatch_semaphore_wait(raceDone, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.5 * NSEC_PER_SEC)));
+                [raceLock lock];
+                NSArray *remaining = [probeTasks copy];
+                [raceLock unlock];
+                for (LNKTask *t in remaining) {
+                    [t cancel];
                 }
             }
             // Grace pass: a slow-but-alive edge should still play rather than error.
@@ -770,6 +826,93 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
     [self startPlaybackWithQN:quality];
 }
 
+- (BOOL)playerTrackIndicatesPortrait:(BOOL *)outKnown {
+    if (outKnown) *outKnown = NO;
+    AVPlayerItem *item = [PPPlayerController sharedController].player.currentItem;
+    if (item == nil) return NO;
+    // iOS 6: item.tracks contains AVPlayerItemTrack objects; the underlying
+    // AVAssetTrack (with naturalSize / preferredTransform) is `.assetTrack`.
+    @try {
+        AVAssetTrack *videoTrack = nil;
+        for (id rawTrack in item.tracks) {
+            AVAssetTrack *track = nil;
+            if ([rawTrack isKindOfClass:[AVPlayerItemTrack class]]) {
+                AVPlayerItemTrack *itemTrack = (AVPlayerItemTrack *)rawTrack;
+                if ([itemTrack respondsToSelector:@selector(assetTrack)]) {
+                    track = [itemTrack performSelector:@selector(assetTrack)];
+                }
+            } else if ([rawTrack isKindOfClass:[AVAssetTrack class]]) {
+                track = (AVAssetTrack *)rawTrack;
+            }
+            if (track == nil) continue;
+            if ([track.mediaType isEqualToString:AVMediaTypeVideo]) { videoTrack = track; break; }
+        }
+        if (videoTrack == nil) return NO;
+        CGSize natural = videoTrack.naturalSize;
+        if (natural.width <= 0.0 || natural.height <= 0.0) return NO;
+        CGAffineTransform transform = videoTrack.preferredTransform;
+        CGRect box = CGRectApplyAffineTransform(CGRectMake(0.0, 0.0, natural.width, natural.height), transform);
+        CGFloat w = fabs(box.size.width);
+        CGFloat h = fabs(box.size.height);
+        if (w <= 0.0 || h <= 0.0) return NO;
+        if (outKnown) *outKnown = YES;
+        return (h > w);
+    } @catch (NSException *exception) {
+        (void)exception;
+    }
+    return NO;
+}
+
+- (void)refreshOrientationFromPlayerTrack {
+    BOOL known = NO;
+    BOOL portrait = [self playerTrackIndicatesPortrait:&known];
+    if (!known) return;
+    _orientationResolved = YES;
+    if (portrait != _isPortraitVideo) {
+        PPLivePlayerATLog(@"LIVE_VC_ORIENTATION room=%lld portrait=%d", _roomId, portrait ? 1 : 0);
+        [self applyPortraitState:portrait];
+    }
+}
+
+- (void)applyFullscreenOverlayGeometryForPortrait:(BOOL)portrait window:(UIWindow *)window {
+    if (_fullscreenOverlay == nil || window == nil) return;
+    if (portrait) {
+        _fullscreenOverlay.transform = CGAffineTransformIdentity;
+        _fullscreenOverlay.frame = window.bounds;
+    } else {
+        _fullscreenOverlay.bounds = CGRectMake(0.0, 0.0, 480.0, 320.0);
+        _fullscreenOverlay.center = window.center;
+        _fullscreenOverlay.transform = CGAffineTransformMakeRotation(M_PI_2);
+    }
+}
+
+- (void)applyPortraitState:(BOOL)portrait {
+    _isPortraitVideo = portrait;
+    if (_isFullscreenMode && _fullscreenOverlay != nil) {
+        if (_qualityMenu != nil) {
+            [_qualityMenu removeFromSuperview];
+            _qualityMenu = nil;
+        }
+        UIWindow *window = [[UIApplication sharedApplication] keyWindow];
+        [self applyFullscreenOverlayGeometryForPortrait:portrait window:window];
+        _playerContainer.transform = CGAffineTransformIdentity;
+        _playerContainer.frame = _fullscreenOverlay.bounds;
+        [self layoutPlayerControlsForSize:_fullscreenOverlay.bounds.size];
+        [[PPPlayerController sharedController] layoutPlayerLayerInView:_playerContainer];
+        return;
+    }
+    CGRect bounds = self.view.bounds;
+    CGFloat width = bounds.size.width > 0.0 ? bounds.size.width : 320.0;
+    CGFloat playerHeight = portrait ? PPLivePortraitPlayerHeight : floor(width * 9.0 / 16.0);
+    _playerContainer.transform = CGAffineTransformIdentity;
+    _playerContainer.frame = CGRectMake(0.0, 0.0, width, playerHeight);
+    _infoContainer.frame = CGRectMake(0.0, playerHeight, width, MAX(0.0, bounds.size.height - playerHeight));
+    _infoContainer.contentSize = CGSizeMake(width, PPLiveInfoContentHeight);
+    [self layoutPlayerControlsForSize:_playerContainer.bounds.size];
+    [[PPPlayerController sharedController] layoutPlayerLayerInView:_playerContainer];
+    [self.view setNeedsLayout];
+}
+
 - (void)fullscreenTapped {
     if (_isFullscreenMode) [self exitFullscreen];
     else [self enterFullscreen];
@@ -779,11 +922,10 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
     if (_isFullscreenMode) return;
     UIWindow *window = [[UIApplication sharedApplication] keyWindow];
     if (window == nil) return;
+    if (!_orientationResolved) [self refreshOrientationFromPlayerTrack];
     _fullscreenOverlay = [[UIView alloc] initWithFrame:CGRectZero];
     _fullscreenOverlay.backgroundColor = [PPTheme playerBackground];
-    _fullscreenOverlay.bounds = CGRectMake(0.0, 0.0, 480.0, 320.0);
-    _fullscreenOverlay.center = window.center;
-    _fullscreenOverlay.transform = CGAffineTransformMakeRotation(M_PI_2);
+    [self applyFullscreenOverlayGeometryForPortrait:_isPortraitVideo window:window];
     [window addSubview:_fullscreenOverlay];
     [_playerContainer removeFromSuperview];
     _playerContainer.transform = CGAffineTransformIdentity;
@@ -809,11 +951,7 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
     [_fullscreenOverlay removeFromSuperview];
     _fullscreenOverlay = nil;
     _isFullscreenMode = NO;
-    CGRect bounds = self.view.bounds;
-    CGFloat width = bounds.size.width > 0.0 ? bounds.size.width : 320.0;
-    _playerContainer.frame = CGRectMake(0.0, 0.0, width, floor(width * 9.0 / 16.0));
-    [self layoutPlayerControlsForSize:_playerContainer.bounds.size];
-    [[PPPlayerController sharedController] layoutPlayerLayerInView:_playerContainer];
+    [self applyPortraitState:_isPortraitVideo];
     [[UIApplication sharedApplication] setStatusBarHidden:NO withAnimation:UIStatusBarAnimationNone];
     if (self.navigationController != nil) {
         [self.navigationController setNavigationBarHidden:YES animated:NO];
