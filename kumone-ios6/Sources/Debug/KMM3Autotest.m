@@ -27,6 +27,7 @@
 #import "KMTrackCell.h"
 #import "KMTrackListVC.h"
 #import "KMUITheme.h"
+#import "KMUnblockService.h"
 
 @interface KMAlarmSettingsVC (KMAutotestAccess)
 - (void)enabledSwitchChanged:(UISwitch *)sender;
@@ -2665,6 +2666,108 @@ static const NSTimeInterval kStepLong = 7.0;
 	[sNav popToRootViewControllerAnimated:NO];
 	[self.root setSelectedIndex:0];
 	[self stepFinish];
+}
+
+#pragma mark - Pass: Live Unblock + AVPlayer verification
+
+- (void)startUnblockPassWithRootController:(KMRootTabController *)root {
+	if (self.running || root == nil) {
+		return;
+	}
+	self.running = YES;
+	[UIApplication sharedApplication].idleTimerDisabled = YES;
+	self.root = root;
+	self.failures = 0;
+	self.checks = 0;
+	[self note:@"autotest: START (unblock live)"];
+
+	KMTrack *t1 = [[KMTrack alloc] init];
+	t1.trackId = 186016; t1.name = @"晴天"; t1.artist = @"周杰伦"; t1.durationMs = 269000;
+	KMTrack *t2 = [[KMTrack alloc] init];
+	t2.trackId = 185709; t2.name = @"稻香"; t2.artist = @"周杰伦"; t2.durationMs = 223000;
+	KMTrack *t3 = [[KMTrack alloc] init];
+	t3.trackId = 347230; t3.name = @"海阔天空"; t3.artist = @"Beyond"; t3.durationMs = 324000;
+
+	self.tracks = @[t1, t2, t3];
+	self.pollCount = 0;
+	[self runNextUnblockTrack];
+}
+
+- (void)runNextUnblockTrack {
+	NSUInteger idx = (NSUInteger)self.pollCount;
+	if (idx >= [self.tracks count]) {
+		[self stepFinish];
+		return;
+	}
+	KMTrack *track = [self.tracks objectAtIndex:idx];
+	NSTimeInterval t0 = CFAbsoluteTimeGetCurrent();
+	__weak KMM3Autotest *weakSelf = self;
+	[KMUnblockService resolveTrack:track completion:^(KMUnblockedResult *res) {
+		KMM3Autotest *strongSelf = weakSelf;
+		if (strongSelf == nil) return;
+		double ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
+		BOOL ok = (res != nil &&
+				   [res.urlString length] > 0 &&
+				   [res.urlString rangeOfString:@"/nf/resource/"].location == NSNotFound);
+		NSURL *u = ok ? [NSURL URLWithString:res.urlString] : nil;
+		[strongSelf check:[NSString stringWithFormat:@"unblock %@", track.name]
+				condition:ok
+				   detail:[NSString stringWithFormat:@"src=%@ br=%ld host=%@ ms=%.0f",
+						   res.source ?: @"nil", (long)res.bitrate,
+						   [u host] ?: @"-", ms]];
+		if (idx == 0 && ok) {
+			[strongSelf verifyUnblockAVPlayerURL:res.urlString source:res.source];
+			return;
+		}
+		strongSelf.pollCount += 1;
+		[strongSelf schedule:@selector(runNextUnblockTrack) after:0.2];
+	}];
+}
+
+- (void)verifyUnblockAVPlayerURL:(NSString *)urlString source:(NSString *)source {
+	[self note:@"=== AVPlayer streaming verify (%@) ===", source ?: @"-"];
+	NSURL *url = [NSURL URLWithString:urlString];
+	AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
+	AVPlayer *player = [AVPlayer playerWithPlayerItem:item];
+	[player play];
+	__block NSInteger ticks = 0;
+	__weak KMM3Autotest *weakSelf = self;
+	__block void (^poll)(void) = nil;
+	__block void (^weakPoll)(void) = nil;
+	poll = ^{
+		KMM3Autotest *strongSelf = weakSelf;
+		if (strongSelf == nil) return;
+		ticks += 1;
+		AVPlayerItemStatus st = item.status;
+		double dur = CMTimeGetSeconds(item.duration);
+		double cur = CMTimeGetSeconds(player.currentTime);
+		if (st == AVPlayerItemStatusReadyToPlay && dur > 120.0 && (cur > 0.3 || ticks >= 15)) {
+			[player pause];
+			[strongSelf check:@"AVPlayer plays resolved full track (>120s)"
+					condition:YES
+					   detail:[NSString stringWithFormat:@"src=%@ dur=%.2f t=%.2f", source ?: @"-", dur, cur]];
+			strongSelf.pollCount += 1;
+			[strongSelf schedule:@selector(runNextUnblockTrack) after:0.2];
+			weakPoll = nil;
+			return;
+		}
+		if (st == AVPlayerItemStatusFailed || ticks >= 30) {
+			[player pause];
+			[strongSelf check:@"AVPlayer plays resolved full track (>120s)"
+					condition:NO
+					   detail:[NSString stringWithFormat:@"src=%@ st=%ld dur=%.2f err=%@",
+							   source ?: @"-", (long)st, dur, item.error.localizedDescription ?: @"-"]];
+			strongSelf.pollCount += 1;
+			[strongSelf schedule:@selector(runNextUnblockTrack) after:0.2];
+			weakPoll = nil;
+			return;
+		}
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+					   dispatch_get_main_queue(), weakPoll);
+	};
+	weakPoll = poll;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+				   dispatch_get_main_queue(), weakPoll);
 }
 
 #pragma mark - Finish

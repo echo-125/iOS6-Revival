@@ -85,6 +85,8 @@ static void KMUncaughtExceptionHandler(NSException *exception) {
 			[[KMM3Autotest shared] startV130PassWithRootController:self.root];
 		} else if ([mode isEqualToString:@"v131"]) {
 			[[KMM3Autotest shared] startV131PassWithRootController:self.root];
+		} else if ([mode isEqualToString:@"unblock"]) {
+			[[KMM3Autotest shared] startUnblockPassWithRootController:self.root];
 		} else {
 			[[KMM3Autotest shared] startWithRootController:self.root];
 		}
@@ -124,6 +126,11 @@ static void KMUncaughtExceptionHandler(NSException *exception) {
 	if ([[url host] isEqualToString:@"v131"]) {
 		[[KMDiagnostics shared] log:@"app: autotest v131 requested via kumone://v131"];
 		[[KMM3Autotest shared] startV131PassWithRootController:self.root];
+		return YES;
+	}
+	if ([[url host] isEqualToString:@"unblock"]) {
+		[[KMDiagnostics shared] log:@"app: autotest unblock requested via kumone://unblock"];
+		[[KMM3Autotest shared] startUnblockPassWithRootController:self.root];
 		return YES;
 	}
 	if ([[url host] isEqualToString:@"armrtc25"]) {

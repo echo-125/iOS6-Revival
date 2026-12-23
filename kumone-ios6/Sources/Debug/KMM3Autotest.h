@@ -16,5 +16,6 @@
 - (void)startV120PassWithRootController:(KMRootTabController *)root;
 - (void)startV130PassWithRootController:(KMRootTabController *)root;
 - (void)startV131PassWithRootController:(KMRootTabController *)root;
+- (void)startUnblockPassWithRootController:(KMRootTabController *)root;
 
 @end
