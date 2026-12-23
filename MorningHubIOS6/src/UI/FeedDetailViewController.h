@@ -12,6 +12,7 @@
 @interface FeedDetailViewController : UIViewController
 
 - (instancetype)initWithEpisode:(MHFeedEpisode *)episode;
+- (instancetype)initWithEpisodes:(NSArray *)episodes currentIndex:(NSInteger)index;
 
 @property (nonatomic, strong) MHFeedEpisode *episode;
 

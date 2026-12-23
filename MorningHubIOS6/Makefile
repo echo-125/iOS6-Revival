@@ -46,6 +46,7 @@ MorningHubIOS6_FILES = \
 	$(MH_SRC)/Audio/MHPlaylistStore.m \
 	$(MH_SRC)/Alarm/AlarmScheduler.m \
 	$(MH_SRC)/UI/MHStyle.m \
+	$(MH_SRC)/UI/MHStateView.m \
 	$(MH_SRC)/UI/MHToast.m \
 	$(MH_SRC)/UI/BriefingViewController.m \
 	$(MH_SRC)/UI/NewsViewController.m \
@@ -58,20 +59,27 @@ MorningHubIOS6_FILES = \
 	$(MH_SRC)/UI/BedsideViewController.m \
 	$(MH_SRC)/UI/SettingsViewController.m \
 	$(MH_SRC)/UI/MHQueueEditorViewController.m \
+	$(MH_SRC)/QR/MHQRScannerViewController.m \
+	$(MH_SRC)/QR/quirc/quirc.c \
+	$(MH_SRC)/QR/quirc/decode.c \
+	$(MH_SRC)/QR/quirc/identify.c \
+	$(MH_SRC)/QR/quirc/version_db.c \
 	$(MH_SRC)/Autotest/MHAutotest.m \
 	$(LNK_FILES)
 
 # AVFoundation 与 CoreMedia 必须成对链接：AVFoundation 只前向声明 CMTime，
 # 少了 CoreMedia 链接就报 _CMTimeGetSeconds 未定义。
+# CoreVideo 用于从 AVCaptureVideoDataOutput 的 CVPixelBuffer 读取亮度平面做二维码解码。
+# AudioToolbox 用于扫码成功时的短振动提示。
 MorningHubIOS6_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore \
-	AVFoundation CoreMedia MediaPlayer
+	AVFoundation CoreMedia CoreVideo AudioToolbox MediaPlayer
 
 # 源码搬到 src/ 子目录后，各文件之间仍用扁平 `#import "MHAPI.h"` 互相引用
 # （53 个文件、上百处 import 全是扁平的，不改成路径形式）。
 # 因此必须把每个源码目录都加进头文件搜索路径，否则编译时找不到头。
 # 用 -I 而不是 -iquote：LegacyNetworkKit 的头也走同一种扁平引用。
 MH_SRC_DIRS = $(MH_SRC)/App $(MH_SRC)/Core $(MH_SRC)/Audio \
-	$(MH_SRC)/Alarm $(MH_SRC)/UI $(MH_SRC)/Autotest
+	$(MH_SRC)/Alarm $(MH_SRC)/UI $(MH_SRC)/QR $(MH_SRC)/QR/quirc $(MH_SRC)/Autotest
 MH_SRC_IFLAGS = $(addprefix -I,$(MH_SRC_DIRS))
 
 MorningHubIOS6_CFLAGS = -fobjc-arc $(MH_SRC_IFLAGS) $(LNK_CFLAGS)

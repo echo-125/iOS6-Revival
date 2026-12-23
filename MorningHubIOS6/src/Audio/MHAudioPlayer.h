@@ -75,6 +75,7 @@ typedef void (^MHAudioTrackPreparer)(MHAudioTrack *track, void (^done)(NSString 
 @property (nonatomic, readonly) NSArray *queue;
 @property (nonatomic, readonly) NSInteger currentIndex;     // -1 表示无
 @property (nonatomic, readonly) BOOL queueActive;
+@property (nonatomic, readonly) BOOL preparing;
 - (MHAudioTrack *)currentTrack;
 - (void)nextTrack;
 - (void)previousTrack;

@@ -1,11 +1,13 @@
 #import "BriefingViewController.h"
 
+#import "MHConfig.h"
 #import "MHDataStore.h"
 #import "MHAPI.h"
 #import "MHPlaylistStore.h"
 #import "MHAudioPlayer.h"
 #import "MHAudioCache.h"
 #import "MHFeedCache.h"
+#import "MHStateView.h"
 #import "MHStyle.h"
 #import "MHToast.h"
 #import "MHQueueEditorViewController.h"
@@ -16,11 +18,11 @@
 // 设计目标：轻量、响应迅速、像系统自带 App。
 //   * 整页只有一个原生 UITableView（Grouped）+ 一个原生 UISlider；
 //   * 天气 / 连播清单都是系统原生 cell（Subtitle），不拼 label；
-//   * 播放器卡改为上下双行控制：上行满宽滑块 + 左右时间戳，下行居中三键 + 右侧倍速钮；
+//   * 播放器卡改为上下双行控制：上行满宽滑块 + 左右时间戳，下行居中五键（上一首/-15s/播放/+30s/下一首），倍速移至标题行右侧；
 //   * 首屏紧凑化：降水概率并入天气首行，离线就绪度并入「连播清单」表头，
 //     省出约 65pt，让连播清单前 2–3 条直接完整露出。
 
-static const CGFloat kPlayerRowHeight = 118.0;
+static const CGFloat kPlayerRowHeight = 126.0;
 static const CGFloat kWeatherRowHeight = 58.0;
 static const CGFloat kSectionHeaderHeight = 28.0;
 
@@ -32,7 +34,10 @@ static const CGFloat kSectionHeaderHeight = 28.0;
 @property (nonatomic, strong) UILabel *elapsedLabel;
 @property (nonatomic, strong) UILabel *durationLabel;
 @property (nonatomic, strong) UIButton *prevButton;
+@property (nonatomic, strong) UIButton *rewindButton;
 @property (nonatomic, strong) UIButton *playButton;
+@property (nonatomic, strong) UIActivityIndicatorView *playSpinner;
+@property (nonatomic, strong) UIButton *forwardButton;
 @property (nonatomic, strong) UIButton *nextButton;
 @property (nonatomic, strong) UIButton *rateButton;
 @property (nonatomic, strong) UISlider *progress;
@@ -48,7 +53,7 @@ static const CGFloat kSectionHeaderHeight = 28.0;
 		self.backgroundColor = MHColorCardDark;
 		self.contentView.backgroundColor = MHColorCardDark;
 
-		// Row 1：曲目标题 + 轨次（1/N）。倍速已拆到独立按钮，不再混在轨次里。
+		// Row 1：曲目标题 + 倍速胶囊 + 轨次（1/N）。
 		_titleLabel = [[UILabel alloc] init];
 		_titleLabel.font = MHFontBold(16.0);
 		_titleLabel.adjustsFontSizeToFitWidth = YES;
@@ -59,14 +64,23 @@ static const CGFloat kSectionHeaderHeight = 28.0;
 		[self.contentView addSubview:_titleLabel];
 
 		_indexLabel = [[UILabel alloc] init];
-		_indexLabel.font = MHFontRegular(13.0);
+		_indexLabel.font = MHFontRegular(12.5);
 		_indexLabel.textColor = MHColorTextMuted;
 		_indexLabel.textAlignment = NSTextAlignmentRight;
 		_indexLabel.backgroundColor = MHColorCardDark;
 		_indexLabel.opaque = YES;
 		[self.contentView addSubview:_indexLabel];
 
-		// Row 2：满宽滑块 + 左右时间戳（滑块不再被按钮挤到 150pt 宽，避免误触切歌）。
+		_rateButton = [UIButton buttonWithType:UIButtonTypeCustom];
+		[_rateButton setTitle:@"1x" forState:UIControlStateNormal];
+		[_rateButton setTitleColor:MHColorAccent forState:UIControlStateNormal];
+		_rateButton.titleLabel.font = MHFontBold(11.0);
+		[_rateButton setBackgroundImage:[MHStyle chipImageWithSize:CGSizeMake(38, 22)
+			radius:5 topFill:MHColorChipOffFill bottomFill:MHColorHex(0xE6EAF0)
+			edge:MHColorChipOffEdge] forState:UIControlStateNormal];
+		[self.contentView addSubview:_rateButton];
+
+		// Row 2：满宽滑块 + 左右时间戳。
 		_elapsedLabel = [[UILabel alloc] init];
 		_elapsedLabel.font = MHFontRegular(11.5);
 		_elapsedLabel.textColor = MHColorTextMuted;
@@ -91,11 +105,20 @@ static const CGFloat kSectionHeaderHeight = 28.0;
 		_durationLabel.text = @"0:00";
 		[self.contentView addSubview:_durationLabel];
 
-		// Row 3：上一首 / 播放暂停 / 下一首（双三角 + 高光立体圆钮），右侧独立倍速钮。
+		// Row 3：上一首 / -15s / 播放暂停(含加载转圈) / +30s / 下一首。
 		_prevButton = [UIButton buttonWithType:UIButtonTypeCustom];
-		[_prevButton setImage:[MHStyle skipIconWithSize:CGSizeMake(20, 14) next:NO
+		[_prevButton setImage:[MHStyle skipIconWithSize:CGSizeMake(18, 13) next:NO
 			color:MHColorTextBody] forState:UIControlStateNormal];
 		[self.contentView addSubview:_prevButton];
+
+		_rewindButton = [UIButton buttonWithType:UIButtonTypeCustom];
+		[_rewindButton setTitle:@"-15s" forState:UIControlStateNormal];
+		[_rewindButton setTitleColor:MHColorTextBody forState:UIControlStateNormal];
+		_rewindButton.titleLabel.font = MHFontBold(11.0);
+		[_rewindButton setBackgroundImage:[MHStyle chipImageWithSize:CGSizeMake(44, 30)
+			radius:6 topFill:MHColorChipOffFill bottomFill:MHColorHex(0xE6EAF0)
+			edge:MHColorChipOffEdge] forState:UIControlStateNormal];
+		[self.contentView addSubview:_rewindButton];
 
 		_playButton = [UIButton buttonWithType:UIButtonTypeCustom];
 		[_playButton setBackgroundImage:[MHStyle glossyCircleButtonImageWithSize:48]
@@ -104,24 +127,31 @@ static const CGFloat kSectionHeaderHeight = 28.0;
 			color:[UIColor whiteColor]] forState:UIControlStateNormal];
 		[self.contentView addSubview:_playButton];
 
+		_playSpinner = [[UIActivityIndicatorView alloc]
+			initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhite];
+		_playSpinner.hidesWhenStopped = YES;
+		_playSpinner.userInteractionEnabled = NO;
+		[_playButton addSubview:_playSpinner];
+
+		_forwardButton = [UIButton buttonWithType:UIButtonTypeCustom];
+		[_forwardButton setTitle:@"+30s" forState:UIControlStateNormal];
+		[_forwardButton setTitleColor:MHColorTextBody forState:UIControlStateNormal];
+		_forwardButton.titleLabel.font = MHFontBold(11.0);
+		[_forwardButton setBackgroundImage:[MHStyle chipImageWithSize:CGSizeMake(44, 30)
+			radius:6 topFill:MHColorChipOffFill bottomFill:MHColorHex(0xE6EAF0)
+			edge:MHColorChipOffEdge] forState:UIControlStateNormal];
+		[self.contentView addSubview:_forwardButton];
+
 		_nextButton = [UIButton buttonWithType:UIButtonTypeCustom];
-		[_nextButton setImage:[MHStyle skipIconWithSize:CGSizeMake(20, 14) next:YES
+		[_nextButton setImage:[MHStyle skipIconWithSize:CGSizeMake(18, 13) next:YES
 			color:MHColorTextBody] forState:UIControlStateNormal];
 		[self.contentView addSubview:_nextButton];
-
-		_rateButton = [UIButton buttonWithType:UIButtonTypeCustom];
-		[_rateButton setTitle:@"1x" forState:UIControlStateNormal];
-		[_rateButton setTitleColor:MHColorAccent forState:UIControlStateNormal];
-		_rateButton.titleLabel.font = MHFontBold(11.5);
-		[_rateButton setBackgroundImage:[MHStyle chipImageWithSize:CGSizeMake(40, 24)
-			radius:5 topFill:MHColorChipOffFill bottomFill:MHColorHex(0xE6EAF0)
-			edge:MHColorChipOffEdge] forState:UIControlStateNormal];
-		[self.contentView addSubview:_rateButton];
 	}
 	return self;
 }
 
 // 全部用 contentView 的真实宽度排版：分组表里 cell 宽 300、自测里 320，都能对齐。
+// Row 3 总宽 34+8+44+10+48+10+44+8+34 = 240pt，在 300pt 宽卡内左右各留 30pt。
 - (void)layoutSubviews
 {
 	[super layoutSubviews];
@@ -130,17 +160,21 @@ static const CGFloat kSectionHeaderHeight = 28.0;
 	if (w <= 0)
 		return;
 
-	_titleLabel.frame = CGRectMake(15, 8, w - 15 - 64, 22);
-	_indexLabel.frame = CGRectMake(w - 64, 10, 49, 18);
+	_indexLabel.frame = CGRectMake(w - 54, 10, 40, 18);
+	_rateButton.frame = CGRectMake(w - 98, 8, 38, 22);
+	_titleLabel.frame = CGRectMake(15, 8, MAX(80, w - 15 - 104), 22);
 
-	_elapsedLabel.frame = CGRectMake(15, 34, 36, 16);
-	_progress.frame = CGRectMake(56, 30, w - 56 - 56, 23);
-	_durationLabel.frame = CGRectMake(w - 15 - 40, 34, 40, 16);
+	_elapsedLabel.frame = CGRectMake(15, 36, 36, 16);
+	_progress.frame = CGRectMake(56, 32, w - 56 - 56, 23);
+	_durationLabel.frame = CGRectMake(w - 15 - 40, 36, 40, 16);
 
-	_prevButton.frame = CGRectMake(w / 2.0 - 88, 64, 40, 40);
-	_playButton.frame = CGRectMake(w / 2.0 - 24, 60, 48, 48);
-	_nextButton.frame = CGRectMake(w / 2.0 + 48, 64, 40, 40);
-	_rateButton.frame = CGRectMake(w - 15 - 40, 72, 40, 24);
+	CGFloat cx = floorf(w * 0.5);
+	_playButton.frame = CGRectMake(cx - 24, 64, 48, 48);
+	_playSpinner.frame = CGRectMake(14, 14, 20, 20);
+	_rewindButton.frame = CGRectMake(cx - 24 - 10 - 44, 73, 44, 30);
+	_prevButton.frame = CGRectMake(cx - 24 - 10 - 44 - 8 - 34, 71, 34, 34);
+	_forwardButton.frame = CGRectMake(cx + 24 + 10, 73, 44, 30);
+	_nextButton.frame = CGRectMake(cx + 24 + 10 + 44 + 8, 71, 34, 34);
 }
 
 @end
@@ -149,6 +183,8 @@ static const CGFloat kSectionHeaderHeight = 28.0;
 
 @interface BriefingViewController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) UIRefreshControl *refreshControl;
+@property (nonatomic, strong) MHStateView *stateView;
 @property (nonatomic, strong) MHPlayerCell *playerCell;
 @property (nonatomic, strong) NSArray *items;            // MHQueueItem（已启用）
 @property (nonatomic, strong) NSArray *resolvedTracks;   // MHAudioTrack
@@ -175,6 +211,14 @@ static const CGFloat kSectionHeaderHeight = 28.0;
 		UIViewAutoresizingFlexibleHeight;
 	[MHStyle applyDarkThemeToTableView:_tableView grouped:YES];
 	[self.view addSubview:_tableView];
+
+	_refreshControl = [MHStyle makeRefreshControlWithTarget:self
+		action:@selector(pullToRefresh) title:@"下拉刷新播报"];
+	[_tableView addSubview:_refreshControl];
+
+	_stateView = [[MHStateView alloc] initWithFrame:self.view.bounds];
+	_stateView.hidden = YES;
+	[self.view addSubview:_stateView];
 
 	// 左上角改为「编辑」：它管的是连播清单的启用与排序，
 	// 和下方「连播清单」表头不再重名（v1.2）。
@@ -218,6 +262,49 @@ static const CGFloat kSectionHeaderHeight = 28.0;
 	self.resolvedTracks = [store buildAudioQueueAlarm:NO];
 	[self.tableView reloadData];
 	[self refreshPlayerLabels];
+	[self updateStateOverlay];
+}
+
+- (void)updateStateOverlay
+{
+	MHDataStore *store = [MHDataStore shared];
+	BOOL unconfigured = ![[MHConfig shared] isConfigured];
+	BOOL noData = (store.briefing == nil && [store.feedEpisodes count] == 0);
+	if (unconfigured && noData) {
+		_stateView.hidden = NO;
+		[_stateView configureMode:MHStateViewModeUnconfigured
+			title:@"尚未配置服务器或 API Key"
+			message:@"请先扫码导入 API Key 或在设置中填写服务器地址。"
+			primaryTitle:@"扫码导入"
+			primaryTarget:self
+			primaryAction:@selector(openQRImport)
+			secondaryTitle:@"去设置"
+			secondaryTarget:self
+			secondaryAction:@selector(openSettingsPage)];
+	} else if (noData && store.briefingState == MHConnectionStateError) {
+		_stateView.hidden = NO;
+		[_stateView configureMode:MHStateViewModeError
+			title:@"早报加载失败"
+			message:(store.briefingError ?: @"请检查网络或服务器配置")
+			primaryTitle:@"重试"
+			primaryTarget:self
+			primaryAction:@selector(refreshAll)
+			secondaryTitle:@"去设置"
+			secondaryTarget:self
+			secondaryAction:@selector(openSettingsPage)];
+	} else {
+		_stateView.hidden = YES;
+	}
+}
+
+- (void)openQRImport
+{
+	[[NSNotificationCenter defaultCenter] postNotificationName:@"MHOpenQRScanner" object:nil];
+}
+
+- (void)openSettingsPage
+{
+	[[NSNotificationCenter defaultCenter] postNotificationName:@"MHOpenSettings" object:nil];
 }
 
 - (void)onPlayerUpdate
@@ -299,11 +386,18 @@ static NSString *MHDurationString(NSInteger sec)
 
 	[cell.rateButton setTitle:[p rateLabel] forState:UIControlStateNormal];
 
+	BOOL preparing = p.preparing;
 	BOOL playing = (p.state == MHAudioPlayerStatePlaying);
-	[cell.playButton setImage:(playing
-		? [MHStyle pauseIconWithSize:CGSizeMake(18, 18) color:[UIColor whiteColor]]
-		: [MHStyle playIconWithSize:CGSizeMake(18, 18) color:[UIColor whiteColor]])
-		forState:UIControlStateNormal];
+	if (preparing) {
+		[cell.playButton setImage:nil forState:UIControlStateNormal];
+		[cell.playSpinner startAnimating];
+	} else {
+		[cell.playSpinner stopAnimating];
+		[cell.playButton setImage:(playing
+			? [MHStyle pauseIconWithSize:CGSizeMake(18, 18) color:[UIColor whiteColor]]
+			: [MHStyle playIconWithSize:CGSizeMake(18, 18) color:[UIColor whiteColor]])
+			forState:UIControlStateNormal];
+	}
 }
 
 - (NSString *)offlineSummary
@@ -437,7 +531,11 @@ static NSString *MHDurationString(NSInteger sec)
 				reuseIdentifier:pid];
 			[cell.prevButton addTarget:self action:@selector(onPrev)
 				forControlEvents:UIControlEventTouchUpInside];
+			[cell.rewindButton addTarget:self action:@selector(onRewind)
+				forControlEvents:UIControlEventTouchUpInside];
 			[cell.playButton addTarget:self action:@selector(onPlayPause)
+				forControlEvents:UIControlEventTouchUpInside];
+			[cell.forwardButton addTarget:self action:@selector(onForward)
 				forControlEvents:UIControlEventTouchUpInside];
 			[cell.nextButton addTarget:self action:@selector(onNext)
 				forControlEvents:UIControlEventTouchUpInside];
@@ -523,6 +621,16 @@ static NSString *MHDurationString(NSInteger sec)
 	[self.navigationController pushViewController:vc animated:YES];
 }
 
+- (void)pullToRefresh
+{
+	if (_refreshing) {
+		if (_refreshControl.refreshing)
+			[_refreshControl endRefreshing];
+		return;
+	}
+	[self refreshAll];
+}
+
 - (void)refreshAll
 {
 	if (_refreshing)
@@ -547,6 +655,11 @@ static NSString *MHDurationString(NSInteger sec)
 			style:UIBarButtonItemStyleBordered target:ss action:@selector(refreshAll)];
 		[ss onStoreUpdate:nil];
 		NSString *hm = MHClockString([NSDate date]);
+		NSString *rcTitle = errMsg ? @"刷新失败，下拉重试" :
+			[NSString stringWithFormat:@"更新于 %@", hm];
+		[MHStyle updateRefreshControl:ss.refreshControl title:rcTitle];
+		if (ss.refreshControl.refreshing)
+			[ss.refreshControl endRefreshing];
 		[MHToast show:(errMsg ? [NSString stringWithFormat:@"刷新失败：%@", errMsg]
 			: [NSString stringWithFormat:@"已更新 · %@", hm])];
 	};
@@ -584,6 +697,24 @@ static NSString *MHDurationString(NSInteger sec)
 
 - (void)onPrev { [[MHAudioPlayer shared] previousTrack]; [self refreshPlayerLabels]; }
 - (void)onNext { [[MHAudioPlayer shared] nextTrack]; [self refreshPlayerLabels]; }
+
+- (void)onRewind
+{
+	MHAudioPlayer *p = [MHAudioPlayer shared];
+	if (p.duration > 0) {
+		[p seekToTime:MAX(0.0, p.currentTime - 15.0)];
+		[self refreshPlayerLabels];
+	}
+}
+
+- (void)onForward
+{
+	MHAudioPlayer *p = [MHAudioPlayer shared];
+	if (p.duration > 0) {
+		[p seekToTime:MIN(MAX(0.0, p.duration - 0.05), p.currentTime + 30.0)];
+		[self refreshPlayerLabels];
+	}
+}
 
 - (void)onRate
 {

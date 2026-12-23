@@ -3,7 +3,9 @@
 #import "MHAPI.h"
 #import "MHDataStore.h"
 #import "MHLog.h"
+#import "MHConfig.h"
 #import "MHModels.h"
+#import "MHStateView.h"
 #import "MHStyle.h"
 
 // 往期早报：全暗黑（#11151B 底 + #1B212C 行 + #293241 分割线），
@@ -11,7 +13,7 @@
 @interface ArchiveViewController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) NSArray *entries;
-@property (nonatomic, strong) UILabel *emptyLabel;
+@property (nonatomic, strong) MHStateView *stateView;
 @property (nonatomic, strong) UILabel *summaryLabel;
 @end
 
@@ -62,18 +64,9 @@
 		UIViewAutoresizingFlexibleHeight;
 	[self.view addSubview:_tableView];
 
-	_emptyLabel = [[UILabel alloc] initWithFrame:
-		CGRectMake(20, bounds.size.height / 2 - 40, bounds.size.width - 40, 60)];
-	_emptyLabel.textAlignment = NSTextAlignmentCenter;
-	_emptyLabel.numberOfLines = 0;
-	_emptyLabel.font = [UIFont systemFontOfSize:14.0];
-	_emptyLabel.textColor = MHColorTextMuted;
-	_emptyLabel.backgroundColor = MHColorPageDark;
-	_emptyLabel.opaque = YES;
-	_emptyLabel.text = @"加载中…";
-	_emptyLabel.hidden = YES;
-	_emptyLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[self.view addSubview:_emptyLabel];
+	_stateView = [[MHStateView alloc] initWithFrame:bounds];
+	_stateView.hidden = YES;
+	[self.view addSubview:_stateView];
 
 	[[NSNotificationCenter defaultCenter] addObserver:self
 		selector:@selector(archiveDidUpdate:)
@@ -110,7 +103,7 @@
 	[_tableView reloadData];
 
 	if ([_entries count] > 0) {
-		_emptyLabel.hidden = YES;
+		_stateView.hidden = YES;
 		// 顶部一行小字：既让用户知道一共几期，也让自动化断言有个稳定可见的锚点。
 		MHArchiveEntry *first = _entries[0];
 		_summaryLabel.text = [NSString stringWithFormat:@"共 %lu 期 · 最新 %@",
@@ -120,9 +113,55 @@
 	}
 
 	_summaryLabel.hidden = YES;
-	_emptyLabel.hidden = NO;
+	_stateView.hidden = NO;
 	NSString *error = [MHDataStore shared].archiveError;
-	_emptyLabel.text = [error length] > 0 ? error : @"暂无往期早报";
+	if (![[MHConfig shared] isConfigured]) {
+		[_stateView configureMode:MHStateViewModeUnconfigured
+			title:@"尚未配置服务器或 API Key"
+			message:@"请先扫码导入 API Key 或前往设置填写服务器地址。"
+			primaryTitle:@"扫码导入"
+			primaryTarget:self
+			primaryAction:@selector(openQRImport)
+			secondaryTitle:@"去设置"
+			secondaryTarget:self
+			secondaryAction:@selector(openSettingsPage)];
+	} else if ([error length] > 0) {
+		[_stateView configureMode:MHStateViewModeError
+			title:@"往期加载失败"
+			message:error
+			primaryTitle:@"重试"
+			primaryTarget:self
+			primaryAction:@selector(retryLoad)
+			secondaryTitle:nil secondaryTarget:nil secondaryAction:NULL];
+	} else {
+		[_stateView configureMode:MHStateViewModeEmpty
+			title:@"暂无往期早报"
+			message:@"点击下方按钮重新拉取"
+			primaryTitle:@"刷新"
+			primaryTarget:self
+			primaryAction:@selector(retryLoad)
+			secondaryTitle:nil secondaryTarget:nil secondaryAction:NULL];
+	}
+}
+
+- (void)retryLoad
+{
+	[_stateView configureMode:MHStateViewModeLoading
+		title:@"正在加载往期早报…"
+		message:nil
+		primaryTitle:nil primaryTarget:nil primaryAction:NULL
+		secondaryTitle:nil secondaryTarget:nil secondaryAction:NULL];
+	[[MHDataStore shared] refreshArchive];
+}
+
+- (void)openQRImport
+{
+	[[NSNotificationCenter defaultCenter] postNotificationName:@"MHOpenQRScanner" object:nil];
+}
+
+- (void)openSettingsPage
+{
+	[[NSNotificationCenter defaultCenter] postNotificationName:@"MHOpenSettings" object:nil];
 }
 
 #pragma mark - table

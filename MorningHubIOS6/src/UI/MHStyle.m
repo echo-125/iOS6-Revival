@@ -1058,4 +1058,76 @@ static UIImage *MHTabIconInternal(NSString *key, BOOL selected,
 	return hm;
 }
 
+#pragma mark - 阅读字号档位（小 / 中 / 大）
+
+static NSString *const kMHReaderFontTierKey = @"MHReaderFontSizeTier";
+
++ (NSInteger)readerFontTier
+{
+	NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+	if ([ud objectForKey:kMHReaderFontTierKey] == nil)
+		return 1;   // 默认：中（15.0pt）
+	NSInteger t = [ud integerForKey:kMHReaderFontTierKey];
+	if (t < 0) t = 0;
+	if (t > 2) t = 2;
+	return t;
+}
+
++ (void)setReaderFontTier:(NSInteger)tier
+{
+	if (tier < 0) tier = 0;
+	if (tier > 2) tier = 2;
+	NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+	[ud setInteger:tier forKey:kMHReaderFontTierKey];
+	[ud synchronize];
+}
+
++ (CGFloat)readerBodyFontSize
+{
+	switch ([self readerFontTier]) {
+		case 0:  return 13.5;
+		case 2:  return 17.5;
+		default: return 15.0;
+	}
+}
+
++ (CGFloat)readerBodyLineSpacing
+{
+	switch ([self readerFontTier]) {
+		case 0:  return 5.0;
+		case 2:  return 9.0;
+		default: return 7.0;
+	}
+}
+
++ (NSString *)readerFontTierLabel
+{
+	switch ([self readerFontTier]) {
+		case 0:  return @"小";
+		case 2:  return @"大";
+		default: return @"中";
+	}
+}
+
+#pragma mark - UIRefreshControl
+
++ (UIRefreshControl *)makeRefreshControlWithTarget:(id)target action:(SEL)action title:(NSString *)title
+{
+	UIRefreshControl *rc = [[UIRefreshControl alloc] init];
+	rc.tintColor = MHColorAccent;
+	[self updateRefreshControl:rc title:title];
+	if (target != nil && action != NULL)
+		[rc addTarget:target action:action forControlEvents:UIControlEventValueChanged];
+	return rc;
+}
+
++ (void)updateRefreshControl:(UIRefreshControl *)rc title:(NSString *)title
+{
+	if (rc == nil)
+		return;
+	rc.attributedTitle = [[NSAttributedString alloc] initWithString:(title ?: @"")
+		attributes:@{ NSFontAttributeName: MHFontRegular(12.5),
+			NSForegroundColorAttributeName: MHColorTextMuted }];
+}
+
 @end

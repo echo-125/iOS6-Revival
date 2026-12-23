@@ -15,4 +15,7 @@
 // 自测断言用：重新生成入口的 action。
 - (void)confirmRebuild;
 
+// 打开相机扫码导入 API Key（供未配置空态页一键直达）。
+- (void)openQRScanner;
+
 @end

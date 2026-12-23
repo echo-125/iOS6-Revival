@@ -37,6 +37,7 @@ static const CGFloat kDateWeatherWidth = 300.0;
 
 @property (nonatomic, strong) UILabel *clockLabel;
 @property (nonatomic, strong) UILabel *secondsLabel;
+@property (nonatomic, strong) UILabel *gestureHintLabel;
 
 @property (nonatomic, strong) UIView *statusPill;
 @property (nonatomic, strong) UIImageView *statusPillBg;
@@ -49,6 +50,7 @@ static const CGFloat kDateWeatherWidth = 300.0;
 @property (nonatomic, strong) NSTimer *clockTimer;
 @property (nonatomic, strong) NSTimer *snoozeTimer;
 @property (nonatomic, assign) CGFloat savedBrightness;
+@property (nonatomic, assign) CGFloat panStartBrightness;
 @property (nonatomic, assign) BOOL didSaveBrightness;
 @property (nonatomic, assign) BOOL amberMode;
 @property (nonatomic, assign) BOOL alarmActive;
@@ -136,6 +138,16 @@ static const CGFloat kDateWeatherWidth = 300.0;
 	_secondsLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
 	[self.view addSubview:_secondsLabel];
 
+	// 极淡手势提示：进入后显示 3 秒自动淡出，避免新用户找不到隐藏手势。
+	_gestureHintLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, h - 28, w - 40, 18)];
+	_gestureHintLabel.font = MHFontRegular(11.5);
+	_gestureHintLabel.textAlignment = NSTextAlignmentCenter;
+	_gestureHintLabel.textColor = MHColorHex(0x4B5563);
+	_gestureHintLabel.backgroundColor = [UIColor blackColor];
+	_gestureHintLabel.opaque = YES;
+	_gestureHintLabel.text = @"上下滑动调亮度 · 轻点时钟切换配色";
+	[self.view addSubview:_gestureHintLabel];
+
 	// 纯净床头模式：不再显示任何服务器监控胶囊条（本轮删除）。
 
 	// 亮度 HUD
@@ -150,16 +162,12 @@ static const CGFloat kDateWeatherWidth = 300.0;
 	_brightnessHUD.userInteractionEnabled = NO;
 	[self.view addSubview:_brightnessHUD];
 
-	// 手势：上下滑调亮度；轻点时钟切配色
-	UISwipeGestureRecognizer *down = [[UISwipeGestureRecognizer alloc]
-		initWithTarget:self action:@selector(swipeDown:)];
-	down.direction = UISwipeGestureRecognizerDirectionDown;
-	[self.view addGestureRecognizer:down];
-
-	UISwipeGestureRecognizer *up = [[UISwipeGestureRecognizer alloc]
-		initWithTarget:self action:@selector(swipeUp:)];
-	up.direction = UISwipeGestureRecognizerDirectionUp;
-	[self.view addGestureRecognizer:up];
+	// 手势：垂直连续拖拽调亮度；轻点时钟切配色
+	UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc]
+		initWithTarget:self action:@selector(handleBrightnessPan:)];
+	pan.minimumNumberOfTouches = 1;
+	pan.maximumNumberOfTouches = 1;
+	[self.view addGestureRecognizer:pan];
 
 	UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
 		initWithTarget:self action:@selector(toggleAmber:)];
@@ -201,6 +209,11 @@ static const CGFloat kDateWeatherWidth = 300.0;
 	// 纯净床头模式：进入时暂停监控轮询（监控仅在监控 Tab 可见时轮询）。
 	[[MHDataStore shared] stopMonitorPolling];
 	[[MHDataStore shared] refreshBriefingForce:NO];
+
+	_gestureHintLabel.alpha = 1.0;
+	[NSObject cancelPreviousPerformRequestsWithTarget:self
+		selector:@selector(fadeGestureHint) object:nil];
+	[self performSelector:@selector(fadeGestureHint) withObject:nil afterDelay:3.0];
 }
 
 - (void)viewWillDisappear:(BOOL)animated
@@ -278,21 +291,17 @@ static const CGFloat kDateWeatherWidth = 300.0;
 	_exitButton.frame = CGRectMake(exitX, topY - 4.0, exitW, exitH);
 
 	// 闹钟文字右对齐，右边界对齐到退出键左边 8pt。
-	// 宽度 92pt：文案已改成紧凑的「闹钟 07:20」（不再带日期，日期在左边天气行里），
-	// 实测 14pt 下约 88pt，刚好放得下，把剩下的宽度全让给天气行。
+	// 放宽至 116pt 以容纳「今天 / 明天 / 周X HH:mm」上下文，避免半夜看不清是否今晚响。
 	CGFloat alarmRight = exitX - 8.0;
-	CGFloat alarmW = 92.0;
+	CGFloat alarmW = 116.0;
 	_alarmLabel.frame = CGRectMake(alarmRight - alarmW, topY, alarmW, topH);
 
 	// 日期天气：从左边 20pt 一直排到闹钟左边 8pt。
-	// 紧凑格式 "12月10日 周四 · 晴间多云 20.4° (15~23°)" 在 14pt 下实测约 252pt，
-	// 这里给到约 290pt（验收要求「放宽至 300pt」，480pt 屏减去右侧闹钟与退出键后
-	// 这就是实际可用的最大值），确保右侧温度完整显示、不再被切。
 	CGFloat weatherW = (alarmRight - alarmW - 8.0) - 20.0;
 	if (weatherW > kDateWeatherWidth)
 		weatherW = kDateWeatherWidth;
-	if (weatherW < 240.0)
-		weatherW = 240.0;
+	if (weatherW < 220.0)
+		weatherW = 220.0;
 	_dateWeatherLabel.frame = CGRectMake(20.0, topY, weatherW, topH);
 
 	// ---------- 正中大时钟 ----------
@@ -309,6 +318,9 @@ static const CGFloat kDateWeatherWidth = 300.0;
 
 	// 秒数：贴在时钟下沿 2pt 处，不侵占时钟高度。
 	_secondsLabel.frame = CGRectMake(0, CGRectGetMaxY(_clockLabel.frame) + 2.0, w, 16.0);
+
+	// 底部手势提示
+	_gestureHintLabel.frame = CGRectMake(20.0, h - 30.0, w - 40.0, 18.0);
 
 	// ---------- 亮度 HUD ----------
 	_brightnessHUD.frame = CGRectMake(w / 2.0 - 60.0, h / 2.0 - 40.0, 120.0, 80.0);
@@ -411,12 +423,31 @@ static const CGFloat kDateWeatherWidth = 300.0;
 		if (next == nil) {
 			_alarmLabel.text = @"闹钟无匹配日";
 		} else {
-			// 紧凑格式：只写 HH:mm，不写日期。
-			// 日期已经在左边天气行的开头（"12月10日 周四"）里了，重复写会挤掉温度。
+			NSCalendar *cal = [NSCalendar currentCalendar];
+			NSDateComponents *nowDay = [cal components:(NSYearCalendarUnit | NSMonthCalendarUnit | NSDayCalendarUnit)
+				fromDate:now];
+			NSDateComponents *nextDay = [cal components:(NSYearCalendarUnit | NSMonthCalendarUnit | NSDayCalendarUnit)
+				fromDate:next];
+			NSDate *d0 = [cal dateFromComponents:nowDay];
+			NSDate *d1 = [cal dateFromComponents:nextDay];
+			NSInteger dayDiff = [[cal components:NSDayCalendarUnit fromDate:d0 toDate:d1 options:0] day];
+
 			NSDateFormatter *af = [[NSDateFormatter alloc] init];
 			[af setDateFormat:@"HH:mm"];
-			_alarmLabel.text = [NSString stringWithFormat:@"闹钟 %@",
-				[af stringFromDate:next]];
+			NSString *hm = [af stringFromDate:next];
+
+			NSString *prefix = nil;
+			if (dayDiff == 0) {
+				prefix = @"今天";
+			} else if (dayDiff == 1) {
+				prefix = @"明天";
+			} else {
+				NSDateFormatter *wf = [[NSDateFormatter alloc] init];
+				[wf setLocale:[[NSLocale alloc] initWithLocaleIdentifier:@"zh_CN"]];
+				[wf setDateFormat:@"EEE"];
+				prefix = [wf stringFromDate:next];
+			}
+			_alarmLabel.text = [NSString stringWithFormat:@"%@ %@", prefix, hm];
 		}
 	}
 
@@ -438,31 +469,42 @@ static const CGFloat kDateWeatherWidth = 300.0;
 	}
 }
 
-#pragma mark - 亮度手势
+#pragma mark - 亮度手势（连续拖拽）
 
-- (void)swipeDown:(UISwipeGestureRecognizer *)g
+- (void)fadeGestureHint
 {
-	CGFloat b = [[UIScreen mainScreen] brightness];
-	[[UIScreen mainScreen] setBrightness:MAX(0.02, b - 0.08)];
-	[self showBrightnessHUD];
+	[UIView animateWithDuration:0.6 animations:^{
+		_gestureHintLabel.alpha = 0.0;
+	}];
 }
 
-- (void)swipeUp:(UISwipeGestureRecognizer *)g
+- (void)handleBrightnessPan:(UIPanGestureRecognizer *)pan
 {
-	CGFloat b = [[UIScreen mainScreen] brightness];
-	[[UIScreen mainScreen] setBrightness:MIN(1.0, b + 0.08)];
-	[self showBrightnessHUD];
+	if (pan.state == UIGestureRecognizerStateBegan) {
+		_panStartBrightness = [[UIScreen mainScreen] brightness];
+		[NSObject cancelPreviousPerformRequestsWithTarget:self
+			selector:@selector(fadeBrightnessHUD) object:nil];
+		[self showBrightnessHUDImmediate];
+	} else if (pan.state == UIGestureRecognizerStateChanged) {
+		CGPoint trans = [pan translationInView:self.view];
+		CGFloat delta = -trans.y / 220.0;
+		CGFloat target = MIN(1.0, MAX(0.02, _panStartBrightness + delta));
+		[[UIScreen mainScreen] setBrightness:target];
+		[self showBrightnessHUDImmediate];
+	} else if (pan.state == UIGestureRecognizerStateEnded ||
+		pan.state == UIGestureRecognizerStateCancelled ||
+		pan.state == UIGestureRecognizerStateFailed) {
+		[NSObject cancelPreviousPerformRequestsWithTarget:self
+			selector:@selector(fadeBrightnessHUD) object:nil];
+		[self performSelector:@selector(fadeBrightnessHUD) withObject:nil afterDelay:0.9];
+	}
 }
 
-- (void)showBrightnessHUD
+- (void)showBrightnessHUDImmediate
 {
 	CGFloat b = [[UIScreen mainScreen] brightness];
 	_brightnessHUD.text = [NSString stringWithFormat:@"%.0f%%", b * 100];
 	_brightnessHUD.alpha = 1.0;
-
-	[NSObject cancelPreviousPerformRequestsWithTarget:self
-		selector:@selector(fadeBrightnessHUD) object:nil];
-	[self performSelector:@selector(fadeBrightnessHUD) withObject:nil afterDelay:0.9];
 }
 
 - (void)fadeBrightnessHUD

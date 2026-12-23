@@ -10,7 +10,6 @@
 #import "MHToast.h"
 
 static const CGFloat kScriptHMargin = 16.0;      // 左右内边距
-static const CGFloat kScriptLineSpacing = 6.0;   // 正文 15pt + 6pt 行距（v1.2 与详情页统一）
 static const CGFloat kMiniBarHeight = 48.0;
 static const CGFloat kProgressBarHeight = 2.0;
 
@@ -184,7 +183,7 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 
 #pragma mark - 主控制器
 
-@interface BroadcastScriptViewController ()
+@interface BroadcastScriptViewController () <UIActionSheetDelegate>
 
 @property (nonatomic, strong) UIScrollView *scrollView;
 @property (nonatomic, strong) MHMiniPlayerBar *miniBar;
@@ -230,12 +229,17 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 	self.view.opaque = YES;
 	self.view.backgroundColor = MHColorCardDark;
 
+	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+		initWithTitle:@"A"
+		style:UIBarButtonItemStyleBordered
+		target:self
+		action:@selector(chooseFontSize:)];
+
 	_paragraphCount = 0;
 	_sectionTitles = [NSMutableArray array];
 
 	CGRect bounds = self.view.bounds;
 	CGFloat w = bounds.size.width;
-	CGFloat contentW = w - kScriptHMargin * 2;
 
 	// 底部迷你播放条先算高度，滚动区域要给它让位。
 	BOOL hasAudio = (briefing.audio != nil && [briefing.date length] > 0);
@@ -251,6 +255,58 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 		UIViewAutoresizingFlexibleHeight;
 	[self.view addSubview:_scrollView];
 
+	[self rebuildScriptContent];
+
+	// ---------- 底部 48pt 迷你播放条 ----------
+	if (hasAudio) {
+		_miniBar = [[MHMiniPlayerBar alloc] initWithFrame:
+			CGRectMake(0, bounds.size.height - kMiniBarHeight, w, kMiniBarHeight)];
+		_miniBar.autoresizingMask = UIViewAutoresizingFlexibleWidth |
+			UIViewAutoresizingFlexibleTopMargin;
+		[self.view addSubview:_miniBar];
+
+		[_miniBar.playButton addTarget:self action:@selector(togglePlay:)
+			forControlEvents:UIControlEventTouchUpInside];
+		[_miniBar.rateButton addTarget:self action:@selector(rateTapped:)
+			forControlEvents:UIControlEventTouchUpInside];
+
+		[[NSNotificationCenter defaultCenter] addObserver:self
+			selector:@selector(playerStateChanged:)
+			name:MHAudioPlayerStateChangedNotification object:nil];
+	}
+
+	[self updateMiniBar];
+}
+
+- (void)chooseFontSize:(id)sender
+{
+	UIActionSheet *sheet = [[UIActionSheet alloc]
+		initWithTitle:[NSString stringWithFormat:@"阅读字号（当前：%@）", [MHStyle readerFontTierLabel]]
+		delegate:self
+		cancelButtonTitle:@"取消"
+		destructiveButtonTitle:nil
+		otherButtonTitles:@"小", @"中（默认）", @"大", nil];
+	[sheet showInView:self.view];
+}
+
+- (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex
+{
+	if (buttonIndex >= 0 && buttonIndex <= 2) {
+		[MHStyle setReaderFontTier:buttonIndex];
+		[self rebuildScriptContent];
+	}
+}
+
+- (void)rebuildScriptContent
+{
+	for (UIView *v in [_scrollView subviews])
+		[v removeFromSuperview];
+	_paragraphCount = 0;
+	[_sectionTitles removeAllObjects];
+
+	MHBriefing *briefing = [MHDataStore shared].briefing;
+	CGFloat w = self.view.bounds.size.width;
+	CGFloat contentW = w - kScriptHMargin * 2;
 	CGFloat y = 14.0;
 
 	// ---------- 顶部标题头（干净纸面，无描边卡片、无粗蓝竖条） ----------
@@ -269,7 +325,7 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 	CGFloat headH = 56.0;
 	UILabel *headTitleLabel = [[UILabel alloc] initWithFrame:
 		CGRectMake(kScriptHMargin, y, contentW, 26)];
-	headTitleLabel.font = MHFontBold(18.0);
+	headTitleLabel.font = MHFontBold([MHStyle readerBodyFontSize] + 3.0);
 	headTitleLabel.textColor = MHColorTextTitle;
 	headTitleLabel.text = headTitle;
 	headTitleLabel.backgroundColor = MHColorCardDark;
@@ -297,7 +353,6 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 
 	y += headH + 8.0;
 
-
 	// ---------- 段落 ----------
 	if ([script length] == 0) {
 		script = @"本期播报稿尚未生成。\n\n可回到早报页点「重新生成今日早报」，"
@@ -317,30 +372,8 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 	}
 
 	_paragraphCount = total;
-
-	// 末尾留白，避免最后一段贴着播放条。
 	y += 10.0;
 	_scrollView.contentSize = CGSizeMake(w, y);
-
-	// ---------- 底部 48pt 迷你播放条 ----------
-	if (hasAudio) {
-		_miniBar = [[MHMiniPlayerBar alloc] initWithFrame:
-			CGRectMake(0, bounds.size.height - kMiniBarHeight, w, kMiniBarHeight)];
-		_miniBar.autoresizingMask = UIViewAutoresizingFlexibleWidth |
-			UIViewAutoresizingFlexibleTopMargin;
-		[self.view addSubview:_miniBar];
-
-		[_miniBar.playButton addTarget:self action:@selector(togglePlay:)
-			forControlEvents:UIControlEventTouchUpInside];
-		[_miniBar.rateButton addTarget:self action:@selector(rateTapped:)
-			forControlEvents:UIControlEventTouchUpInside];
-
-		[[NSNotificationCenter defaultCenter] addObserver:self
-			selector:@selector(playerStateChanged:)
-			name:MHAudioPlayerStateChangedNotification object:nil];
-	}
-
-	[self updateMiniBar];
 }
 
 - (void)viewDidAppear:(BOOL)animated
@@ -408,14 +441,14 @@ static NSString *MHSectionTitleForParagraph(NSString *text, NSInteger index, NSI
 	CGFloat textW = contentW;
 
 	NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
-	style.lineSpacing = kScriptLineSpacing;
+	style.lineSpacing = [MHStyle readerBodyLineSpacing];
 	// iOS 6 必须显式 Left；Natural/Justified 在渲染 NSString 时会抛异常导致闪退。
 	style.alignment = NSTextAlignmentLeft;
 	style.lineBreakMode = NSLineBreakByWordWrapping;
 
 	NSAttributedString *body = [[NSAttributedString alloc] initWithString:text
 		attributes:@{
-			NSFontAttributeName: MHFontRegular(15.0),
+			NSFontAttributeName: MHFontRegular([MHStyle readerBodyFontSize]),
 			NSForegroundColorAttributeName: MHColorTextBody,
 			NSParagraphStyleAttributeName: style
 		}];

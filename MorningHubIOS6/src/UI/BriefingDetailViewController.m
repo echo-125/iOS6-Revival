@@ -2,6 +2,7 @@
 
 #import "BroadcastScriptViewController.h"
 #import "MHAPI.h"
+#import "MHAudioCache.h"
 #import "MHAudioPlayer.h"
 #import "MHDataStore.h"
 #import "MHLog.h"
@@ -10,14 +11,20 @@
 
 static const CGFloat kDetailHMargin = 16.0;   // 左右 16pt 留白
 static const CGFloat kTitleLineSpacing = 6.0;
-static const CGFloat kBodyLineSpacing = 7.0;
 static const CGFloat kExcerptLineSpacing = 6.0;
 
 @interface BriefingDetailViewController () <UIActionSheetDelegate>
 
+@property (nonatomic, strong) NSArray *items;
+@property (nonatomic, assign) NSInteger currentIndex;
 @property (nonatomic, strong) MHBriefingItem *item;
 @property (nonatomic, copy) NSString *date;
 @property (nonatomic, strong) UIScrollView *scrollView;
+@property (nonatomic, strong) UIButton *inlinePlayButton;
+@property (nonatomic, strong) UIActivityIndicatorView *inlineSpinner;
+@property (nonatomic, strong) UILabel *inlineStatusLabel;
+@property (nonatomic, strong) UISegmentedControl *stepper;
+@property (nonatomic, assign) BOOL downloadingBriefingAudio;
 
 @property (nonatomic, copy) NSString *renderedBody;
 @property (nonatomic, copy) NSString *renderedExcerpt;
@@ -28,9 +35,18 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 
 - (instancetype)initWithItem:(MHBriefingItem *)item date:(NSString *)date
 {
+	return [self initWithItems:(item ? @[item] : @[]) currentIndex:0 date:date];
+}
+
+- (instancetype)initWithItems:(NSArray *)items currentIndex:(NSInteger)index date:(NSString *)date
+{
 	self = [super init];
 	if (self) {
-		_item = item;
+		_items = [items copy] ?: @[];
+		if (index < 0) index = 0;
+		if (index >= (NSInteger)[_items count]) index = MAX(0, (NSInteger)[_items count] - 1);
+		_currentIndex = index;
+		_item = ([_items count] > 0) ? _items[index] : nil;
 		_date = [date copy];
 		// 二级阅读页：推入后隐藏底部 TabBar，把 49pt 屏高让给正文。
 		self.hidesBottomBarWhenPushed = YES;
@@ -94,21 +110,13 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 	[super viewDidLoad];
 
 	self.title = @"资讯详情";
-	// 右上角系统 Action 按钮（仅当条目带原文 URL 时显示）：弹出原生 UIActionSheet。
-	if ([_item.url length] > 0) {
-		self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-			initWithBarButtonSystemItem:UIBarButtonSystemItemAction
-			target:self action:@selector(showOriginalActions:)];
-	}
 	self.view.opaque = YES;
 	self.view.backgroundColor = MHColorCardDark;
 
-	CGRect bounds = self.view.bounds;
-	CGFloat w = bounds.size.width;
-	CGFloat contentW = w - kDetailHMargin * 2;
+	[self setupNavigationControls];
 
 	// 阅读画布统一为干净浅色纸面底（纯白），与播报稿页一致。
-	_scrollView = [[UIScrollView alloc] initWithFrame:bounds];
+	_scrollView = [[UIScrollView alloc] initWithFrame:self.view.bounds];
 	_scrollView.backgroundColor = MHColorCardDark;
 	_scrollView.opaque = YES;
 	_scrollView.alwaysBounceVertical = YES;
@@ -117,11 +125,96 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 		UIViewAutoresizingFlexibleHeight;
 	[self.view addSubview:_scrollView];
 
+	[[NSNotificationCenter defaultCenter] addObserver:self
+		selector:@selector(onPlayerStateChanged)
+		name:MHAudioPlayerStateChangedNotification object:nil];
+	[[NSNotificationCenter defaultCenter] addObserver:self
+		selector:@selector(onPlayerStateChanged)
+		name:MHAudioCacheStatusChangedNotification object:nil];
+
+	[self rebuildContentScrollTop:YES];
+}
+
+- (void)dealloc
+{
+	[[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)setupNavigationControls
+{
+	NSMutableArray *rightItems = [NSMutableArray array];
+	UIBarButtonItem *fontBtn = [[UIBarButtonItem alloc]
+		initWithTitle:@"A"
+		style:UIBarButtonItemStyleBordered
+		target:self
+		action:@selector(chooseFontSize:)];
+	[rightItems addObject:fontBtn];
+
+	if ([_items count] > 1) {
+		_stepper = [[UISegmentedControl alloc] initWithItems:@[@"↑", @"↓"]];
+		_stepper.segmentedControlStyle = UISegmentedControlStyleBar;
+		_stepper.momentary = YES;
+		_stepper.frame = CGRectMake(0, 0, 62, 30);
+		[_stepper addTarget:self action:@selector(stepArticle:)
+			forControlEvents:UIControlEventValueChanged];
+		[rightItems addObject:[[UIBarButtonItem alloc] initWithCustomView:_stepper]];
+		[self updateStepperEnabledState];
+	}
+
+	self.navigationItem.rightBarButtonItems = rightItems;
+}
+
+- (void)updateStepperEnabledState
+{
+	if (_stepper == nil)
+		return;
+	[_stepper setEnabled:(_currentIndex > 0) forSegmentAtIndex:0];
+	[_stepper setEnabled:(_currentIndex + 1 < (NSInteger)[_items count]) forSegmentAtIndex:1];
+}
+
+- (void)stepArticle:(UISegmentedControl *)seg
+{
+	NSInteger target = _currentIndex + (seg.selectedSegmentIndex == 0 ? -1 : 1);
+	if (target < 0 || target >= (NSInteger)[_items count])
+		return;
+	_currentIndex = target;
+	_item = _items[target];
+	[self updateStepperEnabledState];
+	[self rebuildContentScrollTop:YES];
+}
+
+- (void)chooseFontSize:(id)sender
+{
+	UIActionSheet *sheet = [[UIActionSheet alloc]
+		initWithTitle:[NSString stringWithFormat:@"阅读字号（当前：%@）", [MHStyle readerFontTierLabel]]
+		delegate:self
+		cancelButtonTitle:@"取消"
+		destructiveButtonTitle:nil
+		otherButtonTitles:@"小", @"中（默认）", @"大", nil];
+	sheet.tag = 502;
+	[sheet showInView:self.view];
+}
+
+- (void)rebuildContentScrollTop:(BOOL)scrollTop
+{
+	for (UIView *v in [_scrollView subviews])
+		[v removeFromSuperview];
+	_inlinePlayButton = nil;
+	_inlineSpinner = nil;
+	_inlineStatusLabel = nil;
+	_renderedBody = nil;
+	_renderedExcerpt = nil;
+
+	CGFloat w = self.view.bounds.size.width;
+	CGFloat contentW = w - kDetailHMargin * 2;
+	CGFloat bodyFontSize = [MHStyle readerBodyFontSize];
+	CGFloat bodyLineSpacing = [MHStyle readerBodyLineSpacing];
+	CGFloat titleFontSize = bodyFontSize + 3.0;
+
 	UIColor *catColor = [MHStyle categoryColor:_item.category];
 	CGFloat y = 14.0;
 
 	// ---------- 顶栏：iOS 6 蚀刻/微渐变分类标签 + 日期来源 ----------
-	// v1.2：去掉纯平实色紫胶囊，改成浅底 + 彩色 1px 边 + 彩色文字的轻量标签。
 	UIFont *metaFont = MHFontBold(11.5);
 	CGSize catTextSize = [_item.category sizeWithFont:metaFont];
 	CGFloat pillW = catTextSize.width + 20.0;
@@ -145,7 +238,7 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 	catLabel.opaque = NO;
 	[catPill addSubview:catLabel];
 
-	// 日期 + 来源：13pt #94A3B8
+	// 日期 + 来源：13pt
 	CGFloat srcX = kDetailHMargin + pillW + 9.0;
 	CGFloat srcW = w - kDetailHMargin - srcX;
 	NSString *source = [_item sourceHost];
@@ -166,11 +259,11 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 	srcLabel.minimumScaleFactor = 0.8;
 	[_scrollView addSubview:srcLabel];
 
-	y += pillH + 14.0;
+	y += pillH + 12.0;
 
-	// ---------- 标题：19pt 粗体 #F8FAFC + 6pt 行距 ----------
+	// ---------- 标题 ----------
 	NSAttributedString *titleAttr = [self attributedText:_item.title
-		font:MHFontBold(18.0) color:MHColorTextPrimaryDark
+		font:MHFontBold(titleFontSize) color:MHColorTextPrimaryDark
 		lineSpacing:kTitleLineSpacing];
 	CGFloat titleH = [self heightForAttributed:titleAttr width:contentW];
 
@@ -181,9 +274,48 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 	titleLabel.backgroundColor = [UIColor clearColor];
 	titleLabel.opaque = NO;
 	[_scrollView addSubview:titleLabel];
-	y += titleH + 16.0;
+	y += titleH + 12.0;
 
-	// ---------- 核心解读（干净纸面，无卡片外框；小节标题 14pt Bold #385487） ----------
+	// ---------- 紧凑页内播放条（与订阅单集详情视觉统一，边听边读不跳 Tab） ----------
+	UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(kDetailHMargin, y, contentW, 54)];
+	bar.backgroundColor = MHColorHex(0xF4F5F7);
+	bar.opaque = YES;
+	[_scrollView addSubview:bar];
+
+	_inlinePlayButton = [UIButton buttonWithType:UIButtonTypeCustom];
+	_inlinePlayButton.frame = CGRectMake(10, 10, 34, 34);
+	[_inlinePlayButton setBackgroundImage:[MHStyle circleButtonImageWithSize:34
+		topColor:MHColorBlueLight bottomColor:MHColorBlueDark] forState:UIControlStateNormal];
+	[_inlinePlayButton addTarget:self action:@selector(listenTapped:)
+		forControlEvents:UIControlEventTouchUpInside];
+	[bar addSubview:_inlinePlayButton];
+
+	_inlineSpinner = [[UIActivityIndicatorView alloc]
+		initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhite];
+	_inlineSpinner.frame = CGRectMake(7, 7, 20, 20);
+	_inlineSpinner.hidesWhenStopped = YES;
+	_inlineSpinner.userInteractionEnabled = NO;
+	[_inlinePlayButton addSubview:_inlineSpinner];
+
+	UILabel *playTitle = [[UILabel alloc] initWithFrame:CGRectMake(52, 8, contentW - 60, 20)];
+	playTitle.text = @"今日早报音频";
+	playTitle.font = MHFontBold(14.0);
+	playTitle.textColor = MHColorTextTitle;
+	playTitle.backgroundColor = MHColorHex(0xF4F5F7);
+	playTitle.opaque = YES;
+	[bar addSubview:playTitle];
+
+	_inlineStatusLabel = [[UILabel alloc] initWithFrame:CGRectMake(52, 28, contentW - 60, 18)];
+	_inlineStatusLabel.font = MHFontRegular(11.5);
+	_inlineStatusLabel.textColor = MHColorTextMuted;
+	_inlineStatusLabel.backgroundColor = MHColorHex(0xF4F5F7);
+	_inlineStatusLabel.opaque = YES;
+	[bar addSubview:_inlineStatusLabel];
+
+	[self refreshInlinePlayerBar];
+	y += 54.0 + 16.0;
+
+	// ---------- 核心解读 ----------
 	NSString *body = [_item bodyText];
 	if ([body length] == 0)
 		body = @"该条资讯暂无更多内容，可点下方「打开原文」到浏览器查看。";
@@ -193,12 +325,12 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 		contentW:contentW
 		title:@"核心解读"
 		body:body
-		bodyFont:MHFontRegular(15.0)
+		bodyFont:MHFontRegular(bodyFontSize)
 		bodyColor:MHColorTextBody
-		lineSpacing:kBodyLineSpacing
+		lineSpacing:bodyLineSpacing
 		quoteBlock:NO];
 
-	// ---------- 原信源摘录（浅灰引用块，无左侧粗蓝竖条） ----------
+	// ---------- 原信源摘录 ----------
 	if ([_item hasSourceContent]) {
 		NSString *excerpt = [self cleanedExcerpt:_item.sourceContent];
 		_renderedExcerpt = excerpt;
@@ -207,27 +339,24 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 				contentW:contentW
 				title:@"原信源摘录"
 				body:excerpt
-				bodyFont:MHFontRegular(14.0)
+				bodyFont:MHFontRegular(MAX(12.5, bodyFontSize - 1.0))
 				bodyColor:MHColorTextBody
 				lineSpacing:kExcerptLineSpacing
 				quoteBlock:YES];
 		}
 	}
 
-	// ---------- 底部两按钮（暗黑风格） ----------
+	// ---------- 底部两按钮：打开原文 / 复制链接 ----------
 	y += 4.0;
 	CGFloat btnGap = 10.0;
 	CGFloat btnW = (contentW - btnGap) / 2.0;
 	CGFloat btnH = 44.0;
 
-	BOOL hasURL = ([_item.url length] > 0);
-	NSString *leftTitle = hasURL ? @"打开原文" : @"复制链接";
-
 	UIButton *openButton = [UIButton buttonWithType:UIButtonTypeCustom];
 	openButton.frame = CGRectMake(kDetailHMargin, y, btnW, btnH);
-	[openButton setTitle:leftTitle forState:UIControlStateNormal];
+	[openButton setTitle:@"在 Safari 打开" forState:UIControlStateNormal];
 	[openButton setTitleColor:MHColorTextTitle forState:UIControlStateNormal];
-	openButton.titleLabel.font = MHFontRegular(15.0);
+	openButton.titleLabel.font = MHFontRegular(14.5);
 	[openButton setBackgroundImage:[MHStyle darkButtonImageWithSize:
 		CGSizeMake(btnW, btnH) radius:9 border:MHColorBorderStrong]
 		forState:UIControlStateNormal];
@@ -235,20 +364,23 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 		forControlEvents:UIControlEventTouchUpInside];
 	[_scrollView addSubview:openButton];
 
-	UIButton *listenButton = [UIButton buttonWithType:UIButtonTypeCustom];
-	listenButton.frame = CGRectMake(kDetailHMargin + btnW + btnGap, y, btnW, btnH);
-	[listenButton setTitle:@"收听今日早报" forState:UIControlStateNormal];
-	[listenButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-	listenButton.titleLabel.font = MHFontBold(15.0);
-	[listenButton setBackgroundImage:[MHStyle blueButtonImageWithSize:
-		CGSizeMake(btnW, btnH) radius:9] forState:UIControlStateNormal];
-	[listenButton addTarget:self action:@selector(listenTapped:)
+	UIButton *copyButton = [UIButton buttonWithType:UIButtonTypeCustom];
+	copyButton.frame = CGRectMake(kDetailHMargin + btnW + btnGap, y, btnW, btnH);
+	[copyButton setTitle:@"复制链接" forState:UIControlStateNormal];
+	[copyButton setTitleColor:MHColorTextTitle forState:UIControlStateNormal];
+	copyButton.titleLabel.font = MHFontRegular(14.5);
+	[copyButton setBackgroundImage:[MHStyle darkButtonImageWithSize:
+		CGSizeMake(btnW, btnH) radius:9 border:MHColorBorderStrong]
+		forState:UIControlStateNormal];
+	[copyButton addTarget:self action:@selector(copyLinkTapped:)
 		forControlEvents:UIControlEventTouchUpInside];
-	[_scrollView addSubview:listenButton];
+	[_scrollView addSubview:copyButton];
 
 	y += btnH + 22.0;
 
 	_scrollView.contentSize = CGSizeMake(w, y);
+	if (scrollTop)
+		_scrollView.contentOffset = CGPointZero;
 }
 
 // 统一阅读小节：小节标题 14pt Bold #385487 + 1px 浅灰分割线 + 正文 15pt。
@@ -413,12 +545,29 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex
 {
+	if (actionSheet.tag == 502) {
+		if (buttonIndex >= 0 && buttonIndex <= 2) {
+			[MHStyle setReaderFontTier:buttonIndex];
+			[self rebuildContentScrollTop:NO];
+		}
+		return;
+	}
 	if (buttonIndex == 0) {
 		[[UIApplication sharedApplication] openURL:[NSURL URLWithString:_item.url]];
 	} else if (buttonIndex == 1) {
 		[[UIPasteboard generalPasteboard] setString:_item.url];
 		[MHToast show:@"已复制原文链接"];
 	}
+}
+
+- (void)copyLinkTapped:(id)sender
+{
+	if ([_item.url length] == 0) {
+		[MHToast show:@"该条资讯没有原文链接"];
+		return;
+	}
+	[[UIPasteboard generalPasteboard] setString:_item.url];
+	[MHToast show:@"已复制原文链接"];
 }
 
 - (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)buttonIndex
@@ -429,30 +578,112 @@ static const CGFloat kExcerptLineSpacing = 6.0;
 		[[UIApplication sharedApplication] openURL:[NSURL URLWithString:_item.url]];
 }
 
+- (BOOL)isBriefingAudioLoadedInPlayer
+{
+	MHAudioPlayer *p = [MHAudioPlayer shared];
+	if (![p isLoaded])
+		return NO;
+	MHBriefing *b = [MHDataStore shared].briefing;
+	id ctx = [p currentTrack].context;
+	if ([ctx isKindOfClass:[MHBriefing class]] && b != nil &&
+		[((MHBriefing *)ctx).date isEqualToString:b.date])
+		return YES;
+	if ([p.nowPlayingTitle length] > 0 && b != nil && [b.date length] > 0 &&
+		[p.nowPlayingTitle rangeOfString:b.date].location != NSNotFound)
+		return YES;
+	return NO;
+}
+
+- (void)onPlayerStateChanged
+{
+	[self refreshInlinePlayerBar];
+}
+
+- (void)refreshInlinePlayerBar
+{
+	if (_inlinePlayButton == nil)
+		return;
+	MHBriefing *b = [MHDataStore shared].briefing;
+	NSString *date = b.date ?: _date;
+	MHAudioPlayer *p = [MHAudioPlayer shared];
+	BOOL isThisLoaded = [self isBriefingAudioLoadedInPlayer];
+	BOOL playing = (isThisLoaded && p.state == MHAudioPlayerStatePlaying);
+	BOOL busy = (_downloadingBriefingAudio || (isThisLoaded && p.preparing));
+
+	if (busy) {
+		[_inlinePlayButton setImage:nil forState:UIControlStateNormal];
+		[_inlineSpinner startAnimating];
+	} else {
+		[_inlineSpinner stopAnimating];
+		[_inlinePlayButton setImage:(playing
+			? [MHStyle pauseIconWithSize:CGSizeMake(16, 16) color:[UIColor whiteColor]]
+			: [MHStyle playIconWithSize:CGSizeMake(16, 16) color:[UIColor whiteColor]])
+			forState:UIControlStateNormal];
+	}
+
+	if (_downloadingBriefingAudio) {
+		_inlineStatusLabel.text = @"正在下载今日早报音频…";
+	} else if (playing) {
+		_inlineStatusLabel.text = @"正在播放（不打断阅读）";
+	} else if ([date length] > 0 && [[MHAudioCache shared] isCachedForDate:date]) {
+		long long size = [[MHAudioCache shared] cachedSizeForDate:date];
+		_inlineStatusLabel.text = [NSString stringWithFormat:@"已离线 · %@", MHFormatBytes(size)];
+	} else {
+		_inlineStatusLabel.text = @"点击直接在当前页下载并播放";
+	}
+}
+
 - (void)listenTapped:(id)sender
 {
 	MHBriefing *briefing = [MHDataStore shared].briefing;
-	if (briefing.audio == nil || [briefing.date length] == 0) {
+	NSString *date = briefing.date ?: _date;
+	if ([date length] == 0 || briefing.audio == nil) {
 		[MHToast show:@"今日早报暂无音频"];
 		return;
 	}
 
-	// 已经在播就直接回去看播放器；没载入则切回早报 Tab 由它负责下载+播放。
-	MHAudioPlayer *player = [MHAudioPlayer shared];
-	if (player.state == MHAudioPlayerStatePlaying) {
-		[self returnToBriefingTab];
+	MHAudioPlayer *p = [MHAudioPlayer shared];
+	if ([self isBriefingAudioLoadedInPlayer]) {
+		if (p.state == MHAudioPlayerStatePlaying)
+			[p pause];
+		else
+			[p play];
+		[self refreshInlinePlayerBar];
 		return;
 	}
 
-	[self returnToBriefingTab];
-}
+	MHAudioCache *cache = [MHAudioCache shared];
+	if ([cache isCachedForDate:date]) {
+		NSString *path = [cache pathForDate:date];
+		NSString *title = [NSString stringWithFormat:@"%@ 早报", date];
+		[p stop];
+		if ([p loadFileAtPath:path title:title error:NULL])
+			[p play];
+		[self refreshInlinePlayerBar];
+		return;
+	}
 
-- (void)returnToBriefingTab
-{
-	// 先退到 Tab 根，再切 Tab：否则用户还停在导航栈深处，切了也看不到播放器。
-	[self.navigationController popToRootViewControllerAnimated:NO];
-	[[NSNotificationCenter defaultCenter]
-		postNotificationName:@"MHShowBriefingTab" object:nil];
+	if (_downloadingBriefingAudio)
+		return;
+	_downloadingBriefingAudio = YES;
+	[self refreshInlinePlayerBar];
+	__weak BriefingDetailViewController *weakSelf = self;
+	[cache ensureAudioForDate:date meta:briefing.audio progress:nil
+		completion:^(NSString *path, NSError *error) {
+			BriefingDetailViewController *ss = weakSelf;
+			if (ss == nil) return;
+			ss->_downloadingBriefingAudio = NO;
+			if (error != nil || [path length] == 0) {
+				[MHToast show:@"早报音频下载失败"];
+				[ss refreshInlinePlayerBar];
+				return;
+			}
+			NSString *title = [NSString stringWithFormat:@"%@ 早报", date];
+			[p stop];
+			if ([p loadFileAtPath:path title:title error:NULL])
+				[p play];
+			[ss refreshInlinePlayerBar];
+		}];
 }
 
 @end

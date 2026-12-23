@@ -16,6 +16,7 @@
 @interface BriefingDetailViewController : UIViewController
 
 - (instancetype)initWithItem:(MHBriefingItem *)item date:(NSString *)date;
+- (instancetype)initWithItems:(NSArray *)items currentIndex:(NSInteger)index date:(NSString *)date;
 
 // 自测断言用：本页实际渲染出的正文与摘录（没有就是空串）。
 - (NSString *)renderedBodyText;

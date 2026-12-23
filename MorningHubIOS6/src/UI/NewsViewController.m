@@ -5,9 +5,11 @@
 #import "FeedDetailViewController.h"
 #import "ArchiveViewController.h"
 #import "MHDataStore.h"
+#import "MHConfig.h"
 #import "MHLog.h"
 #import "MHModels.h"
 #import "MHAPI.h"
+#import "MHStateView.h"
 #import "MHStyle.h"
 #import "MHToast.h"
 
@@ -43,7 +45,7 @@ static const CGFloat kMetaFontSize = 12.5;
 @property (nonatomic, strong) UIImageView *scrollFade;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UIRefreshControl *refreshControl;
-@property (nonatomic, strong) UILabel *emptyLabel;
+@property (nonatomic, strong) MHStateView *stateView;
 
 @property (nonatomic, assign) BOOL showingBriefing;      // YES=今日早报
 @property (nonatomic, copy) NSString *selectedSourceId;  // nil=全部订阅
@@ -110,24 +112,14 @@ static const CGFloat kMetaFontSize = 12.5;
 	// 原生 UIRefreshControl（iOS 6.0+）。注意 iOS 6 的 UITableView 没有 refreshControl 属性，
 	// 该属性只挂在 UITableViewController 上；这里按 iOS 6 的标准做法直接 addSubview 到表格，
 	// 由 UIKit 负责下拉位移与转圈。attributedTitle 里带「更新于 HH:mm」。
-	_refreshControl = [[UIRefreshControl alloc] init];
-	_refreshControl.tintColor = MHColorAccent;
-	_refreshControl.attributedTitle = [[NSAttributedString alloc] initWithString:@"下拉刷新资讯"
-		attributes:@{ NSFontAttributeName: MHFontRegular(12.5),
-			NSForegroundColorAttributeName: MHColorTextMuted }];
-	[_refreshControl addTarget:self action:@selector(pullToRefresh:)
-		forControlEvents:UIControlEventValueChanged];
+	_refreshControl = [MHStyle makeRefreshControlWithTarget:self
+		action:@selector(pullToRefresh:) title:@"下拉刷新资讯"];
 	[_tableView addSubview:_refreshControl];
 
-	_emptyLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, kSourceBarHeight + 60, w - 40, 60)];
-	_emptyLabel.font = MHFontRegular(15.0);
-	_emptyLabel.textColor = MHColorTextMuted;
-	_emptyLabel.textAlignment = NSTextAlignmentCenter;
-	_emptyLabel.numberOfLines = 0;
-	_emptyLabel.backgroundColor = MHColorCardDark;
-	_emptyLabel.opaque = YES;
-	_emptyLabel.hidden = YES;
-	[self.view addSubview:_emptyLabel];
+	_stateView = [[MHStateView alloc] initWithFrame:
+		CGRectMake(0, kSourceBarHeight, w, h - kSourceBarHeight)];
+	_stateView.hidden = YES;
+	[self.view addSubview:_stateView];
 
 	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(didUpdate:)
 		name:MHBriefingDidUpdateNotification object:nil];
@@ -520,13 +512,87 @@ static const CGFloat kMetaFontSize = 12.5;
 	[_tableView reloadData];
 
 	BOOL empty = (count == 0);
-	_emptyLabel.hidden = !empty;
+	_stateView.hidden = !empty;
 	if (empty) {
-		if (!_showingBriefing)
-			_emptyLabel.text = @"暂无订阅内容，点右上角「同步」拉取";
-		else
-			_emptyLabel.text = @"正在获取今日资讯…";
+		if (![[MHConfig shared] isConfigured]) {
+			[_stateView configureMode:MHStateViewModeUnconfigured
+				title:@"尚未配置服务器或 API Key"
+				message:@"请先扫码导入 API Key 或前往设置填写服务器地址。"
+				primaryTitle:@"扫码导入"
+				primaryTarget:self
+				primaryAction:@selector(openQRImport)
+				secondaryTitle:@"去设置"
+				secondaryTarget:self
+				secondaryAction:@selector(openSettingsPage)];
+		} else if (_showingBriefing) {
+			if (store.briefingState == MHConnectionStateError) {
+				[_stateView configureMode:MHStateViewModeError
+					title:@"今日资讯加载失败"
+					message:(store.briefingError ?: @"请检查网络或密钥")
+					primaryTitle:@"重试"
+					primaryTarget:self
+					primaryAction:@selector(retryLoad)
+					secondaryTitle:@"去设置"
+					secondaryTarget:self
+					secondaryAction:@selector(openSettingsPage)];
+			} else if (store.briefingLoading) {
+				[_stateView configureMode:MHStateViewModeLoading
+					title:@"正在获取今日资讯…"
+					message:nil
+					primaryTitle:nil primaryTarget:nil primaryAction:NULL
+					secondaryTitle:nil secondaryTarget:nil secondaryAction:NULL];
+			} else {
+				[_stateView configureMode:MHStateViewModeEmpty
+					title:@"暂无今日资讯"
+					message:@"下拉刷新或稍后再试"
+					primaryTitle:@"立即刷新"
+					primaryTarget:self
+					primaryAction:@selector(retryLoad)
+					secondaryTitle:nil secondaryTarget:nil secondaryAction:NULL];
+			}
+		} else {
+			if ([store.feedsError length] > 0) {
+				[_stateView configureMode:MHStateViewModeError
+					title:@"订阅内容加载失败"
+					message:store.feedsError
+					primaryTitle:@"重试"
+					primaryTarget:self
+					primaryAction:@selector(retryLoad)
+					secondaryTitle:@"去设置"
+					secondaryTarget:self
+					secondaryAction:@selector(openSettingsPage)];
+			} else if (store.feedsLoading) {
+				[_stateView configureMode:MHStateViewModeLoading
+					title:@"正在拉取订阅内容…"
+					message:nil
+					primaryTitle:nil primaryTarget:nil primaryAction:NULL
+					secondaryTitle:nil secondaryTarget:nil secondaryAction:NULL];
+			} else {
+				[_stateView configureMode:MHStateViewModeEmpty
+					title:@"暂无订阅内容"
+					message:@"点击下方按钮同步订阅源"
+					primaryTitle:@"同步订阅"
+					primaryTarget:self
+					primaryAction:@selector(doSync:)
+					secondaryTitle:nil secondaryTarget:nil secondaryAction:NULL];
+			}
+		}
 	}
+}
+
+- (void)retryLoad
+{
+	[self pullToRefresh:nil];
+}
+
+- (void)openQRImport
+{
+	[[NSNotificationCenter defaultCenter] postNotificationName:@"MHOpenQRScanner" object:nil];
+}
+
+- (void)openSettingsPage
+{
+	[[NSNotificationCenter defaultCenter] postNotificationName:@"MHOpenSettings" object:nil];
 }
 
 #pragma mark - 表格
@@ -578,13 +644,13 @@ static const CGFloat kMetaFontSize = 12.5;
 			return;
 		MHBriefing *briefing = [MHDataStore shared].briefing;
 		BriefingDetailViewController *vc = [[BriefingDetailViewController alloc]
-			initWithItem:_displayBriefingItems[indexPath.row] date:briefing.date];
+			initWithItems:_displayBriefingItems currentIndex:indexPath.row date:briefing.date];
 		[self.navigationController pushViewController:vc animated:YES];
 	} else {
 		if (indexPath.row >= (NSInteger)[_displayEpisodes count])
 			return;
 		FeedDetailViewController *vc = [[FeedDetailViewController alloc]
-			initWithEpisode:_displayEpisodes[indexPath.row]];
+			initWithEpisodes:_displayEpisodes currentIndex:indexPath.row];
 		[self.navigationController pushViewController:vc animated:YES];
 	}
 }

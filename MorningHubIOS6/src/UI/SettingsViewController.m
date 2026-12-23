@@ -7,11 +7,31 @@
 #import "MHDataStore.h"
 #import "MHLog.h"
 #import "MHModels.h"
+#import "MHQRScannerViewController.h"
 #import "MHStyle.h"
 #import "MHToast.h"
 
+static NSString *MHMaskKeyPreview(NSString *key)
+{
+	if ([key length] == 0)
+		return @"空";
+	if ([key length] <= 8)
+		return @"已识别";
+	return [NSString stringWithFormat:@"%@…%@",
+		[key substringToIndex:4],
+		[key substringFromIndex:[key length] - 4]];
+}
+
 @class MHCitySearchViewController;
 @class MHCloudFeedsViewController;
+
+typedef NS_ENUM(NSInteger, MHSettingsAlertTag) {
+	MHSettingsAlertClearAudio = 100,
+	MHSettingsAlertClearFeeds = 101,
+	MHSettingsAlertInputValue = 200,
+	MHSettingsAlertConfirmQR  = 400,
+	MHSettingsAlertInvalidQR  = 401
+};
 
 // 设置页：全暗黑。
 // iOS 6 的 UITableViewStyleGrouped 默认是浅灰条纹 + 白底分组卡片，
@@ -20,12 +40,13 @@
 //   2. cell 底色 / 选中态用暗黑色板
 //   3. section header/footer 文字显式设成 #94A3B8（系统默认是深灰，在深底上看不清）
 @interface SettingsViewController () <UITableViewDataSource, UITableViewDelegate,
-	UIAlertViewDelegate, UITextFieldDelegate, UIActionSheetDelegate>
+	UIAlertViewDelegate, UITextFieldDelegate, UIActionSheetDelegate, MHQRScannerDelegate>
 
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) NSArray *intervals;
 @property (nonatomic, assign) NSInteger pendingAlert;   // 0=改地址 1=改 key 2=清缓存
 @property (nonatomic, strong) UITextField *inputField;
+@property (nonatomic, strong) NSDictionary *pendingQRConfig;
 
 @end
 
@@ -74,7 +95,7 @@
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
 	if (section == 0)
-		return 3;   // baseURL + apiKey + adminApiKey
+		return 4;   // baseURL + apiKey + adminApiKey + 扫码导入 API Key
 	if (section == 1)
 		return 3;   // 天气城市 / 早报语速 / 云端订阅源
 	if (section == 2)
@@ -150,9 +171,14 @@
 			cell.textLabel.text = @"API Key";
 			cell.detailTextLabel.text = [cfg maskedAPIKey];
 			cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-		} else {
+		} else if (indexPath.row == 2) {
 			cell.textLabel.text = @"Admin Key";
 			cell.detailTextLabel.text = [cfg maskedAdminKey];
+			cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+		} else {
+			cell.textLabel.text = @"扫码导入 API Key";
+			cell.detailTextLabel.text = @"相机";
+			cell.detailTextLabel.textColor = MHColorAccent;
 			cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
 		}
 	} else if (indexPath.section == 1) {
@@ -216,11 +242,13 @@
 			[self promptForValue:@"API Key"
 				current:[MHConfig shared].apiKey
 				hint:@"服务端 .env 里的 API_KEY（只读接口）"];
-		} else {
+		} else if (indexPath.row == 2) {
 			_pendingAlert = 3;
 			[self promptForValue:@"Admin Key"
 				current:[MHConfig shared].adminApiKey
 				hint:@"写接口用；留空则回退 API Key"];
+		} else {
+			[self openQRScanner];
 		}
 		return;
 	}
@@ -266,6 +294,68 @@
 	} else {
 		[self confirmRebuild];
 	}
+}
+
+#pragma mark - 扫码导入
+
+- (void)openQRScanner
+{
+	MHQRScannerViewController *scanner = [[MHQRScannerViewController alloc] init];
+	scanner.delegate = self;
+	UINavigationController *nav = [[UINavigationController alloc]
+		initWithRootViewController:scanner];
+	[MHStyle applyDarkStyleToNavigationBar:nav.navigationBar];
+	[self presentViewController:nav animated:YES completion:nil];
+}
+
+- (void)qrScannerDidCancel:(MHQRScannerViewController *)scanner
+{
+	[self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)qrScanner:(MHQRScannerViewController *)scanner didScanString:(NSString *)payload
+{
+	NSDictionary *parsed = [MHQRScannerViewController parseConfigPayload:payload];
+	__weak SettingsViewController *weakSelf = self;
+	[self dismissViewControllerAnimated:YES completion:^{
+		SettingsViewController *ss = weakSelf;
+		if (ss == nil)
+			return;
+		if (parsed == nil || [parsed[@"apiKey"] length] == 0) {
+			UIAlertView *err = [[UIAlertView alloc] initWithTitle:@"未识别到 API Key"
+				message:@"请扫描纯文本 API Key，或含 apiKey / api_key / API_KEY 的 JSON、URL、KEY=VALUE 二维码。"
+				delegate:ss cancelButtonTitle:@"取消" otherButtonTitles:@"继续扫描", nil];
+			err.tag = MHSettingsAlertInvalidQR;
+			[err show];
+			return;
+		}
+		NSString *baseURL = parsed[@"baseURL"];
+		if ([baseURL length] > 0 && ![baseURL hasPrefix:@"https://"]) {
+			UIAlertView *warn = [[UIAlertView alloc] initWithTitle:@"必须用 HTTPS"
+				message:@"二维码中的服务器地址必须以 https:// 开头（契约要求全站 HTTPS）。"
+				delegate:ss cancelButtonTitle:@"取消" otherButtonTitles:@"继续扫描", nil];
+			warn.tag = MHSettingsAlertInvalidQR;
+			[warn show];
+			return;
+		}
+
+		ss.pendingQRConfig = parsed;
+		NSMutableArray *lines = [NSMutableArray array];
+		[lines addObject:[NSString stringWithFormat:@"API Key: %@",
+			MHMaskKeyPreview(parsed[@"apiKey"])]];
+		if ([parsed[@"adminApiKey"] length] > 0) {
+			[lines addObject:[NSString stringWithFormat:@"Admin Key: %@",
+				MHMaskKeyPreview(parsed[@"adminApiKey"])]];
+		}
+		if ([baseURL length] > 0) {
+			[lines addObject:[NSString stringWithFormat:@"服务器: %@", baseURL]];
+		}
+		UIAlertView *confirm = [[UIAlertView alloc] initWithTitle:@"确认导入配置"
+			message:[lines componentsJoinedByString:@"\n"]
+			delegate:ss cancelButtonTitle:@"取消" otherButtonTitles:@"继续扫描", @"导入", nil];
+		confirm.tag = MHSettingsAlertConfirmQR;
+		[confirm show];
+	}];
 }
 
 #pragma mark - 云端设置动作
@@ -467,6 +557,41 @@
 		[_tableView reloadData];
 
 		// 配置变了，立刻重试一次连通性。
+		[self runConnectivityCheck];
+		return;
+	}
+
+	if (alertView.tag == MHSettingsAlertInvalidQR) {
+		if (buttonIndex == 1)
+			[self openQRScanner];
+		return;
+	}
+
+	if (alertView.tag == MHSettingsAlertConfirmQR) {
+		NSDictionary *parsed = _pendingQRConfig;
+		_pendingQRConfig = nil;
+		if (buttonIndex == 1) {
+			[self openQRScanner];
+			return;
+		}
+		if (buttonIndex != 2 || parsed == nil)
+			return;
+
+		MHConfig *cfg = [MHConfig shared];
+		NSString *apiKey = parsed[@"apiKey"];
+		if ([apiKey length] > 0)
+			cfg.apiKey = apiKey;
+		NSString *adminKey = parsed[@"adminApiKey"];
+		if ([adminKey length] > 0)
+			cfg.adminApiKey = adminKey;
+		NSString *baseURL = parsed[@"baseURL"];
+		if ([baseURL length] > 0 && [baseURL hasPrefix:@"https://"])
+			cfg.baseURL = baseURL;
+		[cfg save];
+		MHLog(@"扫码导入配置成功: baseURL=%@ apiKey=%@ adminKey=%@",
+			cfg.baseURL, [cfg maskedAPIKey], [cfg maskedAdminKey]);
+		[_tableView reloadData];
+		[MHToast show:@"API Key 已导入"];
 		[self runConnectivityCheck];
 	}
 }

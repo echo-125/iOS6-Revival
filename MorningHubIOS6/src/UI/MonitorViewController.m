@@ -4,6 +4,7 @@
 #import "MHDataStore.h"
 #import "MHModels.h"
 #import "MHStyle.h"
+#import "MHStateView.h"
 #import "MHToast.h"
 
 // Tab 4｜监控（v1.2 原生 iOS 6 打磨）
@@ -297,6 +298,8 @@ static const CGFloat kTileNameWidth = 44.0;
 @interface MonitorViewController () <UITableViewDataSource, UITableViewDelegate>
 
 @property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) UIRefreshControl *refreshControl;
+@property (nonatomic, strong) MHStateView *stateView;
 @property (nonatomic, strong) MHMonitorTilesCell *tilesCell;   // 复用的磁贴 cell 引用
 @property (nonatomic, strong) UILabel *alertLabel;             // 可选告警行
 
@@ -332,6 +335,14 @@ static const CGFloat kTileNameWidth = 44.0;
 	// 底部留 6pt：最后一行（如 redis-server）滚到底时完整露出、不被 TabBar 切边。
 	_tableView.contentInset = UIEdgeInsetsMake(0, 0, 6, 0);
 	[self.view addSubview:_tableView];
+
+	_refreshControl = [MHStyle makeRefreshControlWithTarget:self
+		action:@selector(pullToRefresh) title:@"下拉刷新监控"];
+	[_tableView addSubview:_refreshControl];
+
+	_stateView = [[MHStateView alloc] initWithFrame:self.view.bounds];
+	_stateView.hidden = YES;
+	[self.view addSubview:_stateView];
 
 	[[NSNotificationCenter defaultCenter] addObserver:self
 		selector:@selector(monitorDidUpdate:)
@@ -373,6 +384,17 @@ static const CGFloat kTileNameWidth = 44.0;
 - (void)monitorDidUpdate:(NSNotification *)note
 {
 	[self render];
+	MHDataStore *store = [MHDataStore shared];
+	NSDate *d = store.monitorLastUpdate;
+	NSString *title = @"下拉刷新监控";
+	if (d != nil) {
+		NSDateFormatter *df = [[NSDateFormatter alloc] init];
+		[df setDateFormat:@"HH:mm"];
+		title = [NSString stringWithFormat:@"更新于 %@", [df stringFromDate:d]];
+	}
+	[MHStyle updateRefreshControl:_refreshControl title:title];
+	if (_refreshControl.refreshing)
+		[_refreshControl endRefreshing];
 }
 
 #pragma mark - 渲染（就地更新，不重建子视图）
@@ -385,8 +407,37 @@ static const CGFloat kTileNameWidth = 44.0;
 	if (snap == nil) {
 		_alertText = nil;
 		[_tableView reloadData];
+		_stateView.hidden = NO;
+		if (![[MHConfig shared] isConfigured]) {
+			[_stateView configureMode:MHStateViewModeUnconfigured
+				title:@"尚未配置服务器或 API Key"
+				message:@"请先扫码导入 API Key 或前往设置填写服务器地址。"
+				primaryTitle:@"扫码导入"
+				primaryTarget:self
+				primaryAction:@selector(openQRImport)
+				secondaryTitle:@"去设置"
+				secondaryTarget:self
+				secondaryAction:@selector(openSettingsPage)];
+		} else if (store.monitorState == MHConnectionStateError) {
+			[_stateView configureMode:MHStateViewModeError
+				title:@"监控数据获取失败"
+				message:(store.monitorError ?: @"请检查网络或服务器状态")
+				primaryTitle:@"重试"
+				primaryTarget:self
+				primaryAction:@selector(manualRefresh)
+				secondaryTitle:@"去设置"
+				secondaryTarget:self
+				secondaryAction:@selector(openSettingsPage)];
+		} else {
+			[_stateView configureMode:MHStateViewModeLoading
+				title:@"正在获取监控数据…"
+				message:nil
+				primaryTitle:nil primaryTarget:nil primaryAction:NULL
+				secondaryTitle:nil secondaryTarget:nil secondaryAction:NULL];
+		}
 		return;
 	}
+	_stateView.hidden = YES;
 
 	UIColor *levelColor = [MHStyle levelColorForLevelName:snap.level];
 
@@ -440,6 +491,13 @@ static const CGFloat kTileNameWidth = 44.0;
 	[_tableView reloadData];
 }
 
+- (void)pullToRefresh
+{
+	MHDataStore *store = [MHDataStore shared];
+	[store refreshMonitor];
+	[store refreshServiceStatus];
+}
+
 - (void)manualRefresh
 {
 	MHDataStore *store = [MHDataStore shared];
@@ -447,6 +505,16 @@ static const CGFloat kTileNameWidth = 44.0;
 	[store refreshServiceStatus];
 	[self render];
 	[MHToast show:@"正在刷新监控…"];
+}
+
+- (void)openQRImport
+{
+	[[NSNotificationCenter defaultCenter] postNotificationName:@"MHOpenQRScanner" object:nil];
+}
+
+- (void)openSettingsPage
+{
+	[[NSNotificationCenter defaultCenter] postNotificationName:@"MHOpenSettings" object:nil];
 }
 
 #pragma mark - 表格

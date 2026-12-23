@@ -254,6 +254,17 @@ UIFont *MHFontMonoBold(CGFloat size);
 // 从后端 ISO 时间串（如 2026-12-15T05:02:03+08:00）取 "HH:mm"；解析失败返回 nil。
 + (NSString *)clockHMFromISOString:(NSString *)iso;
 
+// 阅读字号档位（小 / 中 / 大，纯 UI 排版偏好，持久化在 NSUserDefaults）。
++ (NSInteger)readerFontTier;
++ (void)setReaderFontTier:(NSInteger)tier;
++ (CGFloat)readerBodyFontSize;
++ (CGFloat)readerBodyLineSpacing;
++ (NSString *)readerFontTierLabel;
+
+// 统一的 iOS 6 原生 UIRefreshControl 工厂与文案更新。
++ (UIRefreshControl *)makeRefreshControlWithTarget:(id)target action:(SEL)action title:(NSString *)title;
++ (void)updateRefreshControl:(UIRefreshControl *)rc title:(NSString *)title;
+
 // 清空烘焙缓存（内存告警或语言切换时用）。
 + (void)purgeImageCache;
 

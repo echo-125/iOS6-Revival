@@ -10,11 +10,14 @@
 
 static const CGFloat kPad = 14.0;
 
-@interface FeedDetailViewController () <UIScrollViewDelegate>
+@interface FeedDetailViewController () <UIScrollViewDelegate, UIActionSheetDelegate>
+@property (nonatomic, strong) NSArray *episodes;
+@property (nonatomic, assign) NSInteger currentIndex;
 @property (nonatomic, strong) UIScrollView *scroll;
 @property (nonatomic, strong) UIView *content;
 @property (nonatomic, strong) UIButton *playButton;
 @property (nonatomic, strong) UILabel *playStatus;
+@property (nonatomic, strong) UISegmentedControl *stepper;
 @property (nonatomic, assign) BOOL loadingDetail;
 @end
 
@@ -22,10 +25,19 @@ static const CGFloat kPad = 14.0;
 
 - (instancetype)initWithEpisode:(MHFeedEpisode *)episode
 {
+	return [self initWithEpisodes:(episode ? @[episode] : @[]) currentIndex:0];
+}
+
+- (instancetype)initWithEpisodes:(NSArray *)episodes currentIndex:(NSInteger)index
+{
 	self = [super initWithNibName:nil bundle:nil];
 	if (self) {
-		_episode = episode;
-		self.title = episode.sourceName.length > 0 ? episode.sourceName : @"单集详情";
+		_episodes = [episodes copy] ?: @[];
+		if (index < 0) index = 0;
+		if (index >= (NSInteger)[_episodes count]) index = MAX(0, (NSInteger)[_episodes count] - 1);
+		_currentIndex = index;
+		_episode = ([_episodes count] > 0) ? _episodes[index] : nil;
+		self.title = _episode.sourceName.length > 0 ? _episode.sourceName : @"单集详情";
 		self.hidesBottomBarWhenPushed = YES;
 	}
 	return self;
@@ -35,6 +47,8 @@ static const CGFloat kPad = 14.0;
 {
 	[super viewDidLoad];
 	self.view.backgroundColor = MHColorCardDark;
+
+	[self setupNavigationControls];
 
 	CGFloat w = self.view.bounds.size.width;
 	CGFloat h = self.view.bounds.size.height;
@@ -53,6 +67,72 @@ static const CGFloat kPad = 14.0;
 
 	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(onPlayerStateChanged)
 		name:MHAudioPlayerStateChangedNotification object:nil];
+}
+
+- (void)setupNavigationControls
+{
+	NSMutableArray *rightItems = [NSMutableArray array];
+	UIBarButtonItem *fontBtn = [[UIBarButtonItem alloc]
+		initWithTitle:@"A"
+		style:UIBarButtonItemStyleBordered
+		target:self
+		action:@selector(chooseFontSize:)];
+	[rightItems addObject:fontBtn];
+
+	if ([_episodes count] > 1) {
+		_stepper = [[UISegmentedControl alloc] initWithItems:@[@"↑", @"↓"]];
+		_stepper.segmentedControlStyle = UISegmentedControlStyleBar;
+		_stepper.momentary = YES;
+		_stepper.frame = CGRectMake(0, 0, 62, 30);
+		[_stepper addTarget:self action:@selector(stepEpisode:)
+			forControlEvents:UIControlEventValueChanged];
+		[rightItems addObject:[[UIBarButtonItem alloc] initWithCustomView:_stepper]];
+		[self updateStepperEnabledState];
+	}
+	self.navigationItem.rightBarButtonItems = rightItems;
+}
+
+- (void)updateStepperEnabledState
+{
+	if (_stepper == nil)
+		return;
+	[_stepper setEnabled:(_currentIndex > 0) forSegmentAtIndex:0];
+	[_stepper setEnabled:(_currentIndex + 1 < (NSInteger)[_episodes count]) forSegmentAtIndex:1];
+}
+
+- (void)stepEpisode:(UISegmentedControl *)seg
+{
+	NSInteger target = _currentIndex + (seg.selectedSegmentIndex == 0 ? -1 : 1);
+	if (target < 0 || target >= (NSInteger)[_episodes count])
+		return;
+	_currentIndex = target;
+	_episode = _episodes[target];
+	_loadingDetail = NO;
+	self.title = _episode.sourceName.length > 0 ? _episode.sourceName : @"单集详情";
+	[self updateStepperEnabledState];
+	self.scroll.contentOffset = CGPointZero;
+	[self buildContent];
+	if ([_episode.cleanText length] == 0 || [_episode.keyPoints count] == 0)
+		[self fetchDetailIfNeeded];
+}
+
+- (void)chooseFontSize:(id)sender
+{
+	UIActionSheet *sheet = [[UIActionSheet alloc]
+		initWithTitle:[NSString stringWithFormat:@"阅读字号（当前：%@）", [MHStyle readerFontTierLabel]]
+		delegate:self
+		cancelButtonTitle:@"取消"
+		destructiveButtonTitle:nil
+		otherButtonTitles:@"小", @"中（默认）", @"大", nil];
+	[sheet showInView:self.view];
+}
+
+- (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex
+{
+	if (buttonIndex >= 0 && buttonIndex <= 2) {
+		[MHStyle setReaderFontTier:buttonIndex];
+		[self buildContent];
+	}
 }
 
 - (void)dealloc
@@ -155,8 +235,10 @@ static CGFloat MHTextHeight(NSString *text, CGFloat width, UIFont *font, CGFloat
 	content.opaque = YES;
 	self.content = content;
 
-	// 1) 标题
-	UIFont *titleFont = MHFontBold(18.0);
+	// 1) 标题（跟随全局阅读字号偏好）
+	CGFloat bodyFontSize = [MHStyle readerBodyFontSize];
+	CGFloat bodyLineSpacing = [MHStyle readerBodyLineSpacing];
+	UIFont *titleFont = MHFontBold(bodyFontSize + 3.0);
 	CGFloat titleH = MHTextHeight(_episode.title, w - kPad * 2, titleFont, 4) + 6;
 	UILabel *title = [self labelWithText:_episode.title frame:CGRectMake(kPad, y, w - kPad * 2, titleH)
 		font:titleFont color:MHColorTextTitle lineSpacing:4 bg:MHColorCardDark];
@@ -213,12 +295,13 @@ static CGFloat MHTextHeight(NSString *text, CGFloat width, UIFont *font, CGFloat
 		[card addSubview:hdr];
 
 		CGFloat py = 30;
+		UIFont *ptFont = MHFontRegular(MAX(12.5, bodyFontSize - 1.0));
 		for (NSString *p in points) {
 			NSString *line = [NSString stringWithFormat:@"· %@", p];
-			CGFloat ph = MHTextHeight(line, innerW, MHFontRegular(14.0), 3);
+			CGFloat ph = MHTextHeight(line, innerW, ptFont, 3);
 			UILabel *pl = [self labelWithText:line
 				frame:CGRectMake(innerX, py, innerW, ph)
-				font:MHFontRegular(14.0) color:MHColorTextBody lineSpacing:3 bg:MHColorHex(0xF4F5F7)];
+				font:ptFont color:MHColorTextBody lineSpacing:3 bg:MHColorHex(0xF4F5F7)];
 			[card addSubview:pl];
 			py += ph + 6;
 		}
@@ -242,10 +325,10 @@ static CGFloat MHTextHeight(NSString *text, CGFloat width, UIFont *font, CGFloat
 	rule.opaque = YES;
 	[content addSubview:rule];
 	y += 1 + 8;
-	CGFloat textH = MHTextHeight(clean, textW, MHFontRegular(15.0), 6);
+	CGFloat textH = MHTextHeight(clean, textW, MHFontRegular(bodyFontSize), bodyLineSpacing);
 	UILabel *bodyText = [self labelWithText:clean frame:CGRectMake(kPad, y, textW, textH)
-		font:MHFontRegular(15.0) color:([_episode.cleanText length] > 0 ? MHColorTextBody : MHColorTextMuted)
-		lineSpacing:6 bg:MHColorCardDark];
+		font:MHFontRegular(bodyFontSize) color:([_episode.cleanText length] > 0 ? MHColorTextBody : MHColorTextMuted)
+		lineSpacing:bodyLineSpacing bg:MHColorCardDark];
 	[content addSubview:bodyText];
 	y += textH + 16;
 

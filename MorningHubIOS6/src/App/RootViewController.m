@@ -2,11 +2,16 @@
 
 #import "AlarmViewController.h"
 #import "BriefingViewController.h"
+#import "MHAudioPlayer.h"
 #import "MHDataStore.h"
 #import "MHLog.h"
 #import "MHStyle.h"
 #import "MonitorViewController.h"
 #import "NewsViewController.h"
+#import "SettingsViewController.h"
+
+static const CGFloat kGlobalMiniBarHeight = 32.0;
+static const CGFloat kTabBarHeight = 49.0;
 
 typedef NS_ENUM(NSUInteger, MHTabIndex) {
 	MHTabIndexBriefing = 0,
@@ -15,11 +20,19 @@ typedef NS_ENUM(NSUInteger, MHTabIndex) {
 	MHTabIndexMonitor
 };
 
-@interface RootViewController () <UITabBarControllerDelegate>
+@interface RootViewController () <UITabBarControllerDelegate, UINavigationControllerDelegate>
 @property (nonatomic, strong) BriefingViewController *briefingVC;
 @property (nonatomic, strong) NewsViewController *newsVC;
 @property (nonatomic, strong) AlarmViewController *alarmVC;
 @property (nonatomic, strong) MonitorViewController *monitorVC;
+
+// 跨 Tab 轻量迷你播放条（仅非「播报」Tab 根页面且音频活跃时显示）
+@property (nonatomic, strong) UIView *miniBar;
+@property (nonatomic, strong) UIButton *miniPlayButton;
+@property (nonatomic, strong) UIActivityIndicatorView *miniSpinner;
+@property (nonatomic, strong) UILabel *miniTitleLabel;
+@property (nonatomic, strong) UILabel *miniHintLabel;
+@property (nonatomic, strong) NSTimer *miniTimer;
 @end
 
 @implementation RootViewController
@@ -48,6 +61,7 @@ typedef NS_ENUM(NSUInteger, MHTabIndex) {
 
 		UINavigationController *nav = [[UINavigationController alloc]
 			initWithRootViewController:root];
+		nav.delegate = self;
 		[self applyDarkNavigationBar:nav.navigationBar];
 
 		[tabs addObject:nav];
@@ -57,6 +71,7 @@ typedef NS_ENUM(NSUInteger, MHTabIndex) {
 	self.delegate = self;
 
 	[self applyDarkTabBar:self.tabBar];
+	[self setupGlobalMiniBar];
 
 	[[NSNotificationCenter defaultCenter] addObserver:self
 		selector:@selector(showBriefingTab:)
@@ -64,8 +79,23 @@ typedef NS_ENUM(NSUInteger, MHTabIndex) {
 	[[NSNotificationCenter defaultCenter] addObserver:self
 		selector:@selector(showNewsTab:)
 		name:@"MHShowNewsTab" object:nil];
+	[[NSNotificationCenter defaultCenter] addObserver:self
+		selector:@selector(openSettingsFromNotification:)
+		name:@"MHOpenSettings" object:nil];
+	[[NSNotificationCenter defaultCenter] addObserver:self
+		selector:@selector(openQRScannerFromNotification:)
+		name:@"MHOpenQRScanner" object:nil];
+	[[NSNotificationCenter defaultCenter] addObserver:self
+		selector:@selector(playerStateDidChange:)
+		name:MHAudioPlayerStateChangedNotification object:nil];
 
 	[self performSelector:@selector(initialLoad) withObject:nil afterDelay:0.2];
+}
+
+- (void)viewDidLayoutSubviews
+{
+	[super viewDidLayoutSubviews];
+	[self layoutGlobalMiniBar];
 }
 
 - (void)selectTab:(NSUInteger)index
@@ -75,6 +105,229 @@ typedef NS_ENUM(NSUInteger, MHTabIndex) {
 	if (index >= [self.viewControllers count])
 		index = [self.viewControllers count] - 1;
 	self.selectedIndex = index;
+	[self updateGlobalMiniBarVisibility];
+}
+
+#pragma mark - 跨 Tab 全局迷你播放条
+
+- (void)setupGlobalMiniBar
+{
+	CGFloat w = self.view.bounds.size.width;
+	CGFloat h = self.view.bounds.size.height;
+	_miniBar = [[UIView alloc] initWithFrame:
+		CGRectMake(0, h - kTabBarHeight - kGlobalMiniBarHeight, w, kGlobalMiniBarHeight)];
+	_miniBar.backgroundColor = MHColorMiniBar;
+	_miniBar.opaque = YES;
+	_miniBar.hidden = YES;
+
+	UIView *topRule = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 1.0)];
+	topRule.backgroundColor = MHColorMiniBarRule;
+	topRule.opaque = YES;
+	topRule.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+	[_miniBar addSubview:topRule];
+
+	_miniPlayButton = [UIButton buttonWithType:UIButtonTypeCustom];
+	_miniPlayButton.frame = CGRectMake(10, 4, 24, 24);
+	[_miniPlayButton setBackgroundImage:[MHStyle circleButtonImageWithSize:24
+		topColor:MHColorBlueLight bottomColor:MHColorBlueDark] forState:UIControlStateNormal];
+	[_miniPlayButton setImage:[MHStyle playIconWithSize:CGSizeMake(10, 10)
+		color:[UIColor whiteColor]] forState:UIControlStateNormal];
+	[_miniPlayButton addTarget:self action:@selector(miniBarTogglePlay:)
+		forControlEvents:UIControlEventTouchUpInside];
+	[_miniBar addSubview:_miniPlayButton];
+
+	_miniSpinner = [[UIActivityIndicatorView alloc]
+		initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhite];
+	_miniSpinner.frame = CGRectMake(2, 2, 20, 20);
+	_miniSpinner.hidesWhenStopped = YES;
+	_miniSpinner.userInteractionEnabled = NO;
+	[_miniPlayButton addSubview:_miniSpinner];
+
+	_miniTitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(42, 0, w - 42 - 68, kGlobalMiniBarHeight)];
+	_miniTitleLabel.font = MHFontBold(12.5);
+	_miniTitleLabel.textColor = MHColorTextTitle;
+	_miniTitleLabel.backgroundColor = MHColorMiniBar;
+	_miniTitleLabel.opaque = YES;
+	_miniTitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+	_miniTitleLabel.userInteractionEnabled = YES;
+	[_miniBar addSubview:_miniTitleLabel];
+
+	_miniHintLabel = [[UILabel alloc] initWithFrame:CGRectMake(w - 64, 0, 54, kGlobalMiniBarHeight)];
+	_miniHintLabel.font = MHFontRegular(11.0);
+	_miniHintLabel.textColor = MHColorAccent;
+	_miniHintLabel.textAlignment = NSTextAlignmentRight;
+	_miniHintLabel.backgroundColor = MHColorMiniBar;
+	_miniHintLabel.opaque = YES;
+	_miniHintLabel.text = @"播报 ›";
+	_miniHintLabel.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+	[_miniBar addSubview:_miniHintLabel];
+
+	UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
+		initWithTarget:self action:@selector(miniBarJumpToBriefing:)];
+	[_miniTitleLabel addGestureRecognizer:tap];
+
+	[self.view addSubview:_miniBar];
+}
+
+- (void)layoutGlobalMiniBar
+{
+	if (_miniBar == nil)
+		return;
+	CGFloat w = self.view.bounds.size.width;
+	CGFloat h = self.view.bounds.size.height;
+	_miniBar.frame = CGRectMake(0, h - kTabBarHeight - kGlobalMiniBarHeight, w, kGlobalMiniBarHeight);
+	_miniTitleLabel.frame = CGRectMake(42, 1, MAX(80, w - 42 - 80), kGlobalMiniBarHeight - 1);
+	_miniHintLabel.frame = CGRectMake(w - 76, 1, 66, kGlobalMiniBarHeight - 1);
+}
+
+- (UITableView *)findRootTableViewInController:(UIViewController *)vc
+{
+	if (![vc isViewLoaded])
+		return nil;
+	for (UIView *sub in vc.view.subviews) {
+		if ([sub isKindOfClass:[UITableView class]])
+			return (UITableView *)sub;
+	}
+	return nil;
+}
+
+- (void)applyMiniBarInsetToRootVC:(UIViewController *)vc active:(BOOL)active
+{
+	UITableView *tv = [self findRootTableViewInController:vc];
+	if (tv == nil)
+		return;
+	CGFloat baseBottom = (vc == _monitorVC) ? 6.0 : 0.0;
+	CGFloat targetBottom = active ? (baseBottom + kGlobalMiniBarHeight) : baseBottom;
+	UIEdgeInsets inset = tv.contentInset;
+	if (fabsf(inset.bottom - targetBottom) > 0.5) {
+		inset.bottom = targetBottom;
+		tv.contentInset = inset;
+		UIEdgeInsets si = tv.scrollIndicatorInsets;
+		si.bottom = targetBottom;
+		tv.scrollIndicatorInsets = si;
+	}
+}
+
+- (void)updateGlobalMiniBarVisibility
+{
+	if (_miniBar == nil)
+		return;
+	MHAudioPlayer *p = [MHAudioPlayer shared];
+	BOOL audioActive = (p.preparing || p.state == MHAudioPlayerStatePlaying ||
+		p.state == MHAudioPlayerStatePaused);
+	UINavigationController *nav = [self.selectedViewController isKindOfClass:[UINavigationController class]]
+		? (UINavigationController *)self.selectedViewController : nil;
+	BOOL atRoot = (nav == nil || [nav.viewControllers count] <= 1);
+	BOOL show = (audioActive && self.selectedIndex != MHTabIndexBriefing && atRoot);
+
+	_miniBar.hidden = !show;
+	if (show) {
+		[self layoutGlobalMiniBar];
+		[self.view bringSubviewToFront:_miniBar];
+		NSString *title = [p currentTrack].title;
+		if ([title length] == 0)
+			title = p.nowPlayingTitle;
+		_miniTitleLabel.text = [title length] > 0 ? title : @"正在播放早报";
+		if (p.preparing) {
+			[_miniPlayButton setImage:nil forState:UIControlStateNormal];
+			[_miniSpinner startAnimating];
+		} else {
+			[_miniSpinner stopAnimating];
+			BOOL playing = (p.state == MHAudioPlayerStatePlaying);
+			[_miniPlayButton setImage:(playing
+				? [MHStyle pauseIconWithSize:CGSizeMake(10, 10) color:[UIColor whiteColor]]
+				: [MHStyle playIconWithSize:CGSizeMake(10, 10) color:[UIColor whiteColor]])
+				forState:UIControlStateNormal];
+		}
+		if (_miniTimer == nil) {
+			_miniTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self
+				selector:@selector(miniTimerTick) userInfo:nil repeats:YES];
+		}
+	} else if (_miniTimer != nil && !audioActive) {
+		[_miniTimer invalidate];
+		_miniTimer = nil;
+	}
+
+	[self applyMiniBarInsetToRootVC:_newsVC active:(show && self.selectedIndex == MHTabIndexNews)];
+	[self applyMiniBarInsetToRootVC:_alarmVC active:(show && self.selectedIndex == MHTabIndexAlarm)];
+	[self applyMiniBarInsetToRootVC:_monitorVC active:(show && self.selectedIndex == MHTabIndexMonitor)];
+}
+
+- (void)miniTimerTick
+{
+	MHAudioPlayer *p = [MHAudioPlayer shared];
+	if (p.duration > 0 && !_miniBar.hidden) {
+		NSInteger cur = (NSInteger)p.currentTime;
+		NSInteger dur = (NSInteger)p.duration;
+		_miniHintLabel.text = [NSString stringWithFormat:@"%ld:%02ld/%ld:%02ld",
+			(long)(cur / 60), (long)(cur % 60), (long)(dur / 60), (long)(dur % 60)];
+	} else {
+		_miniHintLabel.text = @"播报 ›";
+	}
+}
+
+- (void)miniBarTogglePlay:(id)sender
+{
+	MHAudioPlayer *p = [MHAudioPlayer shared];
+	if (p.state == MHAudioPlayerStatePlaying)
+		[p pause];
+	else if ([p isLoaded])
+		[p play];
+	[self updateGlobalMiniBarVisibility];
+}
+
+- (void)miniBarJumpToBriefing:(id)sender
+{
+	[self selectTab:MHTabIndexBriefing];
+}
+
+- (void)playerStateDidChange:(NSNotification *)note
+{
+	[self updateGlobalMiniBarVisibility];
+}
+
+- (void)navigationController:(UINavigationController *)navigationController
+	willShowViewController:(UIViewController *)viewController
+	animated:(BOOL)animated
+{
+	[self updateGlobalMiniBarVisibility];
+}
+
+- (void)navigationController:(UINavigationController *)navigationController
+	didShowViewController:(UIViewController *)viewController
+	animated:(BOOL)animated
+{
+	[self updateGlobalMiniBarVisibility];
+}
+
+- (void)presentSettingsModalAutoScan:(BOOL)autoScan
+{
+	UIViewController *presenter = self;
+	while (presenter.presentedViewController != nil)
+		presenter = presenter.presentedViewController;
+	if ([presenter isKindOfClass:[UINavigationController class]] &&
+		[((UINavigationController *)presenter).topViewController isKindOfClass:[SettingsViewController class]]) {
+		if (autoScan)
+			[(SettingsViewController *)((UINavigationController *)presenter).topViewController openQRScanner];
+		return;
+	}
+	SettingsViewController *settings = [[SettingsViewController alloc] init];
+	UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:settings];
+	[MHStyle applyDarkStyleToNavigationBar:nav.navigationBar];
+	[presenter presentViewController:nav animated:YES completion:^{
+		if (autoScan)
+			[settings openQRScanner];
+	}];
+}
+
+- (void)openSettingsFromNotification:(NSNotification *)note
+{
+	[self presentSettingsModalAutoScan:NO];
+}
+
+- (void)openQRScannerFromNotification:(NSNotification *)note
+{
+	[self presentSettingsModalAutoScan:YES];
 }
 
 #pragma mark - 主题
@@ -183,6 +436,7 @@ typedef NS_ENUM(NSUInteger, MHTabIndex) {
 	// 只有监控页可见时才轮询，切走立刻停。
 	if (viewController != self.viewControllers[MHTabIndexMonitor])
 		[[MHDataStore shared] stopMonitorPolling];
+	[self updateGlobalMiniBarVisibility];
 }
 
 #pragma mark - 转屏（关闭自动横屏：主界面仅竖屏；床头页自行横屏）
@@ -205,6 +459,10 @@ typedef NS_ENUM(NSUInteger, MHTabIndex) {
 - (void)dealloc
 {
 	[[NSNotificationCenter defaultCenter] removeObserver:self];
+	if (_miniTimer != nil) {
+		[_miniTimer invalidate];
+		_miniTimer = nil;
+	}
 }
 
 @end

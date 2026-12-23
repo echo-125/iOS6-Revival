@@ -467,6 +467,7 @@ static MHAudioPlayer *gShared = nil;
 	}
 
 	_preparing = YES;
+	[self notifyStateChanged];
 	__weak MHAudioPlayer *weakSelf = self;
 	preparer(track, ^(NSString *localPath, NSError *error) {
 		MHAudioPlayer *strongSelf = weakSelf;
@@ -486,6 +487,7 @@ static MHAudioPlayer *gShared = nil;
 			// 单条异常：记日志并跳过，不中断整条队列。
 			MHLog(@"queue 单条失败，跳过：%@ err=%@", track.title,
 				error ? [error localizedDescription] : @"nil");
+			[strongSelf notifyStateChanged];
 			[strongSelf skipToNextFrom:strongSelf->_queueIndex];
 		}
 	});
