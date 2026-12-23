@@ -12,6 +12,7 @@
 #import "PPProgressStore.h"
 #import "PPNetworkClient.h"
 #import "PPPreferences.h"
+#import "PPSleepTimer.h"
 #import "PPQualityMenuView.h"
 #import "PPPlayerStatusHUD.h"
 #import "PPLoadingOverlayView.h"
@@ -64,7 +65,7 @@ static NSString *PPQualityLabel(NSInteger quality) {
 // target) so the vertical picture is readable with AVLayerVideoGravityResizeAspect.
 static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
 
-@interface PPVideoDetailViewController () {
+@interface PPVideoDetailViewController () <UIActionSheetDelegate> {
     NSString *_bvid;
     long long _initialAid;
     long long _initialCid;
@@ -91,7 +92,11 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     BOOL _videoInfoRetrying;
     UIButton *_backButton;
     UILabel *_overlayTitleLabel;
+    UIButton *_moreButton;
     UIButton *_qualityButton;
+    UIActionSheet *_moreSheet;
+    BOOL _listenAudioEnabled;
+    NSTimeInterval _lastNowPlayingUpdate;
     PPQualityMenuView *_qualityMenu;
     UIButton *_playButton;
     UISlider *_slider;
@@ -109,6 +114,7 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     UISegmentedControl *_segment;
     UIView *_infoContainer;
     UIView *_commentsContainer;
+    PPReplyThreadViewController *_inlineReplyThread;
     UIScrollView *_infoScrollView;
     UITableView *_commentsTable;
     UILabel *_commentsHeaderLabel;
@@ -230,8 +236,14 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     _playerContainer.clipsToBounds = YES;
     [self.view addSubview:_playerContainer];
     _player = [PPPlayerController sharedController];
+    _listenAudioEnabled = [[PPPreferences sharedPreferences] backgroundAudioOnEnter];
+    _player.backgroundAudioEnabled = _listenAudioEnabled;
     [_player attachToView:_playerContainer];
     [self buildPlayerControls];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(sleepTimerWillExit:)
+                                                 name:PPSleepTimerWillExitNotification
+                                               object:nil];
 
     // v1.2.0: the old grey _statusOverlayLabel (iOS 6 UILabel default white
     // background) was the solid white rectangle over the loading spinner. All
@@ -268,11 +280,22 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     [_playerContainer addGestureRecognizer:doubleTap];
 
     _segment = [[UISegmentedControl alloc] initWithItems:@[@"简介", @"评论"]];
-    _segment.frame = CGRectMake(8.0, playerHeight + 3.0, width - 16.0, 28.0);
+    _segment.frame = CGRectMake(8.0, playerHeight + 3.0, width - 60.0, 28.0);
     _segment.selectedSegmentIndex = 0;
     _segment.tintColor = [PPTheme pinkColor];
     [_segment addTarget:self action:@selector(segmentChanged:) forControlEvents:UIControlEventValueChanged];
     [self.view addSubview:_segment];
+
+    // Place "⋯" (listen-audio & sleep-timer menu) beside _segment with a full 44x44
+    // hit target, leaving the player top bar at the exact v1.2.0 320 pt geometry.
+    _moreButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    _moreButton.frame = CGRectMake(width - 48.0, playerHeight - 5.0, 44.0, 44.0);
+    [_moreButton setTitle:@"⋯" forState:UIControlStateNormal];
+    [_moreButton setTitleColor:(_listenAudioEnabled ? [PPTheme pinkColor] : [PPTheme secondaryTextColor]) forState:UIControlStateNormal];
+    _moreButton.titleLabel.font = [PPTheme boldFontOfSize:20.0];
+    _moreButton.backgroundColor = [UIColor clearColor];
+    [_moreButton addTarget:self action:@selector(moreTapped:) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:_moreButton];
 
     CGFloat contentY = playerHeight + 36.0;
     CGFloat contentHeight = bounds.size.height - contentY;
@@ -421,9 +444,8 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     _scrimTop.frame = CGRectMake(0.0, 0.0, w, 44.0);
     _scrimBottom.frame = CGRectMake(0.0, h - 44.0, w, 44.0);
     _backButton.frame = CGRectMake(2.0, 0.0, 44.0, 44.0);
-    // v1.2.0: no speed button - title gets the width up to the quality pill.
+    // v1.2.0: exact title/quality geometry (titleW == 198 pt on 320 pt screen).
     _overlayTitleLabel.frame = CGRectMake(50.0, 11.0, w - 50.0 - 72.0, 22.0);
-    // v1.2.0/v1.2.1: 44 pt tall hit areas; no background pill.
     _qualityButton.frame = CGRectMake(w - 68.0, 0.0, 64.0, 44.0);
     _playButton.frame = CGRectMake(2.0, 0.0, 44.0, 44.0);
     _currentLabel.frame = CGRectMake(50.0, 14.0, 34.0, 16.0);
@@ -837,6 +859,7 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     [_player setPlaybackRateValue:1.0f];
     _lastHeartbeatTime = CFAbsoluteTimeGetCurrent();
     [self reportHeartbeatWithEvent:@"play"];
+    [self updateNowPlayingIfNeededForce:YES];
     NSTimeInterval target = _pendingSeekTime;
     BOOL seekPending = _pendingSeekPending;
     BOOL shouldAutoPlay = _autoPlayOnReady;
@@ -906,6 +929,60 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
         _lastHeartbeatTime = now;
         [self reportHeartbeatWithEvent:@"playing"];
     }
+    if (now - _lastNowPlayingUpdate >= 10.0) {
+        [self updateNowPlayingIfNeededForce:NO];
+    }
+}
+
+- (void)updateNowPlayingIfNeededForce:(BOOL)force {
+    if (!force && !_listenAudioEnabled) return;
+    _lastNowPlayingUpdate = CFAbsoluteTimeGetCurrent();
+    NSString *title = _viewInfo.title ?: _bvid;
+    NSString *artist = _viewInfo.ownerName ?: @"Bilibili";
+    [_player updateNowPlayingInfoWithTitle:title
+                                    artist:artist
+                                  duration:_duration
+                                   elapsed:_currentTime
+                                      rate:(_player.playing ? 1.0f : 0.0f)];
+}
+
+- (void)moreTapped:(id)sender {
+    (void)sender;
+    if (_moreSheet != nil) return;
+    NSString *audioTitle = _listenAudioEnabled ? @"听视频 ✓" : @"听视频";
+    NSString *sleepTitle = [NSString stringWithFormat:@"定时关闭（%@）", [[PPSleepTimer sharedTimer] formattedStatus]];
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"播放选项"
+                                                       delegate:self
+                                              cancelButtonTitle:@"取消"
+                                         destructiveButtonTitle:nil
+                                              otherButtonTitles:audioTitle, sleepTitle, nil];
+    _moreSheet = sheet;
+    [sheet showInView:(self.view.window ?: self.view)];
+}
+
+- (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
+    if (actionSheet != _moreSheet) return;
+    _moreSheet = nil;
+    if (buttonIndex == 0) {
+        _listenAudioEnabled = !_listenAudioEnabled;
+        _player.backgroundAudioEnabled = _listenAudioEnabled;
+        [_moreButton setTitleColor:(_listenAudioEnabled ? [PPTheme pinkColor] : [PPTheme secondaryTextColor]) forState:UIControlStateNormal];
+        [self updateNowPlayingIfNeededForce:YES];
+        [self showToast:_listenAudioEnabled ? @"已开启听视频（后台可继续播）" : @"已关闭听视频"];
+    } else if (buttonIndex == 1) {
+        [[PPSleepTimer sharedTimer] presentPickerFromView:(self.view.window ?: self.view) allowEndOfVideo:YES];
+    }
+}
+
+- (void)actionSheet:(UIActionSheet *)actionSheet didDismissWithButtonIndex:(NSInteger)buttonIndex {
+    (void)buttonIndex;
+    if (actionSheet == _moreSheet) _moreSheet = nil;
+}
+
+- (void)sleepTimerWillExit:(NSNotification *)note {
+    (void)note;
+    [self saveProgress];
+    [self cleanupPlaybackResources];
 }
 
 - (void)prefetchNextPlaybackIfNeeded {
@@ -1011,6 +1088,10 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
         PPDetailATLog(@"DETAIL_END_STALE_IGNORED time=%.1f duration=%.1f", endCurrent, endDuration);
         [_player play];
         [self updatePlayButton];
+        return;
+    }
+    if ([[PPSleepTimer sharedTimer] handleVideoDidEndIfNeeded]) {
+        _handlingEnd = YES;
         return;
     }
     if (![[PPPreferences sharedPreferences] autoPlayNext]) { _handlingEnd = NO; return; }
@@ -1292,12 +1373,16 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     _playerContainer.transform = CGAffineTransformIdentity;
     _playerContainer.frame = CGRectMake(0.0, 0.0, width, playerHeight);
     _statusHUD.frame = _playerContainer.bounds;
-    _segment.frame = CGRectMake(8.0, playerHeight + 3.0, width - 16.0, 28.0);
+    _segment.frame = CGRectMake(8.0, playerHeight + 3.0, width - 60.0, 28.0);
+    _moreButton.frame = CGRectMake(width - 48.0, playerHeight - 5.0, 44.0, 44.0);
     CGFloat contentY = playerHeight + 36.0;
     CGFloat contentHeight = MAX(0.0, bounds.size.height - contentY);
     _infoContainer.frame = CGRectMake(0.0, contentY, width, contentHeight);
     _infoScrollView.frame = _infoContainer.bounds;
     _commentsContainer.frame = CGRectMake(0.0, contentY, width, contentHeight);
+    if (_inlineReplyThread != nil) {
+        _inlineReplyThread.view.frame = _commentsContainer.bounds;
+    }
     _commentsTable.frame = CGRectMake(0.0, 30.0, width, MAX(0.0, contentHeight - 30.0));
     [self layoutPlayerControlsForSize:_portraitPlayerSize];
     [_player layoutPlayerLayerInView:_playerContainer];
@@ -1442,8 +1527,35 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     [self showControls];
 }
 
+- (void)dismissInlineReplyThread {
+    if (_inlineReplyThread == nil) return;
+    PPReplyThreadViewController *thread = _inlineReplyThread;
+    _inlineReplyThread = nil;
+    [thread willMoveToParentViewController:nil];
+    [thread.view removeFromSuperview];
+    [thread removeFromParentViewController];
+}
+
+- (void)presentInlineReplyThreadWithAid:(long long)aid rootRpid:(long long)rootRpid {
+    [self dismissInlineReplyThread];
+    PPReplyThreadViewController *thread = [[PPReplyThreadViewController alloc] initWithAid:aid rootRpid:rootRpid];
+    thread.inlineMode = YES;
+    __weak PPVideoDetailViewController *weakSelf = self;
+    thread.onClose = ^{
+        PPVideoDetailViewController *ss = weakSelf;
+        if (ss != nil) [ss dismissInlineReplyThread];
+    };
+    [self addChildViewController:thread];
+    thread.view.frame = _commentsContainer.bounds;
+    thread.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [_commentsContainer addSubview:thread.view];
+    [thread didMoveToParentViewController:self];
+    _inlineReplyThread = thread;
+}
+
 - (void)segmentChanged:(id)sender {
     BOOL showComments = (_segment.selectedSegmentIndex == 1);
+    if (!showComments) [self dismissInlineReplyThread];
     _commentsContainer.hidden = !showComments;
     _infoContainer.hidden = showComments;
 }
@@ -1820,8 +1932,7 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     cell.onOpenReplies = ^{
         PPVideoDetailViewController *strongSelf = weakSelf;
         if (strongSelf == nil) return;
-        PPReplyThreadViewController *thread = [[PPReplyThreadViewController alloc] initWithAid:aid rootRpid:rpid];
-        [strongSelf.navigationController pushViewController:thread animated:YES];
+        [strongSelf presentInlineReplyThreadWithAid:aid rootRpid:rpid];
     };
     return cell;
 }
@@ -1930,6 +2041,7 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
 - (void)cleanupPlaybackResources {
     // Idempotent teardown shared by the pop path and dealloc so a non-standard
     // stack replacement cannot leak the proxy session, KVO observers, or timers.
+    [self dismissInlineReplyThread];
     _stablePlaybackSince = 0.0;
     _nextPrefetchInFlight = NO;
     _nextPrefetchAttemptedKey = nil;
@@ -1946,6 +2058,8 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
     // otherwise a newer detail controller now drives it.
     BOOL owner = ([[_player mediaTag] isEqualToString:[self mediaKey]] || _player.mediaTag == nil);
     if (owner) {
+        _player.backgroundAudioEnabled = NO;
+        [_player clearNowPlayingInfo];
         [_player stop];
         [_player detachPlayerLayer];
         _player.readyHandler = nil;
@@ -1956,6 +2070,7 @@ static const CGFloat PPDetailPortraitPlayerHeight = 250.0;
 }
 
 - (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
 #ifdef ENABLE_AUTOTEST
     PPDetailATLog(@"DETAIL_DEALLOC bvid=%@", _bvid);
 #endif

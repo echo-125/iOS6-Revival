@@ -16,6 +16,11 @@ static NSString * const PPImageCacheLimitKey = @"PPImageCacheLimitMB";
 static NSString * const PPVideoCacheLimitKey = @"PPVideoAccelCacheLimitMB";
 static NSString * const PPLiveDoubleColumnKey = @"PPLiveDoubleColumn";
 static NSString * const PPLiveDefaultQualityKey = @"PPLiveDefaultQuality";
+static NSString * const PPDefaultStartupTabKey = @"PPDefaultStartupTab";
+static NSString * const PPRememberLastHomeChannelKey = @"PPRememberLastHomeChannel";
+static NSString * const PPLastHomeChannelKey = @"PPLastHomeChannel";
+static NSString * const PPIncognitoModeKey = @"PPIncognitoMode";
+static NSString * const PPBackgroundAudioOnEnterKey = @"PPBackgroundAudioOnEnter";
 
 // v1.2.0 factory defaults.
 static const NSInteger PPDefaultQualityValue = 16;          // 360P
@@ -280,6 +285,71 @@ static BOOL PPCaseContains(NSString *value, NSString *needle) {
         liveDefaultQuality = 0;
     }
     [[NSUserDefaults standardUserDefaults] setInteger:liveDefaultQuality forKey:PPLiveDefaultQualityKey];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
+#pragma mark - Lightweight general & privacy preferences
+
++ (NSString *)displayNameForStartupTab:(NSInteger)tabIndex {
+    switch (tabIndex) {
+        case 0: return @"首页";
+        case 1: return @"搜索";
+        case 2: return @"动态";
+        case 3: return @"我的";
+        default: return @"首页";
+    }
+}
+
+- (NSInteger)defaultStartupTab {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    if ([d objectForKey:PPDefaultStartupTabKey] == nil) return 0;
+    NSInteger v = [d integerForKey:PPDefaultStartupTabKey];
+    return (v >= 0 && v <= 3) ? v : 0;
+}
+
+- (void)setDefaultStartupTab:(NSInteger)defaultStartupTab {
+    if (defaultStartupTab < 0 || defaultStartupTab > 3) defaultStartupTab = 0;
+    [[NSUserDefaults standardUserDefaults] setInteger:defaultStartupTab forKey:PPDefaultStartupTabKey];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
+- (BOOL)rememberLastHomeChannel {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:PPRememberLastHomeChannelKey];
+}
+
+- (void)setRememberLastHomeChannel:(BOOL)rememberLastHomeChannel {
+    [[NSUserDefaults standardUserDefaults] setBool:rememberLastHomeChannel forKey:PPRememberLastHomeChannelKey];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
+- (NSInteger)lastHomeChannel {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    if ([d objectForKey:PPLastHomeChannelKey] == nil) return 0;
+    NSInteger v = [d integerForKey:PPLastHomeChannelKey];
+    return (v >= 0 && v <= 4) ? v : 0;
+}
+
+- (void)setLastHomeChannel:(NSInteger)lastHomeChannel {
+    if (lastHomeChannel < 0 || lastHomeChannel > 4) lastHomeChannel = 0;
+    [[NSUserDefaults standardUserDefaults] setInteger:lastHomeChannel forKey:PPLastHomeChannelKey];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
+- (BOOL)incognitoMode {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:PPIncognitoModeKey];
+}
+
+- (void)setIncognitoMode:(BOOL)incognitoMode {
+    [[NSUserDefaults standardUserDefaults] setBool:incognitoMode forKey:PPIncognitoModeKey];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
+- (BOOL)backgroundAudioOnEnter {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:PPBackgroundAudioOnEnterKey];
+}
+
+- (void)setBackgroundAudioOnEnter:(BOOL)backgroundAudioOnEnter {
+    [[NSUserDefaults standardUserDefaults] setBool:backgroundAudioOnEnter forKey:PPBackgroundAudioOnEnterKey];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 

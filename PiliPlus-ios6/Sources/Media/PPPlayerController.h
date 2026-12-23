@@ -24,6 +24,9 @@ typedef void (^PPPlayerCompletionBlock)(void);
 @property (nonatomic, assign, readonly) float playbackRate;
 // v1.2.0: YES while an AVPlayer seek is in flight (watchdog must not re-play).
 @property (nonatomic, assign, readonly) BOOL seeking;
+// Background audio listen mode (default NO). Only enabled explicitly for VOD;
+// live playback and default backgrounding always pause/stop to preserve gates.
+@property (nonatomic, assign) BOOL backgroundAudioEnabled;
 @property (nonatomic, copy) NSString *mediaTag;
 @property (nonatomic, copy) PPPlayerReadyBlock readyHandler;
 @property (nonatomic, copy) PPPlayerTimeBlock timeHandler;
@@ -46,6 +49,13 @@ typedef void (^PPPlayerCompletionBlock)(void);
 - (void)setPlaybackRateValue:(float)rate;
 - (void)seekToTime:(NSTimeInterval)time completion:(PPPlayerSeekBlock)completion;
 - (void)stop;
+- (void)updateNowPlayingInfoWithTitle:(NSString *)title
+                               artist:(NSString *)artist
+                             duration:(NSTimeInterval)duration
+                              elapsed:(NSTimeInterval)elapsed
+                                 rate:(float)rate;
+- (void)clearNowPlayingInfo;
+- (void)handleRemoteControlEvent:(UIEvent *)event;
 #ifdef ENABLE_AUTOTEST
 // Autotest only: deliver an error through the real failure path so the
 // reconnect-after-error flow can be exercised on device.

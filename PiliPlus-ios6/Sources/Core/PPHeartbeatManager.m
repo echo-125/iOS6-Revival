@@ -2,6 +2,7 @@
 #import "PPAPIConstants.h"
 #import "PPCookieStore.h"
 #import "PPNetworkClient.h"
+#import "PPPreferences.h"
 
 @implementation PPHeartbeatManager {
     NSMutableDictionary *_sessions;
@@ -67,6 +68,7 @@
                    cid:(long long)cid
                   bvid:(NSString *)bvid
                  event:(NSString *)event {
+    if ([[PPPreferences sharedPreferences] incognitoMode]) return;
     PPCookieStore *store = [PPCookieStore sharedStore];
     if (!store.isLoggedIn || aid <= 0 || cid <= 0 || [bvid length] == 0) return;
     NSString *csrf = [store valueForKey:PPCookieKeyBiliJct] ?: @"";

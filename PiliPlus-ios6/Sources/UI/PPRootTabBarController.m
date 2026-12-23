@@ -8,6 +8,7 @@
 #import "PPVideoDetailViewController.h"
 #import "PPSpaceViewController.h"
 #import "PPLivePlayerViewController.h"
+#import "PPPreferences.h"
 
 static NSString *PPDeepLinkDecode(NSString *value) {
     if (![value isKindOfClass:[NSString class]]) return @"";
@@ -76,7 +77,16 @@ static BOOL PPNavBarHiddenForViewController(UIViewController *controller) {
     meNav.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"我的" image:[UIImage imageNamed:@"tab_me"] tag:3];
 
     self.viewControllers = @[homeNav, searchNav, dynamicsNav, meNav];
-    self.selectedIndex = 0;
+    NSInteger startTab = 0;
+#ifdef ENABLE_AUTOTEST
+    if (![[NSFileManager defaultManager] fileExistsAtPath:@"/var/mobile/piliplus_autotest.trigger"]) {
+        startTab = [[PPPreferences sharedPreferences] defaultStartupTab];
+    }
+#else
+    startTab = [[PPPreferences sharedPreferences] defaultStartupTab];
+#endif
+    if (startTab < 0 || startTab >= (NSInteger)[self.viewControllers count]) startTab = 0;
+    self.selectedIndex = (NSUInteger)startTab;
     [self applyNavigationStyle];
     for (UIViewController *controller in self.viewControllers) {
         if ([controller isKindOfClass:[UINavigationController class]]) {

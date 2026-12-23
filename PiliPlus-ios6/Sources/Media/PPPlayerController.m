@@ -1,5 +1,6 @@
 #import "PPPlayerController.h"
 #import <AVFoundation/AVFoundation.h>
+#import <MediaPlayer/MediaPlayer.h>
 #include <math.h>
 
 static void *PPPlayerItemStatusContext = &PPPlayerItemStatusContext;
@@ -61,6 +62,10 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(applicationDidEnterBackground:)
                                                      name:UIApplicationDidEnterBackgroundNotification
+                                                   object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(applicationWillEnterForeground:)
+                                                     name:UIApplicationWillEnterForegroundNotification
                                                    object:nil];
         __weak PPPlayerController *weakSelf = self;
         _timeObserver = [_player addPeriodicTimeObserverForInterval:CMTimeMake(1, 2)
@@ -241,7 +246,9 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
 
 - (void)deliverError:(NSError *)error {
     PPPlayerErrorBlock handler = self.errorHandler;
+    BOOL needsReset = (error != nil && error.code == -11819);
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (needsReset) [self resetPlayerInstance];
         if (handler) handler(error);
     });
 }
@@ -316,6 +323,13 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
 
 - (void)applicationDidEnterBackground:(NSNotification *)notification {
     (void)notification;
+    if (_backgroundAudioEnabled && _wantsPlayback && _item != nil) {
+        // Detach video layer in background so iOS 6 skips video frame compositing/decode
+        // while keeping the audio track playing via UIBackgroundModes = audio.
+        _playerLayer.player = nil;
+        [self stopPlaybackWatchdog];
+        return;
+    }
     // v1.2.0 (audit P1-9): pause and drop _wantsPlayback on background so the
     // watchdog cannot re-arm playback while the app is not frontmost.
     _wantsPlayback = NO;
@@ -324,6 +338,54 @@ static void *PPPlayerItemLoadedRangesContext = &PPPlayerItemLoadedRangesContext;
     [self stopPlaybackWatchdog];
     [_player pause];
     _playing = NO;
+}
+
+- (void)applicationWillEnterForeground:(NSNotification *)notification {
+    (void)notification;
+    if (_playerLayer.player != _player) {
+        _playerLayer.player = _player;
+    }
+    _playing = (_player.rate > 0.01f);
+    if (_wantsPlayback && _item != nil) {
+        [self ensurePlaybackWatchdog];
+    }
+}
+
+- (void)updateNowPlayingInfoWithTitle:(NSString *)title
+                               artist:(NSString *)artist
+                             duration:(NSTimeInterval)duration
+                              elapsed:(NSTimeInterval)elapsed
+                                 rate:(float)rate {
+    if (!NSClassFromString(@"MPNowPlayingInfoCenter")) return;
+    NSMutableDictionary *info = [NSMutableDictionary dictionary];
+    if ([title length] > 0) [info setObject:title forKey:MPMediaItemPropertyTitle];
+    if ([artist length] > 0) [info setObject:artist forKey:MPMediaItemPropertyArtist];
+    if (duration > 0.0 && isfinite(duration)) [info setObject:@(duration) forKey:MPMediaItemPropertyPlaybackDuration];
+    if (elapsed >= 0.0 && isfinite(elapsed)) [info setObject:@(elapsed) forKey:MPNowPlayingInfoPropertyElapsedPlaybackTime];
+    [info setObject:@(rate > 0.01f ? 1.0f : 0.0f) forKey:MPNowPlayingInfoPropertyPlaybackRate];
+    [[MPNowPlayingInfoCenter defaultCenter] setNowPlayingInfo:info];
+}
+
+- (void)clearNowPlayingInfo {
+    if (!NSClassFromString(@"MPNowPlayingInfoCenter")) return;
+    [[MPNowPlayingInfoCenter defaultCenter] setNowPlayingInfo:nil];
+}
+
+- (void)handleRemoteControlEvent:(UIEvent *)event {
+    if (event == nil || event.type != UIEventTypeRemoteControl) return;
+    switch (event.subtype) {
+        case UIEventSubtypeRemoteControlPlay:
+            [self play];
+            break;
+        case UIEventSubtypeRemoteControlPause:
+            [self pause];
+            break;
+        case UIEventSubtypeRemoteControlTogglePlayPause:
+            [self togglePlayPause];
+            break;
+        default:
+            break;
+    }
 }
 
 - (void)ensurePlaybackWatchdog {

@@ -36,8 +36,57 @@ static BOOL PPDynHasVoucher(NSDictionary *root) {
     return NO;
 }
 
+static NSString *PPDynRichNodesText(NSDictionary *desc) {
+    if (![desc isKindOfClass:[NSDictionary class]]) return nil;
+    NSArray *nodes = [desc objectForKey:@"rich_text_nodes"];
+    if (![nodes isKindOfClass:[NSArray class]] || [nodes count] == 0) return nil;
+    NSMutableString *buf = [NSMutableString string];
+    for (id node in nodes) {
+        if (![node isKindOfClass:[NSDictionary class]]) continue;
+        NSString *piece = PPDynString([node objectForKey:@"text"]);
+        if ([piece length] > 0) [buf appendString:piece];
+    }
+    return [buf length] > 0 ? [buf copy] : nil;
+}
+
+static NSString *PPDynTrimmedNonEmpty(NSString *value) {
+    if (![value isKindOfClass:[NSString class]]) return nil;
+    NSString *trimmed = [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return [trimmed length] > 0 ? trimmed : nil;
+}
+
+static NSString *PPDynOpusText(NSDictionary *opus) {
+    if (![opus isKindOfClass:[NSDictionary class]]) return nil;
+    NSString *title = PPDynTrimmedNonEmpty(PPDynString([opus objectForKey:@"title"]));
+    NSDictionary *summaryDict = [opus objectForKey:@"summary"];
+    NSString *summary = [summaryDict isKindOfClass:[NSDictionary class]]
+        ? PPDynTrimmedNonEmpty(PPDynString([summaryDict objectForKey:@"text"]))
+        : nil;
+    if (summary == nil && [summaryDict isKindOfClass:[NSDictionary class]]) {
+        summary = PPDynTrimmedNonEmpty(PPDynRichNodesText(summaryDict));
+    }
+    if ([title length] > 0 && [summary length] > 0) {
+        if ([summary rangeOfString:title].location == NSNotFound) {
+            return [NSString stringWithFormat:@"%@\n%@", title, summary];
+        }
+        return summary;
+    }
+    return [summary length] > 0 ? summary : title;
+}
+
+static void PPDynCollectImageURLs(id rawArray, NSMutableArray *urls) {
+    if (![rawArray isKindOfClass:[NSArray class]]) return;
+    for (id image in rawArray) {
+        if (![image isKindOfClass:[NSDictionary class]]) continue;
+        NSString *url = PPDynString([image objectForKey:@"src"]);
+        if ([url length] == 0) url = PPDynString([image objectForKey:@"url"]);
+        if ([url length] > 0 && ![urls containsObject:url]) [urls addObject:url];
+    }
+}
+
 @interface PPDynamicItem ()
 @property (nonatomic, copy, readwrite) NSString *dynamicID;
+@property (nonatomic, assign, readwrite) long long authorMid;
 @property (nonatomic, copy, readwrite) NSString *authorName;
 @property (nonatomic, copy, readwrite) NSString *authorFace;
 @property (nonatomic, copy, readwrite) NSString *text;
@@ -64,22 +113,30 @@ static BOOL PPDynHasVoucher(NSDictionary *root) {
         NSDictionary *author = [modules isKindOfClass:[NSDictionary class]] ? [modules objectForKey:@"module_author"] : nil;
         NSDictionary *dynamic = [modules isKindOfClass:[NSDictionary class]] ? [modules objectForKey:@"module_dynamic"] : nil;
         NSDictionary *stat = [modules isKindOfClass:[NSDictionary class]] ? [modules objectForKey:@"module_stat"] : nil;
-        if ([author isKindOfClass:[NSDictionary class]]) self.authorName = PPDynString([author objectForKey:@"name"]) ?: @"";
-        else self.authorName = @"";
+        if ([author isKindOfClass:[NSDictionary class]]) {
+            self.authorMid = PPDynLongLong([author objectForKey:@"mid"]);
+            self.authorName = PPDynString([author objectForKey:@"name"]) ?: @"";
+        } else {
+            self.authorMid = 0;
+            self.authorName = @"";
+        }
         self.authorFace = ([author isKindOfClass:[NSDictionary class]]) ? (PPDynString([author objectForKey:@"face"]) ?: @"") : @"";
         self.pubTimeText = ([author isKindOfClass:[NSDictionary class]]) ? (PPDynString([author objectForKey:@"pub_time"]) ?: @"") : @"";
         self.pubTimestamp = ([author isKindOfClass:[NSDictionary class]]) ? PPDynLongLong([author objectForKey:@"pub_ts"]) : 0;
         self.imageURLs = @[];
         self.kind = 0;
         NSDictionary *desc = [dynamic isKindOfClass:[NSDictionary class]] ? [dynamic objectForKey:@"desc"] : nil;
-        NSString *text = ([desc isKindOfClass:[NSDictionary class]]) ? PPDynString([desc objectForKey:@"text"]) : nil;
+        NSString *text = ([desc isKindOfClass:[NSDictionary class]]) ? PPDynTrimmedNonEmpty(PPDynString([desc objectForKey:@"text"])) : nil;
+        if ([text length] == 0) {
+            text = PPDynTrimmedNonEmpty(PPDynRichNodesText(desc));
+        }
         NSDictionary *major = [dynamic isKindOfClass:[NSDictionary class]] ? [dynamic objectForKey:@"major"] : nil;
         if ([major isKindOfClass:[NSDictionary class]]) {
             NSDictionary *archive = [major objectForKey:@"archive"];
             NSDictionary *opus = [major objectForKey:@"opus"];
             NSDictionary *draw = [major objectForKey:@"draw"];
             if ([archive isKindOfClass:[NSDictionary class]]) {
-                if ([text length] == 0) text = PPDynString([archive objectForKey:@"title"]);
+                if ([text length] == 0) text = PPDynTrimmedNonEmpty(PPDynString([archive objectForKey:@"title"]));
                 self.bvid = PPDynString([archive objectForKey:@"bvid"]) ?: @"";
                 self.aid = PPDynLongLong([archive objectForKey:@"aid"]);
                 self.cid = PPDynLongLong([archive objectForKey:@"cid"]);
@@ -87,30 +144,49 @@ static BOOL PPDynHasVoucher(NSDictionary *root) {
                 self.duration = PPDynDurationFromText([archive objectForKey:@"duration_text"]);
                 if (self.duration <= 0.0) self.duration = PPDynDurationFromText([archive objectForKey:@"duration"]);
                 if ([self.bvid length] > 0) self.kind = 1;
-            } else if ([draw isKindOfClass:[NSDictionary class]]) {
+            } else {
                 NSMutableArray *urls = [NSMutableArray array];
-                NSArray *items = [draw objectForKey:@"items"];
-                if (![items isKindOfClass:[NSArray class]]) items = [draw objectForKey:@"pics"];
-                if ([items isKindOfClass:[NSArray class]]) {
-                    for (id image in items) {
-                        if (![image isKindOfClass:[NSDictionary class]]) continue;
-                        NSString *url = PPDynString([image objectForKey:@"src"]) ?: PPDynString([image objectForKey:@"url"]);
-                        if ([url length] > 0 && ![urls containsObject:url]) [urls addObject:url];
+                if ([draw isKindOfClass:[NSDictionary class]]) {
+                    id items = [draw objectForKey:@"items"];
+                    if (![items isKindOfClass:[NSArray class]]) items = [draw objectForKey:@"pics"];
+                    PPDynCollectImageURLs(items, urls);
+                    if ([text length] == 0) {
+                        text = PPDynTrimmedNonEmpty(PPDynString([draw objectForKey:@"title"]));
                     }
                 }
-                self.imageURLs = [urls copy];
-                if ([urls count] > 0) self.kind = 2;
-                if ([text length] == 0) {
-                    NSString *drawTitle = PPDynString([draw objectForKey:@"title"]);
-                    if ([drawTitle length] > 0) text = drawTitle;
+                if ([opus isKindOfClass:[NSDictionary class]]) {
+                    PPDynCollectImageURLs([opus objectForKey:@"pics"], urls);
+                    if ([text length] == 0) {
+                        text = PPDynOpusText(opus);
+                    }
                 }
-            } else if ([opus isKindOfClass:[NSDictionary class]]) {
-                if ([text length] == 0) text = PPDynString([opus objectForKey:@"title"]);
-                self.bvid = @"";
+                if ([urls count] > 0) {
+                    self.imageURLs = [urls copy];
+                    self.kind = 2;
+                }
             }
         }
-        // v1.2.0: pure-image dynamics keep an empty text so the cell can render
-        // the image grid compactly instead of a debug-looking placeholder.
+        if ([text length] == 0) {
+            NSDictionary *orig = [raw objectForKey:@"orig"];
+            if ([orig isKindOfClass:[NSDictionary class]]) {
+                NSDictionary *origMods = [orig objectForKey:@"modules"];
+                NSDictionary *origDyn = [origMods isKindOfClass:[NSDictionary class]] ? [origMods objectForKey:@"module_dynamic"] : nil;
+                NSDictionary *origDesc = [origDyn isKindOfClass:[NSDictionary class]] ? [origDyn objectForKey:@"desc"] : nil;
+                NSString *origText = PPDynTrimmedNonEmpty(PPDynString([origDesc objectForKey:@"text"]));
+                if ([origText length] == 0) origText = PPDynTrimmedNonEmpty(PPDynRichNodesText(origDesc));
+                NSDictionary *origMajor = [origDyn isKindOfClass:[NSDictionary class]] ? [origDyn objectForKey:@"major"] : nil;
+                if ([origText length] == 0 && [origMajor isKindOfClass:[NSDictionary class]]) {
+                    NSDictionary *origOpus = [origMajor objectForKey:@"opus"];
+                    NSDictionary *origArch = [origMajor objectForKey:@"archive"];
+                    if ([origOpus isKindOfClass:[NSDictionary class]]) origText = PPDynOpusText(origOpus);
+                    else if ([origArch isKindOfClass:[NSDictionary class]]) origText = PPDynTrimmedNonEmpty(PPDynString([origArch objectForKey:@"title"]));
+                }
+                if ([origText length] > 0) {
+                    text = [@"转发：" stringByAppendingString:origText];
+                }
+            }
+        }
+        // Keep empty string if genuinely no text exists so cell collapses cleanly.
         self.text = [text length] > 0 ? text : @"";
         if ([stat isKindOfClass:[NSDictionary class]]) {
             NSDictionary *like = [stat objectForKey:@"like"];
@@ -145,11 +221,13 @@ static BOOL PPDynHasVoucher(NSDictionary *root) {
     return sharedAPI;
 }
 - (PPDynamicFeedResult *)fetchFeedWithOffset:(NSString *)offset error:(NSError **)error {
+    return [self fetchFeedWithOffset:offset type:@"all" error:error];
+}
+
+- (PPDynamicFeedResult *)fetchFeedWithURL:(NSString *)url params:(NSDictionary *)params fallbackOffset:(NSString *)offset error:(NSError **)error {
     PPDynamicFeedResult *result = [[PPDynamicFeedResult alloc] init];
     result.items = @[];
     result.offset = offset ?: @"";
-    NSString *url = [PPAPIBaseURL stringByAppendingString:@"/x/polymer/web-dynamic/v1/feed/all"];
-    NSDictionary *params = @{@"type": @"all", @"page": @1, @"offset": offset ?: @""};
     NSInteger status = -1;
     NSError *requestError = nil;
     id json = [[PPNetworkClient sharedClient] GETJSONSynchronousURL:url parameters:params kind:PPNetworkRequestKindWeb timeout:20.0 statusCode:&status error:&requestError];
@@ -171,9 +249,6 @@ static BOOL PPDynHasVoucher(NSDictionary *root) {
         if ([rawItems isKindOfClass:[NSArray class]]) {
             for (id raw in rawItems) {
                 if (![raw isKindOfClass:[NSDictionary class]]) continue;
-                // Feed items include Opus/article/vote cards whose major keys
-                // can be NSNull (e.g. {"archive":null,"draw":null}). A single
-                // unexpected shape must skip that item, never crash the feed.
                 @try {
                     PPDynamicItem *item = [[PPDynamicItem alloc] initWithDictionary:raw];
                     [items addObject:item];
@@ -189,5 +264,27 @@ static BOOL PPDynHasVoucher(NSDictionary *root) {
         result.hasMore = [hasMore respondsToSelector:@selector(boolValue)] ? [hasMore boolValue] : NO;
     }
     return result;
+}
+
+- (PPDynamicFeedResult *)fetchFeedWithOffset:(NSString *)offset type:(NSString *)type error:(NSError **)error {
+    NSString *useType = ([type isEqualToString:@"video"] || [type isEqualToString:@"article"]) ? type : @"all";
+    NSString *url = [PPAPIBaseURL stringByAppendingString:@"/x/polymer/web-dynamic/v1/feed/all"];
+    NSDictionary *params = @{
+        @"type": useType,
+        @"page": @1,
+        @"offset": offset ?: @"",
+        @"features": @"itemOpusStyle"
+    };
+    return [self fetchFeedWithURL:url params:params fallbackOffset:offset error:error];
+}
+
+- (PPDynamicFeedResult *)fetchSpaceFeedWithMid:(long long)mid offset:(NSString *)offset error:(NSError **)error {
+    NSString *url = [PPAPIBaseURL stringByAppendingString:@"/x/polymer/web-dynamic/v1/feed/space"];
+    NSDictionary *params = @{
+        @"host_mid": @(mid),
+        @"offset": offset ?: @"",
+        @"features": @"itemOpusStyle"
+    };
+    return [self fetchFeedWithURL:url params:params fallbackOffset:offset error:error];
 }
 @end

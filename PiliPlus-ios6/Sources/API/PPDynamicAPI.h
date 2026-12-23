@@ -2,6 +2,7 @@
 
 @interface PPDynamicItem : NSObject
 @property (nonatomic, copy, readonly) NSString *dynamicID;
+@property (nonatomic, assign, readonly) long long authorMid;
 @property (nonatomic, copy, readonly) NSString *authorName;
 @property (nonatomic, copy, readonly) NSString *authorFace;
 @property (nonatomic, copy, readonly) NSString *text;
@@ -33,4 +34,6 @@
 @interface PPDynamicAPI : NSObject
 + (instancetype)sharedAPI;
 - (PPDynamicFeedResult *)fetchFeedWithOffset:(NSString *)offset error:(NSError **)error;
+- (PPDynamicFeedResult *)fetchFeedWithOffset:(NSString *)offset type:(NSString *)type error:(NSError **)error;
+- (PPDynamicFeedResult *)fetchSpaceFeedWithMid:(long long)mid offset:(NSString *)offset error:(NSError **)error;
 @end

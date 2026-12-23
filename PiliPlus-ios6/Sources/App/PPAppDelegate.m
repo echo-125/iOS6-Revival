@@ -4,6 +4,7 @@
 #import "PPImageCache.h"
 #import "PPPreferences.h"
 #import "PPVideoAccelCache.h"
+#import "PPPlayerController.h"
 #include <malloc/malloc.h>
 
 #ifdef ENABLE_AUTOTEST
@@ -57,6 +58,7 @@ static void PPAppendLogLine(NSString *line) {
     PPRootTabBarController *root = [[PPRootTabBarController alloc] init];
     self.window.rootViewController = root;
     [self.window makeKeyAndVisible];
+    [[UIApplication sharedApplication] beginReceivingRemoteControlEvents];
     NSURL *launchURL = [launchOptions isKindOfClass:[NSDictionary class]] ? [launchOptions objectForKey:UIApplicationLaunchOptionsURLKey] : nil;
     if ([launchURL isKindOfClass:[NSURL class]]) {
         (void)[root handleDeepLinkURL:launchURL];
@@ -85,6 +87,10 @@ static void PPAppendLogLine(NSString *line) {
 - (void)applicationDidBecomeActive:(UIApplication *)application {
     (void)application;
     PPAppendLogLine(@"=== becameActive ===");
+}
+
+- (void)remoteControlReceivedWithEvent:(UIEvent *)event {
+    [[PPPlayerController sharedController] handleRemoteControlEvent:event];
 }
 
 - (void)applicationDidReceiveMemoryWarning:(UIApplication *)application {

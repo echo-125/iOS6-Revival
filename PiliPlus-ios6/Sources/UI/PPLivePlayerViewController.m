@@ -9,6 +9,7 @@
 #import "PPVideoAccelCache.h"
 #import "PPTheme.h"
 #import "PPPreferences.h"
+#import "PPSleepTimer.h"
 #import "PPAPIConstants.h"
 #import "LegacyNetworkKit.h"
 #import <AVFoundation/AVFoundation.h>
@@ -82,6 +83,7 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
     UIImageView *_scrimTop;
     UIImageView *_scrimBottom;
     UIButton *_backButton;
+    UIButton *_sleepButton;
     UIButton *_qualityButton;
     UIButton *_playPauseButton;
     UIButton *_reconnectButton;
@@ -243,7 +245,17 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
                                              selector:@selector(appDidBecomeActive:)
                                                  name:UIApplicationDidBecomeActiveNotification
                                                object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(sleepTimerChanged:)
+                                                 name:PPSleepTimerDidChangeNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(sleepTimerWillExit:)
+                                                 name:PPSleepTimerWillExitNotification
+                                               object:nil];
     [self updateRoomInfo];
+    // Live always stops on background regardless of VOD background audio setting.
+    [PPPlayerController sharedController].backgroundAudioEnabled = NO;
     // Always enrich from getH5InfoByRoom: the list payload has no live start
     // time and its online counter is a snapshot.
     [self loadRoomMetadata];
@@ -267,6 +279,14 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
     [_backButton setImage:[UIImage imageNamed:@"player_back_white"] forState:UIControlStateNormal];
     [_backButton addTarget:self action:@selector(backTapped) forControlEvents:UIControlEventTouchUpInside];
     [_playerContainer addSubview:_backButton];
+
+    _sleepButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    _sleepButton.backgroundColor = [UIColor clearColor];
+    _sleepButton.titleLabel.font = [PPTheme fontOfSize:12.0];
+    [_sleepButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [_sleepButton addTarget:self action:@selector(sleepButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    [_playerContainer addSubview:_sleepButton];
+    [self updateSleepButtonTitle];
 
     _qualityButton = [UIButton buttonWithType:UIButtonTypeCustom];
     _qualityButton.backgroundColor = [UIColor clearColor];
@@ -312,14 +332,36 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
     _scrimTop.frame = CGRectMake(0.0, 0.0, width, 44.0);
     _scrimBottom.frame = CGRectMake(0.0, height - 44.0, width, 44.0);
     _backButton.frame = CGRectMake(0.0, 0.0, 44.0, 44.0);
+    _sleepButton.frame = CGRectMake(width - 144.0, 0.0, 60.0, 44.0);
     _qualityButton.frame = CGRectMake(width - 84.0, 0.0, 80.0, 44.0);
     _playPauseButton.frame = CGRectMake(4.0, height - 44.0, 44.0, 44.0);
     _reconnectButton.frame = CGRectMake(48.0, height - 44.0, 60.0, 44.0);
     _fullscreenButton.frame = CGRectMake(width - 44.0, height - 44.0, 44.0, 44.0);
     _statusHUD.frame = CGRectMake(0.0, 0.0, width, height);
-    for (UIView *v in @[_scrimTop, _scrimBottom, _backButton, _qualityButton, _playPauseButton, _reconnectButton, _fullscreenButton, _statusHUD]) {
+    for (UIView *v in @[_scrimTop, _scrimBottom, _backButton, _sleepButton, _qualityButton, _playPauseButton, _reconnectButton, _fullscreenButton, _statusHUD]) {
         [_playerContainer bringSubviewToFront:v];
     }
+}
+
+- (void)updateSleepButtonTitle {
+    PPSleepTimer *t = [PPSleepTimer sharedTimer];
+    NSString *title = t.isActive ? [t formattedStatus] : @"定时";
+    [_sleepButton setTitle:title forState:UIControlStateNormal];
+    [_sleepButton setTitleColor:(t.isActive ? [PPTheme pinkColor] : [UIColor whiteColor]) forState:UIControlStateNormal];
+}
+
+- (void)sleepButtonTapped {
+    [[PPSleepTimer sharedTimer] presentPickerFromView:self.view allowEndOfVideo:NO];
+}
+
+- (void)sleepTimerChanged:(NSNotification *)note {
+    (void)note;
+    [self updateSleepButtonTitle];
+}
+
+- (void)sleepTimerWillExit:(NSNotification *)note {
+    (void)note;
+    [self stopPlayerAndToken];
 }
 
 - (void)updateQualityButton {

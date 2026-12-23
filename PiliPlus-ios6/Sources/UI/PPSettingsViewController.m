@@ -1,6 +1,7 @@
 #import "PPSettingsViewController.h"
 #import "PPTheme.h"
 #import "PPPreferences.h"
+#import "PPSleepTimer.h"
 #import "PPImageCache.h"
 #import "PPVideoAccelCache.h"
 #import "PPNetworkClient.h"
@@ -13,6 +14,9 @@
     UISwitch *_autoPlayNextSwitch;
     UISwitch *_autoResumeSwitch;
     UISwitch *_liveDoubleSwitch;
+    UISwitch *_rememberChannelSwitch;
+    UISwitch *_incognitoSwitch;
+    UISwitch *_backgroundAudioSwitch;
     UILabel *_footerLabel;
     BOOL _speedTesting;
     BOOL _speedCancelled;
@@ -62,6 +66,20 @@
     _autoPlayNextSwitch.onTintColor = [PPTheme pinkColor];
     _autoResumeSwitch.onTintColor = [PPTheme pinkColor];
 
+    _rememberChannelSwitch = [[UISwitch alloc] init];
+    _rememberChannelSwitch.onTintColor = [PPTheme pinkColor];
+    [_rememberChannelSwitch addTarget:self action:@selector(rememberChannelChanged:) forControlEvents:UIControlEventValueChanged];
+    _incognitoSwitch = [[UISwitch alloc] init];
+    _incognitoSwitch.onTintColor = [PPTheme pinkColor];
+    [_incognitoSwitch addTarget:self action:@selector(incognitoChanged:) forControlEvents:UIControlEventValueChanged];
+    _backgroundAudioSwitch = [[UISwitch alloc] init];
+    _backgroundAudioSwitch.onTintColor = [PPTheme pinkColor];
+    [_backgroundAudioSwitch addTarget:self action:@selector(backgroundAudioChanged:) forControlEvents:UIControlEventValueChanged];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(sleepTimerChanged:)
+                                                 name:PPSleepTimerDidChangeNotification
+                                               object:nil];
+
     _footerLabel = [PPTheme labelWithFrame:CGRectMake(0.0, 0.0, bounds.size.width, 44.0)
                                      font:[PPTheme fontOfSize:11.5]
                                     color:[PPTheme weakTextColor]];
@@ -80,7 +98,23 @@
     _autoPlayNextSwitch.on = p.autoPlayNext;
     _autoResumeSwitch.on = p.autoResume;
     _liveDoubleSwitch.on = p.liveDoubleColumn;
+    _rememberChannelSwitch.on = p.rememberLastHomeChannel;
+    _incognitoSwitch.on = p.incognitoMode;
+    _backgroundAudioSwitch.on = p.backgroundAudioOnEnter;
     [_tableView reloadData];
+}
+
+- (void)rememberChannelChanged:(UISwitch *)sender { [PPPreferences sharedPreferences].rememberLastHomeChannel = sender.on; }
+- (void)incognitoChanged:(UISwitch *)sender { [PPPreferences sharedPreferences].incognitoMode = sender.on; }
+- (void)backgroundAudioChanged:(UISwitch *)sender { [PPPreferences sharedPreferences].backgroundAudioOnEnter = sender.on; }
+- (void)sleepTimerChanged:(NSNotification *)note {
+    (void)note;
+    if (self.view.window == nil) return;
+    NSIndexPath *path = [NSIndexPath indexPathForRow:4 inSection:5];
+    UITableViewCell *cell = [_tableView cellForRowAtIndexPath:path];
+    if (cell != nil) {
+        cell.detailTextLabel.text = [[PPSleepTimer sharedTimer] formattedStatus];
+    }
 }
 
 - (void)layoutSwitchChanged:(UISwitch *)sender {
@@ -134,7 +168,7 @@
     return [NSString stringWithFormat:@"%.2f MB", (double)bytes / (1024.0 * 1024.0)];
 }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 6; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 7; }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 6;   // 分辨率/连播/续播/取流路线/双击快进/直播默认画质
@@ -142,6 +176,7 @@
     if (section == 2) return (NSInteger)[[PPPreferences orderedCDNModes] count];
     if (section == 3) return 2;
     if (section == 4) return 6;
+    if (section == 5) return 5;   // 启动页/记住频道/无痕/后台听视频/定时关闭
     return 1;
 }
 
@@ -152,6 +187,7 @@
         case 2: return @"视频 CDN 节点（手动偏好）";
         case 3: return @"缓存上限（修改后立即淘汰）";
         case 4: return @"临时缓存与历史";
+        case 5: return @"通用与隐私";
         default: return @"关于";
     }
 }
@@ -160,6 +196,7 @@
     if (section == 2) return @"手动节点仅改写 upos-* 主机；Akamai 与 mcdn 始终保持原始 Host。";
     if (section == 1) return @"每个子页面独立设置：开启为双列宫格，关闭为单列列表。";
     if (section == 3) return @"出厂默认：图片 128 MB、视频 256 MB；超限按 LRU 自动淘汰。";
+    if (section == 5) return @"后台听视频仅对点播生效，直播切后台仍会自动停流；无痕模式仅跳过服务端心跳与历史记录上报。";
     return nil;
 }
 
@@ -258,6 +295,29 @@
             cell.textLabel.textColor = [PPTheme blueColor];
             cell.detailTextLabel.text = (_fastestMode >= 0) ? [PPPreferences displayNameForCDNMode:(PPCDNMode)_fastestMode] : @"请先测速";
         }
+    } else if (indexPath.section == 5) {
+        if (indexPath.row == 0) {
+            cell.textLabel.text = @"默认启动页";
+            cell.detailTextLabel.text = [PPPreferences displayNameForStartupTab:p.defaultStartupTab];
+            cell.selectionStyle = UITableViewCellSelectionStyleGray;
+        } else if (indexPath.row == 1) {
+            cell.textLabel.text = @"记住首页上次频道";
+            _rememberChannelSwitch.on = p.rememberLastHomeChannel;
+            cell.accessoryView = _rememberChannelSwitch;
+        } else if (indexPath.row == 2) {
+            cell.textLabel.text = @"无痕观看（不上报历史）";
+            _incognitoSwitch.on = p.incognitoMode;
+            cell.accessoryView = _incognitoSwitch;
+        } else if (indexPath.row == 3) {
+            cell.textLabel.text = @"后台自动听视频（点播）";
+            _backgroundAudioSwitch.on = p.backgroundAudioOnEnter;
+            cell.accessoryView = _backgroundAudioSwitch;
+        } else {
+            cell.textLabel.text = @"定时关闭 App";
+            cell.detailTextLabel.text = [[PPSleepTimer sharedTimer] formattedStatus];
+            cell.textLabel.textColor = [[PPSleepTimer sharedTimer] isActive] ? [PPTheme pinkColor] : [PPTheme textColor];
+            cell.selectionStyle = UITableViewCellSelectionStyleGray;
+        }
     } else {
         NSString *version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"-";
         cell.textLabel.text = [NSString stringWithFormat:@"PiliPlus-ios6  v%@", version];
@@ -326,6 +386,13 @@
             [self startOrCancelCDNSpeedTest];
         } else {
             [self applyFastestCDN];
+        }
+    } else if (indexPath.section == 5) {
+        if (indexPath.row == 0) {
+            p.defaultStartupTab = (p.defaultStartupTab + 1) % 4;
+            _footerLabel.text = [NSString stringWithFormat:@"下次启动默认进入：%@", [PPPreferences displayNameForStartupTab:p.defaultStartupTab]];
+        } else if (indexPath.row == 4) {
+            [[PPSleepTimer sharedTimer] presentPickerFromView:self.view allowEndOfVideo:YES];
         }
     }
     [tableView reloadData];
@@ -439,6 +506,7 @@
 }
 
 - (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self cancelCDNSpeedTestIfNeeded];
 }
 @end

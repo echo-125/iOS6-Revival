@@ -33,6 +33,7 @@ PP_SOURCES = \
 	Sources/Core/PPQueryCodec.m \
 	Sources/Core/PPProcessMetrics.m \
 	Sources/Core/PPPreferences.m \
+	Sources/Core/PPSleepTimer.m \
 	Sources/Core/PPProgressStore.m \
 	Sources/Core/PPHeartbeatManager.m \
 	Sources/Core/PPQRCodeGenerator.m \
@@ -61,6 +62,7 @@ PP_SOURCES = \
 	Sources/UI/PPLiveAreaListViewController.m \
 	Sources/UI/PPLiveAreaDetailViewController.m \
 	Sources/UI/PPHotSearchRankViewController.m \
+	Sources/UI/PPWeeklyPickerViewController.m \
 	Sources/UI/PPDynamicsViewController.m \
 	Sources/UI/PPMeViewController.m \
 	Sources/UI/PPSettingsViewController.m \
@@ -73,6 +75,7 @@ PP_SOURCES = \
 	Sources/UI/PPLoadingOverlayView.m \
 	Sources/UI/PPReplyThreadViewController.m \
 	Sources/UI/PPSpaceViewController.m \
+	Sources/UI/PPSpaceCollectionViewController.m \
 	Sources/UI/PPTVLoginViewController.m \
 	Sources/UI/PPCookieImportViewController.m \
 	Sources/UI/PPAccountManagerViewController.m \
@@ -93,7 +96,7 @@ PP_INCLUDES = \
 PP_AUTOTEST_INCLUDES = -ISources/Debug
 
 PiliPlusIOS6_FILES = $(PP_SOURCES) $(LNK_FILES)
-PiliPlusIOS6_FRAMEWORKS = UIKit Foundation CoreGraphics ImageIO Security AVFoundation CoreMedia QuartzCore
+PiliPlusIOS6_FRAMEWORKS = UIKit Foundation CoreGraphics ImageIO Security AVFoundation CoreMedia QuartzCore MediaPlayer
 PiliPlusIOS6_LDFLAGS = $(LNK_LDFLAGS)
 
 # ENABLE_AUTOTEST=0 (default) must not define the macro, because runtime code uses #ifdef.

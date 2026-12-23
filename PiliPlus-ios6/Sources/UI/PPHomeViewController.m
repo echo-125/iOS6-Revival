@@ -28,6 +28,7 @@ static void PPHomeLiveATLog(NSString *format, ...) {
 #import "PPLiveTagBar.h"
 #import "PPLiveAreaListViewController.h"
 #import "PPLivePlayerViewController.h"
+#import "PPWeeklyPickerViewController.h"
 
 static NSString *PPHomeChannelTitle(NSInteger channel) {
     switch (channel) {
@@ -38,6 +39,17 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
         case 4: return @"直播";
         default: return @"";
     }
+}
+
+// Visual tab order matches original PiliPlus: 直播 | 推荐 | 热门 | 排行 | 每周必看.
+// Internal channel IDs (0=推荐, 1=热门, 2=排行, 3=每周必看, 4=直播) stay unchanged.
+static const NSInteger PPHomeChannelDisplayOrder[5] = {4, 0, 1, 2, 3};
+
+static NSInteger PPHomeSlotForChannel(NSInteger channel) {
+    for (NSInteger i = 0; i < 5; i++) {
+        if (PPHomeChannelDisplayOrder[i] == channel) return i;
+    }
+    return 1; // 推荐
 }
 
 @interface PPHomeViewController () <PPLiveTagBarDelegate> {
@@ -70,6 +82,11 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     NSArray *_liveTags;
     NSInteger _liveTagIndex;
     BOOL _liveDoubleColumn;
+    UIView *_weeklyBar;
+    UILabel *_weeklyLabel;
+    UIButton *_weeklySwitchButton;
+    NSArray *_weeklySeries;
+    NSInteger _weeklyNumber;
 }
 @end
 
@@ -90,8 +107,9 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
 - (BOOL)isLiveTagBarVisible { return (_channel == 4 && _liveTagBar != nil && !_liveTagBar.hidden); }
 - (BOOL)isLiveDoubleColumn { return _liveDoubleColumn; }
 - (NSString *)selectedLiveTagTitle {
-    if (_liveTagIndex <= 0 || _liveTagIndex > (NSInteger)[_liveTags count]) return @"推荐";
-    return [(PPLiveTagItem *)[_liveTags objectAtIndex:_liveTagIndex - 1] title] ?: @"";
+    NSArray *items = [self liveTagItemsIncludingRecommend];
+    if (_liveTagIndex < 0 || _liveTagIndex >= (NSInteger)[items count]) return @"推荐";
+    return [(PPLiveTagItem *)[items objectAtIndex:_liveTagIndex] title] ?: @"";
 }
 
 - (void)viewDidLoad {
@@ -107,11 +125,12 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     NSMutableArray *buttons = [NSMutableArray array];
     CGFloat buttonWidth = width / 5.0;
     for (NSInteger i = 0; i < 5; i++) {
+        NSInteger ch = PPHomeChannelDisplayOrder[i];
         UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
         button.frame = CGRectMake(buttonWidth * i, 0.0, buttonWidth, 38.0);
-        button.tag = i;
+        button.tag = ch;
         button.titleLabel.font = [PPTheme fontOfSize:12.5];
-        [button setTitle:PPHomeChannelTitle(i) forState:UIControlStateNormal];
+        [button setTitle:PPHomeChannelTitle(ch) forState:UIControlStateNormal];
         [button addTarget:self action:@selector(channelTapped:) forControlEvents:UIControlEventTouchUpInside];
         [_channelBar addSubview:button];
         [buttons addObject:button];
@@ -139,6 +158,34 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     _liveTagBar.delegate = self;
     _liveTagBar.hidden = YES;
     [self.view addSubview:_liveTagBar];
+
+    // Weekly episode switcher bar (shown only on channel 3: 每周必看).
+    _weeklySeries = @[];
+    _weeklyNumber = 0;
+    _weeklyBar = [[UIView alloc] initWithFrame:CGRectMake(0.0, 38.0, width, 34.0)];
+    _weeklyBar.backgroundColor = [PPTheme pageBackground];
+    _weeklyBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    _weeklyBar.hidden = YES;
+    UIView *weeklyLine = [[UIView alloc] initWithFrame:CGRectMake(0.0, 33.0, width, 1.0)];
+    weeklyLine.backgroundColor = [PPTheme separatorColor];
+    weeklyLine.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [_weeklyBar addSubview:weeklyLine];
+    _weeklyLabel = [PPTheme labelWithFrame:CGRectMake(12.0, 7.0, width - 108.0, 20.0)
+                                      font:[PPTheme fontOfSize:12.5]
+                                     color:[PPTheme textColor]];
+    _weeklyLabel.text = @"最新一期";
+    _weeklyLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [_weeklyBar addSubview:_weeklyLabel];
+    _weeklySwitchButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    _weeklySwitchButton.frame = CGRectMake(width - 96.0, -5.0, 88.0, 44.0);
+    _weeklySwitchButton.backgroundColor = [UIColor clearColor];
+    _weeklySwitchButton.titleLabel.font = [PPTheme boldFontOfSize:12.5];
+    [_weeklySwitchButton setTitle:@"切换期数 ▾" forState:UIControlStateNormal];
+    [_weeklySwitchButton setTitleColor:[PPTheme pinkColor] forState:UIControlStateNormal];
+    _weeklySwitchButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [_weeklySwitchButton addTarget:self action:@selector(openWeeklyPicker) forControlEvents:UIControlEventTouchUpInside];
+    [_weeklyBar addSubview:_weeklySwitchButton];
+    [self.view addSubview:_weeklyBar];
     _refreshControl = [[UIRefreshControl alloc] init];
     [_refreshControl addTarget:self action:@selector(refreshTriggered:) forControlEvents:UIControlEventValueChanged];
     _refreshControl.tintColor = [PPTheme pinkColor];
@@ -179,9 +226,23 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     _liveHasMore = YES;
     _liveLoading = NO;
     _liveToken = 0;
-    _channel = 0;
+    NSInteger initialChannel = 0;
+#ifdef ENABLE_AUTOTEST
+    if (![[NSFileManager defaultManager] fileExistsAtPath:@"/var/mobile/piliplus_autotest.trigger"] &&
+        [PPPreferences sharedPreferences].rememberLastHomeChannel) {
+        initialChannel = [PPPreferences sharedPreferences].lastHomeChannel;
+    }
+#else
+    if ([PPPreferences sharedPreferences].rememberLastHomeChannel) {
+        initialChannel = [PPPreferences sharedPreferences].lastHomeChannel;
+    }
+#endif
+    if (initialChannel < 0 || initialChannel > 4) initialChannel = 0;
+    _channel = initialChannel;
     _doubleColumn = [self isDoubleColumnForChannel:_channel];
     [self updateChannelHighlight];
+    if (_channel == 3) [self layoutForWeeklyChannel:YES];
+    else if (_channel == 4) [self layoutForLiveChannel:YES];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(pp_accountChanged:) name:PPAccountChangedNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(pp_layoutChanged:) name:@"PPLayoutPreferenceChangedNotification" object:nil];
     _accountKey = [[PPCookieStore sharedStore] activeAccountKey];
@@ -239,14 +300,17 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
 - (void)selectChannel:(NSInteger)channel {
     if (channel < 0 || channel > 4) return;
     _channel = channel;
+    [PPPreferences sharedPreferences].lastHomeChannel = channel;
     // v1.2.0: apply the newly selected channel's own layout before loading.
     _doubleColumn = [self isDoubleColumnForChannel:_channel];
     [self updateChannelHighlight];
     BOOL live = (channel == 4);
+    BOOL weekly = (channel == 3);
     _placeholderLabel.hidden = YES;
     _tableView.hidden = NO;
     if (live) {
         _liveDoubleColumn = [PPPreferences sharedPreferences].liveDoubleColumn;
+        [self layoutForWeeklyChannel:NO];
         [self layoutForLiveChannel:YES];
         _emptyLabel.hidden = YES;
         [_loadingOverlay hide];
@@ -260,11 +324,63 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
         return;
     }
     [self layoutForLiveChannel:NO];
+    [self layoutForWeeklyChannel:weekly];
     _liveToken += 1;
     _liveLoading = NO;
     [_refreshControl endRefreshing];
     [_tableView reloadData];
     [self reloadForLayoutChange];
+}
+
+- (void)layoutForWeeklyChannel:(BOOL)weekly {
+    CGFloat width = self.view.bounds.size.width;
+    CGFloat height = self.view.bounds.size.height;
+    _weeklyBar.hidden = !weekly;
+    if (_channel != 4) {
+        CGFloat top = 38.0 + (weekly ? 34.0 : 0.0);
+        _tableView.frame = CGRectMake(0.0, top, width, height - top);
+        _emptyLabel.frame = CGRectMake(16.0, top + 60.0, width - 32.0, 44.0);
+    }
+}
+
+- (void)openWeeklyPicker {
+    if ([_weeklySeries count] == 0) {
+        [_loadingOverlay showWithText:@"正在获取期数列表..." inView:self.view];
+        __weak PPHomeViewController *weakSelf = self;
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            @autoreleasepool {
+                NSArray *series = [[PPFeedAPI sharedAPI] weeklySeriesListWithError:NULL];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    PPHomeViewController *ss = weakSelf;
+                    if (ss == nil) return;
+                    [ss->_loadingOverlay hide];
+                    if ([series count] > 0) {
+                        ss->_weeklySeries = series;
+                        [ss presentWeeklyPickerWithList:series];
+                    }
+                });
+            }
+        });
+        return;
+    }
+    [self presentWeeklyPickerWithList:_weeklySeries];
+}
+
+- (void)presentWeeklyPickerWithList:(NSArray *)series {
+    PPWeeklyPickerViewController *picker = [[PPWeeklyPickerViewController alloc] initWithSeriesList:series selectedNumber:_weeklyNumber];
+    __weak PPHomeViewController *weakSelf = self;
+    picker.onSelectSeries = ^(PPWeeklySeriesItem *item) {
+        PPHomeViewController *ss = weakSelf;
+        if (ss == nil || item == nil) return;
+        ss->_weeklyNumber = item.number;
+        ss->_weeklyLabel.text = [item.subject length] > 0
+            ? [NSString stringWithFormat:@"%@ · %@", item.name, item.subject]
+            : (item.name ?: [NSString stringWithFormat:@"第%ld期", (long)item.number]);
+        [ss reloadForLayoutChange];
+    };
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:picker];
+    nav.navigationBar.tintColor = [PPTheme pinkColor];
+    [self presentViewController:nav animated:YES completion:nil];
 }
 
 // v1.4.0: the default-category bar only exists while the 直播 channel is
@@ -273,7 +389,7 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     CGFloat width = self.view.bounds.size.width;
     CGFloat height = self.view.bounds.size.height;
     _liveTagBar.hidden = !live;
-    CGFloat top = 38.0 + (live ? 39.0 : 0.0);
+    CGFloat top = 38.0 + (live ? 39.0 : (_channel == 3 ? 34.0 : 0.0));
     _tableView.frame = CGRectMake(0.0, top, width, height - top);
     _emptyLabel.frame = CGRectMake(16.0, top + 60.0, width - 32.0, 44.0);
 }
@@ -308,6 +424,14 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     recommend.areaId = -1;
     recommend.parentAreaId = -1;
     [items addObject:recommend];
+    // Insert "关注" only while logged in so anonymous live_home indices stay unchanged.
+    if ([[PPCookieStore sharedStore] isLoggedIn]) {
+        PPLiveTagItem *following = [[PPLiveTagItem alloc] init];
+        following.title = @"关注";
+        following.areaId = -2;
+        following.parentAreaId = -2;
+        [items addObject:following];
+    }
     for (id raw in (_liveTags ?: @[])) {
         if ([raw isKindOfClass:[PPLiveTagItem class]]) [items addObject:raw];
     }
@@ -315,7 +439,8 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
 }
 
 - (void)selectLiveTagAtIndex:(NSInteger)index {
-    NSInteger count = (NSInteger)[_liveTags count] + 1;
+    NSArray *displayTags = [self liveTagItemsIncludingRecommend];
+    NSInteger count = (NSInteger)[displayTags count];
     if (index < 0 || index >= count) return;
     if (index == _liveTagIndex) return;
     _liveTagIndex = index;
@@ -348,7 +473,8 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
         BOOL selected = (button.tag == _channel);
         [button setTitleColor:(selected ? [PPTheme pinkColor] : [PPTheme secondaryTextColor]) forState:UIControlStateNormal];
     }
-    _indicator.frame = CGRectMake(buttonWidth * _channel + (buttonWidth - 26.0) / 2.0, 36.0, 26.0, 2.0);
+    NSInteger slot = PPHomeSlotForChannel(_channel);
+    _indicator.frame = CGRectMake(buttonWidth * slot + (buttonWidth - 26.0) / 2.0, 36.0, 26.0, 2.0);
     self.navigationItem.title = [@"首页 · " stringByAppendingString:PPHomeChannelTitle(_channel)];
 }
 
@@ -417,10 +543,13 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
 
 - (void)fetchLivePage:(NSInteger)page replace:(BOOL)replace token:(NSUInteger)token {
     NSInteger tagIndex = _liveTagIndex;
+    NSArray *displayTags = [self liveTagItemsIncludingRecommend];
     PPLiveTagItem *tag = nil;
-    if (tagIndex > 0 && tagIndex <= (NSInteger)[_liveTags count]) {
-        tag = [_liveTags objectAtIndex:tagIndex - 1];
+    if (tagIndex >= 0 && tagIndex < (NSInteger)[displayTags count]) {
+        tag = [displayTags objectAtIndex:tagIndex];
     }
+    BOOL isRecommend = (tag == nil || tag.areaId == -1);
+    BOOL isFollowing = (tag != nil && tag.areaId == -2);
     NSInteger parentAreaId = tag != nil ? tag.parentAreaId : 0;
     NSInteger areaId = tag != nil ? tag.areaId : 0;
     __weak PPHomeViewController *weakSelf = self;
@@ -429,7 +558,9 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
             BOOL hasMore = NO;
             NSError *error = nil;
             NSArray *rooms = nil;
-            if (tag == nil) {
+            if (isFollowing) {
+                rooms = [[PPLiveAPI sharedAPI] followedLiveRoomsPage:page hasMore:&hasMore error:&error];
+            } else if (isRecommend) {
                 rooms = [[PPLiveAPI sharedAPI] liveFeedPage:page hasMore:&hasMore error:&error];
             } else {
                 PPLiveSecondPage *second = [[PPLiveAPI sharedAPI] secondPageForParentArea:parentAreaId
@@ -451,7 +582,7 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
                 [ss->_loadingOverlay hide];
                 if (error != nil && [rooms count] == 0) {
                     if ([ss->_liveItems count] == 0) {
-                        ss->_emptyLabel.text = @"直播列表加载失败\n下拉刷新重试";
+                        ss->_emptyLabel.text = isFollowing ? @"关注直播加载失败\n下拉刷新重试" : @"直播列表加载失败\n下拉刷新重试";
                         ss->_emptyLabel.hidden = NO;
                     }
                     [ss->_stateFooter setState:PPStateFooterFailed text:@"加载失败，点击重试"];
@@ -471,7 +602,7 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
                 ss->_livePage = page;
                 ss->_liveHasMore = (hasMore && [rooms count] > 0);
                 if ([ss->_liveItems count] == 0) {
-                    ss->_emptyLabel.text = (tag == nil) ? @"暂无在线直播" : @"该分类当前没有正在直播的房间";
+                    ss->_emptyLabel.text = isFollowing ? @"当前没有关注的主播在直播" : (isRecommend ? @"暂无在线直播" : @"该分类当前没有正在直播的房间");
                     ss->_emptyLabel.hidden = NO;
                 } else {
                     ss->_emptyLabel.hidden = YES;
@@ -509,6 +640,7 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     NSInteger page = _page;
     NSInteger freshIdx = _freshIdx;
     NSInteger brush = _brush;
+    NSInteger strongWeeklyNumber = _weeklyNumber;
     NSUInteger token = _loadToken;
     __weak PPHomeViewController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
@@ -521,7 +653,29 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
             } else if (channel == 2) {
                 result = [[PPFeedAPI sharedAPI] rankingWithError:NULL];
             } else if (channel == 3) {
-                result = [[PPFeedAPI sharedAPI] weeklyWithError:NULL];
+                NSArray *series = [[PPFeedAPI sharedAPI] weeklySeriesListWithError:NULL];
+                NSInteger useNum = strongWeeklyNumber;
+                if (useNum <= 0 && [series count] > 0) {
+                    useNum = [(PPWeeklySeriesItem *)[series objectAtIndex:0] number];
+                }
+                PPWeeklySeriesItem *matched = nil;
+                for (PPWeeklySeriesItem *s in series) {
+                    if (s.number == useNum) { matched = s; break; }
+                }
+                result = (useNum > 0)
+                    ? [[PPFeedAPI sharedAPI] weeklyEpisodeWithNumber:useNum error:NULL]
+                    : [[PPFeedAPI sharedAPI] weeklyWithError:NULL];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    PPHomeViewController *ss = weakSelf;
+                    if (ss == nil || ss->_channel != 3) return;
+                    if ([series count] > 0) ss->_weeklySeries = series;
+                    if (matched != nil) {
+                        ss->_weeklyNumber = matched.number;
+                        ss->_weeklyLabel.text = [matched.subject length] > 0
+                            ? [NSString stringWithFormat:@"%@ · %@", matched.name, matched.subject]
+                            : matched.name;
+                    }
+                });
             }
             dispatch_async(dispatch_get_main_queue(), ^{
                 PPHomeViewController *strongSelf = weakSelf;
@@ -716,8 +870,12 @@ static NSString *PPHomeChannelTitle(NSInteger channel) {
     (void)note;
     _accountDirty = YES;
     _accountKey = [[PPCookieStore sharedStore] activeAccountKey];
+    _liveTagIndex = 0;
     [_items removeAllObjects];
     [_liveItems removeAllObjects];
+    if ([_liveTags count] > 0) {
+        [_liveTagBar setTags:[self liveTagItemsIncludingRecommend] selectedIndex:0];
+    }
     [_tableView reloadData];
     if (self.view.window != nil) {
         _accountDirty = NO;

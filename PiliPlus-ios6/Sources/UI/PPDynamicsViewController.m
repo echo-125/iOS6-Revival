@@ -9,19 +9,18 @@
 #import "PPVideoDetailViewController.h"
 #import "PPImageViewerViewController.h"
 #import "PPAccountManagerViewController.h"
+#import "PPSpaceViewController.h"
 #import "PPImageCache.h"
 #import "PPVideoAccelCache.h"
 
-@interface PPDynamicViewCell : UITableViewCell
-@property (nonatomic, copy) void (^onOpenVideo)(NSString *bvid);
-@property (nonatomic, copy) void (^onOpenImage)(NSInteger index);
-- (void)configureWithItem:(PPDynamicItem *)item;
-@end
+static const CGFloat PPDynFilterBarHeight = 36.0;
+static const CGFloat PPDynMaxTextHeight = 68.0; // ~4 lines at 13 pt
 
 @implementation PPDynamicViewCell {
     PPImageView *_avatar;
     UILabel *_nameLabel;
     UILabel *_timeLabel;
+    UIButton *_authorButton;
     UILabel *_textLabel;
     PPImageView *_videoCover;
     UILabel *_durationLabel;
@@ -30,33 +29,63 @@
     UIButton *_imageButtons[3];
     UILabel *_moreLabel;
     NSArray *_imageURLs;
+    long long _authorMid;
+}
+
++ (CGFloat)textHeightForItem:(PPDynamicItem *)item width:(CGFloat)width {
+    if (item == nil || [item.text length] == 0) return 0.0;
+    CGFloat contentWidth = MAX(120.0, width - 16.0);
+    CGSize bound = [item.text sizeWithFont:[PPTheme fontOfSize:13.0]
+                         constrainedToSize:CGSizeMake(contentWidth, PPDynMaxTextHeight)
+                             lineBreakMode:NSLineBreakByTruncatingTail];
+    CGFloat h = ceil(bound.height);
+    if (h < 18.0) h = 18.0;
+    if (h > PPDynMaxTextHeight) h = PPDynMaxTextHeight;
+    return h;
+}
+
++ (CGFloat)heightForItem:(PPDynamicItem *)item width:(CGFloat)width textHeight:(CGFloat)textHeight {
+    (void)width;
+    BOOL hasText = (textHeight > 0.0);
+    CGFloat mediaY = hasText ? (44.0 + textHeight + 6.0) : 48.0;
+    if (item.kind == 1) return mediaY + 171.0 + 10.0;
+    if (item.kind == 2) return mediaY + 96.0 + 12.0;
+    return hasText ? (44.0 + textHeight + 10.0) : 56.0;
 }
 
 - (id)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
     self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
     if (self) {
-        // v1.2.0: #F4F4F4 page + white card with a 1 px #E5E5E5 border (no corner radius).
         self.backgroundColor = [PPTheme groupBackground];
         self.contentView.backgroundColor = [PPTheme pageBackground];
         self.contentView.layer.borderColor = [PPTheme cardBorderColor].CGColor;
         self.contentView.layer.borderWidth = 0.5;
         self.selectionStyle = UITableViewCellSelectionStyleNone;
         _avatar = [[PPImageView alloc] initWithFrame:CGRectMake(8.0, 8.0, 32.0, 32.0)];
-        // v1.2.0 (P2-4): circular avatar is a pre-clipped bitmap; no layer cornerRadius/masksToBounds.
         [self.contentView addSubview:_avatar];
-        _nameLabel = [PPTheme labelWithFrame:CGRectMake(48.0, 6.0, 180.0, 18.0)
+        _nameLabel = [PPTheme labelWithFrame:CGRectMake(48.0, 6.0, 220.0, 18.0)
                                         font:[PPTheme boldFontOfSize:13.0]
                                        color:[PPTheme textColor]];
         [self.contentView addSubview:_nameLabel];
-        _timeLabel = [PPTheme labelWithFrame:CGRectMake(48.0, 24.0, 180.0, 14.0)
+        _timeLabel = [PPTheme labelWithFrame:CGRectMake(48.0, 24.0, 220.0, 14.0)
                                         font:[PPTheme fontOfSize:10.0]
                                        color:[PPTheme weakTextColor]];
         [self.contentView addSubview:_timeLabel];
+
+        // Transparent author hit area (>=44 pt height) for jumping to UP space.
+        _authorButton = [UIButton buttonWithType:UIButtonTypeCustom];
+        _authorButton.frame = CGRectMake(0.0, 0.0, 260.0, 44.0);
+        _authorButton.backgroundColor = [UIColor clearColor];
+        [_authorButton addTarget:self action:@selector(authorTapped) forControlEvents:UIControlEventTouchUpInside];
+        [self.contentView addSubview:_authorButton];
+
         _textLabel = [PPTheme labelWithFrame:CGRectMake(8.0, 44.0, 304.0, 34.0)
                                         font:[PPTheme fontOfSize:13.0]
                                        color:[PPTheme textColor]];
-        _textLabel.numberOfLines = 2;
+        _textLabel.numberOfLines = 4;
+        _textLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         [self.contentView addSubview:_textLabel];
+
         _videoCover = [[PPImageView alloc] initWithFrame:CGRectMake(8.0, 82.0, 304.0, 171.0)];
         [self.contentView addSubview:_videoCover];
         _durationLabel = [PPTheme labelWithFrame:CGRectMake(8.0 + 304.0 - 52.0, 82.0 + 171.0 - 18.0, 50.0, 16.0)
@@ -92,45 +121,53 @@
     return self;
 }
 
-- (void)configureWithItem:(PPDynamicItem *)item {
+- (void)configureWithItem:(PPDynamicItem *)item textHeight:(CGFloat)textHeight {
+    _authorMid = item.authorMid;
+    _authorButton.enabled = (_authorMid > 0);
     _nameLabel.text = item.authorName;
     _timeLabel.text = item.pubTimestamp > 0 ? [PPTheme relativeTimeStringForTimestamp:item.pubTimestamp] : item.pubTimeText;
-    BOOL hasText = ([item.text length] > 0);
+    BOOL hasText = ([item.text length] > 0 && textHeight > 0.0);
     _textLabel.text = item.text;
     _textLabel.hidden = !hasText;
+    if (hasText) {
+        _textLabel.frame = CGRectMake(8.0, 44.0, 304.0, textHeight);
+    }
     [_avatar setAvatarURLString:item.authorFace diameter:32.0];
     _imageURLs = [item.imageURLs copy] ?: @[];
     BOOL video = (item.kind == 1);
     BOOL images = (item.kind == 2);
+    CGFloat mediaY = hasText ? (44.0 + textHeight + 6.0) : 48.0;
     _videoCover.hidden = !video;
     _videoButton.hidden = !video;
     _durationLabel.hidden = !video;
     if (video) {
-        _videoCover.frame = CGRectMake(8.0, 82.0, 304.0, 171.0);
+        _videoCover.frame = CGRectMake(8.0, mediaY, 304.0, 171.0);
+        _videoButton.frame = _videoCover.frame;
         [_videoCover setImageURLString:item.cover width:320 height:180];
         _durationLabel.text = [PPTheme durationString:item.duration];
-        _durationLabel.frame = CGRectMake(8.0 + 304.0 - 52.0, 82.0 + 171.0 - 18.0, 50.0, 16.0);
+        _durationLabel.frame = CGRectMake(8.0 + 304.0 - 52.0, mediaY + 171.0 - 18.0, 50.0, 16.0);
     }
-    // v1.2.0: pure-image dynamics pull the image grid up under the header row.
-    CGFloat imageY = hasText ? 80.0 : 48.0;
     for (int i = 0; i < 3; i++) {
         BOOL show = images && i < (NSInteger)[_imageURLs count];
         _imageViews[i].hidden = !show;
         _imageButtons[i].hidden = !show;
         if (show) {
-            _imageViews[i].frame = CGRectMake(8.0 + i * 104.0, imageY, 96.0, 96.0);
+            _imageViews[i].frame = CGRectMake(8.0 + i * 104.0, mediaY, 96.0, 96.0);
             _imageButtons[i].frame = _imageViews[i].frame;
             [_imageViews[i] setImageURLString:[_imageURLs objectAtIndex:i] width:320 height:320];
         }
     }
-    _moreLabel.frame = CGRectMake(8.0 + 2 * 104.0 + 52.0, imageY + 38.0, 44.0, 20.0);
+    _moreLabel.frame = CGRectMake(8.0 + 2 * 104.0 + 52.0, mediaY + 38.0, 44.0, 20.0);
     BOOL more = images && [_imageURLs count] > 3;
     _moreLabel.hidden = !more;
     if (more) _moreLabel.text = [NSString stringWithFormat:@"+%lu", (unsigned long)([_imageURLs count] - 3)];
 }
 
+- (void)authorTapped {
+    if (_authorMid > 0 && self.onOpenAuthor) self.onOpenAuthor(_authorMid);
+}
+
 - (void)videoTapped {
-    // The item's bvid is stored by the owning controller through the block.
     if (self.onOpenVideo) self.onOpenVideo(nil);
 }
 
@@ -140,8 +177,10 @@
 
 - (void)prepareForReuse {
     [super prepareForReuse];
+    self.onOpenAuthor = nil;
     self.onOpenVideo = nil;
     self.onOpenImage = nil;
+    _authorMid = 0;
     [_avatar cancelLoading];
     for (int i = 0; i < 3; i++) [_imageViews[i] cancelLoading];
     [_videoCover cancelLoading];
@@ -153,12 +192,18 @@
 @end
 
 @implementation PPDynamicsViewController {
+    UIView *_filterBar;
+    UIView *_filterIndicator;
+    NSArray *_filterButtons;
+    NSInteger _filterIndex; // 0=全部 1=视频 2=图文
     UITableView *_tableView;
     UIView *_promptView;
     UILabel *_emptyLabel;
     PPLoadingOverlayView *_loadingOverlay;
     PPStateFooterView *_stateFooter;
     NSMutableArray *_items;
+    NSMutableArray *_textHeights;
+    NSMutableArray *_rowHeights;
     NSString *_nextOffset;
     BOOL _hasMore;
     BOOL _loading;
@@ -174,10 +219,39 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"动态";
-    // v1.2.0: edge-to-edge tab root (nav bar hidden); #F4F4F4 page + white cards.
     self.view.backgroundColor = [PPTheme groupBackground];
     CGRect bounds = self.view.bounds;
-    _tableView = [[UITableView alloc] initWithFrame:bounds style:UITableViewStylePlain];
+    CGFloat width = bounds.size.width;
+
+    // 36 pt top filter bar (全部 / 视频 / 图文), pure frame layout.
+    _filterBar = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, width, PPDynFilterBarHeight)];
+    _filterBar.backgroundColor = [PPTheme pageBackground];
+    _filterBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [self.view addSubview:_filterBar];
+    NSArray *titles = @[@"全部", @"视频", @"图文"];
+    NSMutableArray *buttons = [NSMutableArray array];
+    CGFloat btnW = width / 3.0;
+    for (NSInteger i = 0; i < 3; i++) {
+        UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
+        btn.frame = CGRectMake(btnW * i, 0.0, btnW, PPDynFilterBarHeight);
+        btn.tag = i;
+        btn.titleLabel.font = [PPTheme fontOfSize:13.0];
+        [btn setTitle:[titles objectAtIndex:i] forState:UIControlStateNormal];
+        [btn addTarget:self action:@selector(filterTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [_filterBar addSubview:btn];
+        [buttons addObject:btn];
+    }
+    _filterButtons = [buttons copy];
+    _filterIndicator = [[UIView alloc] initWithFrame:CGRectMake((btnW - 32.0) / 2.0, PPDynFilterBarHeight - 2.0, 32.0, 2.0)];
+    _filterIndicator.backgroundColor = [PPTheme pinkColor];
+    [_filterBar addSubview:_filterIndicator];
+    UIView *filterLine = [[UIView alloc] initWithFrame:CGRectMake(0.0, PPDynFilterBarHeight - 1.0, width, 1.0)];
+    filterLine.backgroundColor = [PPTheme separatorColor];
+    [_filterBar addSubview:filterLine];
+    _filterIndex = 0;
+    [self updateFilterHighlight];
+
+    _tableView = [[UITableView alloc] initWithFrame:CGRectMake(0.0, PPDynFilterBarHeight, width, bounds.size.height - PPDynFilterBarHeight) style:UITableViewStylePlain];
     _tableView.dataSource = self;
     _tableView.delegate = self;
     _tableView.backgroundColor = [PPTheme groupBackground];
@@ -186,8 +260,10 @@
     _tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:_tableView];
     _items = [[NSMutableArray alloc] init];
+    _textHeights = [[NSMutableArray alloc] init];
+    _rowHeights = [[NSMutableArray alloc] init];
     _nextOffset = @"";
-    _emptyLabel = [PPTheme labelWithFrame:CGRectMake(16.0, 70.0, bounds.size.width - 32.0, 44.0)
+    _emptyLabel = [PPTheme labelWithFrame:CGRectMake(16.0, 90.0, bounds.size.width - 32.0, 44.0)
                                      font:[PPTheme fontOfSize:13.0]
                                     color:[PPTheme weakTextColor]];
     _emptyLabel.textAlignment = NSTextAlignmentCenter;
@@ -223,6 +299,32 @@
     _accountKey = [[PPCookieStore sharedStore] activeAccountKey];
 }
 
+- (void)updateFilterHighlight {
+    CGFloat btnW = (_filterBar.bounds.size.width > 0.0 ? _filterBar.bounds.size.width : 320.0) / 3.0;
+    for (UIButton *btn in _filterButtons) {
+        BOOL sel = (btn.tag == _filterIndex);
+        [btn setTitleColor:(sel ? [PPTheme pinkColor] : [PPTheme secondaryTextColor]) forState:UIControlStateNormal];
+    }
+    _filterIndicator.frame = CGRectMake(btnW * _filterIndex + (btnW - 32.0) / 2.0, PPDynFilterBarHeight - 2.0, 32.0, 2.0);
+}
+
+- (void)filterTapped:(UIButton *)sender {
+    if (sender.tag == _filterIndex) return;
+    _filterIndex = sender.tag;
+    [self updateFilterHighlight];
+    _loadToken += 1;
+    _loading = NO;
+    [_items removeAllObjects];
+    [_textHeights removeAllObjects];
+    [_rowHeights removeAllObjects];
+    _nextOffset = @"";
+    _hasMore = YES;
+    _emptyLabel.hidden = YES;
+    [_tableView reloadData];
+    [_tableView setContentOffset:CGPointZero animated:NO];
+    [self reloadFeedReplace:YES];
+}
+
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     NSString *key = [[PPCookieStore sharedStore] activeAccountKey];
@@ -234,6 +336,8 @@
         _loadToken += 1;
         _loading = NO;
         [_items removeAllObjects];
+        [_textHeights removeAllObjects];
+        [_rowHeights removeAllObjects];
         _nextOffset = @"";
         _hasMore = YES;
         [_tableView reloadData];
@@ -242,8 +346,11 @@
         _loadToken += 1;
         _loading = NO;
         [_items removeAllObjects];
+        [_textHeights removeAllObjects];
+        [_rowHeights removeAllObjects];
         [_tableView reloadData];
         _promptView.hidden = NO;
+        _filterBar.hidden = YES;
         _tableView.hidden = YES;
         _emptyLabel.hidden = YES;
         [_loadingOverlay hide];
@@ -251,6 +358,7 @@
         return;
     }
     _promptView.hidden = YES;
+    _filterBar.hidden = NO;
     _tableView.hidden = NO;
     if ([_items count] == 0 && !_loading) [self reloadFeedReplace:YES];
 }
@@ -259,42 +367,82 @@
     [self.navigationController pushViewController:[[PPAccountManagerViewController alloc] init] animated:YES];
 }
 
+- (void)appendItemsWithCachedHeights:(NSArray *)newItems {
+    CGFloat width = self.view.bounds.size.width > 0.0 ? self.view.bounds.size.width : 320.0;
+    for (PPDynamicItem *item in newItems) {
+        CGFloat th = [PPDynamicViewCell textHeightForItem:item width:width];
+        CGFloat rh = [PPDynamicViewCell heightForItem:item width:width textHeight:th];
+        [_items addObject:item];
+        [_textHeights addObject:@(th)];
+        [_rowHeights addObject:@(rh)];
+    }
+}
+
 - (void)reloadFeedReplace:(BOOL)replace {
     if (_loading || ![[PPCookieStore sharedStore] isLoggedIn]) return;
     _loading = YES;
     if (replace && [_items count] == 0) [_loadingOverlay showWithText:@"正在加载动态..." inView:self.view];
     [_stateFooter setState:PPStateFooterIdle text:@""];
     NSString *offset = replace ? @"" : (_nextOffset ?: @"");
+    NSInteger filter = _filterIndex;
+    NSString *apiType = (filter == 1) ? @"video" : @"all";
     NSUInteger token = _loadToken + 1;
     _loadToken = token;
     __weak PPDynamicsViewController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         @autoreleasepool {
-            PPDynamicFeedResult *result = [[PPDynamicAPI sharedAPI] fetchFeedWithOffset:offset error:NULL];
+            NSMutableArray *collected = [NSMutableArray array];
+            NSString *cursor = offset;
+            BOOL hasMore = NO;
+            NSInteger apiCode = 0;
+            NSString *message = @"";
+            NSInteger maxFetches = (filter == 2) ? 3 : 1; // cap extra fetches for image filter
+            for (NSInteger round = 0; round < maxFetches; round++) {
+                PPDynamicFeedResult *result = [[PPDynamicAPI sharedAPI] fetchFeedWithOffset:cursor type:apiType error:NULL];
+                apiCode = result.apiCode;
+                message = result.message ?: @"";
+                if (result.apiCode != 0) {
+                    hasMore = NO;
+                    break;
+                }
+                cursor = result.offset ?: @"";
+                hasMore = result.hasMore;
+                for (PPDynamicItem *item in (result.items ?: @[])) {
+                    if (filter == 2 && item.kind != 2) continue;
+                    [collected addObject:item];
+                }
+                if (filter != 2 || [collected count] >= 6 || !hasMore) break;
+            }
             dispatch_async(dispatch_get_main_queue(), ^{
                 PPDynamicsViewController *strongSelf = weakSelf;
                 if (strongSelf == nil || token != strongSelf->_loadToken) return;
                 strongSelf->_loading = NO;
                 [strongSelf->_loadingOverlay hide];
-                if (result.apiCode == 0) {
-                    if (replace) [strongSelf->_items removeAllObjects];
-                    [strongSelf->_items addObjectsFromArray:result.items ?: @[]];
-                    strongSelf->_nextOffset = result.offset ?: @"";
-                    strongSelf->_hasMore = result.hasMore;
+                if (apiCode == 0) {
+                    if (replace) {
+                        [strongSelf->_items removeAllObjects];
+                        [strongSelf->_textHeights removeAllObjects];
+                        [strongSelf->_rowHeights removeAllObjects];
+                    }
+                    [strongSelf appendItemsWithCachedHeights:collected];
+                    strongSelf->_nextOffset = cursor;
+                    strongSelf->_hasMore = hasMore;
                 } else {
                     strongSelf->_hasMore = NO;
                     if ([strongSelf->_items count] == 0) {
-                        strongSelf->_emptyLabel.text = [NSString stringWithFormat:@"动态加载失败（%ld）\n%@", (long)result.apiCode, result.message ?: @"请稍后重试"];
+                        strongSelf->_emptyLabel.text = [NSString stringWithFormat:@"动态加载失败（%ld）\n%@", (long)apiCode, message.length > 0 ? message : @"请稍后重试"];
                         [strongSelf->_stateFooter setState:PPStateFooterFailed text:@"动态加载失败，点击重试"];
                     }
                 }
                 strongSelf->_emptyLabel.hidden = ([strongSelf->_items count] > 0);
-                if ([strongSelf->_items count] == 0 && result.apiCode == 0) {
-                    strongSelf->_emptyLabel.text = @"暂无关注动态";
+                if ([strongSelf->_items count] == 0 && apiCode == 0) {
+                    strongSelf->_emptyLabel.text = (filter == 2) ? @"近期没有图文动态，下拉或上拉重试" : @"暂无关注动态";
                     strongSelf->_emptyLabel.hidden = NO;
-                    [strongSelf->_stateFooter setState:PPStateFooterNoMore text:@"暂无关注动态"];
-                } else if (result.apiCode == 0) {
-                    [strongSelf->_stateFooter setState:(strongSelf->_hasMore ? PPStateFooterIdle : PPStateFooterNoMore) text:(strongSelf->_hasMore ? @"点击加载更多" : @"没有更多了")];
+                    [strongSelf->_stateFooter setState:(hasMore ? PPStateFooterIdle : PPStateFooterNoMore)
+                                                  text:(hasMore ? @"点击继续查找" : @"暂无关注动态")];
+                } else if (apiCode == 0) {
+                    [strongSelf->_stateFooter setState:(strongSelf->_hasMore ? PPStateFooterIdle : PPStateFooterNoMore)
+                                                  text:(strongSelf->_hasMore ? @"点击加载更多" : @"没有更多了")];
                 }
                 [strongSelf->_tableView reloadData];
                 NSInteger pcount = MIN((NSInteger)[strongSelf->_items count], 8);
@@ -316,29 +464,41 @@
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    (void)tableView; (void)section;
     return (NSInteger)[_items count];
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    PPDynamicItem *item = [_items objectAtIndex:indexPath.row];
-    if (item.kind == 1) return ([item.text length] > 0) ? 261.0 : 228.0;
-    if (item.kind == 2) return ([item.text length] > 0) ? 188.0 : 156.0;
-    return ([item.text length] > 0) ? 84.0 : 56.0;
+    (void)tableView;
+    if (indexPath.row < (NSInteger)[_rowHeights count]) {
+        return (CGFloat)[[self->_rowHeights objectAtIndex:indexPath.row] doubleValue];
+    }
+    return 84.0;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     static NSString *identifier = @"PPDynamicViewCell";
     PPDynamicViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
     if (cell == nil) cell = [[PPDynamicViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier];
+    if (indexPath.row >= (NSInteger)[_items count]) return cell;
     PPDynamicItem *item = [_items objectAtIndex:indexPath.row];
-    [cell configureWithItem:item];
+    CGFloat th = (indexPath.row < (NSInteger)[_textHeights count]) ? (CGFloat)[[_textHeights objectAtIndex:indexPath.row] doubleValue] : 0.0;
+    [cell configureWithItem:item textHeight:th];
     NSString *bvid = [item.bvid copy];
+    long long aid = item.aid;
+    long long cid = item.cid;
     __weak PPDynamicsViewController *weakSelf = self;
+    cell.onOpenAuthor = ^(long long mid) {
+        PPDynamicsViewController *strongSelf = weakSelf;
+        if (strongSelf != nil && mid > 0) {
+            [strongSelf.navigationController pushViewController:[[PPSpaceViewController alloc] initWithMid:mid] animated:YES];
+        }
+    };
     cell.onOpenVideo = ^(NSString *ignored) {
         (void)ignored;
         PPDynamicsViewController *strongSelf = weakSelf;
         if (strongSelf != nil && [bvid length] > 0) {
-            [strongSelf.navigationController pushViewController:[[PPVideoDetailViewController alloc] initWithBVID:bvid aid:item.aid cid:item.cid] animated:YES];
+            [strongSelf.navigationController pushViewController:[[PPVideoDetailViewController alloc] initWithBVID:bvid aid:aid cid:cid] animated:YES];
         }
     };
     NSArray *images = [item.imageURLs copy] ?: @[];
@@ -358,7 +518,6 @@
     [[PPVideoAccelCache sharedCache] cancelPrefetches];
 }
 
-
 - (void)pp_accountChanged:(NSNotification *)note {
     (void)note;
     _accountDirty = YES;
@@ -366,6 +525,8 @@
     _loadToken += 1;
     _loading = NO;
     [_items removeAllObjects];
+    [_textHeights removeAllObjects];
+    [_rowHeights removeAllObjects];
     _nextOffset = @"";
     _hasMore = YES;
     [_tableView reloadData];
@@ -374,10 +535,12 @@
         BOOL loggedIn = [[PPCookieStore sharedStore] isLoggedIn];
         if (loggedIn) {
             _promptView.hidden = YES;
+            _filterBar.hidden = NO;
             _tableView.hidden = NO;
             [self reloadFeedReplace:YES];
         } else {
             _promptView.hidden = NO;
+            _filterBar.hidden = YES;
             _tableView.hidden = YES;
             _emptyLabel.hidden = YES;
             [_loadingOverlay hide];

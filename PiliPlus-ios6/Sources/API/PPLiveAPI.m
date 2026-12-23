@@ -164,6 +164,73 @@ static long long PPLiveInteger(id value) {
     return rooms;
 }
 
+- (NSArray *)followedLiveRoomsPage:(NSInteger)page hasMore:(BOOL *)hasMore error:(NSError **)error {
+    if (hasMore != NULL) *hasMore = NO;
+    NSString *url = [PPAPILiveBaseURL stringByAppendingString:@"/xlive/web-ucenter/user/following"];
+    NSInteger usePage = MAX(1, page);
+    NSDictionary *params = @{
+        @"page": @(usePage),
+        @"page_size": @9,
+        @"ignoreRecord": @1,
+        @"hit_ab": @"true"
+    };
+    NSInteger status = -1;
+    NSError *requestError = nil;
+    id json = [[PPNetworkClient sharedClient] GETJSONSynchronousURL:url
+                                                        parameters:params
+                                                              kind:PPNetworkRequestKindWeb
+                                                      extraHeaders:@{@"Referer": kPPLiveReferer}
+                                                           timeout:12.0
+                                                        statusCode:&status
+                                                             error:&requestError];
+    if (requestError != nil || ![json isKindOfClass:[NSDictionary class]]) {
+        if (error != NULL) *error = requestError;
+        return @[];
+    }
+    NSInteger code = (NSInteger)PPLiveInteger([json objectForKey:@"code"]);
+    if (code != 0) {
+        if (error != NULL) {
+            NSString *msg = PPLiveString([json objectForKey:@"message"]) ?: @"获取关注直播失败";
+            *error = [NSError errorWithDomain:@"com.piliplus.ios6.live"
+                                         code:code
+                                     userInfo:@{NSLocalizedDescriptionKey: msg}];
+        }
+        return @[];
+    }
+    NSDictionary *data = PPLiveDict([json objectForKey:@"data"]);
+    NSArray *rawList = PPLiveArray([data objectForKey:@"list"]);
+    NSMutableArray *rooms = [NSMutableArray array];
+    for (id raw in (rawList ?: @[])) {
+        NSDictionary *d = PPLiveDict(raw);
+        if (d == nil) continue;
+        NSInteger liveStatus = (NSInteger)PPLiveInteger([d objectForKey:@"live_status"]);
+        if (liveStatus != 1) continue;
+        long long roomId = PPLiveInteger([d objectForKey:@"roomid"]);
+        if (roomId <= 0) roomId = PPLiveInteger([d objectForKey:@"room_id"]);
+        if (roomId <= 0) continue;
+        PPLiveRoomItem *item = [[PPLiveRoomItem alloc] init];
+        item.roomId = roomId;
+        item.title = PPLiveString([d objectForKey:@"title"]) ?: @"";
+        item.uname = PPLiveString([d objectForKey:@"uname"]) ?: @"";
+        item.cover = PPLiveString([d objectForKey:@"room_cover"]);
+        if ([item.cover length] == 0) item.cover = PPLiveString([d objectForKey:@"pic"]) ?: @"";
+        item.face = PPLiveString([d objectForKey:@"face"]) ?: @"";
+        item.areaName = PPLiveString([d objectForKey:@"area_name_v2"]);
+        if ([item.areaName length] == 0) item.areaName = PPLiveString([d objectForKey:@"area_name"]) ?: @"";
+        item.online = PPLiveInteger([d objectForKey:@"online"]);
+        item.liveStatus = 1;
+        [rooms addObject:item];
+    }
+    NSInteger totalPage = (NSInteger)PPLiveInteger([data objectForKey:@"totalPage"]);
+    if (totalPage <= 0) totalPage = (NSInteger)PPLiveInteger([data objectForKey:@"total_page"]);
+    if (hasMore != NULL) {
+        if (totalPage > 0) *hasMore = (usePage < totalPage);
+        else *hasMore = ([rawList count] >= 9);
+    }
+    if (error != NULL) *error = nil;
+    return rooms;
+}
+
 #pragma mark - Home tags / areas / category lists (v1.4.0)
 
 // The original app sends this header set for the app-signed live APIs. Without

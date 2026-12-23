@@ -88,6 +88,8 @@
 // Real live feed (app-signed /xlive/app-interface/v2/index/feed, fallback
 // room/v1/room/get_user_recommend). Read-only, anonymous or active account.
 - (NSArray *)liveFeedPage:(NSInteger)page hasMore:(BOOL *)hasMore error:(NSError **)error;
+// Logged-in followed live rooms (/xlive/web-ucenter/user/following).
+- (NSArray *)followedLiveRoomsPage:(NSInteger)page hasMore:(BOOL *)hasMore error:(NSError **)error;
 // Home tag bar entries. Tries the server's area_entrance_v3 card (feed) and
 // falls back to the original app's built-in default tag set when the card is
 // absent (anonymous sessions never receive it).

@@ -1109,11 +1109,11 @@ static NSInteger PPLiveCountCornerRadiusOffenders(UIView *view) {
     dispatch_sync(dispatch_get_main_queue(), ^{
         PPLiveTagBar *bar = [home valueForKey:@"_liveTagBar"];
         tagBarHeight = bar.bounds.size.height;
-        NSArray *tags = [home valueForKey:@"_liveTags"];
-        [tagNames addObject:@"推荐"];
-        for (PPLiveTagItem *tag in tags) {
-            [tagNames addObject:tag.title ?: @""];
-            PPLiveLog(@"LIVE_HOME_TAG_ITEM title=%@ area=%ld parent=%ld", tag.title ?: @"-", (long)tag.areaId, (long)tag.parentAreaId);
+        NSInteger count = bar.tagCount;
+        for (NSInteger i = 0; i < count; i++) {
+            NSString *title = [bar titleAtIndex:i] ?: @"";
+            [tagNames addObject:title];
+            PPLiveLog(@"LIVE_HOME_TAG_ITEM idx=%ld title=%@", (long)i, title);
         }
     });
     PPLiveLog(@"LIVE_HOME_TAGS count=%ld height=%.1f names=%@", (long)[tagNames count], tagBarHeight, [tagNames componentsJoinedByString:@"|"]);
@@ -1336,7 +1336,15 @@ static NSInteger PPLiveCountCornerRadiusOffenders(UIView *view) {
     {
         NSInteger a = 6;
         NSInteger b = 9;
-        if ((NSInteger)[tagNames count] > b) {
+        for (NSInteger i = 1; i < (NSInteger)[tagNames count]; i++) {
+            NSString *n = [tagNames objectAtIndex:i];
+            if ([n isEqualToString:@"聊天室"]) a = i;
+            if ([n isEqualToString:@"英雄联盟"] || [n isEqualToString:@"王者荣耀"] || [n isEqualToString:@"CS2"]) {
+                b = i;
+                break;
+            }
+        }
+        if ((NSInteger)[tagNames count] > b && a != b) {
             dispatch_sync(dispatch_get_main_queue(), ^{
                 [home selectLiveTagAtIndex:a];
                 [home selectLiveTagAtIndex:b];

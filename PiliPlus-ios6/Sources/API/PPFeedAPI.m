@@ -169,6 +169,26 @@ static NSString *PPFeedCleanTitle(NSString *rawTitle) {
 @end
 @implementation PPFeedDiscoverWord
 @end
+
+@interface PPWeeklySeriesItem ()
+@property (nonatomic, assign, readwrite) NSInteger number;
+@property (nonatomic, copy, readwrite) NSString *name;
+@property (nonatomic, copy, readwrite) NSString *subject;
+@end
+@implementation PPWeeklySeriesItem
+@end
+
+@interface PPSpaceSeasonItem ()
+@property (nonatomic, assign, readwrite) long long itemId;
+@property (nonatomic, assign, readwrite) long long mid;
+@property (nonatomic, assign, readwrite) BOOL isSeason;
+@property (nonatomic, copy, readwrite) NSString *title;
+@property (nonatomic, copy, readwrite) NSString *cover;
+@property (nonatomic, assign, readwrite) NSInteger total;
+@end
+@implementation PPSpaceSeasonItem
+@end
+
 @implementation PPFeedAPI
 + (instancetype)sharedAPI {
     static PPFeedAPI *sharedAPI = nil;
@@ -448,7 +468,11 @@ static NSString *PPFeedCleanTitle(NSString *rawTitle) {
     return result;
 }
 
-- (PPFeedPageResult *)weeklyWithError:(NSError **)error {
+- (NSArray *)weeklySeriesListWithError:(NSError **)error {
+    static NSArray *cachedSeries = nil;
+    @synchronized([PPFeedAPI class]) {
+        if ([cachedSeries count] > 0) return cachedSeries;
+    }
     NSDictionary *extra = @{@"Origin": @"https://www.bilibili.com", @"Referer": @"https://www.bilibili.com/v/popular/weekly"};
     NSError *signError = nil;
     NSDictionary *listParams = [[PPWbiSigner sharedSigner] signedParametersForParameters:@{@"web_location": @333.934} error:&signError];
@@ -462,28 +486,39 @@ static NSString *PPFeedCleanTitle(NSString *rawTitle) {
                                                                                   statusCode:&status
                                                                                        error:&requestError] : nil;
     NSDictionary *data = ([listJSON isKindOfClass:[NSDictionary class]]) ? [listJSON objectForKey:@"data"] : nil;
-    NSArray *series = ([data isKindOfClass:[NSDictionary class]]) ? [data objectForKey:@"list"] : nil;
-    NSNumber *number = nil;
-    if ([series isKindOfClass:[NSArray class]]) {
-        for (id item in series) {
-            if (![item isKindOfClass:[NSDictionary class]]) continue;
-            id rawNumber = [item objectForKey:@"number"];
-            if (rawNumber != nil) {
-                number = @(PPFeedLongLong(rawNumber));
-                break;
-            }
+    NSArray *rawSeries = ([data isKindOfClass:[NSDictionary class]]) ? [data objectForKey:@"list"] : nil;
+    NSMutableArray *items = [NSMutableArray array];
+    if ([rawSeries isKindOfClass:[NSArray class]]) {
+        for (id raw in rawSeries) {
+            if (![raw isKindOfClass:[NSDictionary class]]) continue;
+            NSInteger number = (NSInteger)PPFeedLongLong([raw objectForKey:@"number"]);
+            if (number <= 0) continue;
+            PPWeeklySeriesItem *item = [[PPWeeklySeriesItem alloc] init];
+            item.number = number;
+            item.name = PPFeedString([raw objectForKey:@"name"]) ?: [NSString stringWithFormat:@"第%ld期", (long)number];
+            item.subject = PPFeedString([raw objectForKey:@"subject"]) ?: @"";
+            [items addObject:item];
         }
     }
-    if (number == nil || [number integerValue] <= 0) {
+    if ([items count] > 0) {
+        NSArray *copy = [items copy];
+        @synchronized([PPFeedAPI class]) { cachedSeries = copy; }
+        return copy;
+    }
+    if (error != NULL) *error = requestError ?: signError;
+    return @[];
+}
+
+- (PPFeedPageResult *)weeklyEpisodeWithNumber:(NSInteger)number error:(NSError **)error {
+    if (number <= 0) {
         PPFeedPageResult *failed = [[PPFeedPageResult alloc] init];
-        failed.httpStatus = status;
         failed.apiCode = -1;
         failed.message = @"每周必看期号不可用";
         failed.items = @[];
-        if (error != NULL) *error = requestError ?: signError;
         return failed;
     }
-    NSDictionary *oneParams = [[PPWbiSigner sharedSigner] signedParametersForParameters:@{@"number": number, @"web_location": @333.934} error:&signError];
+    NSError *signError = nil;
+    NSDictionary *oneParams = [[PPWbiSigner sharedSigner] signedParametersForParameters:@{@"number": @(number), @"web_location": @333.934} error:&signError];
     NSInteger oneStatus = -1;
     NSError *oneError = nil;
     id oneJSON = oneParams != nil ? [[PPNetworkClient sharedClient] GETJSONSynchronousURL:[PPAPIBaseURL stringByAppendingString:@"/x/web-interface/popular/series/one"]
@@ -496,22 +531,40 @@ static NSString *PPFeedCleanTitle(NSString *rawTitle) {
     NSDictionary *oneData = ([oneJSON isKindOfClass:[NSDictionary class]]) ? [oneJSON objectForKey:@"data"] : nil;
     NSArray *rawItems = ([oneData isKindOfClass:[NSDictionary class]]) ? [oneData objectForKey:@"list"] : nil;
     PPFeedPageResult *result = [self pageResultWithJSON:oneJSON status:oneStatus rawItems:rawItems searchShape:NO];
-    if (oneError != nil) result.apiCode = -1;
-    if (error != NULL) *error = oneError;
+    if (oneError != nil || signError != nil) result.apiCode = -1;
+    if (error != NULL) *error = oneError ?: signError;
     return result;
 }
 
-- (PPFeedPageResult *)spaceVideosWithMid:(long long)mid page:(NSInteger)page error:(NSError **)error {
-    return [self spaceVideosWithMid:mid page:page order:@"pubdate" error:error];
+- (PPFeedPageResult *)weeklyWithError:(NSError **)error {
+    NSArray *series = [self weeklySeriesListWithError:error];
+    if ([series count] == 0) {
+        PPFeedPageResult *failed = [[PPFeedPageResult alloc] init];
+        failed.apiCode = -1;
+        failed.message = @"每周必看期号不可用";
+        failed.items = @[];
+        return failed;
+    }
+    PPWeeklySeriesItem *latest = [series objectAtIndex:0];
+    return [self weeklyEpisodeWithNumber:latest.number error:error];
 }
 
-// v1.2.1: bilibili space archive listing with explicit sort order:
-// `/x/space/wbi/arc/search` WBI-signed, order=pubdate (最新发布) or click (最多播放).
+- (PPFeedPageResult *)spaceVideosWithMid:(long long)mid page:(NSInteger)page error:(NSError **)error {
+    return [self spaceVideosWithMid:mid page:page order:@"pubdate" keyword:@"" error:error];
+}
+
 - (PPFeedPageResult *)spaceVideosWithMid:(long long)mid page:(NSInteger)page order:(NSString *)order error:(NSError **)error {
+    return [self spaceVideosWithMid:mid page:page order:order keyword:@"" error:error];
+}
+
+// v1.2.1: bilibili space archive listing with explicit sort order & optional keyword:
+// `/x/space/wbi/arc/search` WBI-signed, order=pubdate (最新发布) or click (最多播放).
+- (PPFeedPageResult *)spaceVideosWithMid:(long long)mid page:(NSInteger)page order:(NSString *)order keyword:(NSString *)keyword error:(NSError **)error {
     NSString *useOrder = ([order isEqualToString:@"click"] || [order isEqualToString:@"stow"]) ? order : @"pubdate";
+    NSString *useKeyword = keyword ?: @"";
     NSError *signError = nil;
     NSDictionary *params = [[PPWbiSigner sharedSigner] signedParametersForParameters:@{
-        @"mid": @(mid), @"ps": @30, @"tid": @0, @"pn": @(page), @"keyword": @"",
+        @"mid": @(mid), @"ps": @30, @"tid": @0, @"pn": @(page), @"keyword": useKeyword,
         @"order": useOrder, @"platform": @"web", @"web_location": @333.1387,
         @"order_avoided": @"true", @"dm_img_list": @"[]",
         @"dm_img_str": PPRandomBase64String(16, 64),
@@ -546,6 +599,139 @@ static NSString *PPFeedCleanTitle(NSString *rawTitle) {
         PPATLogAppend([NSString stringWithFormat:@"[%.3f] SPACE_REQUEST mid=%lld order=%@ pn=%ld code=%ld count=%lu http=%ld\n", [[NSDate date] timeIntervalSince1970], mid, useOrder, (long)page, (long)result.apiCode, (unsigned long)[result.items count], (long)status]);
     }
 #endif
+    return result;
+}
+
+- (PPFeedVideoItem *)topVideoForMid:(long long)mid error:(NSError **)error {
+    if (mid <= 0) return nil;
+    NSString *url = [PPAPIBaseURL stringByAppendingString:@"/x/space/top/arc"];
+    NSString *referer = [NSString stringWithFormat:@"https://space.bilibili.com/%lld", mid];
+    NSInteger status = -1;
+    NSError *requestError = nil;
+    id json = [[PPNetworkClient sharedClient] GETJSONSynchronousURL:url
+                                                       parameters:@{@"vmid": @(mid)}
+                                                             kind:PPNetworkRequestKindWeb
+                                                     extraHeaders:@{@"Referer": referer}
+                                                          timeout:12.0
+                                                       statusCode:&status
+                                                            error:&requestError];
+    if (requestError != nil || ![json isKindOfClass:[NSDictionary class]]) {
+        if (error != NULL) *error = requestError;
+        return nil;
+    }
+    if (PPFeedInteger([json objectForKey:@"code"]) != 0) return nil;
+    NSDictionary *data = [json objectForKey:@"data"];
+    if (![data isKindOfClass:[NSDictionary class]]) return nil;
+    NSString *bvid = PPFeedString([data objectForKey:@"bvid"]);
+    if ([bvid length] == 0) return nil;
+    return [[PPFeedVideoItem alloc] initWithDictionary:data searchShape:NO];
+}
+
+- (NSArray *)spaceSeasonsSeriesWithMid:(long long)mid page:(NSInteger)page hasMore:(BOOL *)hasMore error:(NSError **)error {
+    if (hasMore != NULL) *hasMore = NO;
+    if (mid <= 0) return @[];
+    NSString *url = [PPAPIBaseURL stringByAppendingString:@"/x/polymer/web-space/seasons_series_list"];
+    NSString *referer = [NSString stringWithFormat:@"https://space.bilibili.com/%lld/channel/collectiondetail", mid];
+    NSInteger status = -1;
+    NSError *requestError = nil;
+    id json = [[PPNetworkClient sharedClient] GETJSONSynchronousURL:url
+                                                       parameters:@{@"mid": @(mid), @"page_num": @(MAX(1, page)), @"page_size": @10}
+                                                             kind:PPNetworkRequestKindWeb
+                                                     extraHeaders:@{@"Referer": referer}
+                                                          timeout:15.0
+                                                       statusCode:&status
+                                                            error:&requestError];
+    if (requestError != nil || ![json isKindOfClass:[NSDictionary class]]) {
+        if (error != NULL) *error = requestError;
+        return @[];
+    }
+    if (PPFeedInteger([json objectForKey:@"code"]) != 0) return @[];
+    NSDictionary *data = [json objectForKey:@"data"];
+    NSDictionary *itemsLists = [data isKindOfClass:[NSDictionary class]] ? [data objectForKey:@"items_lists"] : nil;
+    if (![itemsLists isKindOfClass:[NSDictionary class]]) return @[];
+    NSMutableArray *result = [NSMutableArray array];
+    NSArray *seasons = [itemsLists objectForKey:@"seasons_list"];
+    if ([seasons isKindOfClass:[NSArray class]]) {
+        for (id raw in seasons) {
+            if (![raw isKindOfClass:[NSDictionary class]]) continue;
+            NSDictionary *meta = [raw objectForKey:@"meta"];
+            if (![meta isKindOfClass:[NSDictionary class]]) continue;
+            long long sid = PPFeedLongLong([meta objectForKey:@"season_id"]);
+            if (sid <= 0) continue;
+            PPSpaceSeasonItem *item = [[PPSpaceSeasonItem alloc] init];
+            item.itemId = sid;
+            item.mid = PPFeedLongLong([meta objectForKey:@"mid"]) ?: mid;
+            item.isSeason = YES;
+            item.title = PPFeedString([meta objectForKey:@"name"]) ?: @"";
+            item.cover = PPFeedString([meta objectForKey:@"cover"]) ?: @"";
+            item.total = (NSInteger)PPFeedLongLong([meta objectForKey:@"total"]);
+            [result addObject:item];
+        }
+    }
+    NSArray *series = [itemsLists objectForKey:@"series_list"];
+    if ([series isKindOfClass:[NSArray class]]) {
+        for (id raw in series) {
+            if (![raw isKindOfClass:[NSDictionary class]]) continue;
+            NSDictionary *meta = [raw objectForKey:@"meta"];
+            if (![meta isKindOfClass:[NSDictionary class]]) continue;
+            long long sid = PPFeedLongLong([meta objectForKey:@"series_id"]);
+            if (sid <= 0) continue;
+            PPSpaceSeasonItem *item = [[PPSpaceSeasonItem alloc] init];
+            item.itemId = sid;
+            item.mid = PPFeedLongLong([meta objectForKey:@"mid"]) ?: mid;
+            item.isSeason = NO;
+            item.title = PPFeedString([meta objectForKey:@"name"]) ?: @"";
+            item.cover = PPFeedString([meta objectForKey:@"cover"]) ?: @"";
+            if ([item.cover length] == 0) {
+                NSArray *archives = [raw objectForKey:@"archives"];
+                if ([archives isKindOfClass:[NSArray class]] && [archives count] > 0 && [[archives objectAtIndex:0] isKindOfClass:[NSDictionary class]]) {
+                    item.cover = PPFeedString([[archives objectAtIndex:0] objectForKey:@"pic"]) ?: @"";
+                }
+            }
+            item.total = (NSInteger)PPFeedLongLong([meta objectForKey:@"total"]);
+            [result addObject:item];
+        }
+    }
+    NSDictionary *pageInfo = [itemsLists objectForKey:@"page"];
+    if (hasMore != NULL && [pageInfo isKindOfClass:[NSDictionary class]]) {
+        NSInteger totalCount = (NSInteger)PPFeedLongLong([pageInfo objectForKey:@"total"]);
+        NSInteger pageNum = (NSInteger)PPFeedLongLong([pageInfo objectForKey:@"page_num"]);
+        NSInteger pageSize = (NSInteger)PPFeedLongLong([pageInfo objectForKey:@"page_size"]);
+        *hasMore = (pageNum * pageSize < totalCount && [result count] > 0);
+    }
+    return result;
+}
+
+- (PPFeedPageResult *)spaceCollectionVideosWithMid:(long long)mid itemId:(long long)itemId isSeason:(BOOL)isSeason page:(NSInteger)page hasMore:(BOOL *)hasMore error:(NSError **)error {
+    if (hasMore != NULL) *hasMore = NO;
+    NSString *path = isSeason ? @"/x/polymer/web-space/seasons_archives_list" : @"/x/series/archives";
+    NSString *url = [PPAPIBaseURL stringByAppendingString:path];
+    NSString *referer = [NSString stringWithFormat:@"https://space.bilibili.com/%lld", mid];
+    NSDictionary *params = isSeason
+        ? @{@"mid": @(mid), @"season_id": @(itemId), @"sort_reverse": @"false", @"page_size": @30, @"page_num": @(MAX(1, page))}
+        : @{@"mid": @(mid), @"series_id": @(itemId), @"only_normal": @"true", @"sort": @"desc", @"ps": @30, @"pn": @(MAX(1, page))};
+    NSInteger status = -1;
+    NSError *requestError = nil;
+    id json = [[PPNetworkClient sharedClient] GETJSONSynchronousURL:url
+                                                       parameters:params
+                                                             kind:PPNetworkRequestKindWeb
+                                                     extraHeaders:@{@"Referer": referer}
+                                                          timeout:20.0
+                                                       statusCode:&status
+                                                            error:&requestError];
+    NSDictionary *data = [json isKindOfClass:[NSDictionary class]] ? [json objectForKey:@"data"] : nil;
+    NSArray *rawItems = [data isKindOfClass:[NSDictionary class]] ? [data objectForKey:@"archives"] : nil;
+    PPFeedPageResult *result = [self pageResultWithJSON:json status:status rawItems:rawItems searchShape:NO];
+    if (requestError != nil) result.apiCode = -1;
+    if (error != NULL) *error = requestError;
+    NSDictionary *pageInfo = [data isKindOfClass:[NSDictionary class]] ? [data objectForKey:@"page"] : nil;
+    if (hasMore != NULL && [pageInfo isKindOfClass:[NSDictionary class]]) {
+        NSInteger totalCount = (NSInteger)PPFeedLongLong([pageInfo objectForKey:@"total"]);
+        NSInteger size = (NSInteger)PPFeedLongLong([pageInfo objectForKey:@"page_size"]);
+        if (size <= 0) size = (NSInteger)PPFeedLongLong([pageInfo objectForKey:@"size"]);
+        if (size <= 0) size = 30;
+        *hasMore = (MAX(1, page) * size < totalCount && [result.items count] > 0);
+    }
     return result;
 }
 

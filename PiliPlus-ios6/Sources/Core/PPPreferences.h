@@ -42,8 +42,15 @@ typedef NS_ENUM(NSInteger, PPLayoutChannel) {
 // v1.4.0: live default quality. 0 = 最低可用画质 (factory default, recommended),
 // otherwise one of 250 (超清) / 400 (蓝光) / 10000 (原画).
 @property (nonatomic, assign) NSInteger liveDefaultQuality;
+// Lightweight local preferences (NSUserDefaults only).
+@property (nonatomic, assign) NSInteger defaultStartupTab;     // 0=首页 1=搜索 2=动态 3=我的, default 0
+@property (nonatomic, assign) BOOL rememberLastHomeChannel;    // default NO
+@property (nonatomic, assign) NSInteger lastHomeChannel;       // 0..4, default 0
+@property (nonatomic, assign) BOOL incognitoMode;              // default NO (skip heartbeat/history report)
+@property (nonatomic, assign) BOOL backgroundAudioOnEnter;     // default NO (VOD only)
 + (NSArray *)liveQualityOptions;          // NSNumber qn, 0 first
 + (NSString *)displayNameForLiveQuality:(NSInteger)qn;
++ (NSString *)displayNameForStartupTab:(NSInteger)tabIndex;
 
 // v1.2.0: per-channel layout persistence. Reading falls back to the legacy
 // global PPLayoutDoubleColumn key (migration), then to single column (NO).

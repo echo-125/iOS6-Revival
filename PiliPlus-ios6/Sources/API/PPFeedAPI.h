@@ -62,6 +62,21 @@
 @property (nonatomic, copy, readonly) NSString *reasonText;// optional, may be empty
 @end
 
+@interface PPWeeklySeriesItem : NSObject
+@property (nonatomic, assign, readonly) NSInteger number;
+@property (nonatomic, copy, readonly) NSString *name;
+@property (nonatomic, copy, readonly) NSString *subject;
+@end
+
+@interface PPSpaceSeasonItem : NSObject
+@property (nonatomic, assign, readonly) long long itemId;
+@property (nonatomic, assign, readonly) long long mid;
+@property (nonatomic, assign, readonly) BOOL isSeason;
+@property (nonatomic, copy, readonly) NSString *title;
+@property (nonatomic, copy, readonly) NSString *cover;
+@property (nonatomic, assign, readonly) NSInteger total;
+@end
+
 @interface PPFeedAPI : NSObject
 + (instancetype)sharedAPI;
 - (PPFeedPageResult *)recommendPageWithFreshIdx:(NSInteger)freshIdx
@@ -84,9 +99,15 @@
 - (PPFeedPageResult *)hotPageWithIndex:(NSInteger)index error:(NSError **)error;
 - (PPFeedPageResult *)rankingWithError:(NSError **)error;
 - (PPFeedPageResult *)weeklyWithError:(NSError **)error;
+- (NSArray *)weeklySeriesListWithError:(NSError **)error;
+- (PPFeedPageResult *)weeklyEpisodeWithNumber:(NSInteger)number error:(NSError **)error;
 - (PPFeedPageResult *)spaceVideosWithMid:(long long)mid page:(NSInteger)page error:(NSError **)error;
 // v1.2.1: order = @"pubdate" (最新发布) or @"click" (最多播放).
 - (PPFeedPageResult *)spaceVideosWithMid:(long long)mid page:(NSInteger)page order:(NSString *)order error:(NSError **)error;
+- (PPFeedPageResult *)spaceVideosWithMid:(long long)mid page:(NSInteger)page order:(NSString *)order keyword:(NSString *)keyword error:(NSError **)error;
+- (PPFeedVideoItem *)topVideoForMid:(long long)mid error:(NSError **)error;
+- (NSArray *)spaceSeasonsSeriesWithMid:(long long)mid page:(NSInteger)page hasMore:(BOOL *)hasMore error:(NSError **)error;
+- (PPFeedPageResult *)spaceCollectionVideosWithMid:(long long)mid itemId:(long long)itemId isSeason:(BOOL)isSeason page:(NSInteger)page hasMore:(BOOL *)hasMore error:(NSError **)error;
 - (NSDictionary *)cardDictionaryForMid:(long long)mid error:(NSError **)error;
 - (NSArray *)suggestionsForKeyword:(NSString *)keyword error:(NSError **)error;
 - (NSArray *)hotWordsWithError:(NSError **)error;
