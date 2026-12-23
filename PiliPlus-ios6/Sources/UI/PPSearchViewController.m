@@ -885,11 +885,21 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
                 [strongSelf reloadData];
                 NSInteger pcount = MIN((NSInteger)[strongSelf->_items count], 8);
                 for (NSInteger pi = 0; pi < pcount; pi++) {
-                    PPFeedVideoItem *pitem = [strongSelf->_items objectAtIndex:pi];
-                    if ([pitem.pic length] > 0) {
-                        [[PPImageCache sharedCache] prefetchImageURLString:pitem.pic
-                            width:(strongSelf->_doubleColumn ? 300 : 240)
-                           height:(strongSelf->_doubleColumn ? 188 : 150)];
+                    id obj = [strongSelf->_items objectAtIndex:pi];
+                    if (mode == 1) {
+                        if ([obj isKindOfClass:[PPSearchUserItem class]]) {
+                            PPSearchUserItem *user = (PPSearchUserItem *)obj;
+                            if ([user.face length] > 0) {
+                                [[PPImageCache sharedCache] prefetchAvatarURLString:user.face diameter:44.0];
+                            }
+                        }
+                    } else if ([obj isKindOfClass:[PPFeedVideoItem class]]) {
+                        PPFeedVideoItem *pitem = (PPFeedVideoItem *)obj;
+                        if ([pitem.pic length] > 0) {
+                            [[PPImageCache sharedCache] prefetchImageURLString:pitem.pic
+                                width:(strongSelf->_doubleColumn ? 300 : 240)
+                               height:(strongSelf->_doubleColumn ? 188 : 150)];
+                        }
                     }
                 }
                 if (result.apiCode != 0) {
@@ -1263,7 +1273,12 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
         static NSString *identifier = @"PPSearchUserCell";
         PPSearchUserCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
         if (cell == nil) cell = [[PPSearchUserCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier];
-        [cell configureWithUser:[_items objectAtIndex:indexPath.row]];
+        if (indexPath.row < (NSInteger)[_items count]) {
+            id obj = [_items objectAtIndex:indexPath.row];
+            if ([obj isKindOfClass:[PPSearchUserItem class]]) {
+                [cell configureWithUser:(PPSearchUserItem *)obj];
+            }
+        }
         return cell;
     }
     if (_doubleColumn) {
@@ -1307,14 +1322,24 @@ typedef NS_ENUM(NSInteger, PPSearchIdleSection) {
         return;
     }
     if (_mode == 1) {
-        PPSearchUserItem *user = [_items objectAtIndex:indexPath.row];
-        if (user.mid > 0) [self.navigationController pushViewController:[[PPSpaceViewController alloc] initWithMid:user.mid] animated:YES];
+        if (indexPath.row < (NSInteger)[_items count]) {
+            id obj = [_items objectAtIndex:indexPath.row];
+            if ([obj isKindOfClass:[PPSearchUserItem class]]) {
+                PPSearchUserItem *user = (PPSearchUserItem *)obj;
+                if (user.mid > 0) [self.navigationController pushViewController:[[PPSpaceViewController alloc] initWithMid:user.mid] animated:YES];
+            }
+        }
         return;
     }
     if (_doubleColumn) return;
-    PPFeedVideoItem *item = [_items objectAtIndex:indexPath.row];
-    if ([item.bvid length] > 0) {
-        [self.navigationController pushViewController:[[PPVideoDetailViewController alloc] initWithBVID:item.bvid aid:item.aid cid:item.cid] animated:YES];
+    if (indexPath.row < (NSInteger)[_items count]) {
+        id obj = [_items objectAtIndex:indexPath.row];
+        if ([obj isKindOfClass:[PPFeedVideoItem class]]) {
+            PPFeedVideoItem *item = (PPFeedVideoItem *)obj;
+            if ([item.bvid length] > 0) {
+                [self.navigationController pushViewController:[[PPVideoDetailViewController alloc] initWithBVID:item.bvid aid:item.aid cid:item.cid] animated:YES];
+            }
+        }
     }
 }
 
