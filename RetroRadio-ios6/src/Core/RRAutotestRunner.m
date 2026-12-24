@@ -4,10 +4,14 @@
 #import "RRStationStore.h"
 #import "RRHTTPClient.h"
 #import "RRRadioBrowserAPI.h"
+#import "RRImageCache.h"
 #import "RRM3UParser.h"
 #import "RRStreamRelay.h"
 #import "RRAudioEngine.h"
+#import "RRMainTabBarController.h"
+#import "RRMiniPlayerBar.h"
 #import <MediaPlayer/MediaPlayer.h>
+#import <QuartzCore/QuartzCore.h>
 
 NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigger";
 
@@ -92,7 +96,14 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
 	if (runAll || [mode isEqualToString:@"network"]) {
 		[self runNetwork];
 	}
-	if (!runAll && ![mode isEqualToString:@"smoke"] && ![mode isEqualToString:@"audio"] && ![mode isEqualToString:@"network"]) {
+	if (runAll || [mode isEqualToString:@"ui"]) {
+		[self runUI];
+	}
+	if (runAll || [mode isEqualToString:@"soak_switch"]) {
+		[self runSoakSwitch];
+	}
+	if (!runAll && ![mode isEqualToString:@"smoke"] && ![mode isEqualToString:@"audio"] &&
+		![mode isEqualToString:@"network"] && ![mode isEqualToString:@"ui"] && ![mode isEqualToString:@"soak_switch"]) {
 		[self check:@"unknown_mode" condition:NO detail:mode];
 	}
 
@@ -330,6 +341,201 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
 
 	double rss = RRMegabytesRSS();
 	[self check:@"network_rss_under_55mb" condition:(rss < 55.0) detail:[NSString stringWithFormat:@"%.2fMB", rss]];
+}
+
+- (BOOL)captureScreenshotNamed:(NSString *)filename {
+	UIWindow *win = self.window;
+	if (!win) return NO;
+	UIGraphicsBeginImageContextWithOptions(win.bounds.size, YES, 0.0);
+	CGContextRef ctx = UIGraphicsGetCurrentContext();
+	[win.layer renderInContext:ctx];
+	UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+	UIGraphicsEndImageContext();
+	if (!img) return NO;
+	NSData *png = UIImagePNGRepresentation(img);
+	if (!png || [png length] < 1000) return NO;
+	NSString *path = [@"/var/mobile/" stringByAppendingPathComponent:filename];
+	BOOL ok = [png writeToFile:path atomically:YES];
+	if (ok) {
+		[[RRLogger sharedLogger] logFormat:@"SHOT %@ (%lux%lu, %luB)",
+			filename, (unsigned long)(img.size.width * img.scale), (unsigned long)(img.size.height * img.scale), (unsigned long)[png length]];
+	}
+	return ok;
+}
+
+- (UITableView *)findTableViewIn:(UIView *)view {
+	if ([view isKindOfClass:[UITableView class]]) return (UITableView *)view;
+	for (UIView *sub in view.subviews) {
+		UITableView *tv = [self findTableViewIn:sub];
+		if (tv) return tv;
+	}
+	return nil;
+}
+
+- (NSInteger)countOffscreenViolationsIn:(UIView *)view {
+	NSInteger bad = 0;
+	if ([view isKindOfClass:[UITableViewCell class]]) {
+		CALayer *l = view.layer;
+		if (l.cornerRadius > 0.1 && l.masksToBounds && l.shadowOpacity > 0.01) bad++;
+	}
+	for (UIView *sub in view.subviews) {
+		bad += [self countOffscreenViolationsIn:sub];
+	}
+	return bad;
+}
+
+- (void)runUI {
+	UIViewController *root = self.window.rootViewController;
+	BOOL isTab = [root isKindOfClass:[RRMainTabBarController class]];
+	[self check:@"root_is_main_tab_bar" condition:isTab detail:NSStringFromClass([root class])];
+	if (!isTab) return;
+
+	RRMainTabBarController *tab = (RRMainTabBarController *)root;
+	RRAudioEngine *engine = [RRAudioEngine sharedEngine];
+	RRStationStore *store = [RRStationStore sharedStore];
+	NSArray *seeds = store.seedStations;
+
+	// Ensure clean starting state (no mini bar yet)
+	[engine stop];
+	[tab refreshMiniPlayerVisibility];
+	tab.selectedIndex = 0;
+	[self waitForSeconds:0.6];
+
+	BOOL shot1 = [self captureScreenshotNamed:@"retroradio_shot_01_discover.png"];
+	[self check:@"shot_01_discover" condition:shot1 detail:@"retroradio_shot_01_discover.png"];
+	UITableView *discoverTV = [self findTableViewIn:tab.selectedViewController.view];
+	[self check:@"discover_table_fixed_row_height" condition:(discoverTV != nil && fabs(discoverTV.rowHeight - 56.0) < 0.5)
+		detail:[NSString stringWithFormat:@"rowHeight=%.1f", discoverTV ? discoverTV.rowHeight : -1]];
+	[self check:@"discover_zero_offscreen" condition:([self countOffscreenViolationsIn:discoverTV ?: tab.view] == 0) detail:@"corner+mask+shadow=0"];
+
+	// Tab 2: Favorites (temporarily ensure at least 2 seeds starred for visual verification)
+	BOOL addedFav = NO;
+	if ([store.favorites count] == 0 && [seeds count] >= 2) {
+		[store addFavorite:seeds[0]];
+		[store addFavorite:seeds[5]];
+		addedFav = YES;
+	}
+	tab.selectedIndex = 1;
+	[self waitForSeconds:0.6];
+	BOOL shot2 = [self captureScreenshotNamed:@"retroradio_shot_02_favorites.png"];
+	[self check:@"shot_02_favorites" condition:shot2 detail:@"retroradio_shot_02_favorites.png"];
+
+	// Tab 3: Search
+	tab.selectedIndex = 2;
+	[self waitForSeconds:0.5];
+	BOOL shot3 = [self captureScreenshotNamed:@"retroradio_shot_03_search.png"];
+	[self check:@"shot_03_search" condition:shot3 detail:@"retroradio_shot_03_search.png"];
+
+	// Tab 4: Settings
+	tab.selectedIndex = 3;
+	[self waitForSeconds:0.5];
+	BOOL shot4 = [self captureScreenshotNamed:@"retroradio_shot_04_settings.png"];
+	[self check:@"shot_04_settings" condition:shot4 detail:@"retroradio_shot_04_settings.png"];
+
+	// Back to Discover, start playback so MiniPlayerBar appears
+	tab.selectedIndex = 0;
+	if ([seeds count] > 0) {
+		[engine playStation:seeds[0] inPlaylist:seeds];
+		[self waitUntil:12.0 condition:^BOOL{ return engine.state == RRAudioStatePlaying; }];
+	}
+	[tab refreshMiniPlayerVisibility];
+	[self waitForSeconds:0.6];
+
+	RRMiniPlayerBar *mini = tab.miniPlayerBar;
+	CGRect tbF = tab.tabBar.frame;
+	CGRect mbF = mini.frame;
+	BOOL miniVisible = (!mini.hidden && tab.isMiniPlayerVisible);
+	BOOL miniDocked = (fabs(CGRectGetMaxY(mbF) - CGRectGetMinY(tbF)) < 1.5 && mbF.size.height == 46.0 && mbF.size.width == 320.0);
+	BOOL insetOK = (discoverTV && discoverTV.contentInset.bottom >= 45.5);
+	[self check:@"mini_bar_visible_and_docked" condition:(miniVisible && miniDocked)
+		detail:[NSString stringWithFormat:@"mini=%@ tab=%@", NSStringFromCGRect(mbF), NSStringFromCGRect(tbF)]];
+	[self check:@"discover_bottom_inset_avoids_mini" condition:insetOK
+		detail:[NSString stringWithFormat:@"insetBottom=%.1f", discoverTV ? discoverTV.contentInset.bottom : -1]];
+
+	BOOL shot5 = [self captureScreenshotNamed:@"retroradio_shot_05_discover_mini.png"];
+	[self check:@"shot_05_discover_mini" condition:shot5 detail:@"retroradio_shot_05_discover_mini.png"];
+
+	// Test sleep timer set + clear
+	[engine setSleepTimerMinutes:15];
+	[self waitForSeconds:0.4];
+	NSInteger rem = engine.sleepTimerRemainingSeconds;
+	[self check:@"sleep_timer_set" condition:(rem > 800 && rem <= 900) detail:[NSString stringWithFormat:@"rem=%lds", (long)rem]];
+
+	// Present full-screen skeuomorphic NowPlaying deck
+	[tab presentNowPlayingAnimated:NO];
+	[self waitForSeconds:0.7];
+	UIView *npView = tab.presentedViewController.view;
+	BOOL npBoundsOK = (npView && fabs(npView.bounds.size.width - 320.0) < 1.0 && npView.bounds.size.height >= 400.0);
+	[self check:@"now_playing_bounds" condition:npBoundsOK detail:npView ? NSStringFromCGRect(npView.bounds) : @"nil"];
+	BOOL shot6 = [self captureScreenshotNamed:@"retroradio_shot_06_nowplaying.png"];
+	[self check:@"shot_06_nowplaying" condition:shot6 detail:@"retroradio_shot_06_nowplaying.png"];
+
+	[tab dismissViewControllerAnimated:NO completion:nil];
+	[self waitForSeconds:0.4];
+	[engine setSleepTimerMinutes:0];
+	[self check:@"sleep_timer_cleared" condition:(engine.sleepTimerRemainingSeconds == 0) detail:@"0s"];
+
+	[engine stop];
+	if (addedFav && [seeds count] >= 2) {
+		[store removeFavorite:seeds[0]];
+		[store removeFavorite:seeds[5]];
+	}
+	[tab refreshMiniPlayerVisibility];
+
+	// ImageCache clear + recreate check
+	[[RRImageCache sharedCache] clearDiskCache];
+	NSString *probeDir = @"/var/mobile/Library/Caches/RetroRadio/favicons";
+	BOOL dirExists = [[NSFileManager defaultManager] fileExistsAtPath:probeDir];
+	[self check:@"imgcache_clear_recreates_dir" condition:dirExists detail:probeDir];
+
+	double rss = RRMegabytesRSS();
+	[self check:@"ui_rss_under_55mb" condition:(rss < 55.0) detail:[NSString stringWithFormat:@"%.2fMB", rss]];
+}
+
+- (void)runSoakSwitch {
+	NSArray *seeds = [RRStationStore sharedStore].seedStations;
+	if ([seeds count] < 4) {
+		[self check:@"soak_seeds_ready" condition:NO detail:@"<4 seeds"];
+		return;
+	}
+	RRAudioEngine *engine = [RRAudioEngine sharedEngine];
+	// Warm up first player item once (avoids counting one-time AVFoundation cold init)
+	[engine playStation:seeds[0] inPlaylist:seeds];
+	[self waitUntil:10.0 condition:^BOOL{ return engine.state == RRAudioStatePlaying; }];
+
+	double totalMs = 0.0;
+	double maxMs = 0.0;
+	double peakRSS = 0.0;
+	double rss5 = 0.0;
+	double rss20 = 0.0;
+	const int kSwitches = 20;
+
+	for (int i = 1; i <= kSwitches; i++) {
+		RRStation *st = seeds[(NSUInteger)(i % [seeds count])];
+		CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+		[engine playStation:st inPlaylist:seeds];
+		double dt = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
+		totalMs += dt;
+		if (dt > maxMs) maxMs = dt;
+		[self waitForSeconds:0.35];
+		double rss = RRMegabytesRSS();
+		if (rss > peakRSS) peakRSS = rss;
+		if (i == 5) rss5 = rss;
+		if (i == kSwitches) rss20 = rss;
+		if (i == 1 || i == 5 || i == 10 || i == 15 || i == 20) {
+			[[RRLogger sharedLogger] logFormat:@"SOAK switch=%d/%d main=%.2fms rss=%.2fMB station=%@",
+				i, kSwitches, dt, rss, st.name];
+		}
+	}
+	[engine stop];
+	double avgMs = totalMs / kSwitches;
+	double leakDelta = rss20 - rss5;
+	[self check:@"soak_20_avg_switch_under_25ms" condition:(avgMs < 25.0)
+		detail:[NSString stringWithFormat:@"avg=%.2fms max=%.2fms", avgMs, maxMs]];
+	[self check:@"soak_20_peak_rss_under_55mb" condition:(peakRSS <= 55.0)
+		detail:[NSString stringWithFormat:@"peak=%.2fMB", peakRSS]];
+	[self check:@"soak_20_no_monotonic_leak" condition:(leakDelta <= 8.0)
+		detail:[NSString stringWithFormat:@"rss5=%.2fMB rss20=%.2fMB delta=%.2fMB", rss5, rss20, leakDelta]];
 }
 
 - (void)finish {

@@ -1,0 +1,27 @@
+28d826d feat(M2): integrate static LegacyNetworkKit TLS, HTTPS HLS relay, Radio Browser API, and store
+47708f0 feat(M1): implement HTTP/ICY relay, M3U/PLS parser, and audio engine
+9aafe21 feat(M0): scaffold RetroRadio iOS 6 app, gates, and smoke autotest
+2d07af1 feat(morninghub): add QR API key import and UI/interaction polish (v1.3.0)
+502094c fix(lumone): add Bodian and Migu unblock sources and filter Kuwo placeholders
+---
+commit 28d826db0008c5a45ed05ca23a8d8201596ad6b9
+Author: MorningHub Dev <dev@morninghub.local>
+Date:   Fri Dec 25 06:48:55 2026 +0800
+
+    feat(M2): integrate static LegacyNetworkKit TLS, HTTPS HLS relay, Radio Browser API, and store
+
+ RetroRadio-ios6/Makefile                      |   18 +-
+ RetroRadio-ios6/Resources/Info.plist          |    4 +-
+ RetroRadio-ios6/Resources/ca-bundle.crt       | 2859 +++++++++++++++++++++++++
+ RetroRadio-ios6/control                       |    2 +-
+ RetroRadio-ios6/evidence/M1/git_diff_stat.txt |   43 +
+ RetroRadio-ios6/evidence/M2/autotest.log      |   30 +
+ RetroRadio-ios6/evidence/M2/crash_after.txt   |   92 +
+ RetroRadio-ios6/evidence/M2/crash_before.txt  |   92 +
+ RetroRadio-ios6/evidence/M2/crash_check.txt   |    2 +
+ RetroRadio-ios6/evidence/M2/install_check.txt |   20 +
+ RetroRadio-ios6/evidence/M2/verify.txt        |   74 +
+ RetroRadio-ios6/src/AppDelegate.m             |   15 +
+ RetroRadio-ios6/src/Audio/RRStreamRelay.m     |    8 +-
+ RetroRadio-ios6/src/Core/RRAutotestRunner.m   |  119 +-
+ 14 files changed, 3369 insertions(+), 9 deletions(-)

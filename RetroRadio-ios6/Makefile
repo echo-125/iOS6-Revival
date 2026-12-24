@@ -30,9 +30,18 @@ RR_SOURCES = \
 	src/Network/RRM3UParser.m \
 	src/Network/RRHTTPClient.m \
 	src/Network/RRRadioBrowserAPI.m \
+	src/Network/RRImageCache.m \
 	src/Audio/RRStreamRelay.m \
 	src/Audio/RRAudioEngine.m \
-	src/UI/RRRootViewController.m
+	src/UI/RRTheme.m \
+	src/UI/RRStationCell.m \
+	src/UI/RRMiniPlayerBar.m \
+	src/UI/RRNowPlayingViewController.m \
+	src/UI/RRDiscoverViewController.m \
+	src/UI/RRFavoritesViewController.m \
+	src/UI/RRSearchViewController.m \
+	src/UI/RRSettingsViewController.m \
+	src/UI/RRMainTabBarController.m
 
 RR_INCLUDES = \
 	-Isrc \

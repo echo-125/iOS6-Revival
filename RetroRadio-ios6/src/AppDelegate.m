@@ -4,7 +4,8 @@
 #import "RRStreamRelay.h"
 #import "RRAudioEngine.h"
 #import "RRStationStore.h"
-#import "RRRootViewController.h"
+#import "RRImageCache.h"
+#import "RRMainTabBarController.h"
 
 #ifdef ENABLE_AUTOTEST
 #import "RRAutotestRunner.h"
@@ -39,7 +40,7 @@
 	self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
 	self.window.backgroundColor = [UIColor blackColor];
 
-	RRRootViewController *root = [[RRRootViewController alloc] init];
+	RRMainTabBarController *root = [[RRMainTabBarController alloc] init];
 	self.window.rootViewController = root;
 	[self.window makeKeyAndVisible];
 
@@ -63,7 +64,8 @@
 
 - (void)applicationDidReceiveMemoryWarning:(UIApplication *)application {
 	(void)application;
-	[[RRLogger sharedLogger] logLine:[NSString stringWithFormat:@"memory warning rss=%.2fMB", RRMegabytesRSS()]];
+	[[RRImageCache sharedCache] clearMemoryCache];
+	[[RRLogger sharedLogger] logLine:[NSString stringWithFormat:@"memory warning (cache cleared) rss=%.2fMB", RRMegabytesRSS()]];
 }
 
 - (BOOL)canBecomeFirstResponder {
