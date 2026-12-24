@@ -322,6 +322,10 @@ static BOOL rr_icy_feed(rr_icy_state *st,
 	[_lock unlock];
 }
 
+- (void)addBytesForwarded:(long long)delta {
+	if (delta > 0) __sync_add_and_fetch(&_totalBytesForwarded, delta);
+}
+
 - (void)resetStats {
 	[_lock lock];
 	_totalBytesForwarded = 0;
@@ -820,7 +824,7 @@ static BOOL rr_icy_feed(rr_icy_state *st,
 				[weakSelf recordMeta:title session:session];
 			});
 			if (fwd > 0 && weakSelf) {
-				__sync_add_and_fetch(&((__typeof__(self))weakSelf)->_totalBytesForwarded, fwd);
+				[weakSelf addBytesForwarded:fwd];
 			}
 			if (!ok) clientDead = YES;
 		}
@@ -1014,7 +1018,7 @@ static BOOL rr_icy_feed(rr_icy_state *st,
 			if (!rr_send_all(cfd, [chunk bytes], [chunk length])) {
 				clientDead = YES;
 			} else if (weakSelf) {
-				__sync_add_and_fetch(&((__typeof__(self))weakSelf)->_totalBytesForwarded, (long long)[chunk length]);
+				[weakSelf addBytesForwarded:(long long)[chunk length]];
 			}
 		}
 		onComplete:^(NSError *error) {

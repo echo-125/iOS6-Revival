@@ -1,0 +1,43 @@
+47708f0 feat(M1): implement HTTP/ICY relay, M3U/PLS parser, and audio engine
+9aafe21 feat(M0): scaffold RetroRadio iOS 6 app, gates, and smoke autotest
+2d07af1 feat(morninghub): add QR API key import and UI/interaction polish (v1.3.0)
+502094c fix(lumone): add Bodian and Migu unblock sources and filter Kuwo placeholders
+1d1306f fix(kumone): add Bodian and Migu unblock sources and filter Kuwo placeholders
+---
+commit 47708f028a56afd02478f36acc712b4243236248
+Author: MorningHub Dev <dev@morninghub.local>
+Date:   Fri Dec 25 06:47:53 2026 +0800
+
+    feat(M1): implement HTTP/ICY relay, M3U/PLS parser, and audio engine
+
+ RetroRadio-ios6/Makefile                        |    6 +-
+ RetroRadio-ios6/Resources/Info.plist            |    4 +-
+ RetroRadio-ios6/Resources/seed_stations.json    |  182 ++++
+ RetroRadio-ios6/control                         |    2 +-
+ RetroRadio-ios6/evidence/M0/git_diff_stat.txt   |   42 +
+ RetroRadio-ios6/evidence/M1/autotest.log        |   42 +
+ RetroRadio-ios6/evidence/M1/crash_after.txt     |   92 ++
+ RetroRadio-ios6/evidence/M1/crash_before.txt    |   92 ++
+ RetroRadio-ios6/evidence/M1/crash_check.txt     |    2 +
+ RetroRadio-ios6/evidence/M1/install_check.txt   |   19 +
+ RetroRadio-ios6/evidence/M1/verify.txt          |   70 ++
+ RetroRadio-ios6/src/AppDelegate.m               |   12 +
+ RetroRadio-ios6/src/Audio/RRAudioEngine.h       |   52 ++
+ RetroRadio-ios6/src/Audio/RRAudioEngine.m       |  548 ++++++++++++
+ RetroRadio-ios6/src/Audio/RRStreamRelay.h       |   39 +
+ RetroRadio-ios6/src/Audio/RRStreamRelay.m       | 1043 +++++++++++++++++++++++
+ RetroRadio-ios6/src/Core/RRAutotestRunner.m     |  172 +++-
+ RetroRadio-ios6/src/Core/RRPreferences.h        |   17 +
+ RetroRadio-ios6/src/Core/RRPreferences.m        |   62 ++
+ RetroRadio-ios6/src/Model/RRStation.h           |   28 +
+ RetroRadio-ios6/src/Model/RRStation.m           |  141 +++
+ RetroRadio-ios6/src/Model/RRStationStore.h      |   33 +
+ RetroRadio-ios6/src/Model/RRStationStore.m      |  229 +++++
+ RetroRadio-ios6/src/Network/RRHTTPClient.h      |   26 +
+ RetroRadio-ios6/src/Network/RRHTTPClient.m      |  121 +++
+ RetroRadio-ios6/src/Network/RRM3UParser.h       |   15 +
+ RetroRadio-ios6/src/Network/RRM3UParser.m       |  136 +++
+ RetroRadio-ios6/src/Network/RRRadioBrowserAPI.h |   24 +
+ RetroRadio-ios6/src/Network/RRRadioBrowserAPI.m |  173 ++++
+ RetroRadio-ios6/src/UI/RRRootViewController.m   |  100 ++-
+ 30 files changed, 3482 insertions(+), 42 deletions(-)

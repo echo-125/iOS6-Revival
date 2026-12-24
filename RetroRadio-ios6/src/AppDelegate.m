@@ -1,6 +1,9 @@
 #import "AppDelegate.h"
 #import "RRLogger.h"
+#import "RRHTTPClient.h"
+#import "RRStreamRelay.h"
 #import "RRAudioEngine.h"
+#import "RRStationStore.h"
 #import "RRRootViewController.h"
 
 #ifdef ENABLE_AUTOTEST
@@ -14,7 +17,19 @@
 	[application setStatusBarStyle:UIStatusBarStyleBlackOpaque animated:NO];
 	[application beginReceivingRemoteControlEvents];
 
+	// Wire isolated media LNK client into loopback relay for HTTPS streams & HLS
+	[[RRStreamRelay sharedRelay] configureTLSClient:[[RRHTTPClient sharedClient] mediaLNKClient]];
 	[[RRAudioEngine sharedEngine] configureAudioSession];
+
+	// Record played stations into recent history
+	[[NSNotificationCenter defaultCenter] addObserverForName:RRAudioEngineStationDidChangeNotification
+													  object:nil
+													   queue:[NSOperationQueue mainQueue]
+												  usingBlock:^(NSNotification *note) {
+		(void)note;
+		RRStation *st = [RRAudioEngine sharedEngine].currentStation;
+		if (st) [[RRStationStore sharedStore] recordRecent:st];
+	}];
 
 	[[RRLogger sharedLogger] logLine:[NSString stringWithFormat:@"RetroRadio launched bundle=%@ ver=%@ rss=%.2fMB",
 		[[NSBundle mainBundle] bundleIdentifier],

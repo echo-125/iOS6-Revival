@@ -7,6 +7,10 @@ TARGET_CODESIGN_FLAGS := -Hsha1 -S
 THEOS_PLATFORM_DEB_COMPRESSION_TYPE := gzip
 _THEOS_PLATFORM_DPKG_DEB := ./scripts/deb_pack.sh
 
+# Reuse verified static OpenSSL 3.5.8 + libcurl 8.23 + zlib 1.3.2
+LNK_ROOT = ../LegacyNetworkKit
+include $(LNK_ROOT)/LegacyNetworkKit.mk
+
 include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = RetroRadio
@@ -20,8 +24,12 @@ RR_SOURCES = \
 	src/main.m \
 	src/AppDelegate.m \
 	src/Core/RRLogger.m \
+	src/Core/RRPreferences.m \
 	src/Model/RRStation.m \
+	src/Model/RRStationStore.m \
 	src/Network/RRM3UParser.m \
+	src/Network/RRHTTPClient.m \
+	src/Network/RRRadioBrowserAPI.m \
 	src/Audio/RRStreamRelay.m \
 	src/Audio/RRAudioEngine.m \
 	src/UI/RRRootViewController.m
@@ -34,9 +42,10 @@ RR_INCLUDES = \
 	-Isrc/Audio \
 	-Isrc/UI
 
-RetroRadio_FILES = $(RR_SOURCES)
-RetroRadio_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore AVFoundation CoreMedia MediaPlayer
-RetroRadio_CFLAGS = -fobjc-arc $(RR_INCLUDES)
+RetroRadio_FILES = $(RR_SOURCES) $(LNK_FILES)
+RetroRadio_FRAMEWORKS = UIKit Foundation CoreGraphics ImageIO Security QuartzCore AVFoundation CoreMedia MediaPlayer
+RetroRadio_CFLAGS = -fobjc-arc -DRR_ENABLE_LNK=1 $(LNK_CFLAGS) $(RR_INCLUDES)
+RetroRadio_LDFLAGS = $(LNK_LDFLAGS)
 
 ifeq ($(ENABLE_AUTOTEST),1)
 RetroRadio_CFLAGS += -DENABLE_AUTOTEST=1
@@ -44,3 +53,6 @@ RetroRadio_FILES += src/Core/RRAutotestRunner.m
 endif
 
 include $(THEOS_MAKE_PATH)/application.mk
+
+before-all::
+	@test -s Resources/ca-bundle.crt || cp -f $(LNK_CA_BUNDLE) Resources/ca-bundle.crt

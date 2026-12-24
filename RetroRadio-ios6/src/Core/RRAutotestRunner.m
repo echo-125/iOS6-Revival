@@ -1,6 +1,9 @@
 #import "RRAutotestRunner.h"
 #import "RRLogger.h"
 #import "RRStation.h"
+#import "RRStationStore.h"
+#import "RRHTTPClient.h"
+#import "RRRadioBrowserAPI.h"
 #import "RRM3UParser.h"
 #import "RRStreamRelay.h"
 #import "RRAudioEngine.h"
@@ -86,7 +89,10 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
 	if (runAll || [mode isEqualToString:@"audio"]) {
 		[self runAudio];
 	}
-	if (!runAll && ![mode isEqualToString:@"smoke"] && ![mode isEqualToString:@"audio"]) {
+	if (runAll || [mode isEqualToString:@"network"]) {
+		[self runNetwork];
+	}
+	if (!runAll && ![mode isEqualToString:@"smoke"] && ![mode isEqualToString:@"audio"] && ![mode isEqualToString:@"network"]) {
 		[self check:@"unknown_mode" condition:NO detail:mode];
 	}
 
@@ -213,6 +219,117 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
 
 	double rss = RRMegabytesRSS();
 	[self check:@"audio_rss_under_55mb" condition:(rss < 55.0) detail:[NSString stringWithFormat:@"%.2fMB", rss]];
+}
+
+- (void)runNetwork {
+	// 1. Verify LegacyNetworkKit TLS 1.2/1.3 client active
+	BOOL tlsOK = [[RRHTTPClient sharedClient] isTLSEnabled];
+	[self check:@"lnk_tls_enabled" condition:tlsOK detail:tlsOK ? @"OpenSSL+libcurl static" : @"disabled"];
+
+	// 2. Radio Browser HTTPS API: Top stations
+	__block BOOL topDone = NO;
+	__block NSArray *topStations = nil;
+	__block NSError *topErr = nil;
+	[[RRRadioBrowserAPI sharedAPI] fetchTopStationsWithLimit:10 offset:0 completion:^(NSArray *stations, NSError *error) {
+		topStations = stations;
+		topErr = error;
+		topDone = YES;
+	}];
+	[self waitUntil:20.0 condition:^BOOL{ return topDone; }];
+	[self check:@"radio_browser_top_https" condition:(topDone && !topErr && [topStations count] > 0)
+		detail:[NSString stringWithFormat:@"count=%lu node=%@ err=%@",
+			(unsigned long)[topStations count], [RRRadioBrowserAPI sharedAPI].activeNode, topErr.localizedDescription ?: @"none"]];
+
+	// 3. Radio Browser HTTPS API: Chinese stations
+	__block BOOL cnDone = NO;
+	__block NSArray *cnStations = nil;
+	__block NSError *cnErr = nil;
+	[[RRRadioBrowserAPI sharedAPI] fetchChineseStationsWithLimit:15 offset:0 completion:^(NSArray *stations, NSError *error) {
+		cnStations = stations;
+		cnErr = error;
+		cnDone = YES;
+	}];
+	[self waitUntil:20.0 condition:^BOOL{ return cnDone; }];
+	[self check:@"radio_browser_cn_https" condition:(cnDone && !cnErr && [cnStations count] > 0)
+		detail:[NSString stringWithFormat:@"count=%lu first=%@ err=%@",
+			(unsigned long)[cnStations count], [cnStations count] > 0 ? ((RRStation *)cnStations[0]).name : @"-", cnErr.localizedDescription ?: @"none"]];
+
+	// 4. Real HTTPS MP3/AAC stream via RRStreamRelay (TLS 1.2/1.3)
+	RRStationStore *store = [RRStationStore sharedStore];
+	NSArray *seeds = store.seedStations;
+	RRStation *httpsStation = nil;
+	RRStation *hlsStation = nil;
+	for (RRStation *s in seeds) {
+		if (!httpsStation && [s.streamURL hasPrefix:@"https://"] && !s.hls) httpsStation = s;
+		if (!hlsStation && [s.streamURL hasPrefix:@"https://"] && s.hls) hlsStation = s;
+	}
+	RRStreamRelay *relay = [RRStreamRelay sharedRelay];
+	RRAudioEngine *engine = [RRAudioEngine sharedEngine];
+
+	if (httpsStation) {
+		[relay resetStats];
+		CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+		[engine playStation:httpsStation inPlaylist:seeds];
+		BOOL ok = [self waitUntil:20.0 condition:^BOOL{
+			return (engine.state == RRAudioStatePlaying && engine.currentTimeSeconds > 1.5);
+		}];
+		double ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
+		[self check:@"https_stream_playing" condition:ok
+			detail:[NSString stringWithFormat:@"%@ state=%@ time=%.2fs elapsed=%.0fms fwd=%lldB metaint=%ld title=%@",
+				httpsStation.name, [engine stateDisplayText], engine.currentTimeSeconds, ms,
+				relay.totalBytesForwarded, (long)relay.lastMetaint, relay.lastStreamTitle ?: @"-"]];
+		[engine stop];
+		[self waitUntil:2.0 condition:^BOOL{ return relay.activeConnections == 0; }];
+	} else {
+		[self check:@"https_stream_playing" condition:NO detail:@"no https seed"];
+	}
+
+	// 5. Real HTTPS HLS (.m3u8) rewriting proxy playback
+	if (hlsStation) {
+		[relay resetStats];
+		CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+		[engine playStation:hlsStation inPlaylist:seeds];
+		BOOL ok = [self waitUntil:25.0 condition:^BOOL{
+			return (engine.state == RRAudioStatePlaying && engine.currentTimeSeconds > 1.5);
+		}];
+		double ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
+		[self check:@"https_hls_playing" condition:ok
+			detail:[NSString stringWithFormat:@"%@ state=%@ time=%.2fs elapsed=%.0fms pl=%ld seg=%ld fwd=%lldB",
+				hlsStation.name, [engine stateDisplayText], engine.currentTimeSeconds, ms,
+				(long)relay.hlsPlaylistHits, (long)relay.hlsSegmentHits, relay.totalBytesForwarded]];
+		[self check:@"https_hls_rewrote_segments" condition:(relay.hlsPlaylistHits >= 1 && relay.hlsSegmentHits >= 1)
+			detail:[NSString stringWithFormat:@"pl=%ld seg=%ld", (long)relay.hlsPlaylistHits, (long)relay.hlsSegmentHits]];
+		[engine stop];
+		[self waitUntil:2.0 condition:^BOOL{ return relay.activeConnections == 0; }];
+	} else {
+		[self check:@"https_hls_playing" condition:NO detail:@"no hls seed"];
+	}
+
+	// 6. Persistence & deduplication check
+	RRStation *testA = [RRStation stationWithName:@"AT Test A" url:@"http://example.invalid/streamA.mp3"];
+	RRStation *testDup = [RRStation stationWithName:@"AT Test Dup" url:@"HTTP://EXAMPLE.INVALID/streamA.mp3/"];
+	BOOL addedA = [store addFavorite:testA];
+	BOOL addedDup = [store addFavorite:testDup];
+	[store loadFromDisk];
+	BOOL persisted = [store isFavorite:testA];
+	[store removeFavorite:testA];
+	[self check:@"store_fav_dedupe_persist" condition:(addedA && !addedDup && persisted && ![store isFavorite:testA])
+		detail:[NSString stringWithFormat:@"added=%d dup=%d persisted=%d", addedA, addedDup, persisted]];
+
+	// 7. Unreachable node graceful fallback check
+	__block BOOL probeDone = NO;
+	__block BOOL probeOK = YES;
+	[[RRRadioBrowserAPI sharedAPI] probeNode:@"https://nonexistent.invalid" completion:^(BOOL ok, NSTimeInterval latencyMs) {
+		(void)latencyMs;
+		probeOK = ok;
+		probeDone = YES;
+	}];
+	[self waitUntil:10.0 condition:^BOOL{ return probeDone; }];
+	[self check:@"offline_node_fallback" condition:(probeDone && !probeOK && [seeds count] >= 10)
+		detail:[NSString stringWithFormat:@"probeOK=%d seeds=%lu", probeOK, (unsigned long)[seeds count]]];
+
+	double rss = RRMegabytesRSS();
+	[self check:@"network_rss_under_55mb" condition:(rss < 55.0) detail:[NSString stringWithFormat:@"%.2fMB", rss]];
 }
 
 - (void)finish {

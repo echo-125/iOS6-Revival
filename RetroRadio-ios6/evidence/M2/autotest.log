@@ -1,0 +1,30 @@
+[2026-12-25 06:48:36.992] RRHTTPClient initialized isolated LNK control+media channels (ca=/Applications/RetroRadio.app/ca-bundle.crt)
+[2026-12-25 06:48:37.005] RetroRadio launched bundle=com.example.retroradio ver=0.3.0 rss=10.84MB
+[2026-12-25 06:48:37.030] autotest trigger accepted: network
+[2026-12-25 06:48:37.031] openURL: retroradio://
+[2026-12-25 06:48:37.832] === AUTOTEST START mode=network rss=11.51MB ===
+[2026-12-25 06:48:37.835] PASS lnk_tls_enabled OpenSSL+libcurl static
+[2026-12-25 06:48:39.158] PASS radio_browser_top_https count=10 node=https://de1.api.radio-browser.info err=none
+[2026-12-25 06:48:39.469] PASS radio_browser_cn_https count=15 first=CCTV-13 新闻（伴音） err=none
+[2026-12-25 06:48:39.473] audio state -> Buffering (Replay News 中文新闻)
+[2026-12-25 06:48:39.474] RRStreamRelay started on 127.0.0.1:58948
+[2026-12-25 06:48:39.611] switch_prof detach=0.0ms item=132.7ms kvo=0.5ms replace=2.7ms play=0.0ms
+[2026-12-25 06:48:42.638] relay status=200 ct=audio/mpeg metaint=16000
+[2026-12-25 06:48:44.580] relay status=200 ct=audio/mpeg metaint=16000
+[2026-12-25 06:48:45.828] audio state -> Playing (Replay News 中文新闻)
+[2026-12-25 06:48:47.392] PASS https_stream_playing Replay News 中文新闻 state=Playing time=1.55s elapsed=7920ms fwd=184320B metaint=16000 title=-
+[2026-12-25 06:48:47.398] audio state -> Idle (Replay News 中文新闻)
+[2026-12-25 06:48:47.697] audio state -> Buffering (CNR-1 中国之声)
+[2026-12-25 06:48:47.707] switch_prof detach=0.0ms item=4.1ms kvo=0.1ms replace=2.5ms play=0.0ms
+[2026-12-25 06:48:48.388] relay status=200 ct=application/vnd.apple.mpegurl metaint=0
+[2026-12-25 06:48:48.446] relay status=200 ct=application/vnd.apple.mpegurl metaint=0
+[2026-12-25 06:48:48.631] audio state -> Playing (CNR-1 中国之声)
+[2026-12-25 06:48:48.633] PASS https_hls_playing CNR-1 中国之声 state=Playing time=29.99s elapsed=934ms pl=2 seg=1 fwd=239378B
+[2026-12-25 06:48:48.633] PASS https_hls_rewrote_segments pl=2 seg=1
+[2026-12-25 06:48:48.636] audio state -> Idle (CNR-1 中国之声)
+[2026-12-25 06:48:48.780] PASS store_fav_dedupe_persist added=1 dup=0 persisted=1
+[2026-12-25 06:48:48.861] PASS offline_node_fallback probeOK=0 seeds=12
+[2026-12-25 06:48:48.862] PASS network_rss_under_55mb 16.12MB
+[2026-12-25 06:48:48.863] === SUMMARY ===
+[2026-12-25 06:48:48.863] summary: checks=9 failures=0 rss=16.12MB
+[2026-12-25 06:48:48.867] autotest: DONE
