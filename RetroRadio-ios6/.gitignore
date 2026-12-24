@@ -1,0 +1,15 @@
+.theos/
+obj/
+packages/
+tmp/
+*.o
+*.Td
+*.dSYM/
+*.deb
+*.ipa
+*.log
+.mh_secrets
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

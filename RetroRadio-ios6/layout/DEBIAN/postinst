@@ -1,0 +1,31 @@
+#!/bin/sh
+LEGACY_APP=/var/mobile/LegacyApps/RetroRadio.app
+LINK=/Applications/RetroRadio.app
+
+mkdir -p /var/mobile/LegacyApps
+chmod 0755 /var/mobile/LegacyApps
+
+mkdir -p "/var/mobile/Library/Application Support/RetroRadio"
+mkdir -p "/var/mobile/Library/Caches/RetroRadio"
+chown -R mobile:mobile "/var/mobile/Library/Application Support/RetroRadio" >/dev/null 2>&1 || true
+chown -R mobile:mobile "/var/mobile/Library/Caches/RetroRadio" >/dev/null 2>&1 || true
+
+# Pre-create log file with mobile write access
+touch /var/mobile/retroradio.log
+chown mobile:mobile /var/mobile/retroradio.log >/dev/null 2>&1 || true
+chmod 0666 /var/mobile/retroradio.log >/dev/null 2>&1 || true
+
+if [ -d "$LEGACY_APP" ]; then
+	find "$LEGACY_APP" -type d -exec /bin/chmod 0755 {} + >/dev/null 2>&1 || true
+	find "$LEGACY_APP" -type f -exec /bin/chmod 0644 {} + >/dev/null 2>&1 || true
+	/bin/chmod 0755 "$LEGACY_APP/RetroRadio" >/dev/null 2>&1 || true
+	/bin/chown -R mobile:mobile "$LEGACY_APP" >/dev/null 2>&1 || true
+fi
+
+if [ -e "$LINK" ] && [ ! -L "$LINK" ]; then
+	rm -rf "$LINK"
+fi
+ln -sfn "$LEGACY_APP" "$LINK"
+
+su mobile -c /usr/bin/uicache >/dev/null 2>&1 || /usr/bin/uicache >/dev/null 2>&1 || true
+exit 0
