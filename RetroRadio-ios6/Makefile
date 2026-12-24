@@ -20,6 +20,10 @@ RR_SOURCES = \
 	src/main.m \
 	src/AppDelegate.m \
 	src/Core/RRLogger.m \
+	src/Model/RRStation.m \
+	src/Network/RRM3UParser.m \
+	src/Audio/RRStreamRelay.m \
+	src/Audio/RRAudioEngine.m \
 	src/UI/RRRootViewController.m
 
 RR_INCLUDES = \
@@ -31,7 +35,7 @@ RR_INCLUDES = \
 	-Isrc/UI
 
 RetroRadio_FILES = $(RR_SOURCES)
-RetroRadio_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore
+RetroRadio_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore AVFoundation CoreMedia MediaPlayer
 RetroRadio_CFLAGS = -fobjc-arc $(RR_INCLUDES)
 
 ifeq ($(ENABLE_AUTOTEST),1)

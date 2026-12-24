@@ -1,0 +1,62 @@
+#import "RRPreferences.h"
+
+NSString *const RRAppSupportDir = @"/var/mobile/Library/Application Support/RetroRadio";
+NSString *const RRCachesDir = @"/var/mobile/Library/Caches/RetroRadio";
+
+static NSString *const kRRPrefsFilename = @"preferences.plist";
+
+@implementation RRPreferences
+
++ (instancetype)sharedPreferences {
+	static RRPreferences *sInstance = nil;
+	static dispatch_once_t onceToken;
+	dispatch_once(&onceToken, ^{
+		sInstance = [[RRPreferences alloc] init];
+		[sInstance loadFromDisk];
+	});
+	return sInstance;
+}
+
+- (instancetype)init {
+	self = [super init];
+	if (self) {
+		_verifiedOnly = YES;
+		_activeAPINode = @"https://de1.api.radio-browser.info";
+		_customM3UURL = @"";
+		_sleepTimerMinutes = 0;
+	}
+	return self;
+}
+
+- (NSString *)prefsPath {
+	return [RRAppSupportDir stringByAppendingPathComponent:kRRPrefsFilename];
+}
+
+- (void)loadFromDisk {
+	NSFileManager *fm = [NSFileManager defaultManager];
+	[fm createDirectoryAtPath:RRAppSupportDir withIntermediateDirectories:YES attributes:nil error:NULL];
+	NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:[self prefsPath]];
+	if (![dict isKindOfClass:[NSDictionary class]]) return;
+	if (dict[@"verifiedOnly"] != nil) self.verifiedOnly = [dict[@"verifiedOnly"] boolValue];
+	if ([dict[@"activeAPINode"] isKindOfClass:[NSString class]] && [dict[@"activeAPINode"] length] > 0) {
+		self.activeAPINode = dict[@"activeAPINode"];
+	}
+	if ([dict[@"customM3UURL"] isKindOfClass:[NSString class]]) {
+		self.customM3UURL = dict[@"customM3UURL"];
+	}
+	if (dict[@"sleepTimerMinutes"] != nil) self.sleepTimerMinutes = [dict[@"sleepTimerMinutes"] integerValue];
+}
+
+- (void)saveToDisk {
+	NSFileManager *fm = [NSFileManager defaultManager];
+	[fm createDirectoryAtPath:RRAppSupportDir withIntermediateDirectories:YES attributes:nil error:NULL];
+	NSDictionary *dict = @{
+		@"verifiedOnly": @(self.verifiedOnly),
+		@"activeAPINode": self.activeAPINode ?: @"https://de1.api.radio-browser.info",
+		@"customM3UURL": self.customM3UURL ?: @"",
+		@"sleepTimerMinutes": @(self.sleepTimerMinutes)
+	};
+	[dict writeToFile:[self prefsPath] atomically:YES];
+}
+
+@end

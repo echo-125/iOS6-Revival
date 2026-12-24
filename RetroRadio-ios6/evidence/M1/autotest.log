@@ -1,0 +1,42 @@
+[2026-12-25 06:47:24.103] RetroRadio launched bundle=com.example.retroradio ver=0.2.0 rss=9.33MB
+[2026-12-25 06:47:24.132] autotest trigger accepted: audio
+[2026-12-25 06:47:24.133] openURL: retroradio://
+[2026-12-25 06:47:24.933] === AUTOTEST START mode=audio rss=10.28MB ===
+[2026-12-25 06:47:24.935] PASS m3u_parse count=1
+[2026-12-25 06:47:24.937] PASS pls_parse count=1
+[2026-12-25 06:47:24.938] PASS hls_detect EXT-X-TARGETDURATION
+[2026-12-25 06:47:24.939] PASS seed_http_count http=5 total=12
+[2026-12-25 06:47:24.939] audio state -> Buffering (101 Smooth Jazz)
+[2026-12-25 06:47:24.941] RRStreamRelay started on 127.0.0.1:58933
+[2026-12-25 06:47:25.052] switch_prof detach=0.0ms item=99.3ms kvo=0.7ms replace=3.2ms play=0.0ms
+[2026-12-25 06:47:26.868] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-25 06:47:27.788] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-25 06:47:29.332] audio state -> Playing (101 Smooth Jazz)
+[2026-12-25 06:47:31.472] PASS http_play_started state=Playing time=2.12s elapsed=6527ms latency=4393ms err=none
+[2026-12-25 06:47:31.474] PASS relay_status_200 status=200 ct=audio/mpeg metaint=8192 fwd=444916B metaCount=2 title=Advert: - Live365 - Advertisement
+[2026-12-25 06:47:31.475] PASS relay_bytes_forwarded 444916B
+[2026-12-25 06:47:31.480] PASS now_playing_info_set Advert: - Live365 - Advertisement
+[2026-12-25 06:47:31.481] audio state -> Paused (101 Smooth Jazz)
+[2026-12-25 06:47:32.133] PASS pause_state Paused
+[2026-12-25 06:47:32.135] audio state -> Playing (101 Smooth Jazz)
+[2026-12-25 06:47:32.136] PASS resume_playing state=Playing time=2.23s
+[2026-12-25 06:47:32.137] audio state -> Buffering (NPR 24H News)
+[2026-12-25 06:47:32.159] switch_prof detach=0.4ms item=6.1ms kvo=0.1ms replace=17.9ms play=0.0ms
+[2026-12-25 06:47:32.161] PASS switch_main_thread_fast 25.53ms -> NPR 24H News
+[2026-12-25 06:47:33.113] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-25 06:47:33.726] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-25 06:47:34.420] audio state -> Playing (NPR 24H News)
+[2026-12-25 06:47:35.453] PASS switch_next_playing station=NPR 24H News state=Playing time=1.00s
+[2026-12-25 06:47:35.455] audio state -> Buffering (YourClassical Relax)
+[2026-12-25 06:47:35.463] switch_prof detach=0.2ms item=3.7ms kvo=0.1ms replace=2.5ms play=0.0ms
+[2026-12-25 06:47:36.591] relay status=200 ct=audio/mpeg metaint=100
+[2026-12-25 06:47:37.820] relay status=200 ct=audio/mpeg metaint=100
+[2026-12-25 06:47:39.059] audio state -> Playing (YourClassical Relax)
+[2026-12-25 06:47:40.629] PASS icy_metaint_100_playing metaint=100 fwd=214522B metaCount=2 title="Aria in Classic Style" - Marcel Grandjany - Stockholm Chamber Orchestra
+[2026-12-25 06:47:40.633] audio state -> Idle (YourClassical Relax)
+[2026-12-25 06:47:40.994] PASS stop_idle Idle
+[2026-12-25 06:47:40.997] PASS relay_teardown_zero_conn active=0
+[2026-12-25 06:47:40.998] PASS audio_rss_under_55mb 11.67MB
+[2026-12-25 06:47:41.000] === SUMMARY ===
+[2026-12-25 06:47:41.001] summary: checks=16 failures=0 rss=11.67MB
+[2026-12-25 06:47:41.002] autotest: DONE

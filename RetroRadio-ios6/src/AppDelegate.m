@@ -1,5 +1,6 @@
 #import "AppDelegate.h"
 #import "RRLogger.h"
+#import "RRAudioEngine.h"
 #import "RRRootViewController.h"
 
 #ifdef ENABLE_AUTOTEST
@@ -11,6 +12,9 @@
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
 	(void)launchOptions;
 	[application setStatusBarStyle:UIStatusBarStyleBlackOpaque animated:NO];
+	[application beginReceivingRemoteControlEvents];
+
+	[[RRAudioEngine sharedEngine] configureAudioSession];
 
 	[[RRLogger sharedLogger] logLine:[NSString stringWithFormat:@"RetroRadio launched bundle=%@ ver=%@ rss=%.2fMB",
 		[[NSBundle mainBundle] bundleIdentifier],
@@ -32,6 +36,10 @@
 	return YES;
 }
 
+- (void)remoteControlReceivedWithEvent:(UIEvent *)event {
+	[[RRAudioEngine sharedEngine] handleRemoteControlEvent:event];
+}
+
 - (BOOL)application:(UIApplication *)application openURL:(NSURL *)url sourceApplication:(NSString *)sourceApplication annotation:(id)annotation {
 	(void)application; (void)sourceApplication; (void)annotation;
 	[[RRLogger sharedLogger] logLine:[NSString stringWithFormat:@"openURL: %@", [url absoluteString]]];
@@ -41,6 +49,10 @@
 - (void)applicationDidReceiveMemoryWarning:(UIApplication *)application {
 	(void)application;
 	[[RRLogger sharedLogger] logLine:[NSString stringWithFormat:@"memory warning rss=%.2fMB", RRMegabytesRSS()]];
+}
+
+- (BOOL)canBecomeFirstResponder {
+	return YES;
 }
 
 @end
