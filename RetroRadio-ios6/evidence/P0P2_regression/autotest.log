@@ -1,0 +1,158 @@
+[2026-12-25 19:04:27.554] RRHTTPClient initialized isolated LNK control+media channels (ca=/Applications/RetroRadio.app/ca-bundle.crt)
+[2026-12-25 19:04:27.566] RetroRadio launched bundle=com.example.retroradio ver=1.0.0 rss=11.30MB
+[2026-12-25 19:04:27.995] autotest trigger accepted: suite=all
+[2026-12-25 19:04:27.998] openURL: retroradio://
+[2026-12-25 19:04:28.797] === AUTOTEST START mode=suite=all rss=17.82MB ===
+[2026-12-25 19:04:28.800] PASS bundle_id com.example.retroradio
+[2026-12-25 19:04:28.801] PASS install_layout /var/mobile/LegacyApps/RetroRadio.app/RetroRadio
+[2026-12-25 19:04:28.802] PASS screen_320x480 {{0, 0}, {320, 480}}
+[2026-12-25 19:04:28.802] PASS initial_rss_under_55mb 17.82MB
+[2026-12-25 19:04:28.803] PASS bg_mode_audio (
+    audio
+)
+[2026-12-25 19:04:28.820] PASS chinese_seeds_expanded cn=84 total=96
+[2026-12-25 19:04:28.821] PASS chinese_catalog_loaded catalog=400 categories=10
+[2026-12-25 19:04:28.821] PASS node_candidates_ready nodes=4
+[2026-12-25 19:04:28.826] PASS m3u_parse count=1
+[2026-12-25 19:04:28.827] PASS pls_parse count=1
+[2026-12-25 19:04:28.827] PASS hls_detect EXT-X-TARGETDURATION
+[2026-12-25 19:04:28.845] PASS seed_http_count http=6 total=96
+[2026-12-25 19:04:28.846] audio state -> Buffering (101 Smooth Jazz)
+[2026-12-25 19:04:28.848] RRStreamRelay started on 127.0.0.1:49611
+[2026-12-25 19:04:28.981] switch_prof detach=0.0ms item=128.5ms kvo=0.6ms replace=2.7ms play=0.0ms
+[2026-12-25 19:04:30.140] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-25 19:04:30.898] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-25 19:04:33.170] audio state -> Playing (101 Smooth Jazz)
+[2026-12-25 19:04:35.188] PASS http_play_started state=Playing time=2.05s elapsed=6342ms latency=4315ms err=none
+[2026-12-25 19:04:35.189] PASS relay_status_200 status=200 ct=audio/mpeg metaint=8192 fwd=185843B metaCount=2 title=Oli Silk - Easy Does It
+[2026-12-25 19:04:35.190] PASS relay_bytes_forwarded 185843B
+[2026-12-25 19:04:35.191] PASS now_playing_info_set Oli Silk - Easy Does It
+[2026-12-25 19:04:35.191] audio state -> Paused (101 Smooth Jazz)
+[2026-12-25 19:04:35.861] PASS pause_state Paused
+[2026-12-25 19:04:35.866] audio state -> Playing (101 Smooth Jazz)
+[2026-12-25 19:04:35.868] PASS resume_playing state=Playing time=2.16s
+[2026-12-25 19:04:35.869] audio state -> Buffering (NPR 24H News)
+[2026-12-25 19:04:35.888] switch_prof detach=0.3ms item=5.7ms kvo=0.2ms replace=19.5ms play=0.0ms
+[2026-12-25 19:04:35.900] PASS switch_main_thread_fast 27.05ms -> NPR 24H News
+[2026-12-25 19:04:36.775] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-25 19:04:37.713] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-25 19:04:38.755] audio state -> Playing (NPR 24H News)
+[2026-12-25 19:04:39.897] PASS switch_next_playing station=NPR 24H News state=Playing time=1.11s
+[2026-12-25 19:04:39.899] audio state -> Buffering (YourClassical Relax)
+[2026-12-25 19:04:39.906] switch_prof detach=0.3ms item=3.6ms kvo=0.1ms replace=2.6ms play=0.0ms
+[2026-12-25 19:04:42.413] relay status=200 ct=audio/mpeg metaint=100
+[2026-12-25 19:04:43.457] relay status=200 ct=audio/mpeg metaint=100
+[2026-12-25 19:04:44.954] audio state -> Playing (YourClassical Relax)
+[2026-12-25 19:04:46.556] PASS icy_metaint_100_playing metaint=100 fwd=212398B metaCount=2 title="Symphonie Concertante: Adagio" - Louis Spohr - Vienna Symphony Orchestra
+[2026-12-25 19:04:46.561] audio state -> Idle (YourClassical Relax)
+[2026-12-25 19:04:46.706] PASS stop_idle Idle
+[2026-12-25 19:04:46.707] PASS relay_teardown_zero_conn active=0
+[2026-12-25 19:04:46.708] PASS audio_rss_under_55mb 18.53MB
+[2026-12-25 19:04:46.709] PASS lnk_tls_enabled OpenSSL+libcurl static
+[2026-12-25 19:04:48.164] PASS radio_browser_top_https count=10 node=https://at1.api.radio-browser.info err=none
+[2026-12-25 19:04:48.455] PASS radio_browser_cn_https count=15 first=CCTV-13 新闻（伴音） err=none
+[2026-12-25 19:04:48.456] audio state -> Buffering (Replay News 中文新闻)
+[2026-12-25 19:04:48.463] switch_prof detach=0.0ms item=3.2ms kvo=0.1ms replace=3.0ms play=0.1ms
+[2026-12-25 19:04:51.290] relay status=200 ct=audio/mpeg metaint=16000
+[2026-12-25 19:04:53.002] relay status=200 ct=audio/mpeg metaint=16000
+[2026-12-25 19:04:55.098] audio state -> Playing (Replay News 中文新闻)
+[2026-12-25 19:04:56.639] PASS https_stream_playing Replay News 中文新闻 state=Playing time=1.52s elapsed=8184ms fwd=156734B metaint=16000 title=-
+[2026-12-25 19:04:56.641] audio state -> Idle (Replay News 中文新闻)
+[2026-12-25 19:04:56.780] audio state -> Buffering (CNR-1 中国之声)
+[2026-12-25 19:04:56.792] switch_prof detach=0.0ms item=4.4ms kvo=0.1ms replace=4.0ms play=0.1ms
+[2026-12-25 19:04:57.091] relay status=200 ct=application/vnd.apple.mpegurl metaint=0
+[2026-12-25 19:04:57.156] relay status=200 ct=application/vnd.apple.mpegurl metaint=0
+[2026-12-25 19:04:57.326] audio state -> Playing (CNR-1 中国之声)
+[2026-12-25 19:04:57.332] PASS https_hls_playing CNR-1 中国之声 state=Playing time=30.00s elapsed=548ms pl=2 seg=1 fwd=253574B
+[2026-12-25 19:04:57.338] PASS https_hls_rewrote_segments pl=2 seg=1
+[2026-12-25 19:04:57.339] audio state -> Idle (CNR-1 中国之声)
+[2026-12-25 19:04:57.395] PASS store_fav_dedupe_persist added=1 dup=0 persisted=1
+[2026-12-25 19:04:57.495] PASS offline_node_fallback probeOK=0 seeds=94
+[2026-12-25 19:04:57.496] PASS network_rss_under_55mb 21.72MB
+[2026-12-25 19:04:57.498] PASS root_is_main_tab_bar RRMainTabBarController
+[2026-12-25 19:04:58.298] SHOT retroradio_shot_01_discover.png (640x960, 148397B)
+[2026-12-25 19:04:58.299] PASS shot_01_discover retroradio_shot_01_discover.png
+[2026-12-25 19:04:58.299] PASS discover_table_fixed_row_height rowHeight=56.0
+[2026-12-25 19:04:58.300] PASS discover_zero_offscreen corner+mask+shadow=0
+[2026-12-25 19:04:59.091] SHOT retroradio_shot_02_favorites.png (640x960, 128889B)
+[2026-12-25 19:04:59.092] PASS shot_02_favorites retroradio_shot_02_favorites.png
+[2026-12-25 19:04:59.543] PASS search_hit_results query=音乐 rows=30
+[2026-12-25 19:04:59.784] SHOT retroradio_shot_03_search.png (640x960, 154544B)
+[2026-12-25 19:04:59.785] PASS shot_03_search retroradio_shot_03_search.png
+[2026-12-25 19:05:00.530] SHOT retroradio_shot_04_settings.png (640x960, 125525B)
+[2026-12-25 19:05:00.532] PASS shot_04_settings retroradio_shot_04_settings.png
+[2026-12-25 19:05:01.145] RadioBrowser discovered 4 nodes
+[2026-12-25 19:05:03.346] SHOT retroradio_shot_07_nodes.png (640x960, 149593B)
+[2026-12-25 19:05:03.347] PASS shot_07_node_probe retroradio_shot_07_nodes.png
+[2026-12-25 19:05:03.351] PASS node_probe_rows_ready rows=4
+[2026-12-25 19:05:03.660] audio state -> Buffering (101 Smooth Jazz)
+[2026-12-25 19:05:03.667] switch_prof detach=0.0ms item=2.7ms kvo=0.1ms replace=2.6ms play=0.0ms
+[2026-12-25 19:05:05.736] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-25 19:05:06.885] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-25 19:05:12.406] audio state -> Playing (101 Smooth Jazz)
+[2026-12-25 19:05:13.070] PASS mini_bar_visible_and_docked mini={{0, 385}, {320, 46}} tab={{0, 431}, {320, 49}}
+[2026-12-25 19:05:13.072] PASS discover_bottom_inset_avoids_mini insetBottom=46.0
+[2026-12-25 19:05:13.256] SHOT retroradio_shot_05_discover_mini.png (640x960, 149726B)
+[2026-12-25 19:05:13.257] PASS shot_05_discover_mini retroradio_shot_05_discover_mini.png
+[2026-12-25 19:05:13.258] PASS playing_green_led_pause_icon engine=Playing miniLED=green miniPause=pause cellLED=green
+[2026-12-25 19:05:14.031] SHOT retroradio_shot_08_chinese.png (640x960, 157648B)
+[2026-12-25 19:05:14.032] PASS shot_08_chinese_catalog retroradio_shot_08_chinese.png
+[2026-12-25 19:05:14.034] PASS chinese_catalog_rows rows=441
+[2026-12-25 19:05:14.661] PASS sleep_timer_set rem=900s
+[2026-12-25 19:05:15.691] PASS now_playing_bounds {{0, 0}, {320, 480}}
+[2026-12-25 19:05:15.969] SHOT retroradio_shot_06_nowplaying.png (640x960, 359854B)
+[2026-12-25 19:05:15.970] PASS shot_06_nowplaying retroradio_shot_06_nowplaying.png
+[2026-12-25 19:05:15.971] PASS tuner_dial_interactive needle+pan area
+[2026-12-25 19:05:15.973] PASS signal_level_bars_5 bars=5
+[2026-12-25 19:05:15.973] PASS now_playing_layout_bounds cab={{24, 12}, {272, 160}} deck={{0, 244}, {320, 172}} needleX=45.0 navFav=收藏 deckFav=absent
+[2026-12-25 19:05:15.978] PASS now_playing_playing_state state=Playing led=green icon=pause
+[2026-12-25 19:05:15.979] audio state -> Paused (101 Smooth Jazz)
+[2026-12-25 19:05:16.561] PASS paused_gray_led_play_icon state=Paused miniLED=gray miniIcon=play npLED=gray npIcon=play
+[2026-12-25 19:05:16.564] audio state -> Playing (101 Smooth Jazz)
+[2026-12-25 19:05:17.021] PASS sleep_timer_cleared 0s
+[2026-12-25 19:05:17.023] audio state -> Idle (101 Smooth Jazz)
+[2026-12-25 19:05:17.026] PASS imgcache_clear_recreates_dir /var/mobile/Library/Caches/RetroRadio/favicons
+[2026-12-25 19:05:17.028] PASS ui_rss_under_55mb 37.23MB
+[2026-12-25 19:05:17.029] audio state -> Buffering (101 Smooth Jazz)
+[2026-12-25 19:05:17.165] switch_prof detach=0.0ms item=95.2ms kvo=0.1ms replace=41.4ms play=0.0ms
+[2026-12-25 19:05:18.561] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-25 19:05:20.486] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-25 19:05:22.851] audio state -> Playing (101 Smooth Jazz)
+[2026-12-25 19:05:22.854] audio state -> Buffering (NPR 24H News)
+[2026-12-25 19:05:22.861] switch_prof detach=0.2ms item=5.1ms kvo=0.1ms replace=3.2ms play=0.0ms
+[2026-12-25 19:05:23.221] SOAK switch=1/20 main=9.33ms rss=37.47MB station=NPR 24H News
+[2026-12-25 19:05:23.230] switch_prof detach=0.3ms item=3.5ms kvo=0.1ms replace=2.5ms play=0.0ms
+[2026-12-25 19:05:23.626] switch_prof detach=0.3ms item=3.8ms kvo=0.1ms replace=2.5ms play=0.0ms
+[2026-12-25 19:05:24.020] switch_prof detach=0.3ms item=3.9ms kvo=0.1ms replace=2.6ms play=0.0ms
+[2026-12-25 19:05:24.419] switch_prof detach=0.3ms item=3.8ms kvo=0.1ms replace=2.9ms play=0.0ms
+[2026-12-25 19:05:24.804] SOAK switch=5/20 main=8.36ms rss=37.54MB station=Replay News 中文新闻
+[2026-12-25 19:05:24.812] switch_prof detach=0.6ms item=3.7ms kvo=0.1ms replace=3.7ms play=0.0ms
+[2026-12-25 19:05:25.214] switch_prof detach=0.2ms item=2.9ms kvo=0.1ms replace=3.5ms play=0.0ms
+[2026-12-25 19:05:25.608] switch_prof detach=0.3ms item=2.7ms kvo=0.1ms replace=2.7ms play=0.0ms
+[2026-12-25 19:05:25.852] relay status=200 ct=application/vnd.apple.mpegurl metaint=0
+[2026-12-25 19:05:25.918] relay status=200 ct=application/vnd.apple.mpegurl metaint=0
+[2026-12-25 19:05:26.080] switch_prof detach=0.2ms item=4.4ms kvo=0.1ms replace=41.9ms play=0.0ms
+[2026-12-25 19:05:26.275] relay status=200 ct=application/vnd.apple.mpegurl metaint=0
+[2026-12-25 19:05:26.352] relay status=200 ct=application/vnd.apple.mpegurl metaint=0
+[2026-12-25 19:05:26.524] switch_prof detach=0.2ms item=4.9ms kvo=0.1ms replace=44.4ms play=0.0ms
+[2026-12-25 19:05:26.889] SOAK switch=10/20 main=52.39ms rss=37.21MB station=CCTV-13 新闻伴音
+[2026-12-25 19:05:26.898] switch_prof detach=0.4ms item=3.7ms kvo=0.1ms replace=2.7ms play=0.0ms
+[2026-12-25 19:05:27.295] switch_prof detach=0.4ms item=3.7ms kvo=0.1ms replace=2.7ms play=0.0ms
+[2026-12-25 19:05:27.689] switch_prof detach=0.4ms item=3.8ms kvo=0.1ms replace=2.8ms play=0.0ms
+[2026-12-25 19:05:28.095] switch_prof detach=0.4ms item=3.8ms kvo=0.1ms replace=3.1ms play=0.0ms
+[2026-12-25 19:05:28.550] switch_prof detach=0.4ms item=3.7ms kvo=0.1ms replace=2.6ms play=0.0ms
+[2026-12-25 19:05:28.955] SOAK switch=15/20 main=8.02ms rss=37.60MB station=怀集音乐之声(AAC)
+[2026-12-25 19:05:28.964] switch_prof detach=0.3ms item=3.4ms kvo=0.1ms replace=2.7ms play=0.0ms
+[2026-12-25 19:05:29.366] switch_prof detach=0.2ms item=3.0ms kvo=0.1ms replace=4.0ms play=0.0ms
+[2026-12-25 19:05:29.764] switch_prof detach=0.4ms item=3.7ms kvo=0.1ms replace=3.3ms play=0.0ms
+[2026-12-25 19:05:30.188] switch_prof detach=0.3ms item=3.2ms kvo=0.1ms replace=6.5ms play=0.0ms
+[2026-12-25 19:05:30.641] switch_prof detach=0.4ms item=3.6ms kvo=0.1ms replace=2.6ms play=0.0ms
+[2026-12-25 19:05:31.033] SOAK switch=20/20 main=8.10ms rss=38.00MB station=上海动感101 FM101.7
+[2026-12-25 19:05:31.038] audio state -> Idle (上海动感101 FM101.7)
+[2026-12-25 19:05:31.039] PASS soak_20_avg_switch_under_25ms avg=12.53ms max=52.39ms
+[2026-12-25 19:05:31.043] PASS soak_20_peak_rss_under_55mb peak=38.00MB
+[2026-12-25 19:05:31.044] PASS soak_20_no_monotonic_leak rss5=37.54MB rss20=38.00MB delta=0.46MB
+[2026-12-25 19:05:31.045] autotest preferences restored
+[2026-12-25 19:05:31.046] === SUMMARY ===
+[2026-12-25 19:05:31.047] summary: checks=63 failures=0 rss=38.00MB
+[2026-12-25 19:05:31.047] autotest: DONE

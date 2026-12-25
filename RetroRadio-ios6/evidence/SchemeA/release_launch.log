@@ -1,0 +1,8 @@
+[2026-12-25 19:52:57.181] RRHTTPClient initialized isolated LNK control+media channels (ca=/Applications/RetroRadio.app/ca-bundle.crt)
+[2026-12-25 19:52:57.194] RetroRadio launched bundle=com.example.retroradio ver=1.0.0 rss=11.30MB
+[2026-12-25 19:52:57.592] IMG disk-hit hit=1 decoded=0 failed=0 httpsDecoded=0 ico=0 http://101smoothjazz.com/favicon.ico
+[2026-12-25 19:52:57.598] IMG disk-hit hit=2 decoded=0 failed=0 httpsDecoded=0 ico=0 https://www.npr.org/favicon.ico
+[2026-12-25 19:52:57.605] IMG disk-hit hit=3 decoded=0 failed=0 httpsDecoded=0 ico=0 https://radioparadise.com/apple-touch-icon.png
+[2026-12-25 19:52:57.611] IMG disk-hit hit=4 decoded=0 failed=0 httpsDecoded=0 ico=0 https://www.yourclassical.org/apple-touch-icon.png
+[2026-12-25 19:52:57.618] IMG disk-hit hit=5 decoded=0 failed=0 httpsDecoded=0 ico=0 https://www.radio24.it/favicon.ico
+[2026-12-25 19:52:57.627] openURL: retroradio://
