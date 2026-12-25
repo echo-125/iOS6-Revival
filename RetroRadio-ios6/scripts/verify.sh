@@ -81,7 +81,7 @@ fi
 echo
 echo "=== GATE 4/5: forbidden iOS 7+ symbols ==="
 FORBIDDEN_FAIL=0
-for sym in NSURLSession MPRemoteCommandCenter UIVisualEffectView NSLayoutConstraint CIQRCodeGenerator UIAlertController WKWebView preferredStatusBarStyle UIViewPropertyAnimator preferredFramesPerSecond; do
+for sym in NSURLSession MPRemoteCommandCenter UIVisualEffectView NSLayoutConstraint CIQRCodeGenerator UIAlertController WKWebView preferredStatusBarStyle prefersStatusBarHidden UIViewPropertyAnimator preferredFramesPerSecond; do
     CO=$($OTOOL -oV "$BIN" 2>/dev/null | grep -c "$sym" || true)
     CS=$($STRINGS -a "$BIN" 2>/dev/null | grep -c "$sym" || true)
     CN=$($NM -u "$BIN" 2>/dev/null | grep -c "$sym" || true)
@@ -252,6 +252,24 @@ fi
 
 echo
 echo
+echo
+echo "=== EXTRA: landscape receiver & strict orientation isolation ==="
+if $STRINGS -a "$BIN" 2>/dev/null | grep -q "RRLandscapeRadioViewController"; then
+    echo "  PASS (RRLandscapeRadioViewController linked)"
+else
+    fail_check "landscape receiver UI missing"
+fi
+if $STRINGS -a "$BIN" 2>/dev/null | grep -q "RRLandscapeSkinRenderer"; then
+    echo "  PASS (RRLandscapeSkinRenderer linked)"
+else
+    fail_check "landscape skin renderer missing"
+fi
+if grep -q "UIInterfaceOrientationPortrait" "$PLIST" && grep -q "UIInterfaceOrientationLandscapeLeft" "$PLIST" && grep -q "UIInterfaceOrientationLandscapeRight" "$PLIST"; then
+    echo "  PASS (portrait + landscape Left/Right declared in Info.plist)"
+else
+    fail_check "Info.plist orientations missing portrait/landscape"
+fi
+
 echo "=== EXTRA: LF line endings ==="
 CRLF_FILES=$(grep -rl $'\r' "$R/scripts" "$R/layout" 2>/dev/null || true)
 if [ -n "$CRLF_FILES" ]; then

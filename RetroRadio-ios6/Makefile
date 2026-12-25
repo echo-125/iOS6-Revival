@@ -43,6 +43,9 @@ RR_SOURCES = \
 	src/UI/RRSearchViewController.m \
 	src/UI/RRSettingsViewController.m \
 	src/UI/RRNodeProbeViewController.m \
+	src/UI/RRLandscapeSkinRenderer.m \
+	src/UI/RRLandscapeWidgets.m \
+	src/UI/RRLandscapeRadioViewController.m \
 	src/UI/RRMainTabBarController.m
 
 RR_INCLUDES = \

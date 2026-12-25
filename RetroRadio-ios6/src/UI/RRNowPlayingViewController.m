@@ -1,5 +1,7 @@
 #import "RRNowPlayingViewController.h"
 #import "RRTheme.h"
+#import "RRLogger.h"
+#import "RRLandscapeRadioViewController.h"
 #import "RRAudioEngine.h"
 #import "RRStation.h"
 #import "RRStationStore.h"
@@ -18,7 +20,7 @@ static const CGFloat kRRMeterGap = 3.0;
 static const CGFloat kRRMeterBarW = 10.4; // (72 - 8 - 4*3) / 5
 static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
 
-@interface RRNowPlayingViewController () <UIActionSheetDelegate> {
+@interface RRNowPlayingViewController () <UIActionSheetDelegate, UIGestureRecognizerDelegate> {
     UIImageView *_backdropView;
 
     UIView *_cabinetContainerView;   // (24,12,272,160)
@@ -33,7 +35,10 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     UIView *_meterBezelView;
     NSMutableArray *_signalBars;
     UIImageView *_rxLedView;
-    UIImageView *_flipBadgeView;
+    UIButton *_fullscreenButton;
+    UIImageView *_fullscreenIconView;
+    UITapGestureRecognizer *_cabinetTapGR;
+    BOOL _landscapeSuspended;
 
     // Back face
     UIImageView *_backPlateView;
@@ -247,11 +252,21 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     _rxLedView.hidden = YES;
     [_frontRadioView addSubview:_rxLedView];
 
-    _flipBadgeView = [[UIImageView alloc] initWithFrame:CGRectMake(244, 140, 22, 16)];
-    _flipBadgeView.tag = 786;
-    _flipBadgeView.image = [RRTheme flipHintBadgeLit:NO];
-    _flipBadgeView.backgroundColor = [UIColor clearColor];
-    [_frontRadioView addSubview:_flipBadgeView];
+    // Bottom-right fullscreen expand icon: 20x20pt glyph inside a 36x36pt hit zone.
+    _fullscreenButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    _fullscreenButton.frame = CGRectMake(232, 120, 36, 36);
+    _fullscreenButton.tag = 786;
+    _fullscreenButton.backgroundColor = [UIColor clearColor];
+    _fullscreenButton.showsTouchWhenHighlighted = NO;
+    _fullscreenButton.adjustsImageWhenHighlighted = NO;
+    [_fullscreenButton addTarget:self action:@selector(onFullscreenTap) forControlEvents:UIControlEventTouchUpInside];
+    _fullscreenIconView = [[UIImageView alloc] initWithFrame:CGRectMake(8, 8, 20, 20)];
+    _fullscreenIconView.tag = 787;
+    _fullscreenIconView.image = [RRTheme fullscreenExpandBadgeImage];
+    _fullscreenIconView.backgroundColor = [UIColor clearColor];
+    _fullscreenIconView.userInteractionEnabled = NO;
+    [_fullscreenButton addSubview:_fullscreenIconView];
+    [_frontRadioView addSubview:_fullscreenButton];
 
     // ---------- BACK FACE ----------
     _backCoverCardView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 272, 160)];
@@ -317,6 +332,8 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onCabinetTap:)];
     tap.numberOfTapsRequired = 1;
     tap.cancelsTouchesInView = YES;
+    tap.delegate = self;
+    _cabinetTapGR = tap;
     [_cabinetContainerView addGestureRecognizer:tap];
 }
 
@@ -327,9 +344,51 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
         return;
     }
     CGPoint p = [gr locationInView:_frontRadioView];
-    if (CGRectContainsPoint(_dialHitArea.frame, p)) return;
+    [self handleCabinetTapAtPoint:p];
+}
+
+- (void)handleCabinetTapAtPoint:(CGPoint)pointInFrontView {
+    if (_flipping) return;
+    if (_showingBack) {
+        [self flipCoverCardAnimated:YES];
+        return;
+    }
+    // The bottom-right 36x36 corner is reserved for the fullscreen expand button;
+    // every other non-dial area keeps the original 3D flip-to-cover gesture.
+    if (_fullscreenButton && CGRectContainsPoint(_fullscreenButton.frame, pointInFrontView)) return;
+    if (CGRectContainsPoint(_dialHitArea.frame, pointInFrontView)) return;
     [self flipCoverCardAnimated:YES];
 }
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    if (gestureRecognizer == _cabinetTapGR && !_showingBack && _fullscreenButton) {
+        CGPoint p = [touch locationInView:_frontRadioView];
+        if (CGRectContainsPoint(_fullscreenButton.frame, p)) return NO;
+    }
+    return YES;
+}
+
+- (void)onFullscreenTap {
+    if (self.presentedViewController || _flipping) return;
+    RRLandscapeRadioViewController *vc = [[RRLandscapeRadioViewController alloc] init];
+    [RRLandscapeRadioViewController setLandscapeActive:YES];
+    [self suspendDisplayLinkForLandscape];
+    [self presentViewController:vc animated:YES completion:nil];
+}
+
+- (void)suspendDisplayLinkForLandscape {
+    _landscapeSuspended = YES;
+    if (_displayLink) _displayLink.paused = YES;
+}
+
+- (void)resumeDisplayLinkAfterLandscape {
+    _landscapeSuspended = NO;
+    [self updateDisplayLinkState];
+}
+
+- (BOOL)isDisplayLinkSuspended { return _landscapeSuspended; }
+
+- (NSUInteger)supportedInterfaceOrientations { return UIInterfaceOrientationMaskPortrait; }
 
 - (void)flipCoverCardAnimated:(BOOL)animated {
     if (_flipping) return;
@@ -362,7 +421,9 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
                         self->_showingBack = toBack;
                         self->_flipping = NO;
                         if (toBack) {
+                            if (self->_displayLink) self->_displayLink.paused = YES;
                             [self refreshCoverBackContent];
+                            [self updateDisplayLinkState];
                         } else {
                             [self updateDisplayLinkState];
                         }
@@ -386,7 +447,6 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     } else {
         _coverSubtitleLabel.text = @"";
     }
-    _flipBadgeView.image = [RRTheme flipHintBadgeLit:(src >= 1)];
 }
 
 #pragma mark - Status, Telemetry & Track (y=176..238 budget)
@@ -581,7 +641,7 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     if (!_displayLink) return;
     RRAudioEngine *e = [RRAudioEngine sharedEngine];
     BOOL visible = (self.view.window != nil);
-    BOOL active = visible && _appActive && !_showingBack && ([e isLivePlaying] || [e isLoading]);
+    BOOL active = visible && _appActive && !_showingBack && !_flipping && !_landscapeSuspended && ([e isLivePlaying] || [e isLoading]);
     _displayLink.paused = !active;
     if (!active) {
         [self zeroMeterBars];
@@ -714,12 +774,34 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     [self updateDisplayLinkState];
 }
 
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (!_landscapeSuspended) [self updateDisplayLinkState];
+    UIApplication *app = [UIApplication sharedApplication];
+    if (![RRLandscapeRadioViewController isLandscapeActive] && app.statusBarOrientation != UIInterfaceOrientationPortrait) {
+        [app setStatusBarOrientation:UIInterfaceOrientationPortrait animated:NO];
+        [UIViewController attemptRotationToDeviceOrientation];
+    }
+}
+
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     if (_displayLink) _displayLink.paused = YES;
 }
 
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    // Break CADisplayLink -> target retain cycle on every real exit.
+    // When landscape full-screen is on top we set _landscapeSuspended = YES first,
+    // so that single transition keeps the paused link for resume-on-dismiss.
+    if (!_landscapeSuspended && _displayLink) {
+        [_displayLink invalidate];
+        _displayLink = nil;
+    }
+}
+
 - (void)dealloc {
+    [[RRLogger sharedLogger] logLine:@"RRNowPlaying dealloc"];
     [_displayLink invalidate];
     _displayLink = nil;
     [[NSNotificationCenter defaultCenter] removeObserver:self];

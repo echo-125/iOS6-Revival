@@ -13,6 +13,10 @@
 @property (nonatomic, readonly) BOOL isDisplayLinkPaused;
 
 - (void)flipCoverCardAnimated:(BOOL)animated;
+- (void)handleCabinetTapAtPoint:(CGPoint)pointInFrontView;
+- (void)suspendDisplayLinkForLandscape;
+- (void)resumeDisplayLinkAfterLandscape;
+- (BOOL)isDisplayLinkSuspended;
 - (void)refreshCoverBackContent;
 - (CGFloat)meterBarHeightAtIndex:(NSInteger)index;
 

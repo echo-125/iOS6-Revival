@@ -1,0 +1,344 @@
+[2026-12-26 01:24:39.831] RRHTTPClient initialized isolated LNK control+media channels (ca=/Applications/RetroRadio.app/ca-bundle.crt)
+[2026-12-26 01:24:39.840] RetroRadio launched bundle=com.example.retroradio ver=1.1.0 rss=11.34MB
+[2026-12-26 01:24:40.251] IMG disk-hit hit=1 decoded=0 failed=0 httpsDecoded=0 ico=0 http://101smoothjazz.com/favicon.ico
+[2026-12-26 01:24:40.257] IMG disk-hit hit=2 decoded=0 failed=0 httpsDecoded=0 ico=0 https://www.npr.org/favicon.ico
+[2026-12-26 01:24:40.265] IMG disk-hit hit=3 decoded=0 failed=0 httpsDecoded=0 ico=0 https://radioparadise.com/apple-touch-icon.png
+[2026-12-26 01:24:40.271] IMG disk-hit hit=4 decoded=0 failed=0 httpsDecoded=0 ico=0 https://www.yourclassical.org/apple-touch-icon.png
+[2026-12-26 01:24:40.278] IMG disk-hit hit=5 decoded=0 failed=0 httpsDecoded=0 ico=0 https://www.radio24.it/favicon.ico
+[2026-12-26 01:24:40.291] autotest trigger accepted: suite=all
+[2026-12-26 01:24:40.293] openURL: retroradio://
+[2026-12-26 01:24:41.093] === AUTOTEST START mode=suite=all rss=18.12MB ===
+[2026-12-26 01:24:41.095] PASS bundle_id com.example.retroradio
+[2026-12-26 01:24:41.096] PASS install_layout /var/mobile/LegacyApps/RetroRadio.app/RetroRadio
+[2026-12-26 01:24:41.097] PASS screen_320x480 {{0, 0}, {320, 480}}
+[2026-12-26 01:24:41.098] PASS initial_rss_under_55mb 18.12MB
+[2026-12-26 01:24:41.101] PASS bg_mode_audio (
+    audio
+)
+[2026-12-26 01:24:41.116] PASS chinese_seeds_expanded cn=84 total=96
+[2026-12-26 01:24:41.117] PASS chinese_catalog_loaded catalog=400 categories=10
+[2026-12-26 01:24:41.118] PASS node_candidates_ready nodes=4
+[2026-12-26 01:24:41.119] PASS m3u_parse count=1
+[2026-12-26 01:24:41.119] PASS pls_parse count=1
+[2026-12-26 01:24:41.120] PASS hls_detect EXT-X-TARGETDURATION
+[2026-12-26 01:24:41.142] PASS seed_http_count http=6 total=96
+[2026-12-26 01:24:41.172] audio state -> Buffering (101 Smooth Jazz)
+[2026-12-26 01:24:41.174] RRStreamRelay started on 127.0.0.1:53809
+[2026-12-26 01:24:41.196] IMG disk-hit hit=11 decoded=0 failed=0 httpsDecoded=0 ico=0 http://101smoothjazz.com/favicon.ico
+[2026-12-26 01:24:41.308] switch_prof detach=0.0ms item=130.2ms kvo=0.6ms replace=2.7ms play=0.0ms
+[2026-12-26 01:24:41.359] artwork station cover ready uuid=seed-http-smoothjazz
+[2026-12-26 01:24:48.641] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-26 01:24:49.660] ARTWORK query iTunes for "Gerald Albright - Winelight" (station=seed-http-smoothjazz)
+[2026-12-26 01:24:50.170] ARTWORK hit iTunes artwork=https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/0a/7e/6c/0a7e6c47-1b3a-55d7-5ebb-e2bfea180503/118280.jpg/300x300bb.jpg
+[2026-12-26 01:24:50.201] IMG disk-hit hit=63 decoded=0 failed=0 httpsDecoded=0 ico=0 https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/0a/7e/6c/0a7e6c47-1b3a-55d7-5ebb-e2bfea180503/118280.jpg/300x300bb.jpg
+[2026-12-26 01:24:50.203] ARTWORK resolved title="Gerald Albright - Winelight" px=240 via static TLS
+[2026-12-26 01:24:50.208] artwork album cover active title="Gerald Albright - Winelight" url=https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/0a/7e/6c/0a7e6c47-1b3a-55d7-5ebb-e2bfea180503/118280.jpg/300x300bb.jpg
+[2026-12-26 01:24:50.858] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-26 01:24:55.160] audio state -> Playing (101 Smooth Jazz)
+[2026-12-26 01:24:57.188] PASS http_play_started state=Playing time=2.02s elapsed=16046ms latency=13989ms err=none
+[2026-12-26 01:24:57.198] PASS relay_status_200 status=200 ct=audio/mpeg metaint=8192 fwd=340117B metaCount=2 title=Gerald Albright - Winelight
+[2026-12-26 01:24:57.201] PASS relay_bytes_forwarded 340117B
+[2026-12-26 01:24:57.202] PASS now_playing_info_set Gerald Albright - Winelight
+[2026-12-26 01:24:57.203] audio state -> Paused (101 Smooth Jazz)
+[2026-12-26 01:24:57.858] PASS pause_state Paused
+[2026-12-26 01:24:57.860] audio state -> Playing (101 Smooth Jazz)
+[2026-12-26 01:24:57.861] PASS resume_playing state=Playing time=2.14s
+[2026-12-26 01:24:57.862] audio state -> Buffering (NPR 24H News)
+[2026-12-26 01:24:57.908] IMG disk-hit hit=204 decoded=0 failed=0 httpsDecoded=0 ico=0 https://www.npr.org/favicon.ico
+[2026-12-26 01:24:58.022] switch_prof detach=0.3ms item=160.2ms kvo=0.1ms replace=2.8ms play=0.0ms
+[2026-12-26 01:24:58.054] switch_prof detach=0.1ms item=3.4ms kvo=0.1ms replace=26.8ms play=0.0ms
+[2026-12-26 01:24:58.066] switch_prof detach=0.1ms item=6.4ms kvo=0.1ms replace=4.6ms play=0.0ms
+[2026-12-26 01:24:58.075] PASS switch_main_thread_fast median=31.29ms samples=[165.11,31.29,12.06]ms -> YourClassical Relax
+[2026-12-26 01:24:58.085] artwork station cover ready uuid=seed-http-npr
+[2026-12-26 01:24:58.092] switch_prof detach=0.1ms item=12.6ms kvo=0.1ms replace=2.9ms play=0.0ms
+[2026-12-26 01:24:58.109] IMG disk-hit hit=206 decoded=0 failed=0 httpsDecoded=0 ico=0 https://radioparadise.com/apple-touch-icon.png
+[2026-12-26 01:24:58.195] IMG disk-hit hit=208 decoded=0 failed=0 httpsDecoded=0 ico=0 https://www.yourclassical.org/apple-touch-icon.png
+[2026-12-26 01:25:16.403] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-26 01:25:18.737] artwork station cover ready uuid=seed-http-npr
+[2026-12-26 01:25:18.911] switch_prof detach=0.1ms item=170.4ms kvo=0.1ms replace=3.0ms play=0.0ms
+[2026-12-26 01:25:24.065] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-26 01:25:27.348] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-26 01:25:29.608] audio state -> Playing (NPR 24H News)
+[2026-12-26 01:25:30.653] PASS switch_next_playing station=NPR 24H News state=Playing time=1.02s
+[2026-12-26 01:25:30.658] artwork station cover ready uuid=seed-http-yourclassical
+[2026-12-26 01:25:30.659] audio state -> Buffering (YourClassical Relax)
+[2026-12-26 01:25:30.810] switch_prof detach=0.2ms item=150.4ms kvo=0.1ms replace=2.7ms play=0.0ms
+[2026-12-26 01:25:36.246] relay status=200 ct=audio/mpeg metaint=100
+[2026-12-26 01:25:37.761] ARTWORK query iTunes for ""Romance for Viola and Orchestra" - Max Bruch - Leipzig Gewandhaus Orchestra" (station=seed-http-yourclassical)
+[2026-12-26 01:25:39.426] ARTWORK hit iTunes artwork=https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/32/5e/8a/325e8a50-1d60-2f08-db98-0b25a140504f/00028947584803.rgb.jpg/300x300bb.jpg
+[2026-12-26 01:25:39.733] relay status=200 ct=audio/mpeg metaint=100
+[2026-12-26 01:25:40.154] IMG decoded fmt=2 px=240 hit=466 decoded=1 failed=0 httpsDecoded=1 ico=0 host=is1-ssl.mzstatic.com
+[2026-12-26 01:25:40.155] ARTWORK resolved title=""Romance for Viola and Orchestra" - Max Bruch - Leipzig Gewandhaus Orchestra" px=240 via static TLS
+[2026-12-26 01:25:40.156] artwork album cover active title=""Romance for Viola and Orchestra" - Max Bruch - Leipzig Gewandhaus Orchestra" url=https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/32/5e/8a/325e8a50-1d60-2f08-db98-0b25a140504f/00028947584803.rgb.jpg/300x300bb.jpg
+[2026-12-26 01:25:41.223] audio state -> Playing (YourClassical Relax)
+[2026-12-26 01:25:42.858] PASS icy_metaint_100_playing metaint=100 fwd=279793B metaCount=2 title="Romance for Viola and Orchestra" - Max Bruch - Leipzig Gewandhaus Orchestra
+[2026-12-26 01:25:42.863] audio state -> Idle (YourClassical Relax)
+[2026-12-26 01:25:43.230] PASS stop_idle Idle
+[2026-12-26 01:25:43.239] PASS relay_teardown_zero_conn active=0
+[2026-12-26 01:25:43.241] PASS audio_rss_under_55mb 23.06MB
+[2026-12-26 01:25:43.242] PASS lnk_tls_enabled OpenSSL+libcurl static
+[2026-12-26 01:25:46.495] PASS radio_browser_top_https count=10 node=https://at1.api.radio-browser.info err=none
+[2026-12-26 01:25:47.935] PASS radio_browser_cn_https count=15 first=CCTV-13 新闻（伴音） err=none
+[2026-12-26 01:25:47.936] audio state -> Buffering (Replay News 中文新闻)
+[2026-12-26 01:25:48.077] switch_prof detach=0.0ms item=137.6ms kvo=0.1ms replace=2.6ms play=0.0ms
+[2026-12-26 01:25:55.763] relay status=200 ct=audio/mpeg metaint=16000
+[2026-12-26 01:25:58.984] relay status=200 ct=audio/mpeg metaint=16000
+[2026-12-26 01:26:00.235] audio state -> Playing (Replay News 中文新闻)
+[2026-12-26 01:26:01.911] PASS https_stream_playing Replay News 中文新闻 state=Playing time=1.65s elapsed=13975ms fwd=173454B metaint=16000 title=-
+[2026-12-26 01:26:01.914] audio state -> Idle (Replay News 中文新闻)
+[2026-12-26 01:26:02.027] audio state -> Buffering (CNR-1 中国之声)
+[2026-12-26 01:26:02.066] IMG disk-hit hit=642 decoded=1 failed=0 httpsDecoded=1 ico=0 https://cnvod.cnr.cn/audio2017/ondemand/media/1100/20210425/1619317448858.jpg
+[2026-12-26 01:26:02.185] switch_prof detach=0.0ms item=155.7ms kvo=0.1ms replace=2.9ms play=0.0ms
+[2026-12-26 01:26:02.239] artwork station cover ready uuid=seed-hls-cnr1
+[2026-12-26 01:26:02.271] IMG disk-hit hit=653 decoded=1 failed=0 httpsDecoded=1 ico=0 https://cnvod.cnr.cn/audio2017/ondemand/media/1100/20210425/1619317448858.jpg
+[2026-12-26 01:26:06.265] relay status=200 ct=application/vnd.apple.mpegurl metaint=0
+[2026-12-26 01:26:07.709] relay status=200 ct=application/vnd.apple.mpegurl metaint=0
+[2026-12-26 01:26:08.067] audio state -> Playing (CNR-1 中国之声)
+[2026-12-26 01:26:08.068] PASS https_hls_playing CNR-1 中国之声 state=Playing time=29.99s elapsed=6042ms pl=2 seg=1 fwd=252646B
+[2026-12-26 01:26:08.069] PASS https_hls_rewrote_segments pl=2 seg=1
+[2026-12-26 01:26:08.074] audio state -> Idle (CNR-1 中国之声)
+[2026-12-26 01:26:08.144] PASS store_fav_dedupe_persist added=1 dup=0 persisted=1
+[2026-12-26 01:26:08.227] PASS offline_node_fallback probeOK=0 seeds=94
+[2026-12-26 01:26:08.229] PASS network_rss_under_55mb 24.44MB
+[2026-12-26 01:26:08.230] PASS root_is_main_tab_bar RRMainTabBarController
+[2026-12-26 01:26:09.038] SHOT retroradio_shot_01_discover.png (640x960, 156461B)
+[2026-12-26 01:26:09.040] PASS shot_01_discover retroradio_shot_01_discover.png
+[2026-12-26 01:26:09.045] PASS discover_table_fixed_row_height rowHeight=56.0
+[2026-12-26 01:26:09.046] PASS discover_zero_offscreen corner+mask+shadow=0
+[2026-12-26 01:26:09.154] IMG disk-hit hit=674 decoded=1 failed=0 httpsDecoded=1 ico=0 https://pic.qtfm.cn/2022/0211/20220211102019.jpeg
+[2026-12-26 01:26:09.162] IMG disk-hit hit=675 decoded=1 failed=0 httpsDecoded=1 ico=0 https://pic.qtfm.cn/2025/1001/20251001070637.png
+[2026-12-26 01:26:09.167] IMG disk-hit hit=676 decoded=1 failed=0 httpsDecoded=1 ico=0 https://ytmedia.radio.cn/CCYT/202302/09/16/Ugh1gKpGMpZRjhaxOz3lk4xS2023020916974.png
+[2026-12-26 01:26:09.908] SHOT retroradio_shot_02_favorites.png (640x960, 167455B)
+[2026-12-26 01:26:09.909] PASS shot_02_favorites retroradio_shot_02_favorites.png
+[2026-12-26 01:26:10.106] IMG decoded fmt=2 px=80 hit=676 decoded=2 failed=0 httpsDecoded=2 ico=0 host=upload-qn.ajmide.com
+[2026-12-26 01:26:10.418] PASS search_hit_results query=音乐 rows=30
+[2026-12-26 01:26:10.438] IMG disk-hit hit=678 decoded=2 failed=0 httpsDecoded=2 ico=0 https://cnvod.cnr.cn/audio2017/ondemand/img/1100/20191224/1577155745280.png
+[2026-12-26 01:26:10.449] IMG disk-hit hit=679 decoded=2 failed=0 httpsDecoded=2 ico=0 https://www.ximalaya.com/favicon.ico
+[2026-12-26 01:26:10.458] IMG disk-hit hit=680 decoded=2 failed=0 httpsDecoded=2 ico=0 https://pic.qtfm.cn/2017/0424/20170424025444.jpeg
+[2026-12-26 01:26:10.660] SHOT retroradio_shot_03_search.png (640x960, 160454B)
+[2026-12-26 01:26:10.661] PASS shot_03_search retroradio_shot_03_search.png
+[2026-12-26 01:26:11.236] PASS settings_verified_only_on switch=ON pref=YES
+[2026-12-26 01:26:11.420] SHOT retroradio_shot_04_settings.png (640x960, 125090B)
+[2026-12-26 01:26:11.422] PASS shot_04_settings retroradio_shot_04_settings.png
+[2026-12-26 01:26:11.849] RadioBrowser discovered 4 nodes
+[2026-12-26 01:26:15.296] SHOT retroradio_shot_07_nodes.png (640x960, 148903B)
+[2026-12-26 01:26:15.297] PASS shot_07_node_probe retroradio_shot_07_nodes.png
+[2026-12-26 01:26:15.298] PASS node_probe_rows_ready rows=4
+[2026-12-26 01:26:15.612] artwork station cover ready uuid=seed-http-smoothjazz
+[2026-12-26 01:26:15.613] audio state -> Buffering (101 Smooth Jazz)
+[2026-12-26 01:26:15.755] switch_prof detach=0.0ms item=138.2ms kvo=0.1ms replace=2.6ms play=0.0ms
+[2026-12-26 01:26:20.613] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-26 01:26:21.631] ARTWORK query iTunes for "Chris Standring - Steven" (station=seed-http-smoothjazz)
+[2026-12-26 01:26:22.126] ARTWORK hit iTunes artwork=https://is1-ssl.mzstatic.com/image/thumb/Music/b9/54/3d/mzi.wwpicnhr.tif/300x300bb.jpg
+[2026-12-26 01:26:22.518] IMG decoded fmt=2 px=240 hit=732 decoded=3 failed=0 httpsDecoded=3 ico=0 host=is1-ssl.mzstatic.com
+[2026-12-26 01:26:22.519] ARTWORK resolved title="Chris Standring - Steven" px=240 via static TLS
+[2026-12-26 01:26:22.521] artwork album cover active title="Chris Standring - Steven" url=https://is1-ssl.mzstatic.com/image/thumb/Music/b9/54/3d/mzi.wwpicnhr.tif/300x300bb.jpg
+[2026-12-26 01:26:23.873] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-26 01:26:26.943] audio state -> Playing (101 Smooth Jazz)
+[2026-12-26 01:26:27.954] PASS image_cache_https_decoded hit=832 decoded=3 failed=0 httpsDecoded=3 ico=0 stationArt=yes albumArt=yes
+[2026-12-26 01:26:27.955] PASS icy_album_artwork_resolved icy=yes resolved=YES degraded=no attempts=3 successes=3 failures=0 source=ALBUM ART infoArtwork=yes uuidMatch=yes title=Chris Standring - Steven
+[2026-12-26 01:26:27.958] PASS mini_bar_visible_and_docked mini={{0, 385}, {320, 46}} tab={{0, 431}, {320, 49}}
+[2026-12-26 01:26:27.960] PASS discover_bottom_inset_avoids_mini insetBottom=46.0
+[2026-12-26 01:26:28.147] SHOT retroradio_shot_05_discover_mini.png (640x960, 171212B)
+[2026-12-26 01:26:28.151] PASS shot_05_discover_mini retroradio_shot_05_discover_mini.png
+[2026-12-26 01:26:28.153] PASS playing_green_led_pause_icon engine=Playing miniLED=green miniPause=pause cellLED=green
+[2026-12-26 01:26:28.194] IMG disk-hit hit=836 decoded=3 failed=0 httpsDecoded=3 ico=0 https://chinese.cri.cn/favicon.ico
+[2026-12-26 01:26:28.876] SHOT retroradio_shot_08_chinese.png (640x960, 164959B)
+[2026-12-26 01:26:28.881] PASS shot_08_chinese_catalog retroradio_shot_08_chinese.png
+[2026-12-26 01:26:28.883] PASS chinese_catalog_rows rows=441
+[2026-12-26 01:26:29.613] PASS sleep_timer_set rem=900s
+[2026-12-26 01:26:30.746] PASS now_playing_bounds {{0, 0}, {320, 480}}
+[2026-12-26 01:26:31.090] SHOT retroradio_shot_06_nowplaying.png (640x960, 361391B)
+[2026-12-26 01:26:31.093] PASS shot_06_nowplaying retroradio_shot_06_nowplaying.png
+[2026-12-26 01:26:31.094] PASS tuner_dial_interactive needle+pan area
+[2026-12-26 01:26:31.094] PASS signal_level_bars_5 bars=5
+[2026-12-26 01:26:31.098] PASS meter_bars_strictly_inside_bezel bezel={{0, 0}, {72, 12}} clips=1 barsInside=5
+[2026-12-26 01:26:31.099] PASS now_playing_layout_bounds cab={{24, 12}, {272, 160}} deck={{0, 244}, {320, 172}} needle={{45, 110}, {14, 30}} navFav=收藏 deckFav=absent layers=front+back ok
+[2026-12-26 01:26:31.100] PASS now_playing_playing_state state=Playing led=green icon=pause
+[2026-12-26 01:26:33.907] PASS stream_telemetry_throughput_live rate=35.3KB/s bufferBar=160.0px rxPulse=86->108 energy=0.347..0.611 bars=2.94..4.70
+[2026-12-26 01:26:35.139] SHOT retroradio_shot_06b_nowplaying_cover.png (640x960, 413916B)
+[2026-12-26 01:26:35.141] PASS shot_06b_nowplaying_cover retroradio_shot_06b_nowplaying_cover.png
+[2026-12-26 01:26:36.058] PASS now_playing_3d_flip_cover back=visible inNP={{24, 76}, {272, 160}} overflow=0 shadow=0 labelsOK=yes source=ALBUM ART backToFront=ok displayLinkPausedOnBack=yes resumed=yes
+[2026-12-26 01:26:36.066] audio state -> Paused (101 Smooth Jazz)
+[2026-12-26 01:26:36.670] PASS paused_gray_led_play_icon state=Paused miniLED=gray miniIcon=play npLED=gray npIcon=play
+[2026-12-26 01:26:36.674] audio state -> Playing (101 Smooth Jazz)
+[2026-12-26 01:26:36.880] PASS audio_meter_reacts_and_pauses energy=0.347..0.611 bars=2.94..4.70 pausedDL=paused pausedBars=0.00 resumedDL=running
+[2026-12-26 01:26:36.887] artwork station cover ready uuid=seed-http-npr
+[2026-12-26 01:26:36.899] audio state -> Buffering (NPR 24H News)
+[2026-12-26 01:26:37.068] switch_prof detach=0.2ms item=177.1ms kvo=0.1ms replace=5.2ms play=0.1ms
+[2026-12-26 01:26:37.707] SHOT retroradio_shot_06c_loading.png (640x960, 346395B)
+[2026-12-26 01:26:37.712] PASS loading_state_ui_verified state=Buffering stage=正在建立连接… miniSpin=yes npSpin=yes cellSpin=yes shot=yes
+[2026-12-26 01:26:42.815] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-26 01:26:45.677] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-26 01:26:47.028] audio state -> Playing (NPR 24H News)
+[2026-12-26 01:26:47.551] PASS sleep_timer_cleared 0s
+[2026-12-26 01:26:47.552] audio state -> Idle (NPR 24H News)
+[2026-12-26 01:26:47.591] PASS imgcache_clear_recreates_dir /var/mobile/Library/Caches/RetroRadio/favicons
+[2026-12-26 01:26:47.605] PASS ui_rss_under_55mb 40.77MB
+[2026-12-26 01:26:47.691] RRNowPlaying dealloc
+[2026-12-26 01:26:48.316] audio state -> Buffering (101 Smooth Jazz)
+[2026-12-26 01:26:48.461] switch_prof detach=0.0ms item=141.0ms kvo=0.1ms replace=2.6ms play=0.0ms
+[2026-12-26 01:26:49.604] IMG decoded fmt=1 px=80 hit=882 decoded=4 failed=0 httpsDecoded=3 ico=0 host=101smoothjazz.com
+[2026-12-26 01:26:50.502] IMG decoded fmt=1 px=80 hit=882 decoded=5 failed=0 httpsDecoded=4 ico=0 host=www.yourclassical.org
+[2026-12-26 01:26:50.684] IMG decoded fmt=1 px=80 hit=882 decoded=6 failed=0 httpsDecoded=5 ico=0 host=www.npr.org
+[2026-12-26 01:26:51.246] IMG decoded fmt=1 px=240 hit=882 decoded=7 failed=0 httpsDecoded=5 ico=0 host=101smoothjazz.com
+[2026-12-26 01:26:51.247] artwork station cover ready uuid=seed-http-smoothjazz
+[2026-12-26 01:26:51.740] IMG decoded fmt=3 px=80 hit=882 decoded=8 failed=0 httpsDecoded=6 ico=1 host=www.radio24.it
+[2026-12-26 01:26:52.247] IMG decoded fmt=1 px=80 hit=882 decoded=9 failed=0 httpsDecoded=7 ico=1 host=radioparadise.com
+[2026-12-26 01:26:53.167] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-26 01:26:54.761] ARTWORK query iTunes for "Chris Standring - Steven" (station=seed-http-smoothjazz)
+[2026-12-26 01:26:55.216] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-26 01:26:55.232] ARTWORK hit iTunes artwork=https://is1-ssl.mzstatic.com/image/thumb/Music/b9/54/3d/mzi.wwpicnhr.tif/300x300bb.jpg
+[2026-12-26 01:26:55.540] IMG decoded fmt=2 px=240 hit=932 decoded=10 failed=0 httpsDecoded=8 ico=1 host=is1-ssl.mzstatic.com
+[2026-12-26 01:26:55.549] ARTWORK resolved title="Chris Standring - Steven" px=240 via static TLS
+[2026-12-26 01:26:55.552] artwork album cover active title="Chris Standring - Steven" url=https://is1-ssl.mzstatic.com/image/thumb/Music/b9/54/3d/mzi.wwpicnhr.tif/300x300bb.jpg
+[2026-12-26 01:26:58.500] audio state -> Playing (101 Smooth Jazz)
+[2026-12-26 01:27:02.044] LANDSCAPE skin=0 (蓝光) rendered=yes cache=1 view={{0, 0}, {320, 480}} rss=38.73MB
+[2026-12-26 01:27:02.974] PASS portrait_corner_fullscreen_and_body_flip btn=36x36 icon=20x20 bodyFlip=yes backFlip=yes presented=yes statusHidden=1
+[2026-12-26 01:27:02.976] PASS landscape_bounds_and_chassis_ratio view={{0, 0}, {480, 320}} chassis={{8, 28}, {464, 286}} ratio=0.8640 statusHidden=1 top={{0, 0}, {480, 26}} overlap=no overflow=0 shadow=0
+[2026-12-26 01:27:06.876] LANDSCAPE pre-shot skin=0 rss=39.68MB
+[2026-12-26 01:27:07.162] SHOT retroradio_shot_land_01_marantz.png (960x640, 348020B, bounds={{0, 0}, {480, 320}} transform=[0, 1, -1, 0, 0, 0])
+[2026-12-26 01:27:07.163] LANDSCAPE post-shot skin=0 ok=1
+[2026-12-26 01:27:08.040] LANDSCAPE skin=1 (胆机) rendered=yes cache=1 view={{0, 0}, {480, 320}} rss=42.47MB
+[2026-12-26 01:27:10.404] LANDSCAPE pre-shot skin=1 rss=40.16MB
+[2026-12-26 01:27:10.763] SHOT retroradio_shot_land_02_walnut.png (960x640, 484416B, bounds={{0, 0}, {480, 320}} transform=[0, 1, -1, 0, 0, 0])
+[2026-12-26 01:27:10.763] LANDSCAPE post-shot skin=1 ok=1
+[2026-12-26 01:27:11.134] LANDSCAPE skin=2 (博朗) rendered=yes cache=1 view={{0, 0}, {480, 320}} rss=43.99MB
+[2026-12-26 01:27:13.506] LANDSCAPE pre-shot skin=2 rss=41.96MB
+[2026-12-26 01:27:13.739] SHOT retroradio_shot_land_03_braun.png (960x640, 219361B, bounds={{0, 0}, {480, 320}} transform=[0, 1, -1, 0, 0, 0])
+[2026-12-26 01:27:13.741] LANDSCAPE post-shot skin=2 ok=1
+[2026-12-26 01:27:14.198] LANDSCAPE skin=3 (短波) rendered=yes cache=1 view={{0, 0}, {480, 320}} rss=44.68MB
+[2026-12-26 01:27:15.822] audio state -> Buffering (清晨音乐台(AAC))
+[2026-12-26 01:27:15.972] switch_prof detach=0.4ms item=146.8ms kvo=0.2ms replace=2.6ms play=0.0ms
+[2026-12-26 01:27:15.978] LANDSCAPE M1 -> 清晨音乐台(AAC)
+[2026-12-26 01:27:16.454] IMG decoded fmt=2 px=240 hit=992 decoded=11 failed=0 httpsDecoded=9 ico=1 host=pic.qtfm.cn
+[2026-12-26 01:27:16.480] artwork station cover ready uuid=cn-0030-httpslshwqtfmcnl
+[2026-12-26 01:27:16.498] IMG decoded fmt=2 px=80 hit=992 decoded=12 failed=0 httpsDecoded=10 ico=1 host=pic.qtfm.cn
+[2026-12-26 01:27:21.121] relay status=200 ct=application/vnd.apple.mpegurl metaint=0
+[2026-12-26 01:27:22.676] relay status=200 ct=application/vnd.apple.mpegurl metaint=0
+[2026-12-26 01:27:23.763] audio state -> Playing (清晨音乐台(AAC))
+[2026-12-26 01:27:28.610] LANDSCAPE pre-shot skin=3 rss=44.12MB
+[2026-12-26 01:27:28.894] SHOT retroradio_shot_land_04_shortwave.png (960x640, 276035B, bounds={{0, 0}, {480, 320}} transform=[0, 1, -1, 0, 0, 0])
+[2026-12-26 01:27:28.898] LANDSCAPE post-shot skin=3 ok=1
+[2026-12-26 01:27:29.056] PASS landscape_all_4_skins_switch_and_memory render=4/4 pref=ok cache1=yes vu=-6.5..6.9 meter=0.484..0.701 m1=yes lcd=yes rx=1.00/yes shots=4/4 walnutCover=yes src=ALBUM ART lcdText=88.10->94.06
+[2026-12-26 01:27:29.083] artwork station cover ready uuid=seed-http-smoothjazz
+[2026-12-26 01:27:29.085] audio state -> Buffering (101 Smooth Jazz)
+[2026-12-26 01:27:29.253] switch_prof detach=0.2ms item=164.6ms kvo=0.1ms replace=2.7ms play=0.0ms
+[2026-12-26 01:27:34.673] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-26 01:27:35.688] ARTWORK query iTunes for "Chris Standring - Steven" (station=seed-http-smoothjazz)
+[2026-12-26 01:27:35.867] ARTWORK hit iTunes artwork=https://is1-ssl.mzstatic.com/image/thumb/Music/b9/54/3d/mzi.wwpicnhr.tif/300x300bb.jpg
+[2026-12-26 01:27:35.870] ARTWORK resolved title="Chris Standring - Steven" px=240 via static TLS
+[2026-12-26 01:27:35.892] artwork album cover active title="Chris Standring - Steven" url=https://is1-ssl.mzstatic.com/image/thumb/Music/b9/54/3d/mzi.wwpicnhr.tif/300x300bb.jpg
+[2026-12-26 01:27:37.012] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-26 01:27:38.741] audio state -> Playing (101 Smooth Jazz)
+[2026-12-26 01:27:38.742] audio state -> Buffering (NPR 24H News)
+[2026-12-26 01:27:38.760] switch_prof detach=0.1ms item=5.7ms kvo=0.2ms replace=3.5ms play=0.0ms
+[2026-12-26 01:27:38.964] switch_prof detach=0.2ms item=4.4ms kvo=0.1ms replace=5.6ms play=0.0ms
+[2026-12-26 01:27:38.979] IMG decoded fmt=1 px=240 hit=996 decoded=13 failed=0 httpsDecoded=11 ico=1 host=www.npr.org
+[2026-12-26 01:27:39.152] switch_prof detach=0.2ms item=5.3ms kvo=0.1ms replace=4.9ms play=0.0ms
+[2026-12-26 01:27:39.363] switch_prof detach=0.3ms item=3.6ms kvo=0.1ms replace=4.2ms play=0.0ms
+[2026-12-26 01:27:39.547] switch_prof detach=0.2ms item=3.3ms kvo=0.1ms replace=3.3ms play=0.0ms
+[2026-12-26 01:27:39.750] switch_prof detach=0.2ms item=3.2ms kvo=0.1ms replace=5.0ms play=0.0ms
+[2026-12-26 01:27:39.950] switch_prof detach=0.2ms item=3.4ms kvo=0.1ms replace=5.5ms play=0.0ms
+[2026-12-26 01:27:40.151] switch_prof detach=0.2ms item=3.4ms kvo=0.1ms replace=4.0ms play=0.0ms
+[2026-12-26 01:27:40.351] switch_prof detach=0.2ms item=4.7ms kvo=0.1ms replace=4.7ms play=0.0ms
+[2026-12-26 01:27:40.546] switch_prof detach=0.2ms item=3.3ms kvo=0.1ms replace=3.1ms play=0.0ms
+[2026-12-26 01:27:40.748] IMG decoded fmt=1 px=240 hit=999 decoded=14 failed=0 httpsDecoded=12 ico=1 host=www.yourclassical.org
+[2026-12-26 01:27:40.760] switch_prof detach=0.3ms item=3.6ms kvo=0.1ms replace=7.9ms play=0.0ms
+[2026-12-26 01:27:40.954] switch_prof detach=0.3ms item=4.1ms kvo=0.1ms replace=4.2ms play=0.0ms
+[2026-12-26 01:27:41.150] switch_prof detach=0.2ms item=3.5ms kvo=0.1ms replace=3.2ms play=0.0ms
+[2026-12-26 01:27:41.371] switch_prof detach=0.3ms item=22.3ms kvo=0.1ms replace=4.1ms play=0.0ms
+[2026-12-26 01:27:41.566] switch_prof detach=0.4ms item=3.5ms kvo=0.1ms replace=3.2ms play=0.0ms
+[2026-12-26 01:27:41.776] switch_prof detach=0.2ms item=4.7ms kvo=0.1ms replace=4.4ms play=0.0ms
+[2026-12-26 01:27:41.967] switch_prof detach=0.3ms item=3.6ms kvo=0.1ms replace=3.1ms play=0.0ms
+[2026-12-26 01:27:42.163] switch_prof detach=0.3ms item=3.3ms kvo=0.1ms replace=3.1ms play=0.0ms
+[2026-12-26 01:27:42.363] switch_prof detach=0.3ms item=3.2ms kvo=0.1ms replace=3.2ms play=0.0ms
+[2026-12-26 01:27:42.566] switch_prof detach=0.3ms item=3.2ms kvo=0.1ms replace=3.3ms play=0.0ms
+[2026-12-26 01:27:42.583] IMG decoded fmt=1 px=240 hit=999 decoded=15 failed=0 httpsDecoded=13 ico=1 host=pic.qtfm.cn
+[2026-12-26 01:27:42.721] IMG decoded fmt=1 px=80 hit=999 decoded=16 failed=0 httpsDecoded=14 ico=1 host=pic.qtfm.cn
+[2026-12-26 01:27:43.059] PASS landscape_20switch_soak_peak_rss_under_55mb peak=49.56MB during=48.14MB avg=10.61ms max=28.18ms
+[2026-12-26 01:27:43.334] IMG decoded fmt=1 px=240 hit=999 decoded=17 failed=0 httpsDecoded=15 ico=1 host=radioparadise.com
+[2026-12-26 01:27:43.506] IMG decoded fmt=2 px=240 hit=999 decoded=18 failed=0 httpsDecoded=16 ico=1 host=cnvod.cnr.cn
+[2026-12-26 01:27:43.538] IMG decoded fmt=3 px=240 hit=999 decoded=19 failed=0 httpsDecoded=17 ico=2 host=www.cctv.com
+[2026-12-26 01:27:43.804] IMG decoded fmt=2 px=240 hit=999 decoded=20 failed=0 httpsDecoded=18 ico=2 host=icecast.walmradio.com
+[2026-12-26 01:27:43.874] IMG decoded fmt=2 px=80 hit=999 decoded=21 failed=0 httpsDecoded=19 ico=2 host=icecast.walmradio.com
+[2026-12-26 01:27:43.912] IMG decoded fmt=2 px=80 hit=999 decoded=22 failed=0 httpsDecoded=20 ico=2 host=cnvod.cnr.cn
+[2026-12-26 01:27:43.990] IMG decoded fmt=1 px=240 hit=999 decoded=23 failed=0 httpsDecoded=21 ico=2 host=cnvod.cnr.cn
+[2026-12-26 01:27:44.028] IMG decoded fmt=1 px=80 hit=999 decoded=24 failed=0 httpsDecoded=22 ico=2 host=cnvod.cnr.cn
+[2026-12-26 01:27:44.035] IMG decoded fmt=3 px=80 hit=999 decoded=25 failed=0 httpsDecoded=23 ico=3 host=www.cctv.com
+[2026-12-26 01:27:44.067] IMG decoded fmt=3 px=240 hit=999 decoded=26 failed=0 httpsDecoded=24 ico=4 host=www.ximalaya.com
+[2026-12-26 01:27:44.078] IMG decoded fmt=3 px=80 hit=999 decoded=27 failed=0 httpsDecoded=25 ico=5 host=www.ximalaya.com
+[2026-12-26 01:27:44.235] IMG decoded fmt=1 px=240 hit=999 decoded=28 failed=0 httpsDecoded=26 ico=5 host=ytmedia.radio.cn
+[2026-12-26 01:27:44.375] IMG decoded fmt=1 px=80 hit=999 decoded=29 failed=0 httpsDecoded=27 ico=5 host=ytmedia.radio.cn
+[2026-12-26 01:27:44.566] IMG decoded fmt=3 px=240 hit=999 decoded=30 failed=0 httpsDecoded=28 ico=6 host=chinese.cri.cn
+[2026-12-26 01:27:44.575] IMG decoded fmt=3 px=80 hit=999 decoded=31 failed=0 httpsDecoded=29 ico=7 host=chinese.cri.cn
+[2026-12-26 01:27:44.702] IMG decoded fmt=1 px=240 hit=999 decoded=32 failed=0 httpsDecoded=29 ico=7 host=pic.qingting.fm
+[2026-12-26 01:27:44.707] PASS landscape_dismiss_restores_portrait dismissed=yes statusRestored=yes orientLock=yes cache=0 dlActive=no rss=48.14->46.27MB drop=1.88MB orientation=1
+[2026-12-26 01:27:44.864] IMG decoded fmt=1 px=80 hit=1004 decoded=33 failed=0 httpsDecoded=29 ico=7 host=pic.qingting.fm
+[2026-12-26 01:27:44.931] IMG decoded fmt=2 px=240 hit=1004 decoded=34 failed=0 httpsDecoded=30 ico=7 host=pic.qtfm.cn
+[2026-12-26 01:27:44.953] IMG decoded fmt=2 px=80 hit=1004 decoded=35 failed=0 httpsDecoded=31 ico=7 host=pic.qtfm.cn
+[2026-12-26 01:27:44.980] IMG decoded fmt=3 px=240 hit=1004 decoded=36 failed=0 httpsDecoded=32 ico=8 host=www.radio24.it
+[2026-12-26 01:27:45.094] audio state -> Idle (上海动感101 FM101.7)
+[2026-12-26 01:27:55.018] RRLandscape dealloc
+[2026-12-26 01:27:55.048] artwork station cover ready uuid=seed-http-smoothjazz
+[2026-12-26 01:27:55.049] audio state -> Buffering (101 Smooth Jazz)
+[2026-12-26 01:27:55.658] switch_prof detach=0.0ms item=606.6ms kvo=0.1ms replace=1.8ms play=0.1ms
+[2026-12-26 01:27:55.725] AVPlayerItem failed: 无法完成操作
+[2026-12-26 01:27:55.732] audio state -> Reconnecting (101 Smooth Jazz)
+[2026-12-26 01:27:55.734] scheduling reconnect 1/3 in 1.5s
+[2026-12-26 01:27:57.238] switch_prof detach=0.0ms item=4.6ms kvo=0.1ms replace=1.4ms play=0.0ms
+[2026-12-26 01:28:03.728] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-26 01:28:05.018] ARTWORK query iTunes for "Chris Standring - Steven" (station=seed-http-smoothjazz)
+[2026-12-26 01:28:05.368] ARTWORK hit iTunes artwork=https://is1-ssl.mzstatic.com/image/thumb/Music/b9/54/3d/mzi.wwpicnhr.tif/300x300bb.jpg
+[2026-12-26 01:28:05.377] ARTWORK resolved title="Chris Standring - Steven" px=240 via static TLS
+[2026-12-26 01:28:05.378] artwork album cover active title="Chris Standring - Steven" url=https://is1-ssl.mzstatic.com/image/thumb/Music/b9/54/3d/mzi.wwpicnhr.tif/300x300bb.jpg
+[2026-12-26 01:28:05.669] artwork station cover ready uuid=seed-http-npr
+[2026-12-26 01:28:05.676] audio state -> Buffering (NPR 24H News)
+[2026-12-26 01:28:05.685] switch_prof detach=0.2ms item=10.5ms kvo=0.1ms replace=4.2ms play=0.1ms
+[2026-12-26 01:28:06.067] SOAK switch=1/20 main=19.10ms rss=43.81MB station=NPR 24H News
+[2026-12-26 01:28:06.080] artwork station cover ready uuid=seed-http-radioparadise
+[2026-12-26 01:28:06.100] switch_prof detach=0.2ms item=15.0ms kvo=0.1ms replace=3.1ms play=0.0ms
+[2026-12-26 01:28:06.464] artwork station cover ready uuid=seed-http-yourclassical
+[2026-12-26 01:28:06.500] switch_prof detach=0.2ms item=15.3ms kvo=0.1ms replace=4.2ms play=0.0ms
+[2026-12-26 01:28:06.868] artwork station cover ready uuid=seed-http-radio24
+[2026-12-26 01:28:06.882] switch_prof detach=0.2ms item=10.0ms kvo=0.1ms replace=6.1ms play=0.0ms
+[2026-12-26 01:28:07.264] switch_prof detach=0.3ms item=3.2ms kvo=0.1ms replace=4.1ms play=0.0ms
+[2026-12-26 01:28:07.637] SOAK switch=5/20 main=8.71ms rss=44.58MB station=Replay News 中文新闻
+[2026-12-26 01:28:07.650] artwork station cover ready uuid=seed-https-classicvinyl
+[2026-12-26 01:28:07.668] switch_prof detach=0.2ms item=16.0ms kvo=0.1ms replace=7.0ms play=0.0ms
+[2026-12-26 01:28:08.050] artwork station cover ready uuid=seed-https-fm891
+[2026-12-26 01:28:08.068] switch_prof detach=0.2ms item=13.7ms kvo=0.1ms replace=4.1ms play=0.0ms
+[2026-12-26 01:28:08.465] artwork station cover ready uuid=seed-hls-cnr1
+[2026-12-26 01:28:08.492] switch_prof detach=0.2ms item=14.5ms kvo=0.1ms replace=3.2ms play=0.0ms
+[2026-12-26 01:28:08.866] artwork station cover ready uuid=seed-hls-cnr3
+[2026-12-26 01:28:08.878] switch_prof detach=0.2ms item=14.5ms kvo=0.1ms replace=4.2ms play=0.0ms
+[2026-12-26 01:28:09.274] artwork station cover ready uuid=seed-hls-cctv13
+[2026-12-26 01:28:09.299] switch_prof detach=0.2ms item=22.0ms kvo=0.1ms replace=3.2ms play=0.0ms
+[2026-12-26 01:28:09.676] SOAK switch=10/20 main=31.41ms rss=46.06MB station=CCTV-13 新闻伴音
+[2026-12-26 01:28:09.680] artwork station cover ready uuid=seed-hls-ximalaya-oldies
+[2026-12-26 01:28:09.702] switch_prof detach=0.2ms item=7.5ms kvo=0.1ms replace=3.1ms play=0.0ms
+[2026-12-26 01:28:10.076] artwork station cover ready uuid=cn-0012-httpslhttpqtfmcn
+[2026-12-26 01:28:10.096] switch_prof detach=0.2ms item=11.4ms kvo=0.1ms replace=4.2ms play=0.0ms
+[2026-12-26 01:28:10.474] artwork station cover ready uuid=cn-0014-httpngcdn001cnrc
+[2026-12-26 01:28:10.493] switch_prof detach=0.2ms item=12.5ms kvo=0.1ms replace=3.3ms play=0.0ms
+[2026-12-26 01:28:10.864] artwork station cover ready uuid=cn-0016-httpssatellitepu
+[2026-12-26 01:28:10.874] switch_prof detach=0.2ms item=8.1ms kvo=0.1ms replace=4.5ms play=0.0ms
+[2026-12-26 01:28:11.277] switch_prof detach=0.3ms item=3.9ms kvo=0.1ms replace=3.1ms play=0.0ms
+[2026-12-26 01:28:11.642] SOAK switch=15/20 main=8.41ms rss=46.53MB station=怀集音乐之声(AAC)
+[2026-12-26 01:28:11.656] artwork station cover ready uuid=cn-0018-httpskcricnhyhqm
+[2026-12-26 01:28:11.675] switch_prof detach=0.2ms item=14.6ms kvo=0.1ms replace=4.3ms play=0.0ms
+[2026-12-26 01:28:12.052] switch_prof detach=0.3ms item=3.3ms kvo=0.1ms replace=5.1ms play=0.0ms
+[2026-12-26 01:28:12.433] artwork station cover ready uuid=cn-0020-httpsbrtvradioli
+[2026-12-26 01:28:12.450] switch_prof detach=0.2ms item=12.7ms kvo=0.1ms replace=4.4ms play=0.0ms
+[2026-12-26 01:28:12.829] artwork station cover ready uuid=cn-0021-httplivexmcdncom
+[2026-12-26 01:28:12.845] switch_prof detach=0.3ms item=12.1ms kvo=0.1ms replace=4.5ms play=0.0ms
+[2026-12-26 01:28:13.269] switch_prof detach=0.3ms item=4.4ms kvo=0.1ms replace=3.3ms play=0.0ms
+[2026-12-26 01:28:13.635] SOAK switch=20/20 main=9.24ms rss=47.21MB station=上海动感101 FM101.7
+[2026-12-26 01:28:13.648] audio state -> Idle (上海动感101 FM101.7)
+[2026-12-26 01:28:13.651] PASS soak_20_avg_switch_under_25ms avg=20.03ms max=31.41ms
+[2026-12-26 01:28:13.652] PASS soak_20_peak_rss_under_55mb peak=47.21MB
+[2026-12-26 01:28:13.653] PASS soak_20_no_monotonic_leak rss5=44.58MB rss20=47.21MB delta=2.64MB
+[2026-12-26 01:28:13.655] autotest preferences restored
+[2026-12-26 01:28:13.656] === SUMMARY ===
+[2026-12-26 01:28:13.657] summary: checks=77 failures=0 rss=47.21MB
+[2026-12-26 01:28:13.658] autotest: DONE

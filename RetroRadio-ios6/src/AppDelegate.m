@@ -6,6 +6,7 @@
 #import "RRStationStore.h"
 #import "RRImageCache.h"
 #import "RRMainTabBarController.h"
+#import "RRLandscapeRadioViewController.h"
 
 #ifdef ENABLE_AUTOTEST
 #import "RRAutotestRunner.h"
@@ -50,6 +51,16 @@
 #endif
 
 	return YES;
+}
+
+
+- (NSUInteger)application:(UIApplication *)application supportedInterfaceOrientationsForWindow:(UIWindow *)window {
+	(void)application; (void)window;
+	// Strict iOS 6 orientation isolation: landscape ONLY while RRLandscapeRadioViewController is presented.
+	if ([RRLandscapeRadioViewController isLandscapeActive]) {
+		return UIInterfaceOrientationMaskLandscape;
+	}
+	return UIInterfaceOrientationMaskPortrait;
 }
 
 - (void)remoteControlReceivedWithEvent:(UIEvent *)event {

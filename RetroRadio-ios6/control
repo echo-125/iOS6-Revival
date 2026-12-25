@@ -1,8 +1,8 @@
 Package: com.example.retroradio
 Name: RetroRadio
-Version: 1.0.0
+Version: 1.1.0
 Architecture: iphoneos-arm
-Description: Native iOS 6 skeuomorphic internet radio with ICY metadata and modern TLS relay.
+Description: Native iOS 6 skeuomorphic internet radio with 4-skin landscape receiver, ICY metadata and modern TLS relay.
 Maintainer: RetroRadio Team
 Author: RetroRadio Team
 Section: Multimedia

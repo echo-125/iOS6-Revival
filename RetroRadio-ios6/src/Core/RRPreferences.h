@@ -11,6 +11,7 @@ extern NSString *const RRCachesDir;
 @property (nonatomic, copy)   NSString *chineseCategory;
 @property (nonatomic, assign) BOOL autoSelectFastestNode;
 @property (nonatomic, assign) NSInteger sleepTimerMinutes;
+@property (nonatomic, assign) NSInteger landscapeSkinStyle; // 0=Marantz 1=WalnutTube 2=Braun 3=Shortwave
 
 + (instancetype)sharedPreferences;
 - (void)loadFromDisk;

@@ -1161,4 +1161,51 @@ static void RRDrawRadialGradient(CGContextRef ctx, CGPoint center, CGFloat r1, C
     });
     return sImg;
 }
+
++ (UIImage *)fullscreenExpandBadgeImage {
+    CGSize sz = CGSizeMake(20.0, 20.0);
+    UIGraphicsBeginImageContextWithOptions(sz, NO, 2.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    CGRect r = CGRectMake(0.5, 0.5, sz.width - 1.0, sz.height - 1.0);
+    RRAddRoundedRect(ctx, r, 4.0);
+    CGContextSetRGBFillColor(ctx, 0.045, 0.040, 0.032, 0.72);
+    CGContextFillPath(ctx);
+    RRAddRoundedRect(ctx, r, 4.0);
+    CGContextSetRGBStrokeColor(ctx, 0.92, 0.80, 0.58, 0.62);
+    CGContextSetLineWidth(ctx, 0.8);
+    CGContextStrokePath(ctx);
+
+    // four diagonal outward arrows (expand to full-screen)
+    CGContextSetLineCap(ctx, kCGLineCapRound);
+    CGContextSetLineJoin(ctx, kCGLineJoinRound);
+    for (int pass = 0; pass < 2; pass++) {
+        CGContextSetRGBStrokeColor(ctx,
+            pass == 0 ? 1.0 : 1.0,
+            pass == 0 ? 0.82 : 0.92,
+            pass == 0 ? 0.50 : 0.72,
+            pass == 0 ? 0.24 : 0.98);
+        CGContextSetLineWidth(ctx, pass == 0 ? 3.2 : 1.45);
+        // TL
+        CGContextMoveToPoint(ctx, 6.4, 6.4); CGContextAddLineToPoint(ctx, 3.2, 3.2);
+        CGContextMoveToPoint(ctx, 3.2, 3.2); CGContextAddLineToPoint(ctx, 5.9, 3.2);
+        CGContextMoveToPoint(ctx, 3.2, 3.2); CGContextAddLineToPoint(ctx, 3.2, 5.9);
+        // TR
+        CGContextMoveToPoint(ctx, 13.6, 6.4); CGContextAddLineToPoint(ctx, 16.8, 3.2);
+        CGContextMoveToPoint(ctx, 16.8, 3.2); CGContextAddLineToPoint(ctx, 14.1, 3.2);
+        CGContextMoveToPoint(ctx, 16.8, 3.2); CGContextAddLineToPoint(ctx, 16.8, 5.9);
+        // BL
+        CGContextMoveToPoint(ctx, 6.4, 13.6); CGContextAddLineToPoint(ctx, 3.2, 16.8);
+        CGContextMoveToPoint(ctx, 3.2, 16.8); CGContextAddLineToPoint(ctx, 5.9, 16.8);
+        CGContextMoveToPoint(ctx, 3.2, 16.8); CGContextAddLineToPoint(ctx, 3.2, 14.1);
+        // BR
+        CGContextMoveToPoint(ctx, 13.6, 13.6); CGContextAddLineToPoint(ctx, 16.8, 16.8);
+        CGContextMoveToPoint(ctx, 16.8, 16.8); CGContextAddLineToPoint(ctx, 14.1, 16.8);
+        CGContextMoveToPoint(ctx, 16.8, 16.8); CGContextAddLineToPoint(ctx, 16.8, 14.1);
+        CGContextStrokePath(ctx);
+    }
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return img;
+}
+
 @end

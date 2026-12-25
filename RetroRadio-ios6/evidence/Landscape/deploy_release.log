@@ -1,0 +1,27 @@
+=== Deploying com.example.retroradio_1.1.0_iphoneos-arm.deb to 192.168.1.101 ===
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+(Reading database ... 2413 files and directories currently installed.)
+Preparing to unpack .../mobile/retroradio_deploy.deb ...
+Unpacking com.example.retroradio (1.1.0) over (1.1.0) ...
+Setting up com.example.retroradio (1.1.0) ...
+--- dpkg ---
+ii  com.example.retroradio              1.1.0           iphoneos-arm Native iOS 6 skeuomorphic internet radio with 4-skin landscape receiver, ICY metadata and modern TLS relay.
+--- symlink & bundle ---
+lrwxr-xr-x 1 root admin 37 Dec 26 01:30 /Applications/RetroRadio.app -> /var/mobile/LegacyApps/RetroRadio.app
+total 4192
+drwxr-xr-x 2 mobile mobile     374 Dec 26 01:30 .
+drwxr-xr-x 7 mobile mobile     238 Dec 25 06:42 ..
+-rw-r--r-- 1 mobile mobile    1637 Dec 25 06:51 Icon-Small.png
+-rw-r--r-- 1 mobile mobile    4828 Dec 25 06:51 Icon-Small@2x.png
+-rw-r--r-- 1 mobile mobile    4733 Dec 25 06:51 Icon.png
+-rw-r--r-- 1 mobile mobile   12885 Dec 25 06:51 Icon@2x.png
+-rw-r--r-- 1 mobile mobile    1948 Dec 26 00:39 Info.plist
+-rwxr-xr-x 1 mobile mobile 3830192 Dec 26 01:30 RetroRadio
+-rw-r--r-- 1 mobile mobile  189475 Dec 25 06:48 ca-bundle.crt
+-rw-r--r-- 1 mobile mobile  169445 Dec 25 19:43 chinese_catalog.json
+-rw-r--r-- 1 mobile mobile   49911 Dec 25 19:43 seed_stations.json
+--- disk ---
+Filesystem     1K-blocks    Used Available Use% Mounted on
+/dev/disk0s1s1   1222796 1176588     33984  98% /
+/dev/disk0s1s2   6518644 3347152   3171492  52% /private/var

@@ -1,0 +1,134 @@
+=== Running autotest mode=suite=all (timeout=520s) ===
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  [19s] [2026-12-26 01:24:58.195] IMG disk-hit hit=208 decoded=0 failed=0 httpsDecoded=0 ico=0 https://www.yourclassical.org/apple-touch-icon.png
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  [34s] [2026-12-26 01:24:58.195] IMG disk-hit hit=208 decoded=0 failed=0 httpsDecoded=0 ico=0 https://www.yourclassical.org/apple-touch-icon.png
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  [48s] [2026-12-26 01:25:24.065] relay status=200 ct=audio/mpeg metaint=8192
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  [66s] [2026-12-26 01:25:43.242] PASS lnk_tls_enabled OpenSSL+libcurl static
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  [81s] [2026-12-26 01:25:58.984] relay status=200 ct=audio/mpeg metaint=16000
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  [99s] [2026-12-26 01:26:15.755] switch_prof detach=0.0ms item=138.2ms kvo=0.1ms replace=2.6ms play=0.0ms
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  [113s] [2026-12-26 01:26:31.100] PASS now_playing_playing_state state=Playing led=green icon=pause
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  [146s] [2026-12-26 01:27:02.976] PASS landscape_bounds_and_chassis_ratio view={{0, 0}, {480, 320}} chassis={{8, 28}, {464, 286}} ratio=0.8640 statusHidden=1 top={{0, 0}, {480, 26}} overlap=no overflow=0 shadow=0
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  [160s] [2026-12-26 01:27:16.498] IMG decoded fmt=2 px=80 hit=992 decoded=12 failed=0 httpsDecoded=10 ico=1 host=pic.qtfm.cn
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  [195s] [2026-12-26 01:27:45.094] audio state -> Idle (上海动感101 FM101.7)
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  [210s] [2026-12-26 01:28:09.299] switch_prof detach=0.2ms item=22.0ms kvo=0.1ms replace=3.2ms play=0.0ms
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  pulled screenshot: .theos/test_full9/screenshots/retroradio_shot_01_discover.png
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  pulled screenshot: .theos/test_full9/screenshots/retroradio_shot_02_favorites.png
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  pulled screenshot: .theos/test_full9/screenshots/retroradio_shot_03_search.png
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  pulled screenshot: .theos/test_full9/screenshots/retroradio_shot_04_settings.png
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  pulled screenshot: .theos/test_full9/screenshots/retroradio_shot_05_discover_mini.png
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  pulled screenshot: .theos/test_full9/screenshots/retroradio_shot_06_nowplaying.png
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  pulled screenshot: .theos/test_full9/screenshots/retroradio_shot_06b_nowplaying_cover.png
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  pulled screenshot: .theos/test_full9/screenshots/retroradio_shot_06c_loading.png
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  pulled screenshot: .theos/test_full9/screenshots/retroradio_shot_07_nodes.png
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  pulled screenshot: .theos/test_full9/screenshots/retroradio_shot_08_chinese.png
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  pulled screenshot: .theos/test_full9/screenshots/retroradio_shot_land_01_marantz.png
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  pulled screenshot: .theos/test_full9/screenshots/retroradio_shot_land_02_walnut.png
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  pulled screenshot: .theos/test_full9/screenshots/retroradio_shot_land_03_braun.png
+Warning: Permanently added '192.168.1.101' (RSA) to the list of known hosts.
+  pulled screenshot: .theos/test_full9/screenshots/retroradio_shot_land_04_shortwave.png
+--- autotest.log summary ---
+[2026-12-26 01:26:10.661] PASS shot_03_search retroradio_shot_03_search.png
+[2026-12-26 01:26:11.236] PASS settings_verified_only_on switch=ON pref=YES
+[2026-12-26 01:26:11.422] PASS shot_04_settings retroradio_shot_04_settings.png
+[2026-12-26 01:26:15.297] PASS shot_07_node_probe retroradio_shot_07_nodes.png
+[2026-12-26 01:26:15.298] PASS node_probe_rows_ready rows=4
+[2026-12-26 01:26:27.954] PASS image_cache_https_decoded hit=832 decoded=3 failed=0 httpsDecoded=3 ico=0 stationArt=yes albumArt=yes
+[2026-12-26 01:26:27.955] PASS icy_album_artwork_resolved icy=yes resolved=YES degraded=no attempts=3 successes=3 failures=0 source=ALBUM ART infoArtwork=yes uuidMatch=yes title=Chris Standring - Steven
+[2026-12-26 01:26:27.958] PASS mini_bar_visible_and_docked mini={{0, 385}, {320, 46}} tab={{0, 431}, {320, 49}}
+[2026-12-26 01:26:27.960] PASS discover_bottom_inset_avoids_mini insetBottom=46.0
+[2026-12-26 01:26:28.151] PASS shot_05_discover_mini retroradio_shot_05_discover_mini.png
+[2026-12-26 01:26:28.153] PASS playing_green_led_pause_icon engine=Playing miniLED=green miniPause=pause cellLED=green
+[2026-12-26 01:26:28.881] PASS shot_08_chinese_catalog retroradio_shot_08_chinese.png
+[2026-12-26 01:26:28.883] PASS chinese_catalog_rows rows=441
+[2026-12-26 01:26:29.613] PASS sleep_timer_set rem=900s
+[2026-12-26 01:26:30.746] PASS now_playing_bounds {{0, 0}, {320, 480}}
+[2026-12-26 01:26:31.093] PASS shot_06_nowplaying retroradio_shot_06_nowplaying.png
+[2026-12-26 01:26:31.094] PASS tuner_dial_interactive needle+pan area
+[2026-12-26 01:26:31.094] PASS signal_level_bars_5 bars=5
+[2026-12-26 01:26:31.098] PASS meter_bars_strictly_inside_bezel bezel={{0, 0}, {72, 12}} clips=1 barsInside=5
+[2026-12-26 01:26:31.099] PASS now_playing_layout_bounds cab={{24, 12}, {272, 160}} deck={{0, 244}, {320, 172}} needle={{45, 110}, {14, 30}} navFav=收藏 deckFav=absent layers=front+back ok
+[2026-12-26 01:26:31.100] PASS now_playing_playing_state state=Playing led=green icon=pause
+[2026-12-26 01:26:33.907] PASS stream_telemetry_throughput_live rate=35.3KB/s bufferBar=160.0px rxPulse=86->108 energy=0.347..0.611 bars=2.94..4.70
+[2026-12-26 01:26:35.141] PASS shot_06b_nowplaying_cover retroradio_shot_06b_nowplaying_cover.png
+[2026-12-26 01:26:36.058] PASS now_playing_3d_flip_cover back=visible inNP={{24, 76}, {272, 160}} overflow=0 shadow=0 labelsOK=yes source=ALBUM ART backToFront=ok displayLinkPausedOnBack=yes resumed=yes
+[2026-12-26 01:26:36.670] PASS paused_gray_led_play_icon state=Paused miniLED=gray miniIcon=play npLED=gray npIcon=play
+[2026-12-26 01:26:36.880] PASS audio_meter_reacts_and_pauses energy=0.347..0.611 bars=2.94..4.70 pausedDL=paused pausedBars=0.00 resumedDL=running
+[2026-12-26 01:26:37.712] PASS loading_state_ui_verified state=Buffering stage=正在建立连接… miniSpin=yes npSpin=yes cellSpin=yes shot=yes
+[2026-12-26 01:26:47.551] PASS sleep_timer_cleared 0s
+[2026-12-26 01:26:47.591] PASS imgcache_clear_recreates_dir /var/mobile/Library/Caches/RetroRadio/favicons
+[2026-12-26 01:26:47.605] PASS ui_rss_under_55mb 40.77MB
+[2026-12-26 01:27:02.974] PASS portrait_corner_fullscreen_and_body_flip btn=36x36 icon=20x20 bodyFlip=yes backFlip=yes presented=yes statusHidden=1
+[2026-12-26 01:27:02.976] PASS landscape_bounds_and_chassis_ratio view={{0, 0}, {480, 320}} chassis={{8, 28}, {464, 286}} ratio=0.8640 statusHidden=1 top={{0, 0}, {480, 26}} overlap=no overflow=0 shadow=0
+[2026-12-26 01:27:29.056] PASS landscape_all_4_skins_switch_and_memory render=4/4 pref=ok cache1=yes vu=-6.5..6.9 meter=0.484..0.701 m1=yes lcd=yes rx=1.00/yes shots=4/4 walnutCover=yes src=ALBUM ART lcdText=88.10->94.06
+[2026-12-26 01:27:43.059] PASS landscape_20switch_soak_peak_rss_under_55mb peak=49.56MB during=48.14MB avg=10.61ms max=28.18ms
+[2026-12-26 01:27:44.707] PASS landscape_dismiss_restores_portrait dismissed=yes statusRestored=yes orientLock=yes cache=0 dlActive=no rss=48.14->46.27MB drop=1.88MB orientation=1
+[2026-12-26 01:28:13.651] PASS soak_20_avg_switch_under_25ms avg=20.03ms max=31.41ms
+[2026-12-26 01:28:13.652] PASS soak_20_peak_rss_under_55mb peak=47.21MB
+[2026-12-26 01:28:13.653] PASS soak_20_no_monotonic_leak rss5=44.58MB rss20=47.21MB delta=2.64MB
+[2026-12-26 01:28:13.656] === SUMMARY ===
+[2026-12-26 01:28:13.658] autotest: DONE
+=== CrashReporter diff (before -> after) ===
+NO new RetroRadio crashes.
+=== AUTOTEST PASSED (suite=all) ===

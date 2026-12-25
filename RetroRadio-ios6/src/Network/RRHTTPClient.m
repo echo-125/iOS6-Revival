@@ -6,7 +6,7 @@
 #endif
 
 // Conventional mobile Safari-style UA + app token (favicon/CDN friendly).
-static NSString *const kRRHTTPUserAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 6_1_3 like Mac OS X) AppleWebKit/536.26 (KHTML, like Gecko) Version/6.0 Mobile/10B329 Safari/8536.25 RetroRadio/1.0";
+static NSString *const kRRHTTPUserAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 6_1_3 like Mac OS X) AppleWebKit/536.26 (KHTML, like Gecko) Version/6.0 Mobile/10B329 Safari/8536.25 RetroRadio/1.1";
 
 @interface RRHTTPClient () {
 #ifdef RR_ENABLE_LNK

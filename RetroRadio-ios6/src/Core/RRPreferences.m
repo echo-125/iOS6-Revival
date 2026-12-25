@@ -26,6 +26,7 @@ static NSString *const kRRPrefsFilename = @"preferences.plist";
         _chineseCategory = @"全部";
         _autoSelectFastestNode = NO;
         _sleepTimerMinutes = 0;
+        _landscapeSkinStyle = 0;
     }
     return self;
 }
@@ -51,6 +52,10 @@ static NSString *const kRRPrefsFilename = @"preferences.plist";
         self.chineseCategory = dict[@"chineseCategory"];
     }
     if (dict[@"autoSelectFastestNode"] != nil) self.autoSelectFastestNode = [dict[@"autoSelectFastestNode"] boolValue];
+    if (dict[@"landscapeSkinStyle"] != nil) {
+        NSInteger st = [dict[@"landscapeSkinStyle"] integerValue];
+        self.landscapeSkinStyle = MAX(0, MIN(3, st));
+    }
 }
 
 - (void)saveToDisk {
@@ -62,7 +67,8 @@ static NSString *const kRRPrefsFilename = @"preferences.plist";
         @"customM3UURL": self.customM3UURL ?: @"",
         @"sleepTimerMinutes": @(self.sleepTimerMinutes),
         @"chineseCategory": self.chineseCategory ?: @"全部",
-        @"autoSelectFastestNode": @(self.autoSelectFastestNode)
+        @"autoSelectFastestNode": @(self.autoSelectFastestNode),
+        @"landscapeSkinStyle": @(self.landscapeSkinStyle)
     };
     [dict writeToFile:[self prefsPath] atomically:YES];
 }

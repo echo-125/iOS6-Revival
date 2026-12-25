@@ -29,6 +29,7 @@
 + (UIImage *)retroVinylArtworkOfSize:(CGFloat)size;        // default vinyl sleeve artwork
 + (UIImage *)coverGlassOverlayOfSize:(CGFloat)size;        // rounded 5pt cover glass reflection
 + (UIImage *)flipHintBadgeLit:(BOOL)lit;                   // 3D flip hint corner badge
++ (UIImage *)fullscreenExpandBadgeImage;                   // 20x20 landscape expand corner badge
 + (UIImage *)rxPulseLedImage;                              // RX data-flow pulse LED bead
 + (UIImage *)dialWarmGlowOverlayOfSize:(CGSize)size;      // 244x54 tungsten warm-up overlay
 + (UIImage *)brushedCapsuleButtonHighlighted:(BOOL)highlighted size:(CGSize)size;

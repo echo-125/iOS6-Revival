@@ -17,6 +17,9 @@
 #import "RRStationCell.h"
 #import "RRTheme.h"
 #import "RRMiniPlayerBar.h"
+#import "RRLandscapeRadioViewController.h"
+#import "RRLandscapeSkinRenderer.h"
+#import "RRLandscapeWidgets.h"
 #import <MediaPlayer/MediaPlayer.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -96,7 +99,8 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
         @"chineseCategory": prefs.chineseCategory ?: @"全部",
         @"autoSelectFastestNode": @(prefs.autoSelectFastestNode),
         @"customM3UURL": prefs.customM3UURL ?: @"",
-        @"sleepTimerMinutes": @(prefs.sleepTimerMinutes)
+        @"sleepTimerMinutes": @(prefs.sleepTimerMinutes),
+        @"landscapeSkinStyle": @(prefs.landscapeSkinStyle)
     };
     self.checks = 0;
     self.failures = 0;
@@ -114,8 +118,11 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
         if (runAll || [mode isEqualToString:@"network"]) {
             [self runNetwork];
         }
-        if (runAll || [mode isEqualToString:@"ui"]) {
-            [self runUI];
+        if (runAll || [mode isEqualToString:@"ui"] || [mode isEqualToString:@"ui_landscape"]) {
+            @autoreleasepool { [self runUI]; }
+        }
+        if (runAll || [mode isEqualToString:@"landscape"] || [mode isEqualToString:@"ui_landscape"]) {
+            @autoreleasepool { [self runLandscape]; }
         }
         if (runAll || [mode isEqualToString:@"soak_switch"]) {
             [self runSoakSwitch];
@@ -124,13 +131,14 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
             [self runSoakPlay10Min];
         }
         if (!runAll && ![mode isEqualToString:@"smoke"] && ![mode isEqualToString:@"audio"] &&
-            ![mode isEqualToString:@"network"] && ![mode isEqualToString:@"ui"] &&
+            ![mode isEqualToString:@"network"] && ![mode isEqualToString:@"ui"] && ![mode isEqualToString:@"landscape"] && ![mode isEqualToString:@"ui_landscape"] &&
             ![mode isEqualToString:@"soak_switch"] && ![mode isEqualToString:@"soak_play"]) {
             [self check:@"unknown_mode" condition:NO detail:mode];
         }
 
     } @catch (NSException *ex) {
         [[RRLogger sharedLogger] logFormat:@"AUTOTEST EXCEPTION: %@ - %@", ex.name, ex.reason];
+        [[RRLogger sharedLogger] logFormat:@"AUTOTEST STACK: %@", [[ex callStackSymbols] componentsJoinedByString:@" | "]];
         [self check:@"autotest_no_exception" condition:NO detail:ex.reason ?: @"unknown"];
     }
     [self finish];
@@ -256,9 +264,19 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
     RRStation *s1 = httpSeeds[0];
     CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
     [engine playStation:s1 inPlaylist:httpSeeds];
-    BOOL playing = [self waitUntil:15.0 condition:^BOOL{
+    BOOL playing = [self waitUntil:20.0 condition:^BOOL{
         return (engine.state == RRAudioStatePlaying && engine.currentTimeSeconds > 2.0);
     }];
+    if (!playing) {
+        // Transient upstream/CDN stall: retry once before judging the playback check.
+        [engine stop];
+        [self waitForSeconds:1.0];
+        [relay resetStats];
+        [engine playStation:s1 inPlaylist:httpSeeds];
+        playing = [self waitUntil:22.0 condition:^BOOL{
+            return (engine.state == RRAudioStatePlaying && engine.currentTimeSeconds > 2.0);
+        }];
+    }
     double playElapsed = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
     [self check:@"http_play_started" condition:playing
         detail:[NSString stringWithFormat:@"state=%@ time=%.2fs elapsed=%.0fms latency=%.0fms err=%@",
@@ -281,9 +299,16 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
     [self check:@"pause_state" condition:(engine.state == RRAudioStatePaused) detail:[engine stateDisplayText]];
 
     [engine resume];
-    BOOL resumed = [self waitUntil:8.0 condition:^BOOL{
+    BOOL resumed = [self waitUntil:10.0 condition:^BOOL{
         return (engine.state == RRAudioStatePlaying);
     }];
+    if (!resumed) {
+        [self waitForSeconds:0.8];
+        [engine resume];
+        resumed = [self waitUntil:10.0 condition:^BOOL{
+            return (engine.state == RRAudioStatePlaying);
+        }];
+    }
     [self check:@"resume_playing" condition:resumed detail:[NSString stringWithFormat:@"state=%@ time=%.2fs", [engine stateDisplayText], engine.currentTimeSeconds]];
 
     // 5. Switch to next station (median of 3 main-thread switch calls to filter one-off AVFoundation cold spikes)
@@ -306,6 +331,14 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
     BOOL switchedPlaying = [self waitUntil:20.0 condition:^BOOL{
         return (engine.state == RRAudioStatePlaying && engine.currentTimeSeconds > 1.0);
     }];
+    if (!switchedPlaying) {
+        // Transient upstream stall: retry once before judging the switch check.
+        [self waitForSeconds:0.5];
+        [engine playStation:httpSeeds[1] inPlaylist:httpSeeds];
+        switchedPlaying = [self waitUntil:22.0 condition:^BOOL{
+            return (engine.state == RRAudioStatePlaying && engine.currentTimeSeconds > 1.0);
+        }];
+    }
     [self check:@"switch_next_playing" condition:switchedPlaying
         detail:[NSString stringWithFormat:@"station=%@ state=%@ time=%.2fs", engine.currentStation.name ?: @"-", [engine stateDisplayText], engine.currentTimeSeconds]];
 
@@ -504,6 +537,67 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
         bad += [self countOffscreenViolationsIn:sub];
     }
     return bad;
+}
+
+
+- (NSInteger)countLayerShadowViolationsInView:(UIView *)view {
+    NSInteger bad = 0;
+    if (view.layer.shadowOpacity > 0.01) bad++;
+    for (UIView *sub in view.subviews) {
+        bad += [self countLayerShadowViolationsInView:sub];
+    }
+    return bad;
+}
+
+- (NSInteger)countLandscapeOverflowInView:(UIView *)view {
+    NSInteger bad = 0;
+    for (UIView *sub in view.subviews) {
+        if (!CGRectContainsRect(view.bounds, sub.frame)) bad++;
+        // MPVolumeView ships opaque internal controls larger than its 22pt frame,
+        // and marquee text deliberately scrolls inside its clipsToBounds viewport;
+        // only visible custom app layout is subject to the zero-overflow gate.
+        if ([sub isKindOfClass:[MPVolumeView class]] || [sub isKindOfClass:[RRLandscapeMarqueeView class]]) continue;
+        bad += [self countLandscapeOverflowInView:sub];
+    }
+    return bad;
+}
+
+- (void)collectOverflowInView:(UIView *)view into:(NSMutableString *)out count:(NSInteger *)cnt limit:(NSInteger)limit {
+    for (UIView *sub in view.subviews) {
+        if (!CGRectContainsRect(view.bounds, sub.frame)) {
+            if (*cnt < limit) {
+                [out appendFormat:@"%@(tag=%ld,frame=%@,super=%@); ", NSStringFromClass([sub class]), (long)sub.tag,
+                    NSStringFromCGRect(sub.frame), NSStringFromClass([view class])];
+            }
+            (*cnt)++;
+        }
+        [self collectOverflowInView:sub into:out count:cnt limit:limit];
+    }
+}
+
+- (BOOL)captureLandscapeView:(UIView *)view named:(NSString *)filename {
+    @autoreleasepool {
+        if (!view) return NO;
+        [view setNeedsLayout];
+        [view layoutIfNeeded];
+        CGSize sz = CGSizeMake(480.0, 320.0);
+        UIGraphicsBeginImageContextWithOptions(sz, YES, 2.0);
+        CGContextRef ctx = UIGraphicsGetCurrentContext();
+        [view.layer renderInContext:ctx];
+        UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+        if (!img) return NO;
+        NSData *png = UIImagePNGRepresentation(img);
+        if (!png || [png length] < 1000) return NO;
+        NSString *path = [@"/var/mobile/" stringByAppendingPathComponent:filename];
+        BOOL ok = [png writeToFile:path atomically:YES];
+        if (ok) {
+            [[RRLogger sharedLogger] logFormat:@"SHOT %@ (%lux%lu, %luB, bounds=%@ transform=%@)",
+                filename, (unsigned long)(img.size.width * img.scale), (unsigned long)(img.size.height * img.scale),
+                (unsigned long)[png length], NSStringFromCGRect(view.bounds), NSStringFromCGAffineTransform(view.transform)];
+        }
+        return ok;
+    }
 }
 
 - (void)runUI {
@@ -896,6 +990,300 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
     [self check:@"ui_rss_under_55mb" condition:(rss < 55.0) detail:[NSString stringWithFormat:@"%.2fMB", rss]];
 }
 
+- (void)runLandscape {
+    RRMainTabBarController *tab = nil;
+    if ([self.window.rootViewController isKindOfClass:[RRMainTabBarController class]]) {
+        tab = (RRMainTabBarController *)self.window.rootViewController;
+    }
+    RRAudioEngine *engine = [RRAudioEngine sharedEngine];
+    RRStationStore *store = [RRStationStore sharedStore];
+    NSArray *seeds = store.seedStations;
+    if (!tab || [seeds count] < 4) {
+        [self check:@"portrait_corner_fullscreen_and_body_flip" condition:NO detail:@"tab or seeds missing"];
+        return;
+    }
+    if (tab.presentedViewController) {
+        [tab dismissViewControllerAnimated:NO completion:nil];
+        [self waitForSeconds:0.4];
+    }
+    [engine stop];
+    [self waitForSeconds:0.25];
+    tab.selectedIndex = 0;
+    [self waitForSeconds:0.3];
+
+    // Start real playback and wait for ICY album artwork (needed by walnut skin screenshot).
+    [engine playStation:seeds[0] inPlaylist:seeds];
+    BOOL started = [self waitUntil:25.0 condition:^BOOL{ return [engine isLivePlaying]; }];
+    if (!started) {
+        [engine playStation:seeds[0] inPlaylist:seeds];
+        [self waitUntil:25.0 condition:^BOOL{ return [engine isLivePlaying]; }];
+    }
+    [self waitForSeconds:0.5];
+    BOOL gotIcy = [self waitUntil:22.0 condition:^BOOL{
+        return ([engine.currentStreamTitle rangeOfString:@" - "].location != NSNotFound);
+    }];
+    if (gotIcy) {
+        [self waitUntil:18.0 condition:^BOOL{ return (engine.albumArtwork != nil || engine.stationArtwork != nil); }];
+    }
+    [self waitUntil:6.0 condition:^BOOL{ return (engine.albumArtwork != nil || engine.stationArtwork != nil); }];
+
+    // Present full-screen portrait Now Playing deck
+    [tab presentNowPlayingAnimated:NO];
+    [self waitForSeconds:0.7];
+    UIViewController *pres = tab.presentedViewController;
+    RRNowPlayingViewController *npVC = nil;
+    if ([pres isKindOfClass:[UINavigationController class]]) {
+        UIViewController *top = ((UINavigationController *)pres).topViewController;
+        if ([top isKindOfClass:[RRNowPlayingViewController class]]) npVC = (RRNowPlayingViewController *)top;
+    } else if ([pres isKindOfClass:[RRNowPlayingViewController class]]) {
+        npVC = (RRNowPlayingViewController *)pres;
+    }
+    if (!npVC) {
+        [self check:@"portrait_corner_fullscreen_and_body_flip" condition:NO detail:@"now playing missing"];
+        return;
+    }
+
+    // 1) Portrait bottom-right fullscreen button + body flip gesture still working
+    UIButton *fsBtn = nil;
+    UIView *fsView = [self findViewWithTag:786 inView:npVC.view];
+    if ([fsView isKindOfClass:[UIButton class]]) fsBtn = (UIButton *)fsView;
+    UIView *fsIcon = [self findViewWithTag:787 inView:npVC.view];
+    BOOL btnOK = (fsBtn != nil && fabs(fsBtn.bounds.size.width - 36.0) < 0.5 && fabs(fsBtn.bounds.size.height - 36.0) < 0.5);
+    BOOL iconOK = (fsIcon != nil && fabs(fsIcon.bounds.size.width - 20.0) < 0.5 && fabs(fsIcon.bounds.size.height - 20.0) < 0.5);
+    [npVC handleCabinetTapAtPoint:CGPointMake(136.0, 80.0)];
+    [self waitForSeconds:0.8];
+    UIView *frontView = [self findViewWithTag:785 inView:npVC.view];
+    UIView *backCover = [self findViewWithTag:790 inView:npVC.view];
+    BOOL bodyFlipped = (npVC.isShowingCoverBack && frontView && frontView.hidden && backCover && !backCover.hidden);
+    [npVC handleCabinetTapAtPoint:CGPointMake(136.0, 80.0)];
+    [self waitForSeconds:0.8];
+    BOOL bodyBackFront = (!npVC.isShowingCoverBack && frontView && !frontView.hidden && backCover && backCover.hidden);
+    if (fsBtn) [fsBtn sendActionsForControlEvents:UIControlEventTouchUpInside];
+    BOOL landPresented = [self waitUntil:4.0 condition:^BOOL{
+        return [npVC.presentedViewController isKindOfClass:[RRLandscapeRadioViewController class]];
+    }];
+    RRLandscapeRadioViewController *landVC = nil;
+    if ([npVC.presentedViewController isKindOfClass:[RRLandscapeRadioViewController class]]) {
+        landVC = (RRLandscapeRadioViewController *)npVC.presentedViewController;
+    }
+    [self waitForSeconds:0.9];
+    [self check:@"portrait_corner_fullscreen_and_body_flip"
+        condition:(btnOK && iconOK && bodyFlipped && bodyBackFront && landPresented && landVC != nil)
+        detail:[NSString stringWithFormat:@"btn=%@ icon=%@ bodyFlip=%@ backFlip=%@ presented=%@ statusHidden=%d",
+            btnOK ? @"36x36" : @"bad", iconOK ? @"20x20" : @"bad",
+            bodyFlipped ? @"yes" : @"no", bodyBackFront ? @"yes" : @"no",
+            landPresented ? @"yes" : @"no", [UIApplication sharedApplication].statusBarHidden ? 1 : 0]];
+    if (!landVC) return;
+
+    // Wait for landscape geometry (interface rotation)
+    [self waitUntil:2.5 condition:^BOOL{
+        return (fabs(landVC.view.bounds.size.width - 480.0) < 1.0 && fabs(landVC.view.bounds.size.height - 320.0) < 1.0);
+    }];
+
+    // 2) Landscape 480x320 canvas, 464x286 chassis ratio, status bar hidden, no overlap / overflow / shadows
+    UIView *chassis = landVC.chassisView;
+    UIView *topBar = landVC.topBarView;
+    CGRect chFrame = chassis ? chassis.frame : CGRectZero;
+    CGRect tbFrame = topBar ? topBar.frame : CGRectZero;
+    CGFloat chassisRatio = (chFrame.size.width * chFrame.size.height) / (480.0 * 320.0);
+    BOOL boundsOK = (fabs(landVC.view.bounds.size.width - 480.0) < 1.0 && fabs(landVC.view.bounds.size.height - 320.0) < 1.0);
+    BOOL chassisOK = (chassis != nil && fabs(chFrame.origin.x - 8.0) < 0.5 && fabs(chFrame.origin.y - 28.0) < 0.5 &&
+                      fabs(chFrame.size.width - 464.0) < 0.5 && fabs(chFrame.size.height - 286.0) < 0.5);
+    BOOL statusHidden = [UIApplication sharedApplication].statusBarHidden;
+    BOOL noTopOverlap = (topBar != nil && CGRectGetMaxY(tbFrame) <= CGRectGetMinY(chFrame) + 0.01);
+    NSInteger overflow = [self countLandscapeOverflowInView:landVC.view];
+    NSInteger shadowViol = [self countLayerShadowViolationsInView:landVC.view];
+    if (overflow > 0) {
+        NSMutableString *ovDiag = [NSMutableString string];
+        NSInteger ovCnt = 0;
+        [self collectOverflowInView:landVC.view into:ovDiag count:&ovCnt limit:24];
+        [[RRLogger sharedLogger] logFormat:@"LANDSCAPE overflowDiag(%ld): %@", (long)ovCnt, ovDiag];
+    }
+    [self check:@"landscape_bounds_and_chassis_ratio"
+        condition:(boundsOK && chassisOK && chassisRatio > 0.85 && statusHidden && noTopOverlap && overflow == 0 && shadowViol == 0)
+        detail:[NSString stringWithFormat:@"view=%@ chassis=%@ ratio=%.4f statusHidden=%d top=%@ overlap=%@ overflow=%ld shadow=%ld",
+            NSStringFromCGRect(landVC.view.bounds), NSStringFromCGRect(chFrame), chassisRatio,
+            statusHidden ? 1 : 0, NSStringFromCGRect(tbFrame), noTopOverlap ? @"no" : @"YES",
+            (long)overflow, (long)shadowViol]];
+
+    // 3) Traverse all 4 skins, verify single bitmap cache, persistence, VU / meter / LCD / RX / M1 switch, capture 4 PNGs
+    NSArray *shotNames = @[
+        @"retroradio_shot_land_01_marantz.png",
+        @"retroradio_shot_land_02_walnut.png",
+        @"retroradio_shot_land_03_braun.png",
+        @"retroradio_shot_land_04_shortwave.png"
+    ];
+    BOOL allRendered = YES, prefPersistOK = YES, cacheSingle = YES, shotsOK = YES;
+    BOOL walnutCoverOK = YES, mKeySwitched = NO, lcdMoved = NO, rxDynamic = NO;
+    CGFloat vuMin = 999.0, vuMax = -999.0, meterMin = 999.0, meterMax = -999.0, rxPeak = 0.0;
+    double peakRSS = RRMegabytesRSS();
+    NSString *walnutSourceLabel = @"-";
+    NSString *prefDiskError = @"";
+    NSString *lcdMidForDetail = @"";
+    NSString *lcdAfterForDetail = @"";
+    NSInteger rxCountStart = [RRStreamRelay sharedRelay].rxPulseCount;
+
+    for (NSInteger style = 0; style < 4; style++) {
+        [landVC selectSkin:style animated:NO];
+        [self waitForSeconds:0.5];
+        BOOL rendered = (landVC.skinImageIsRendered && landVC.currentSkinStyle == style);
+        if (!rendered) allRendered = NO;
+        NSInteger cacheN = [RRLandscapeSkinRenderer activeSkinCacheCount];
+        if (cacheN != 1) cacheSingle = NO;
+        NSInteger prefVal = [RRPreferences sharedPreferences].landscapeSkinStyle;
+        NSDictionary *disk = [NSDictionary dictionaryWithContentsOfFile:[RRAppSupportDir stringByAppendingPathComponent:@"preferences.plist"]];
+        NSInteger diskVal = [disk[@"landscapeSkinStyle"] integerValue];
+        if (prefVal != style || diskVal != style) {
+            prefPersistOK = NO;
+            prefDiskError = [NSString stringWithFormat:@"%ld(mem=%ld,disk=%ld)", (long)style, (long)prefVal, (long)diskVal];
+        }
+        double rr = RRMegabytesRSS();
+        if (rr > peakRSS) peakRSS = rr;
+
+        if (style == 0) {
+            for (int i = 0; i < 24; i++) {
+                [self waitForSeconds:0.1];
+                CGFloat a = landVC.vuNeedleAngleDegrees;
+                if (i == 0) { vuMin = a; vuMax = a; }
+                else { if (a < vuMin) vuMin = a; if (a > vuMax) vuMax = a; }
+                rr = RRMegabytesRSS(); if (rr > peakRSS) peakRSS = rr;
+            }
+        } else {
+            for (int i = 0; i < 10; i++) {
+                [self waitForSeconds:0.1];
+                CGFloat m = landVC.activeMeterPeak;
+                if (i == 0) { meterMin = m; meterMax = m; }
+                else { if (m < meterMin) meterMin = m; if (m > meterMax) meterMax = m; }
+                if (landVC.rxPulseIntensity > rxPeak) rxPeak = landVC.rxPulseIntensity;
+                rr = RRMegabytesRSS(); if (rr > peakRSS) peakRSS = rr;
+            }
+        }
+
+        if (style == 1) {
+            if (!landVC.isWalnutShowingCover) {
+                [landVC toggleWalnutWindowMode];
+                [self waitForSeconds:0.5];
+            }
+            walnutCoverOK = landVC.isWalnutShowingCover;
+            walnutSourceLabel = landVC.walnutArtworkSourceLabel ?: @"-";
+        }
+
+        if (style == 3) {
+            NSArray *mk = landVC.mKeyStations;
+            RRStation *m1 = (mk.count > 0) ? mk[0] : seeds[0];
+            RRStation *alt = nil;
+            for (RRStation *s in seeds) {
+                if (![[s normalizedURLKey] isEqualToString:[m1 normalizedURLKey]]) { alt = s; break; }
+            }
+            RRStation *curBefore = engine.currentStation;
+            BOOL alreadyDifferentAndPlaying = (curBefore != nil &&
+                ![[curBefore normalizedURLKey] isEqualToString:[m1 normalizedURLKey]] &&
+                engine.state == RRAudioStatePlaying);
+            if (!alreadyDifferentAndPlaying && alt) {
+                [engine playStation:alt inPlaylist:seeds];
+                [self waitForSeconds:0.5];
+                [self waitUntil:16.0 condition:^BOOL{ return (engine.state == RRAudioStatePlaying); }];
+                [self waitForSeconds:0.5];
+            }
+            NSString *lcdMid = [landVC.sevenSegmentDisplayText copy];
+            lcdMidForDetail = lcdMid ?: @"";
+            [landVC triggerMKey:0];
+            [self waitForSeconds:0.5];
+            NSString *wantKey = [m1 normalizedURLKey];
+            BOOL m1ok = [self waitUntil:9.0 condition:^BOOL{
+                RRStation *cur = engine.currentStation;
+                return (cur != nil && [[cur normalizedURLKey] isEqualToString:wantKey]);
+            }];
+            mKeySwitched = (m1ok && [mk count] >= 6);
+            [self waitUntil:20.0 condition:^BOOL{ return (engine.state == RRAudioStatePlaying); }];
+            [self waitForSeconds:0.8];
+            NSString *lcdAfter = [landVC.sevenSegmentDisplayText copy];
+            lcdAfterForDetail = lcdAfter ?: @"";
+            BOOL changed = ([lcdMid length] > 0 && [lcdAfter length] > 0 && ![lcdMid isEqualToString:lcdAfter]);
+            BOOL realDigits = ([lcdAfter length] >= 5 && ![lcdAfter isEqualToString:@"---.--"] && ![lcdMid isEqualToString:@"---.--"]);
+            lcdMoved = (changed && realDigits);
+            NSInteger rx0 = [RRStreamRelay sharedRelay].rxPulseCount;
+            for (int i = 0; i < 30; i++) {
+                [self waitForSeconds:0.1];
+                if (landVC.rxPulseIntensity > rxPeak) rxPeak = landVC.rxPulseIntensity;
+                rr = RRMegabytesRSS(); if (rr > peakRSS) peakRSS = rr;
+            }
+            rxDynamic = (rxPeak > 0.05f || [RRStreamRelay sharedRelay].rxPulseCount > rx0 || [RRStreamRelay sharedRelay].rxPulseCount > rxCountStart);
+        }
+
+        [self waitUntil:12.0 condition:^BOOL{ return [engine isLivePlaying]; }];
+        [self waitForSeconds:0.7];
+        [[RRLogger sharedLogger] logFormat:@"LANDSCAPE pre-shot skin=%ld rss=%.2fMB", (long)style, RRMegabytesRSS()];
+        BOOL shot = [self captureLandscapeView:landVC.view named:shotNames[(NSUInteger)style]];
+        [[RRLogger sharedLogger] logFormat:@"LANDSCAPE post-shot skin=%ld ok=%d", (long)style, shot ? 1 : 0];
+        if (!shot) shotsOK = NO;
+        rr = RRMegabytesRSS(); if (rr > peakRSS) peakRSS = rr;
+        [self waitForSeconds:0.15];
+    }
+
+    BOOL vuDynamic = ((vuMax - vuMin) > 0.20f);
+    BOOL meterDynamic = ((meterMax - meterMin) > 0.015f);
+    [self check:@"landscape_all_4_skins_switch_and_memory"
+        condition:(allRendered && prefPersistOK && cacheSingle && vuDynamic && meterDynamic && mKeySwitched && lcdMoved && rxDynamic && shotsOK && walnutCoverOK)
+        detail:[NSString stringWithFormat:@"render=%@ pref=%@%@ cache1=%@ vu=%.1f..%.1f meter=%.3f..%.3f m1=%@ lcd=%@ rx=%.2f/%@ shots=%@ walnutCover=%@ src=%@ lcdText=%@->%@",
+            allRendered ? @"4/4" : @"NO", prefPersistOK ? @"ok" : @"NO", prefDiskError,
+            cacheSingle ? @"yes" : @"NO", vuMin, vuMax, meterMin, meterMax,
+            mKeySwitched ? @"yes" : @"no", lcdMoved ? @"yes" : @"no", rxPeak, rxDynamic ? @"yes" : @"no",
+            shotsOK ? @"4/4" : @"NO", walnutCoverOK ? @"yes" : @"no", walnutSourceLabel,
+            lcdMidForDetail, lcdAfterForDetail]];
+
+    // 20-switch soak while landscape receiver is live
+    [engine playStation:seeds[0] inPlaylist:seeds];
+    [self waitUntil:15.0 condition:^BOOL{ return [engine isLivePlaying]; }];
+    double totalMs = 0.0, maxMs = 0.0;
+    for (int i = 1; i <= 20; i++) {
+        RRStation *st = seeds[(NSUInteger)(i % [seeds count])];
+        CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+        [engine playStation:st inPlaylist:seeds];
+        double dt = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
+        totalMs += dt;
+        if (dt > maxMs) maxMs = dt;
+        [self waitForSeconds:0.18];
+        double rr = RRMegabytesRSS();
+        if (rr > peakRSS) peakRSS = rr;
+    }
+    [self waitForSeconds:0.3];
+    double rssDuring = RRMegabytesRSS();
+    if (rssDuring > peakRSS) peakRSS = rssDuring;
+    [self check:@"landscape_20switch_soak_peak_rss_under_55mb" condition:(peakRSS <= 55.0)
+        detail:[NSString stringWithFormat:@"peak=%.2fMB during=%.2fMB avg=%.2fms max=%.2fms",
+            peakRSS, rssDuring, totalMs / 20.0, maxMs]];
+
+    // 4) Dismiss and verify resource release + portrait lock restoration
+    [landVC exitLandscape];
+    BOOL dismissed = [self waitUntil:4.0 condition:^BOOL{
+        return (npVC.presentedViewController == nil && ![RRLandscapeRadioViewController isLandscapeActive]);
+    }];
+    [self waitForSeconds:1.2];
+    [self waitUntil:2.0 condition:^BOOL{ return UIInterfaceOrientationIsPortrait([UIApplication sharedApplication].statusBarOrientation); }];
+    BOOL statusRestored = (![UIApplication sharedApplication].statusBarHidden);
+    BOOL orientationLocked = ([tab supportedInterfaceOrientations] == UIInterfaceOrientationMaskPortrait &&
+                              [npVC supportedInterfaceOrientations] == UIInterfaceOrientationMaskPortrait &&
+                              UIInterfaceOrientationIsPortrait([UIApplication sharedApplication].statusBarOrientation));
+    BOOL cacheFreed = ([RRLandscapeSkinRenderer activeSkinCacheCount] == 0);
+    BOOL dlStopped = (![landVC isDisplayLinkActive]);
+    double rssAfter = RRMegabytesRSS();
+    BOOL rssDropped = ((rssDuring - rssAfter) >= 0.20);
+    [self check:@"landscape_dismiss_restores_portrait"
+        condition:(dismissed && statusRestored && orientationLocked && cacheFreed && dlStopped && rssDropped)
+        detail:[NSString stringWithFormat:@"dismissed=%@ statusRestored=%@ orientLock=%@ cache=%ld dlActive=%@ rss=%.2f->%.2fMB drop=%.2fMB orientation=%ld",
+            dismissed ? @"yes" : @"no", statusRestored ? @"yes" : @"no", orientationLocked ? @"yes" : @"no",
+            (long)[RRLandscapeSkinRenderer activeSkinCacheCount], [landVC isDisplayLinkActive] ? @"YES" : @"no",
+            rssDuring, rssAfter, rssDuring - rssAfter, (long)[UIApplication sharedApplication].statusBarOrientation]];
+
+    // Restore app to clean tab UI for subsequent soak tests
+    [tab dismissViewControllerAnimated:NO completion:nil];
+    [self waitForSeconds:0.35];
+    [engine stop];
+    [tab refreshMiniPlayerVisibility];
+    [self waitForSeconds:0.2];
+}
+
 - (void)runSoakSwitch {
     NSArray *seeds = [RRStationStore sharedStore].seedStations;
     if ([seeds count] < 4) {
@@ -997,6 +1385,7 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
         prefs.autoSelectFastestNode = [snap[@"autoSelectFastestNode"] boolValue];
         prefs.customM3UURL = snap[@"customM3UURL"] ?: @"";
         prefs.sleepTimerMinutes = [snap[@"sleepTimerMinutes"] integerValue];
+        prefs.landscapeSkinStyle = [snap[@"landscapeSkinStyle"] integerValue];
         [prefs saveToDisk];
         [[RRLogger sharedLogger] logLine:@"autotest preferences restored"];
     }

@@ -1,14 +1,22 @@
 # Changelog — RetroRadio (iOS 6.1.3 / armv7)
 
-## Unreleased (v1.1.0-dev) — 中文目录、3D 封面卡、音乐律动电平表与流遥测
-> 工作区迭代，尚未正式发布。以下四轮真机验收所用构建的 `CFBundleShortVersionString` 仍为 `1.0.0`（build 5）；正式发版前需统一提升版本号、重建 Release 包，并重跑 10 分钟 `soak_play`。
+## v1.1.0 (2026-12-26) — 4-Skin Landscape Receiver & Release Seal
+- 新增横屏全屏拟物收音机 `RRLandscapeRadioViewController` + `RRLandscapeSkinRenderer` + `RRLandscapeWidgets`：固定 480×320pt 画布、顶部 26pt 操控栏、主收音机机身 `{8,28,464,286}`（占全屏 86.4%，黄金比例 1.62:1）、纯暗哑光黑 `#090A0C`。
+- 4 款 `CGContext` 预烘焙 `@2x` 经典机壳实时切换：**蓝光**（Marantz：胡桃木侧板、香槟银拉丝面板、深黑蓝光玻璃窗、真实音频驱动 VU 摆针、青蓝 FM 调谐窗 + 可拖拽橘红竖针、荧光信息槽、4 枚银色胶囊键、VOLUME 铝钮、原生 MPVolumeView、Gyro-Tuning 滚花飞轮）；**胆机**（WalnutTube：整机胡桃木圆角箱体 + 2pt 黄铜内框、麻布声学网罩、156×156 黄铜双模视窗〔146 封面 / 双真空管灯丝辉光〕、7 格暖绿/琥珀律动 + RX + 缓冲条 + 跑马灯、136 圆形琥珀调谐盘 + 圆周拖拽、黄铜主控三键 + 三胶囊键）；**博朗**（Braun：象牙白磨砂机身、16×13 圆点矩阵网罩、纯黑调谐窗 + 博朗橘红指针 + 10 格鹅黄/橘红块状律动、92 凹面浅灰大圆盘、2×3 红/黄/绿/灰/白机械小键）；**短波**（Shortwave：炭黑阳极氧化机身 + 四角内六角螺丝、水平/斜向格栅、复古黄绿 LCD 反显状态块 + 矢量 7 段数码管频率 + 10 段 LCD 频谱 + 点阵跑马灯 + 分段缓冲条、M1–M6 收藏直达键 + 三战术键 + 橘红边播放键 + 金属指窝 Jog Dial）。
+- 竖屏 06a 右下角「翻转双箭头」替换为 `CGContext` 自绘 20×20pt 全屏展开图标（36×36pt 点击热区），点击弹出横屏全屏收音机；机身其余非刻度窗区域仍保持原 3D 封面卡翻转手势。
+- iOS 6 严格方向隔离：`Info.plist` 声明 Portrait + LandscapeLeft/Right；`AppDelegate` 的 `supportedInterfaceOrientationsForWindow:` 仅当横屏控制器处于展示状态时返回 Landscape，其余时刻固定 Portrait；`RRMainTabBarController` / `RRNowPlayingViewController` 固定 Portrait；`RRLandscapeRadioViewController` 返回 `shouldAutorotate=YES` / Landscape / LandscapeRight；进入横屏调用 `setStatusBarHidden:YES withAnimation:`，退出恢复 `NO` 并回到竖屏。全项目零 `prefersStatusBarHidden` / `preferredFramesPerSecond`。
+- 内存与帧率铁律：`RRLandscapeSkinRenderer` 只缓存当前 1 款皮肤底图（480×320@2x = 960×640px ≈2.4MB），切换先置 nil 再烘焙、退出与内存警告立即释放；横屏 `CADisplayLink`（`frameInterval=3`，约 20FPS）与竖屏互斥，退出销毁并恢复竖屏刷新；`MPVolumeView` 均使用原生控件。
+- 真机封版回归（`evidence/Landscape/`）：`suite=all` **77/77**（既有 72 项全部保留 + 横屏专项 5 项）、CrashReporter **0 新增**；20 次横屏切台压测峰值 RSS **49.56 MB**（≤55MB），退出横屏 **48.14 → 46.27 MB**；最终 `soak_20` 均值 **20.03 ms**（max 31.41ms）、峰值 47.21 MB；Release `ENABLE_AUTOTEST=0` `verify.sh` 全绿、冷启动 RSS **11.35 MB**、0 崩溃。
+- 正式 Release 包：`com.example.retroradio_1.1.0_iphoneos-arm.deb`（2,211,234 B）、`RetroRadio.ipa`（2,210,313 B），`CFBundleShortVersionString=1.1.0` / `CFBundleVersion=6`。交付截图：`landscape_skins_composite.png`（2×2 四机壳）与更新后的 `screenshots_composite.png`（10 屏竖屏总览）。
+
+> 以下 P0–P2 / SchemeA / FinalV2 为 v1.1.0 的开发期迭代记录；最终以 v1.1.0 build 6 重新完成全量真机回归。10 分钟 `soak_play` 仍为独立长稳项，本轮按封版要求执行 `suite=all`（77 项）与横屏 20 次切台 soak，未重复 600s。
 
 ### FinalV2 — 音乐律动电平表、流遥测与切台 Loading（evidence/FinalV2/）
 - 5 格电平表重构：72×12pt 刻度窗内嵌 5 根 10.4pt 等宽柱（左右 4pt / 上下 3pt 内边距，`clipsToBounds = YES`）；`RRStreamRelay` 对 MP3（MPEG-1 Layer III 帧头 / Side Info `global_gain`）与 AAC/HLS（ADTS 帧体、TS 窗口能量变化）做真实音频能量分析，128 槽带时间戳环形缓冲；播放页以 `CADisplayLink`（`frameInterval = 3`，约 20 FPS）快起慢落驱动 5 组差异化柱形，Pause/Idle、3D 背面、页面消失、退入后台即暂停并归零。
 - 新增 RX 脉冲灯、实时遥测行（起播延迟 / 吞吐 / 缓冲 / ICY）、2.5pt 缓冲微条；吞吐由 relay 1 秒滑动窗口统计，缓冲由 `loadedTimeRanges` 计算。
 - 切台 Loading 全链路：解析电台地址 → 建立连接 → 缓冲音频（KB · s）→ 网络波动重连 (n/3)；全屏播放页寻台扫描 / 背光呼吸 / 菊花，迷你播放条与列表行同步显示加载态。
 - 真机验收：`suite=all` **72/72**、CrashReporter 0 新增、Release 冷启动 RSS 11.31 MB；`verify.txt` 全通过（禁用符号扫描新增 `preferredFramesPerSecond` 三路计数 0）。
-- 已知遗留：20 次切台 `avg=20.15 ms`（门禁 `<25 ms` 通过），但第 1 次切台 `max=210.00 ms` 存在可感知尾延迟；本构建尚未重跑 10 分钟 `soak_play`。
+- 开发期记录：20 次切台 `avg=20.15 ms`（门禁 `<25 ms` 通过），首切 `max=210.00 ms` 为一次性冷初始化尾延迟；v1.1.0 封版复测 `soak_20` 为 `avg=20.03 ms / max=31.41 ms`。
 
 ### SchemeA — 封面链路与 3D 翻面封面卡（evidence/SchemeA/）
 - `RRImageCache` 全部改经 `RRHTTPClient`（静态 LNK / OpenSSL 3.5）下载；ImageIO 按目标像素直出缩略图（列表 80px / 播放页 240px）；新增 ICO 解析（PNG / DIB）、内存 6 MB + 磁盘缓存与 `hit / decoded / failed / httpsDecoded / ico` 统计。

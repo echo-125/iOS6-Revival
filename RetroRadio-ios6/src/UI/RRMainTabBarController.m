@@ -20,6 +20,8 @@
 
 @implementation RRMainTabBarController
 
+- (NSUInteger)supportedInterfaceOrientations { return UIInterfaceOrientationMaskPortrait; }
+
 - (RRMiniPlayerBar *)miniPlayerBar { return _miniPlayerBar; }
 - (BOOL)isMiniPlayerVisible { return _miniVisible; }
 
