@@ -1,5 +1,14 @@
 # Changelog — RetroRadio (iOS 6.1.3 / armv7)
 
+## v1.1.1 (2026-12-26) — Landscape Four-Skin Visual Refinement & HLS Rate Smoothing
+- 封版前修补：`RRLandscapeMarqueeView` 改用 `CABasicAnimation` 平移变换保留 model 可见位置，修复博朗左下曲名在截图中消失；博朗曲名固定 `#1E1E1C` 并补充可见性断言；`RRArtworkResolver` 跳过 `advert`/`commercial`/`sponsor`/`station id` 等广告 ICY 封面误查；修复 `make_composites.py` 图注循环缩进使四屏图注完整。最终真机 `suite=all` **83/83**，横屏峰值 RSS **47.90 MB**，Release 冷启动 RSS **11.32 MB**。
+- 原生 `MPVolumeView` 内置 `UISlider` 四皮肤定制轨道与旋钮（冰蓝玻璃/暖铜滚花/石墨象牙橘红芯/琥珀黑金），公开 API 覆盖 Normal/Highlighted/Disabled/Selected，保留原生音量交互、无系统亮蓝残留。
+- 顶部栏台名与 `· 编码 码率` 按实测字宽动态排版，恒距 6pt、右侧安全线 `x≤232`。
+- 指针与标签彻底分层：01 调谐红针移至刻度下方、VU 物理行程修正为与刻度一致的 `-128°..-50°` 并缩短针长；02 短红标缩至中心钮外沿、109 根精细分度；03 下指标置于刻度线以下并理顺律动/缓冲间距。
+- 材质精修与根因清理：修复 `RRDrawRadial3/2` 在 `r0>0` 时内圆未填充导致的各处针孔黑斑；01 内缩四角螺丝完整可见、立体拉丝铝胶囊键、车削 VOLUME 钮与滚花 GYRO 飞轮；02 黄铜相框倒角、薄玻璃反光与钨丝光收光；03 磨砂陶瓷盘、重绘六枚按键图标、暂停去灰凸点、封面浅灰细描边；04 JOG 上移与受光凹面指窝、`M1–M6` 中文留白优化；上下曲徽章消除方形底。
+- 短波 HLS 速率改为 4s 字节滑动平均（基线 ≥2.5s）+ 1.5s 平滑 + 6s 无进度码率 `bitrate/8` 兜底；进入横屏释放竖屏不再引用的解码缓存，横屏 20 次切台峰值 RSS **49.56 → 49.06 MB**、均值 **19.02 ms**。
+- 真机 `suite=all` **81/81**（新增 4 项专项断言），CrashReporter 0 新增；Release `ENABLE_AUTOTEST=0` `verify.sh` 全绿（`RRAutotestRunner strings=0`），冷启动 `ver=1.1.1` RSS **11.30 MB**。
+
 ## v1.1.0 (2026-12-26) — 4-Skin Landscape Receiver & Release Seal
 - 新增横屏全屏拟物收音机 `RRLandscapeRadioViewController` + `RRLandscapeSkinRenderer` + `RRLandscapeWidgets`：固定 480×320pt 画布、顶部 26pt 操控栏、主收音机机身 `{8,28,464,286}`（占全屏 86.4%，黄金比例 1.62:1）、纯暗哑光黑 `#090A0C`。
 - 4 款 `CGContext` 预烘焙 `@2x` 经典机壳实时切换：**蓝光**（Marantz：胡桃木侧板、香槟银拉丝面板、深黑蓝光玻璃窗、真实音频驱动 VU 摆针、青蓝 FM 调谐窗 + 可拖拽橘红竖针、荧光信息槽、4 枚银色胶囊键、VOLUME 铝钮、原生 MPVolumeView、Gyro-Tuning 滚花飞轮）；**胆机**（WalnutTube：整机胡桃木圆角箱体 + 2pt 黄铜内框、麻布声学网罩、156×156 黄铜双模视窗〔146 封面 / 双真空管灯丝辉光〕、7 格暖绿/琥珀律动 + RX + 缓冲条 + 跑马灯、136 圆形琥珀调谐盘 + 圆周拖拽、黄铜主控三键 + 三胶囊键）；**博朗**（Braun：象牙白磨砂机身、16×13 圆点矩阵网罩、纯黑调谐窗 + 博朗橘红指针 + 10 格鹅黄/橘红块状律动、92 凹面浅灰大圆盘、2×3 红/黄/绿/灰/白机械小键）；**短波**（Shortwave：炭黑阳极氧化机身 + 四角内六角螺丝、水平/斜向格栅、复古黄绿 LCD 反显状态块 + 矢量 7 段数码管频率 + 10 段 LCD 频谱 + 点阵跑马灯 + 分段缓冲条、M1–M6 收藏直达键 + 三战术键 + 橘红边播放键 + 金属指窝 Jog Dial）。

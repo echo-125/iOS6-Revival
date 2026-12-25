@@ -1,8 +1,8 @@
-=== deb: /mnt/d/workspace/agent/ios6/RetroRadio-ios6/packages/com.example.retroradio_1.1.0_iphoneos-arm.deb ===
--rwxrwxrwx 1 root root 2.2M Dec 26 01:30 /mnt/d/workspace/agent/ios6/RetroRadio-ios6/packages/com.example.retroradio_1.1.0_iphoneos-arm.deb
+=== deb: /mnt/d/workspace/agent/ios6/RetroRadio-ios6/packages/com.example.retroradio_1.1.1_iphoneos-arm.deb ===
+-rwxrwxrwx 1 root root 2.2M Dec 26 05:13 /mnt/d/workspace/agent/ios6/RetroRadio-ios6/packages/com.example.retroradio_1.1.1_iphoneos-arm.deb
 
 === GATE 1/5: Mach-O ARM V7 EXECUTE PIE ===
-  /mnt/d/workspace/agent/ios6/RetroRadio-ios6/.theos/verify.sxdaOn/var/mobile/LegacyApps/RetroRadio.app/RetroRadio:
+  /mnt/d/workspace/agent/ios6/RetroRadio-ios6/.theos/verify.1STulP/var/mobile/LegacyApps/RetroRadio.app/RetroRadio:
   Mach header
         magic  cputype cpusubtype  caps    filetype ncmds sizeofcmds      flags
      MH_MAGIC      ARM         V7  0x00     EXECUTE    29       3356   NOUNDEFS DYLDLINK TWOLEVEL PIE
@@ -19,7 +19,7 @@
 === GATE 3/5: code signature Hash choices=sha1 ===
   Hash type=sha1 size=20
   Hash choices=sha1
-  CDHash=e8ae80d9953f91b4298729ccb681010ed952c3e6
+  CDHash=630bc2b58b70585dfbcf5d78867ee4aaa5fc30c1
   PASS
 
 === GATE 4/5: forbidden iOS 7+ symbols ===
@@ -38,12 +38,12 @@
 
 === GATE 5/5: Debian package gzip compression ===
   members: debian-binary control.tar.gz data.tar.gz 
-  /mnt/d/workspace/agent/ios6/RetroRadio-ios6/packages/com.example.retroradio_1.1.0_iphoneos-arm.deb: Debian binary package (format 2.0), with control.tar.gz , data compression gz
+  /mnt/d/workspace/agent/ios6/RetroRadio-ios6/packages/com.example.retroradio_1.1.1_iphoneos-arm.deb: Debian binary package (format 2.0), with control.tar.gz , data compression gz
   PASS
 
 === EXTRA: control.tar.gz maintainer script modes ===
-  drwxr-xr-x 0/root            0 2026-12-26 01:30 .
-  -rw-r--r-- 0/root          305 2026-12-26 01:30 ./control
+  drwxr-xr-x 0/root            0 2026-12-26 05:13 .
+  -rw-r--r-- 0/root          305 2026-12-26 05:13 ./control
   -rwxr-xr-x 0/root         1190 2026-12-25 06:42 ./postinst
   -rwxr-xr-x 0/root          233 2026-12-25 06:42 ./postrm
   PASS (postinst mode -rwxr-xr-x)
@@ -58,7 +58,7 @@
   CFBundleExecutable=RetroRadio
   MinimumOSVersion=6.0
   URL scheme=retroradio
-  Info.plist version=1.1.0 / control version=1.1.0
+  Info.plist version=1.1.1 / control version=1.1.1
   PASS (UIBackgroundModes=audio present)
   PASS (no UIPrerenderedIcon)
 

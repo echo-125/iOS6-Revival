@@ -26,6 +26,13 @@ extern const CGRect kRRLandscapeChassisFrame; // {8, 28, 464, 286}
 + (UIImage *)segmentCapsuleSelectedAccentBlue:(BOOL)blue;   // 41x20
 + (UIImage *)exitButtonImageHighlighted:(BOOL)highlighted;  // 58x20
 
+// Per-skin native UISlider artwork used inside MPVolumeView.
+// Track images are 18x18 @2x resizable capsules with 5pt horizontal caps;
+// thumbs are 18x18 except Braun's 16x16 ivory knob.
++ (UIImage *)volumeMinimumTrackForSkin:(NSInteger)style;
++ (UIImage *)volumeMaximumTrackForSkin:(NSInteger)style;
++ (UIImage *)volumeThumbForSkin:(NSInteger)style;
+
 // Per-skin control artwork
 + (UIImage *)marantzCapsuleKeyHighlighted:(BOOL)highlighted; // 82x24
 + (UIImage *)walnutCapsuleKeyHighlighted:(BOOL)highlighted; // 56x22
@@ -53,5 +60,6 @@ extern const CGRect kRRLandscapeChassisFrame; // {8, 28, 464, 286}
 + (UIImage *)walnutCoverGlassImage;                   // 146x146
 
 + (UIImage *)braunPointerImage;                       // 6x34
++ (UIImage *)braunCoverHairlineImage;                // 46x46 transparent border overlay
 
 @end

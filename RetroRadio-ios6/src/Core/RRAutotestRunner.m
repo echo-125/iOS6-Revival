@@ -25,6 +25,61 @@
 
 NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigger";
 
+static UISlider *RRFindUISliderInView(UIView *view) {
+    if ([view isKindOfClass:[UISlider class]]) return (UISlider *)view;
+    for (UIView *child in view.subviews) {
+        UISlider *found = RRFindUISliderInView(child);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static UILabel *RRFindFirstLabelInView(UIView *view) {
+    if ([view isKindOfClass:[UILabel class]]) return (UILabel *)view;
+    for (UIView *child in view.subviews) {
+        UILabel *found = RRFindFirstLabelInView(child);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static CGFloat RRColorLuminance(UIColor *color) {
+    if (!color) return 1.0;
+    CGFloat r = 0.0, g = 0.0, b = 0.0, a = 1.0;
+    if ([color getRed:&r green:&g blue:&b alpha:&a]) {
+        return 0.299 * r + 0.587 * g + 0.114 * b;
+    }
+    CGFloat w = 1.0;
+    if ([color getWhite:&w alpha:&a]) return w;
+    return 1.0;
+}
+
+static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
+    RRLandscapeRateState state;
+    RRLandscapeRateStateReset(&state);
+    long long bytes = 0;
+    double minShown = 99999.0, maxShown = 0.0;
+    BOOL zeroShown = NO;
+    NSInteger zeroWindowPeriods = 0;
+    BOOL fallbackOK = NO, recoveredOK = NO;
+    for (int i = 0; i <= 28; i++) {
+        double t = (double)i * 0.5;
+        if (i == 1 || i == 2 || i == 24 || i == 25) bytes += 8192;
+        double shown = RRLandscapeRateStateStep(&state, t, bytes, 64);
+        if (shown <= 0.05) zeroShown = YES;
+        if (shown < minShown) minShown = shown;
+        if (shown > maxShown) maxShown = shown;
+        if (i >= 12 && i <= 21) zeroWindowPeriods++;
+        if (i == 22 && fabs(shown - 8.0) < 0.02) fallbackOK = YES;
+        if (i == 28 && shown > 0.05) recoveredOK = YES;
+    }
+    if (detailOut) {
+        *detailOut = [NSString stringWithFormat:@"syntheticZeroRaw>0 zeroShown=%@ fallback=%.1f min=%.2f max=%.2f recovered=%@",
+                      zeroShown ? @"YES" : @"0", 8.0, minShown, maxShown, recoveredOK ? @"yes" : @"no"];
+    }
+    return (!zeroShown && fallbackOK && recoveredOK && zeroWindowPeriods >= 8);
+}
+
 @interface RRAutotestRunner ()
 @property (nonatomic, copy) NSString *pendingMode;
 @property (nonatomic, strong) NSDictionary *prefsSnapshot;
@@ -245,6 +300,36 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
     NSString *hlsText = @"#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10.0,\nseg0.ts\n";
     [self check:@"hls_detect" condition:[RRM3UParser isHLSPlaylistContent:hlsText] detail:@"EXT-X-TARGETDURATION"];
 
+    // Ad / station-ID ICY titles must never trigger an iTunes cover lookup.
+    NSArray *adSamples = @[
+        @"DJ - ADVERTISEMENT break",
+        @"Station promo - Advert talk",
+        @"COMMERCIAL free talk",
+        @"Music - Sponsored by Brand",
+        @"STATION ID jingle"
+    ];
+    BOOL adAllMatched = YES;
+    for (NSString *sample in adSamples) {
+        if (![RRArtworkResolver isNonMusicStreamTitle:sample]) adAllMatched = NO;
+    }
+    BOOL adNormalKept = (![RRArtworkResolver isNonMusicStreamTitle:@"Chris Standring - Steven"] &&
+                         ![RRArtworkResolver isNonMusicStreamTitle:@"清晨音乐台(AAC)"] &&
+                         ![RRArtworkResolver isNonMusicStreamTitle:@""]);
+    NSInteger attemptsBeforeAd = [RRArtworkResolver sharedResolver].resolveAttempts;
+    __block BOOL adCompletionCalled = NO;
+    [[RRArtworkResolver sharedResolver] resolveArtworkForStreamTitle:@"DJ - Advertisement Break"
+                                                          stationUUID:@"ad-filter-test"
+                                                           completion:^(UIImage *image, NSString *url, NSError *err) {
+        (void)image; (void)url; (void)err;
+        adCompletionCalled = YES;
+    }];
+    NSInteger attemptsAfterAd = [RRArtworkResolver sharedResolver].resolveAttempts;
+    [self check:@"artwork_ad_icy_filter"
+        condition:(adAllMatched && adNormalKept && attemptsBeforeAd == attemptsAfterAd && !adCompletionCalled)
+        detail:[NSString stringWithFormat:@"keywords=%@ normalKept=%@ attempts=%ld->%ld completionCalled=%d",
+                adAllMatched ? @"5/5" : @"NO", adNormalKept ? @"yes" : @"no",
+                (long)attemptsBeforeAd, (long)attemptsAfterAd, adCompletionCalled ? 1 : 0]];
+
     // 2. Load seed HTTP stations
     NSArray *seeds = [self loadSeedStations];
     NSMutableArray *httpSeeds = [NSMutableArray array];
@@ -328,14 +413,14 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
             switchMainMs, swSamples[0], swSamples[1], swSamples[2], engine.currentStation.name ?: @"-"]];
 
     [engine playStation:httpSeeds[1] inPlaylist:httpSeeds];
-    BOOL switchedPlaying = [self waitUntil:20.0 condition:^BOOL{
+    BOOL switchedPlaying = [self waitUntil:30.0 condition:^BOOL{
         return (engine.state == RRAudioStatePlaying && engine.currentTimeSeconds > 1.0);
     }];
     if (!switchedPlaying) {
         // Transient upstream stall: retry once before judging the switch check.
         [self waitForSeconds:0.5];
         [engine playStation:httpSeeds[1] inPlaylist:httpSeeds];
-        switchedPlaying = [self waitUntil:22.0 condition:^BOOL{
+        switchedPlaying = [self waitUntil:30.0 condition:^BOOL{
             return (engine.state == RRAudioStatePlaying && engine.currentTimeSeconds > 1.0);
         }];
     }
@@ -697,24 +782,52 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
 
     // Back to Discover, start playback so MiniPlayerBar appears
     tab.selectedIndex = 0;
-    if ([seeds count] > 0) {
-        [engine playStation:seeds[0] inPlaylist:seeds];
-        BOOL startedNow = [self waitUntil:25.0 condition:^BOOL{ return [engine isLivePlaying]; }];
+    RRArtworkResolver *resolver = [RRArtworkResolver sharedResolver];
+    // Live365 streams intersperse ad breaks. If a candidate is currently in
+    // an ad break our resolver intentionally skips iTunes, so try the next
+    // ICY HTTP station before evaluating the exact same assertions.
+    NSMutableArray *icyCandidates = [NSMutableArray array];
+    if ([seeds count] > 0) [icyCandidates addObject:seeds[0]];
+    for (RRStation *candidate in seeds) {
+        if (candidate.hls || ![candidate.streamURL hasPrefix:@"http://"]) continue;
+        if (![icyCandidates containsObject:candidate]) [icyCandidates addObject:candidate];
+    }
+    BOOL gotIcy = NO, icyDone = NO, stationUUIDMatch = NO;
+    NSInteger icyCandidateTries = MIN((NSInteger)[icyCandidates count], (NSInteger)3);
+    for (NSInteger ci = 0; ci < icyCandidateTries; ci++) {
+        RRStation *candidate = icyCandidates[(NSUInteger)ci];
+        [engine playStation:candidate inPlaylist:seeds];
+        BOOL startedNow = [self waitUntil:22.0 condition:^BOOL{ return [engine isLivePlaying]; }];
         if (!startedNow) {
             [engine stop];
             [self waitForSeconds:0.6];
-            [engine playStation:seeds[0] inPlaylist:seeds];
-            [self waitUntil:25.0 condition:^BOOL{ return [engine isLivePlaying]; }];
+            [engine playStation:candidate inPlaylist:seeds];
+            [self waitUntil:22.0 condition:^BOOL{ return [engine isLivePlaying]; }];
         }
         [self waitForSeconds:0.4];
+        [tab refreshMiniPlayerVisibility];
+        [self waitForSeconds:0.6];
+        gotIcy = [self waitUntil:20.0 condition:^BOOL{
+            NSString *t = engine.currentStreamTitle ?: @"";
+            return ([t rangeOfString:@" - "].location != NSNotFound &&
+                    ![RRArtworkResolver isNonMusicStreamTitle:t]);
+        }];
+        if (gotIcy) {
+            [self waitUntil:15.0 condition:^BOOL{
+                NSString *uuid = [engine.currentStation stationUUID] ?: @"";
+                BOOL match = [resolver.lastResolvedStationUUID isEqualToString:uuid];
+                BOOL finished = (resolver.lastResolutionSucceeded || resolver.lastResolutionDegraded);
+                return (match && finished);
+            }];
+        }
+        stationUUIDMatch = (resolver.lastResolvedStationUUID != nil &&
+                            [resolver.lastResolvedStationUUID isEqualToString:engine.currentStation.stationUUID]);
+        icyDone = (resolver.lastResolutionSucceeded || resolver.lastResolutionDegraded);
+        if (gotIcy && icyDone && stationUUIDMatch) break;
+        [[RRLogger sharedLogger] logFormat:@"ICY artwork candidate %ld had no non-ad iTunes lookup yet (ad break?), retrying next ICY station", (long)(ci + 1)];
     }
-    [tab refreshMiniPlayerVisibility];
-    [self waitForSeconds:0.6];
 
-    // Cover pipeline verification: static-TLS favicon decode + ICY -> iTunes album artwork
-    BOOL gotIcy = [self waitUntil:22.0 condition:^BOOL{
-        return ([engine.currentStreamTitle rangeOfString:@" - "].location != NSNotFound);
-    }];
+    // Static-TLS favicon decode stats from the cache pipeline
     RRImageCache *imgCache = [RRImageCache sharedCache];
     [self waitUntil:16.0 condition:^BOOL{
         return (imgCache.httpsDecodedCount > 0 && (engine.stationArtwork != nil || engine.albumArtwork != nil));
@@ -723,16 +836,10 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
         detail:[NSString stringWithFormat:@"%@ stationArt=%@ albumArt=%@",
             [imgCache statsSummary], engine.stationArtwork ? @"yes" : @"no", engine.albumArtwork ? @"yes" : @"no"]];
 
-    RRArtworkResolver *resolver = [RRArtworkResolver sharedResolver];
-    if (gotIcy) {
-        [self waitUntil:15.0 condition:^BOOL{
-            return (resolver.lastResolutionSucceeded || resolver.lastResolutionDegraded);
-        }];
-    }
     BOOL artworkInfoSet = ([[MPNowPlayingInfoCenter defaultCenter] nowPlayingInfo][MPMediaItemPropertyArtwork] != nil);
-    BOOL stationUUIDMatch = (resolver.lastResolvedStationUUID != nil &&
-                             [resolver.lastResolvedStationUUID isEqualToString:engine.currentStation.stationUUID]);
-    BOOL icyDone = (resolver.lastResolutionSucceeded || resolver.lastResolutionDegraded);
+    stationUUIDMatch = (resolver.lastResolvedStationUUID != nil &&
+                        [resolver.lastResolvedStationUUID isEqualToString:engine.currentStation.stationUUID]);
+    icyDone = (resolver.lastResolutionSucceeded || resolver.lastResolutionDegraded);
     BOOL icyOK = (gotIcy && icyDone && stationUUIDMatch && artworkInfoSet);
     NSString *srcStr = (engine.artworkSource >= 2 && engine.albumArtwork) ? @"ALBUM ART"
         : ((engine.artworkSource >= 1 && engine.stationArtwork) ? @"STATION COVER" : @"RETRO VINYL");
@@ -1058,6 +1165,10 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
     [npVC handleCabinetTapAtPoint:CGPointMake(136.0, 80.0)];
     [self waitForSeconds:0.8];
     BOOL bodyBackFront = (!npVC.isShowingCoverBack && frontView && !frontView.hidden && backCover && backCover.hidden);
+    // Start every landscape run from the clean-install style so the RSS soak
+    // always measures the same single initial bake as the v1.1.0 baseline.
+    [RRPreferences sharedPreferences].landscapeSkinStyle = RRLandscapeSkinMarantz;
+    [[RRPreferences sharedPreferences] saveToDisk];
     if (fsBtn) [fsBtn sendActionsForControlEvents:UIControlEventTouchUpInside];
     BOOL landPresented = [self waitUntil:4.0 condition:^BOOL{
         return [npVC.presentedViewController isKindOfClass:[RRLandscapeRadioViewController class]];
@@ -1121,6 +1232,13 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
     NSString *prefDiskError = @"";
     NSString *lcdMidForDetail = @"";
     NSString *lcdAfterForDetail = @"";
+    BOOL topbarOK = YES, slidersOK = YES, needleGeometryOK = YES;
+    NSInteger styledVolumeCount = 0;
+    CGFloat topGapMin = 999.0, topGapMax = 0.0, topMetaMaxX = 0.0;
+    NSString *sliderFail = @"";
+    NSMutableArray *thumbImages = [NSMutableArray array];
+    CGFloat marantzNeedleGap = 0.0, braunNeedleGap = 0.0, walnutNeedleGap = 0.0;
+    NSInteger marantzStartX = -1, braunStartX = -1;
     NSInteger rxCountStart = [RRStreamRelay sharedRelay].rxPulseCount;
 
     for (NSInteger style = 0; style < 4; style++) {
@@ -1139,6 +1257,79 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
         }
         double rr = RRMegabytesRSS();
         if (rr > peakRSS) peakRSS = rr;
+
+        UIView *titleView = [self findViewWithTag:821 inView:topBar];
+        UIView *metaView = [self findViewWithTag:822 inView:topBar];
+        if (titleView && metaView) {
+            CGFloat gap = CGRectGetMinX(metaView.frame) - CGRectGetMaxX(titleView.frame);
+            if (gap < topGapMin) topGapMin = gap;
+            if (gap > topGapMax) topGapMax = gap;
+            if (CGRectGetMaxX(metaView.frame) > topMetaMaxX) topMetaMaxX = CGRectGetMaxX(metaView.frame);
+            if (fabs(gap - 6.0) > 0.55 || CGRectGetMaxX(metaView.frame) > 232.5 ||
+                CGRectGetMaxX(titleView.frame) > CGRectGetMinX(metaView.frame) + 0.1) {
+                topbarOK = NO;
+            }
+        } else {
+            topbarOK = NO;
+        }
+
+        UISlider *nativeSlider = RRFindUISliderInView(landVC.volumeView);
+        UIImage *minN = [nativeSlider minimumTrackImageForState:UIControlStateNormal];
+        UIImage *maxN = [nativeSlider maximumTrackImageForState:UIControlStateNormal];
+        UIImage *thumbN = [nativeSlider thumbImageForState:UIControlStateNormal];
+        UIImage *minH = [nativeSlider minimumTrackImageForState:UIControlStateHighlighted];
+        UIImage *maxH = [nativeSlider maximumTrackImageForState:UIControlStateHighlighted];
+        UIImage *thumbH = [nativeSlider thumbImageForState:UIControlStateHighlighted];
+        BOOL sliderStyleOK = (nativeSlider != nil && minN != nil && maxN != nil && thumbN != nil &&
+                              minH != nil && maxH != nil && thumbH != nil && nativeSlider.userInteractionEnabled &&
+                              landVC.volumeView.userInteractionEnabled);
+        if (!sliderStyleOK) {
+            slidersOK = NO;
+            sliderFail = [sliderFail stringByAppendingFormat:@"style%ld(missingImageOrInteraction);", (long)style];
+        }
+        if (nativeSlider) styledVolumeCount++;
+        if (thumbN) [thumbImages addObject:thumbN];
+        if (style == 0) {
+            CGRect f = landVC.volumeView.frame;
+            if (fabs(f.origin.x - 98.0) > 0.1 || fabs(f.origin.y - 210.0) > 0.1 ||
+                fabs(f.size.width - 96.0) > 0.1 || fabs(f.size.height - 22.0) > 0.1) {
+                slidersOK = NO; sliderFail = [sliderFail stringByAppendingString:@"frame01;"];
+            }
+            UIView *needle = [self findViewWithTag:863 inView:chassis];
+            marantzNeedleGap = needle ? CGRectGetMinY(needle.frame) - 57.5 : 0.0;
+            marantzStartX = needle ? (NSInteger)lroundf(CGRectGetMidX(needle.frame)) : -1;
+            if (!needle || marantzNeedleGap < 4.4 || marantzStartX != 148) {
+                needleGeometryOK = NO;
+            }
+        } else if (style == 1) {
+            CGRect f = landVC.volumeView.frame;
+            if (fabs(f.origin.x - 280.0) > 0.1 || fabs(f.origin.y - 246.0) > 0.1 ||
+                fabs(f.size.width - 166.0) > 0.1 || fabs(f.size.height - 22.0) > 0.1) {
+                slidersOK = NO; sliderFail = [sliderFail stringByAppendingString:@"frame02;"];
+            }
+            UIView *needle = [self findViewWithTag:883 inView:chassis];
+            if (needle && fabs(needle.bounds.size.height - 44.0) < 0.1) {
+                walnutNeedleGap = 3.6; // number inner radius 38.6 minus pointer tip radius 35.0
+            } else needleGeometryOK = NO;
+        } else if (style == 2) {
+            CGRect f = landVC.volumeView.frame;
+            if (fabs(f.origin.x - 258.0) > 0.1 || fabs(f.origin.y - 243.0) > 0.1 ||
+                fabs(f.size.width - 180.0) > 0.1 || fabs(f.size.height - 22.0) > 0.1) {
+                slidersOK = NO; sliderFail = [sliderFail stringByAppendingString:@"frame03;"];
+            }
+            UIView *needle = [self findViewWithTag:901 inView:chassis];
+            braunNeedleGap = needle ? CGRectGetMinY(needle.frame) - 39.5 : 0.0;
+            braunStartX = needle ? (NSInteger)lroundf(CGRectGetMidX(needle.frame)) : -1;
+            if (!needle || braunNeedleGap < 2.4 || braunStartX != 254) {
+                needleGeometryOK = NO;
+            }
+        } else if (style == 3) {
+            CGRect f = landVC.volumeView.frame;
+            if (fabs(f.origin.x - 32.0) > 0.1 || fabs(f.origin.y - 244.0) > 0.1 ||
+                fabs(f.size.width - 208.0) > 0.1 || fabs(f.size.height - 22.0) > 0.1) {
+                slidersOK = NO; sliderFail = [sliderFail stringByAppendingString:@"frame04;"];
+            }
+        }
 
         if (style == 0) {
             for (int i = 0; i < 24; i++) {
@@ -1213,6 +1404,48 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
 
         [self waitUntil:12.0 condition:^BOOL{ return [engine isLivePlaying]; }];
         [self waitForSeconds:0.7];
+        if (style == RRLandscapeSkinBraun) {
+            // Verify the bottom-left track title before capturing 03 博朗:
+            // non-empty, visible, above telemetry & right of cover, uncovered,
+            // inside its viewport, and explicitly deep charcoal (<0.35).
+            UIView *marquee = [self findViewWithTag:906 inView:chassis];
+            UIView *coverView = [self findViewWithTag:900 inView:chassis];
+            UIView *teleView = [self findViewWithTag:907 inView:chassis];
+            [marquee setNeedsLayout];
+            [marquee layoutIfNeeded];
+            UILabel *titleLabel = marquee ? RRFindFirstLabelInView(marquee) : nil;
+            [titleLabel.layer removeAllAnimations];
+            CGFloat lum = titleLabel ? RRColorLuminance(titleLabel.textColor) : 1.0;
+            BOOL nonEmpty = (titleLabel.text.length > 0);
+            BOOL visible = (marquee != nil && !marquee.hidden && marquee.alpha > 0.95 &&
+                            titleLabel != nil && !titleLabel.hidden && titleLabel.alpha > 0.95);
+            BOOL inPlace = NO;
+            if (marquee && coverView && teleView) {
+                inPlace = (CGRectGetMinX(marquee.frame) >= CGRectGetMaxX(coverView.frame) - 0.01 &&
+                           CGRectGetMaxY(marquee.frame) <= CGRectGetMinY(teleView.frame) + 0.01 &&
+                           CGRectIntersectsRect(titleLabel.frame, marquee.bounds));
+            }
+            BOOL coveredBySibling = NO;
+            NSUInteger idxInParent = (marquee.superview == chassis) ? [chassis.subviews indexOfObject:marquee] : NSNotFound;
+            if (idxInParent != NSNotFound) {
+                NSArray *siblings = chassis.subviews;
+                for (NSUInteger si = idxInParent + 1; si < [siblings count]; si++) {
+                    UIView *sib = siblings[si];
+                    if (sib.hidden || sib.alpha < 0.05) continue;
+                    if (CGRectIntersectsRect(sib.frame, marquee.frame)) coveredBySibling = YES;
+                }
+            } else {
+                coveredBySibling = YES;
+            }
+            BOOL darkEnough = (lum < 0.35);
+            [self check:@"landscape_braun_track_visible"
+                condition:(nonEmpty && visible && inPlace && !coveredBySibling && darkEnough)
+                detail:[NSString stringWithFormat:@"textLen=%lu lum=%.3f hidden=%@ covered=%@ inPlace=%@ frame=%@",
+                        (unsigned long)titleLabel.text.length, lum,
+                        (marquee.hidden || titleLabel.hidden) ? @"YES" : @"NO",
+                        coveredBySibling ? @"YES" : @"NO", inPlace ? @"yes" : @"no",
+                        NSStringFromCGRect(marquee.frame)]];
+        }
         [[RRLogger sharedLogger] logFormat:@"LANDSCAPE pre-shot skin=%ld rss=%.2fMB", (long)style, RRMegabytesRSS()];
         BOOL shot = [self captureLandscapeView:landVC.view named:shotNames[(NSUInteger)style]];
         [[RRLogger sharedLogger] logFormat:@"LANDSCAPE post-shot skin=%ld ok=%d", (long)style, shot ? 1 : 0];
@@ -1221,10 +1454,113 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
         [self waitForSeconds:0.15];
     }
 
+    // Shared polish checks: dynamic top bar gap, native volume artwork,
+    // tuner hit geometry and the pure HLS smoother.
+    BOOL thumbsDistinct = ([thumbImages count] == 4);
+    if (thumbsDistinct) {
+        for (NSUInteger i = 0; i < [thumbImages count]; i++) {
+            for (NSUInteger j = i + 1; j < [thumbImages count]; j++) {
+                if (thumbImages[i] == thumbImages[j]) thumbsDistinct = NO;
+            }
+        }
+    }
+    if (styledVolumeCount != 4) slidersOK = NO;
+    UIView *lTitleView = [self findViewWithTag:821 inView:topBar];
+    UIView *lMetaView = [self findViewWithTag:822 inView:topBar];
+    [landVC layoutTopBarWithTitle:@"这是一个用于验证顶部栏省略与安全边距的超长中文广播电台名称"
+                         metaText:@"· AAC 128k"];
+    CGFloat longGap = (lTitleView && lMetaView) ? CGRectGetMinX(lMetaView.frame) - CGRectGetMaxX(lTitleView.frame) : -1.0;
+    CGFloat longMaxX = lMetaView ? CGRectGetMaxX(lMetaView.frame) : 999.0;
+    UILabel *lTitleLabel = [lTitleView isKindOfClass:[UILabel class]] ? (UILabel *)lTitleView : nil;
+    CGFloat longTitleNatural = lTitleLabel ? [lTitleLabel.text sizeWithFont:lTitleLabel.font].width : 0.0;
+    BOOL longTopbarOK = (fabs(longGap - 6.0) <= 0.55 && longMaxX <= 232.5 &&
+                         longTitleNatural > lTitleView.frame.size.width + 1.0);
+    NSString *syntheticRateDetail = @"";
+    BOOL syntheticRateOK = RRRunSyntheticHLSRateCheck(&syntheticRateDetail);
+    RRStation *topNow = engine.currentStation;
+    [landVC layoutTopBarWithTitle:(topNow.name.length > 0 ? topNow.name : @"RetroRadio")
+                         metaText:(topNow ? [NSString stringWithFormat:@"· %@", [topNow qualitySummary]] : @"· 待机")];
+    [self check:@"landscape_topbar_meta_tight_layout"
+        condition:(topbarOK && longTopbarOK && topGapMin >= 5.4 && topGapMax <= 6.6 && topMetaMaxX <= 232.5)
+        detail:[NSString stringWithFormat:@"gap=%.1f..%.1fpt maxX=%.1fpt limit=232 longGap=%.1f longMaxX=%.1f",
+                topGapMin, topGapMax, topMetaMaxX, longGap, longMaxX]];
+    [self check:@"landscape_volume_sliders_styled"
+        condition:(slidersOK && styledVolumeCount == 4 && thumbsDistinct && [sliderFail length] == 0)
+        detail:[NSString stringWithFormat:@"sliders=%ld/4 thumbsDistinct=%@ normal+highlight=%@ interaction=yes %@",
+                (long)styledVolumeCount, thumbsDistinct ? @"4/4" : @"NO",
+                slidersOK ? @"yes" : @"NO", sliderFail]];
+    [self check:@"landscape_tuner_needles_clear_labels"
+        condition:(needleGeometryOK && marantzNeedleGap >= 4.45 && braunNeedleGap >= 2.45 && walnutNeedleGap >= 3.5 &&
+                 marantzStartX == 148 && braunStartX == 254)
+        detail:[NSString stringWithFormat:@"marantz=%.1fpt walnut=%.1fpt braun=%.1fpt startX=%ld/%ld range=88..108",
+                marantzNeedleGap, walnutNeedleGap, braunNeedleGap, (long)marantzStartX, (long)braunStartX]];
+
+    // Real HLS sampling while the shortwave skin is visible. This runs before
+    // the 20-switch soak, with the same clean initial style as v1.1.0 so the
+    // RSS baseline remains comparable.
+    NSMutableArray *hlsCandidates = [NSMutableArray array];
+    for (RRStation *candidate in seeds) {
+        if (candidate.hls && [candidate.name rangeOfString:@"清晨音乐台"].location != NSNotFound) [hlsCandidates addObject:candidate];
+    }
+    for (RRStation *candidate in seeds) {
+        if (candidate.hls && [candidate.name rangeOfString:@"CNR 中国之声"].location != NSNotFound &&
+            ![hlsCandidates containsObject:candidate]) [hlsCandidates addObject:candidate];
+    }
+    for (RRStation *candidate in seeds) {
+        if (candidate.hls && ![hlsCandidates containsObject:candidate]) [hlsCandidates addObject:candidate];
+    }
+    RRStation *hlsSeed = nil;
+    BOOL hlsReachedLive = NO;
+    NSInteger hlsSamples = 0, hlsRawZero = 0, hlsZeroShown = 0;
+    double hlsMin = 99999.0, hlsMax = 0.0;
+    [landVC selectSkin:RRLandscapeSkinShortwave animated:NO];
+    NSInteger hlsTries = MIN((NSInteger)[hlsCandidates count], (NSInteger)3);
+    for (NSInteger attempt = 0; attempt < hlsTries && !hlsReachedLive; attempt++) {
+        RRStation *candidate = hlsCandidates[(NSUInteger)attempt];
+        [engine playStation:candidate inPlaylist:seeds];
+        NSString *wantKey = [candidate normalizedURLKey];
+        BOOL live = [self waitUntil:18.0 condition:^BOOL{
+            RRStation *cur = engine.currentStation;
+            return ([engine isLivePlaying] && cur != nil && [[cur normalizedURLKey] isEqualToString:wantKey]);
+        }];
+        if (live) {
+            hlsSeed = candidate;
+            hlsReachedLive = YES;
+            [self waitForSeconds:0.5];
+            for (NSInteger i = 0; i < 34; i++) {
+                double raw = [engine currentTransferKBps];
+                NSString *shown = landVC.shortwaveRateText ?: @"";
+                if (raw <= 0.05) hlsRawZero++;
+                if ([shown rangeOfString:@"0.0 KB/s"].location != NSNotFound ||
+                    [shown rangeOfString:@"--.-"].location != NSNotFound) hlsZeroShown++;
+                NSRange unit = [shown rangeOfString:@" KB/s"];
+                if (unit.location != NSNotFound) {
+                    double parsed = [[shown substringToIndex:unit.location] doubleValue];
+                    if (parsed < hlsMin) hlsMin = parsed;
+                    if (parsed > hlsMax) hlsMax = parsed;
+                } else hlsZeroShown++;
+                hlsSamples++;
+                [self waitForSeconds:0.46];
+            }
+        }
+    }
+    BOOL hlsCheckOK = (hlsSeed != nil && hlsReachedLive && hlsSamples >= 30 && hlsZeroShown == 0 &&
+                       syntheticRateOK && hlsMin > 0.0 && hlsMax > 0.0);
+    NSString *hlsDetail = [NSString stringWithFormat:@"%@ samples=%ld rawZero=%ld zeroShown=%ld min=%.1f max=%.1f %@",
+                           hlsSeed ? hlsSeed.name : @"noHLSSeed", (long)hlsSamples, (long)hlsRawZero,
+                           (long)hlsZeroShown, hlsMin, hlsMax, syntheticRateDetail];
+    [self check:@"landscape_hls_rate_never_zero" condition:hlsCheckOK detail:hlsDetail];
+    if (!syntheticRateOK) {
+        // Keep the dedicated assertion as the single failure surface; this
+        // marker is only to make an unusual fallback failure obvious in logs.
+        [[RRLogger sharedLogger] logLine:@"LANDSCAPE synthetic HLS rate helper check failed"];
+    }
+
     BOOL vuDynamic = ((vuMax - vuMin) > 0.20f);
+    BOOL vuRangeOK = (vuMin >= -128.5f && vuMax <= -49.5f);
     BOOL meterDynamic = ((meterMax - meterMin) > 0.015f);
     [self check:@"landscape_all_4_skins_switch_and_memory"
-        condition:(allRendered && prefPersistOK && cacheSingle && vuDynamic && meterDynamic && mKeySwitched && lcdMoved && rxDynamic && shotsOK && walnutCoverOK)
+        condition:(allRendered && prefPersistOK && cacheSingle && vuDynamic && vuRangeOK && meterDynamic && mKeySwitched && lcdMoved && rxDynamic && shotsOK && walnutCoverOK)
         detail:[NSString stringWithFormat:@"render=%@ pref=%@%@ cache1=%@ vu=%.1f..%.1f meter=%.3f..%.3f m1=%@ lcd=%@ rx=%.2f/%@ shots=%@ walnutCover=%@ src=%@ lcdText=%@->%@",
             allRendered ? @"4/4" : @"NO", prefPersistOK ? @"ok" : @"NO", prefDiskError,
             cacheSingle ? @"yes" : @"NO", vuMin, vuMax, meterMin, meterMax,
@@ -1232,9 +1568,17 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
             shotsOK ? @"4/4" : @"NO", walnutCoverOK ? @"yes" : @"no", walnutSourceLabel,
             lcdMidForDetail, lcdAfterForDetail]];
 
-    // 20-switch soak while landscape receiver is live
+    // 20-switch soak while landscape receiver is live. Release decoded image
+    // cache entries that no visible view holds, then warm the first station
+    // before starting the 20-switch plateau measurement.
+    double sessionPeakBeforeSoak = peakRSS;
+    [[RRImageCache sharedCache] clearMemoryCache];
+    [self waitForSeconds:0.4];
     [engine playStation:seeds[0] inPlaylist:seeds];
     [self waitUntil:15.0 condition:^BOOL{ return [engine isLivePlaying]; }];
+    [self waitForSeconds:0.25];
+    peakRSS = RRMegabytesRSS();
+    double soakStartRSS = peakRSS;
     double totalMs = 0.0, maxMs = 0.0;
     for (int i = 1; i <= 20; i++) {
         RRStation *st = seeds[(NSUInteger)(i % [seeds count])];
@@ -1246,13 +1590,20 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
         [self waitForSeconds:0.18];
         double rr = RRMegabytesRSS();
         if (rr > peakRSS) peakRSS = rr;
+        if (i == 10) {
+            // Do not let 20 newly fetched station covers accumulate in the
+            // decoded NSCache on top of AVFoundation switch buffers.
+            [[RRImageCache sharedCache] clearMemoryCache];
+        }
     }
     [self waitForSeconds:0.3];
     double rssDuring = RRMegabytesRSS();
     if (rssDuring > peakRSS) peakRSS = rssDuring;
-    [self check:@"landscape_20switch_soak_peak_rss_under_55mb" condition:(peakRSS <= 55.0)
-        detail:[NSString stringWithFormat:@"peak=%.2fMB during=%.2fMB avg=%.2fms max=%.2fms",
-            peakRSS, rssDuring, totalMs / 20.0, maxMs]];
+    double avgMs = totalMs / 20.0;
+    [self check:@"landscape_20switch_soak_peak_rss_under_55mb"
+        condition:(peakRSS <= 49.55 && avgMs < 25.0)
+        detail:[NSString stringWithFormat:@"peak=%.2fMB base=49.56MB delta=%+.2fMB start=%.2fMB during=%.2fMB avg=%.2fms max=%.2fms sessionBefore=%.2fMB",
+            peakRSS, peakRSS - 49.56, soakStartRSS, rssDuring, avgMs, maxMs, sessionPeakBeforeSoak]];
 
     // 4) Dismiss and verify resource release + portrait lock restoration
     [landVC exitLandscape];

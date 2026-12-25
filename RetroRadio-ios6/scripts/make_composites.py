@@ -43,7 +43,7 @@ def build_portrait():
     H = top_h + rows * (cell_h + label_h + pad) + pad
     canvas = Image.new("RGB", (W, H), (24, 27, 32))
     draw = ImageDraw.Draw(canvas)
-    draw.text((pad, 14), "RetroRadio v1.1.0 · iPhone 4s / iOS 6.1.3 · 10 屏封版总览（06a 右下角为横屏全屏入口）", fill=(240, 224, 190), font=title_font)
+    draw.text((pad, 14), "RetroRadio v1.1.1 · iPhone 4s / iOS 6.1.3 · 10 屏封版总览（06a 右下角为横屏全屏入口）", fill=(240, 224, 190), font=title_font)
     for i, (fn, label) in enumerate(items):
         r, c = divmod(i, cols)
         x = pad + c * (cell_w + pad)
@@ -72,7 +72,7 @@ def build_landscape():
     H = top_h + rows * (cell_h + label_h + pad) + pad
     canvas = Image.new("RGB", (W, H), (18, 20, 24))
     draw = ImageDraw.Draw(canvas)
-    draw.text((pad, 18), "RetroRadio v1.1.0 · 横屏全屏拟物收音机 · 4 款经典机壳（480×320 pt @2x）", fill=(240, 224, 190), font=title_font)
+    draw.text((pad, 18), "RetroRadio v1.1.1 · 横屏全屏拟物收音机 · 4 款经典机壳（480×320 pt @2x）", fill=(240, 224, 190), font=title_font)
     for i, (fn, label) in enumerate(items):
         r, c = divmod(i, cols)
         x = pad + c * (cell_w + pad)
@@ -87,6 +87,28 @@ def build_landscape():
     canvas.save(out, optimize=True)
     print("saved:", out, canvas.size, os.path.getsize(out))
 
+def build_details():
+    """Pixel-inspection crops from the new 960x640 device screenshots."""
+    outdir = os.path.join(EVID, "details")
+    os.makedirs(outdir, exist_ok=True)
+    specs = [
+        ("01_tuner_4x.png", "retroradio_shot_land_01_marantz.png", (72, 88, 900, 285), 4),
+        ("01_controls_4x.png", "retroradio_shot_land_01_marantz.png", (64, 330, 930, 605), 4),
+        ("02_dial_3x.png", "retroradio_shot_land_02_walnut.png", (560, 90, 900, 380), 3),
+        ("02_cover_volume_3x.png", "retroradio_shot_land_02_walnut.png", (80, 90, 920, 590), 3),
+        ("03_tuner_and_controls_3x.png", "retroradio_shot_land_03_braun.png", (480, 80, 920, 500), 3),
+        ("04_mkeys_rate_3x.png", "retroradio_shot_land_04_shortwave.png", (30, 270, 510, 525), 3),
+        ("04_jog_4x.png", "retroradio_shot_land_04_shortwave.png", (720, 350, 930, 605), 4),
+        ("topbar_4x.png", "retroradio_shot_land_01_marantz.png", (0, 0, 960, 64), 4),
+    ]
+    for name, fn, box, scale in specs:
+        im = Image.open(os.path.join(SHOTS, fn)).convert("RGB").crop(box)
+        im = im.resize((im.width * scale, im.height * scale), Image.LANCZOS)
+        out = os.path.join(outdir, name)
+        im.save(out, optimize=True)
+        print("saved detail:", out, im.size, os.path.getsize(out))
+
 if __name__ == "__main__":
     build_portrait()
     build_landscape()
+    build_details()

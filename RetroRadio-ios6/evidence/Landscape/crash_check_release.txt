@@ -1,1 +1,2 @@
-NO_NEW_CRASH
+=== Release CrashReporter diff ===
+NO new RetroRadio crashes.

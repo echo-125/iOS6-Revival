@@ -1,8 +1,8 @@
-[2026-12-26 01:31:01.382] RRHTTPClient initialized isolated LNK control+media channels (ca=/Applications/RetroRadio.app/ca-bundle.crt)
-[2026-12-26 01:31:01.392] RetroRadio launched bundle=com.example.retroradio ver=1.1.0 rss=11.35MB
-[2026-12-26 01:31:01.804] IMG disk-hit hit=1 decoded=0 failed=0 httpsDecoded=0 ico=0 http://101smoothjazz.com/favicon.ico
-[2026-12-26 01:31:01.811] IMG disk-hit hit=2 decoded=0 failed=0 httpsDecoded=0 ico=0 https://www.npr.org/favicon.ico
-[2026-12-26 01:31:01.819] IMG disk-hit hit=3 decoded=0 failed=0 httpsDecoded=0 ico=0 https://radioparadise.com/apple-touch-icon.png
-[2026-12-26 01:31:01.828] IMG disk-hit hit=4 decoded=0 failed=0 httpsDecoded=0 ico=0 https://www.yourclassical.org/apple-touch-icon.png
-[2026-12-26 01:31:01.834] IMG disk-hit hit=5 decoded=0 failed=0 httpsDecoded=0 ico=0 https://www.radio24.it/favicon.ico
-[2026-12-26 01:31:01.844] openURL: retroradio://
+[2026-12-26 05:14:21.674] RRHTTPClient initialized isolated LNK control+media channels (ca=/Applications/RetroRadio.app/ca-bundle.crt)
+[2026-12-26 05:14:21.684] RetroRadio launched bundle=com.example.retroradio ver=1.1.1 rss=11.32MB
+[2026-12-26 05:14:22.099] IMG disk-hit hit=1 decoded=0 failed=0 httpsDecoded=0 ico=0 http://101smoothjazz.com/favicon.ico
+[2026-12-26 05:14:22.105] IMG disk-hit hit=2 decoded=0 failed=0 httpsDecoded=0 ico=0 https://www.npr.org/favicon.ico
+[2026-12-26 05:14:22.113] IMG disk-hit hit=3 decoded=0 failed=0 httpsDecoded=0 ico=0 https://radioparadise.com/apple-touch-icon.png
+[2026-12-26 05:14:22.120] IMG disk-hit hit=4 decoded=0 failed=0 httpsDecoded=0 ico=0 https://www.yourclassical.org/apple-touch-icon.png
+[2026-12-26 05:14:22.126] IMG disk-hit hit=5 decoded=0 failed=0 httpsDecoded=0 ico=0 https://www.radio24.it/favicon.ico
+[2026-12-26 05:14:22.138] openURL: retroradio://

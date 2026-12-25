@@ -48,3 +48,21 @@ typedef NS_ENUM(NSInteger, RRLandscapeMeterStyle) {
 @property (nonatomic, assign) BOOL scanning;
 @property (nonatomic, assign) CGFloat phase; // 0..1
 @end
+
+// Pure, UI-independent HLS rate smoothing helper used by the shortwave skin.
+// Feed every telemetry refresh sample: time (CFAbsoluteTime), cumulative relay
+// bytes, and station audio bitrate in kbit/s. Returns KB/s, or a negative value
+// when neither a valid measurement nor a bitrate fallback is available.
+typedef struct {
+    double times[12];
+    long long bytes[12];
+    NSInteger index;
+    NSInteger count;
+    double lastProgressAt;
+    double smoothed;
+    BOOL hasValue;
+} RRLandscapeRateState;
+
+void RRLandscapeRateStateReset(RRLandscapeRateState *state);
+double RRLandscapeRateStateStep(RRLandscapeRateState *state, double now,
+                                long long totalBytes, NSInteger bitrateKbps);

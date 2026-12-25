@@ -20,6 +20,7 @@
 @property (nonatomic, readonly) BOOL isWalnutShowingCover;
 @property (nonatomic, readonly) BOOL isCoverPreviewVisible;
 @property (nonatomic, readonly, copy) NSString *walnutArtworkSourceLabel;
+@property (nonatomic, readonly, copy) NSString *shortwaveRateText;
 
 + (BOOL)isLandscapeActive;
 + (void)setLandscapeActive:(BOOL)active;
@@ -31,5 +32,6 @@
 - (void)toggleCoverPreview;
 - (void)dismissCoverPreview;
 - (void)toggleMarantzCoverOverlay;
+- (void)layoutTopBarWithTitle:(NSString *)title metaText:(NSString *)metaText;
 
 @end

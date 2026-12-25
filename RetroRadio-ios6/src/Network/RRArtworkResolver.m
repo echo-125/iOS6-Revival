@@ -31,6 +31,17 @@ static const NSTimeInterval kRRArtworkDebounceSeconds = 1.0;
     return sResolver;
 }
 
++ (BOOL)isNonMusicStreamTitle:(NSString *)streamTitle {
+    if ([streamTitle length] == 0) return NO;
+    NSArray *keywords = @[@"advert", @"advertisement", @"commercial", @"sponsor", @"station id"];
+    for (NSString *keyword in keywords) {
+        if ([streamTitle rangeOfString:keyword options:NSCaseInsensitiveSearch].location != NSNotFound) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 - (instancetype)init {
     self = [super init];
     if (self) {
@@ -63,6 +74,11 @@ static const NSTimeInterval kRRArtworkDebounceSeconds = 1.0;
     NSString *title = [(streamTitle ?: @"") stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if ([title length] == 0 || [title rangeOfString:@" - "].location == NSNotFound) {
         return; // only "Artist - Title" style ICY titles are eligible
+    }
+    if ([RRArtworkResolver isNonMusicStreamTitle:title]) {
+        _generation++; // also invalidate any in-flight ad-era debounce/request
+        [[RRLogger sharedLogger] logFormat:@"ARTWORK skip non-music ICY title=\"%@\" (keep station cover)", title];
+        return;
     }
     _generation++;
     NSUInteger gen = _generation;

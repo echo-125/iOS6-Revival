@@ -1,6 +1,7 @@
 #import "RRLandscapeWidgets.h"
 #import <QuartzCore/QuartzCore.h>
 #include <math.h>
+#include <string.h>
 
 static void RRWFillRoundRect(CGContextRef ctx, CGRect r, CGFloat radius, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
     CGFloat minx = CGRectGetMinX(r), midx = CGRectGetMidX(r), maxx = CGRectGetMaxX(r);
@@ -26,6 +27,74 @@ static void RRWFillRoundRect(CGContextRef ctx, CGRect r, CGFloat radius, CGFloat
     CGSize _lastLayoutSize;
 }
 @end
+
+#pragma mark - HLS rate smoothing
+
+void RRLandscapeRateStateReset(RRLandscapeRateState *state) {
+    if (!state) return;
+    memset(state, 0, sizeof(*state));
+}
+
+double RRLandscapeRateStateStep(RRLandscapeRateState *state, double now,
+                                long long totalBytes, NSInteger bitrateKbps) {
+    if (!state) return -1.0;
+    const NSInteger cap = 12;
+    NSInteger last = (state->index + cap - 1) % cap;
+    if (state->count > 0 && totalBytes < state->bytes[last]) {
+        RRLandscapeRateStateReset(state);
+    }
+
+    // Measure the byte delta against the sample closest to four seconds ago,
+    // before appending the current sample.
+    if (state->count > 0 && now > state->times[last]) {
+        long long oldBytes = state->bytes[last];
+        double oldTime = state->times[last];
+        double bestErr = 1.0e9;
+        BOOL haveOld = NO;
+        for (NSInteger k = 0; k < state->count; k++) {
+            double age = now - state->times[k];
+            // Wait until the baseline is at least 2.5s old; otherwise the
+            // first HLS segment burst would be divided by a tiny window and
+            // produce a misleading 100-200 KB/s spike.
+            if (age < 2.5 || age > 6.0) continue;
+            double err = fabs(age - 4.0);
+            if (err < bestErr) {
+                bestErr = err;
+                oldBytes = state->bytes[k];
+                oldTime = state->times[k];
+                haveOld = YES;
+            }
+        }
+        double dt = now - oldTime;
+        if (haveOld && dt > 0.15) {
+            double diff = (double)(totalBytes - oldBytes);
+            double avg = diff > 0.0 ? (diff / dt) / 1024.0 : 0.0;
+            if (avg > 0.05) {
+                if (!state->hasValue) {
+                    state->smoothed = avg;
+                } else {
+                    double alpha = 1.0 - exp(-dt / 1.5);
+                    state->smoothed += alpha * (avg - state->smoothed);
+                }
+                state->hasValue = YES;
+                state->lastProgressAt = now;
+            }
+        }
+    }
+
+    state->times[state->index] = now;
+    state->bytes[state->index] = totalBytes;
+    state->index = (state->index + 1) % cap;
+    if (state->count < cap) state->count++;
+
+    if (state->hasValue && state->smoothed > 0.05 &&
+        (now - state->lastProgressAt) <= 6.0) {
+        return state->smoothed;
+    }
+    if (bitrateKbps > 0) return (double)bitrateKbps / 8.0;
+    if (state->hasValue && state->smoothed > 0.05) return state->smoothed;
+    return -1.0;
+}
 
 @implementation RRLandscapeMarqueeView
 
@@ -57,7 +126,7 @@ static void RRWFillRoundRect(CGContextRef ctx, CGRect r, CGFloat radius, CGFloat
     UIFont *newFont = font ?: [UIFont systemFontOfSize:12.0];
     UIColor *newColor = color ?: [UIColor whiteColor];
     BOOL changed = (![_currentText isEqualToString:newText] ||
-                    _currentFont != newFont || _currentColor != newColor ||
+                    ![_currentFont isEqual:newFont] || ![_currentColor isEqual:newColor] ||
                     _label.textAlignment != alignment);
     _currentText = newText;
     _currentFont = newFont;
@@ -94,11 +163,19 @@ static void RRWFillRoundRect(CGContextRef ctx, CGRect r, CGFloat radius, CGFloat
         lab.frame = CGRectMake(0, 0, labelW, b.height);
         CGFloat travel = labelW + b.width;
         NSTimeInterval dur = MAX(4.5, (NSTimeInterval)(travel / 30.0));
-        [UIView animateWithDuration:dur delay:0.35
-                            options:(UIViewAnimationOptionCurveLinear | UIViewAnimationOptionRepeat | UIViewAnimationOptionAllowUserInteraction)
-                         animations:^{
-                             lab.frame = CGRectMake(-labelW, 0, labelW, b.height);
-                         } completion:nil];
+        // Animate the presentation layer only via transform.translation.x.
+        // UIView frame animations mutate the model layer immediately, which
+        // makes renderInContext: (used for screenshots) capture the label at
+        // -labelW outside the clipped viewport.
+        CABasicAnimation *scroll = [CABasicAnimation animationWithKeyPath:@"transform.translation.x"];
+        scroll.fromValue = @(0.0);
+        scroll.toValue = @(-travel);
+        scroll.duration = dur;
+        scroll.beginTime = CACurrentMediaTime() + 0.35;
+        scroll.repeatCount = HUGE_VALF;
+        scroll.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+        scroll.removedOnCompletion = NO;
+        [lab.layer addAnimation:scroll forKey:@"RRLandscapeMarqueeScroll"];
     }
 }
 

@@ -14,6 +14,7 @@ extern NSString *const RRArtworkResolverDidResolveNotification;
 @property (nonatomic, readonly, copy) NSString *lastResolvedArtworkURL;
 
 + (instancetype)sharedResolver;
++ (BOOL)isNonMusicStreamTitle:(NSString *)streamTitle;
 
 // Debounced 1.0s -> iTunes Search API -> artworkUrl100 replaced with 300x300bb.jpg
 // -> RRImageCache (240px thumbnail + rounded/glossy pre-bake).

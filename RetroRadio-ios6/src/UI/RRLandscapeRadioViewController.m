@@ -9,10 +9,17 @@
 #import "RRPreferences.h"
 #import "RRTheme.h"
 #import "RRLogger.h"
+#import "RRImageCache.h"
 #import <AudioToolbox/AudioToolbox.h>
 #import <QuartzCore/QuartzCore.h>
 
 static BOOL sRRLandscapeActive = NO;
+
+static NSString *RRLandscapeRateText(double kbps) {
+    if (kbps < 0.0) return @"--.- KB/s";
+    if (kbps < 0.1) kbps = 0.1;
+    return [NSString stringWithFormat:@"%.1f KB/s", kbps];
+}
 
 @interface RRLandscapeRadioViewController () <UIActionSheetDelegate, UIGestureRecognizerDelegate> {
     UIView *_topBarView;
@@ -38,6 +45,7 @@ static BOOL sRRLandscapeActive = NO;
     BOOL _appActive;
     BOOL _exiting;
     BOOL _teardownDone;
+    BOOL _trimmedImageMemoryForLandscape;
     NSInteger _skinStyle;
     __weak RRNowPlayingViewController *_nowPlaying;
 
@@ -181,6 +189,10 @@ static BOOL sRRLandscapeActive = NO;
     NSInteger _dragStartIndex;
     CGFloat _gyroAccum;
     NSInteger _gyroLastStep;
+
+    // Shortwave HLS 4s byte-window smoother + bitrate fallback.
+    RRLandscapeRateState _swRateState;
+    NSString *_swRateStationKey;
 }
 
 - (void)buildTopBar;
@@ -220,6 +232,74 @@ static BOOL sRRLandscapeActive = NO;
 - (UIActivityIndicatorView *)spinnerInButton:(UIButton *)button style:(UIActivityIndicatorViewStyle)style;
 - (UIImage *)bakedCurrentArtworkSize:(CGFloat)size radius:(CGFloat)radius;
 - (NSString *)engineArtworkSourceLabel;
+- (void)layoutTopBarLabels;
+
+@end
+
+@interface RRVolumeView : MPVolumeView
+@property (nonatomic, assign) NSInteger rrSkinStyle;
+@end
+
+@interface RRVolumeView () {
+    BOOL _rrApplyingArtwork;
+    NSInteger _rrStyledStyle;
+}
+@end
+
+@implementation RRVolumeView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        _rrStyledStyle = -2;
+        _rrApplyingArtwork = NO;
+    }
+    return self;
+}
+
+- (NSInteger)rr_applyArtworkToSlidersInView:(UIView *)view
+                               minimumImage:(UIImage *)minimumImage
+                               maximumImage:(UIImage *)maximumImage
+                                  thumbImage:(UIImage *)thumbImage {
+    NSInteger count = 0;
+    if ([view isKindOfClass:[UISlider class]]) {
+        UISlider *slider = (UISlider *)view;
+        NSUInteger states[4] = {UIControlStateNormal, UIControlStateHighlighted,
+                                UIControlStateDisabled, UIControlStateSelected};
+        for (NSUInteger i = 0; i < 4; i++) {
+            [slider setMinimumTrackImage:minimumImage forState:states[i]];
+            [slider setMaximumTrackImage:maximumImage forState:states[i]];
+            [slider setThumbImage:thumbImage forState:states[i]];
+        }
+        count++;
+    }
+    NSArray *children = [view.subviews copy];
+    for (UIView *child in children) {
+        count += [self rr_applyArtworkToSlidersInView:child
+                                          minimumImage:minimumImage
+                                          maximumImage:maximumImage
+                                             thumbImage:thumbImage];
+    }
+    return count;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (_rrApplyingArtwork || _rrStyledStyle == self.rrSkinStyle || self.rrSkinStyle < 0) return;
+    _rrApplyingArtwork = YES;
+    @autoreleasepool {
+        UIImage *minTrack = [RRLandscapeSkinRenderer volumeMinimumTrackForSkin:self.rrSkinStyle];
+        UIImage *maxTrack = [RRLandscapeSkinRenderer volumeMaximumTrackForSkin:self.rrSkinStyle];
+        UIImage *thumb = [RRLandscapeSkinRenderer volumeThumbForSkin:self.rrSkinStyle];
+        UIEdgeInsets caps = UIEdgeInsetsMake(0.0, 5.0, 0.0, 5.0);
+        NSInteger applied = [self rr_applyArtworkToSlidersInView:self
+                                                    minimumImage:[minTrack resizableImageWithCapInsets:caps]
+                                                    maximumImage:[maxTrack resizableImageWithCapInsets:caps]
+                                                       thumbImage:thumb];
+        if (applied > 0) _rrStyledStyle = self.rrSkinStyle;
+    }
+    _rrApplyingArtwork = NO;
+}
 
 @end
 
@@ -284,6 +364,12 @@ static BOOL sRRLandscapeActive = NO;
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    if (!_trimmedImageMemoryForLandscape) {
+        _trimmedImageMemoryForLandscape = YES;
+        // The full-screen receiver replaces the portrait image grid. Drop
+        // decoded cache entries that no visible view retains; disk cache stays.
+        [[RRImageCache sharedCache] clearMemoryCache];
+    }
     if ([self.presentingViewController isKindOfClass:[RRNowPlayingViewController class]]) {
         _nowPlaying = (RRNowPlayingViewController *)self.presentingViewController;
     }
@@ -463,14 +549,16 @@ static BOOL sRRLandscapeActive = NO;
                                           color:[UIColor colorWithRed:0.941 green:0.949 blue:0.961 alpha:1.0]
                                       alignment:NSTextAlignmentLeft];
     _topStationLabel.tag = 821;
+    _topStationLabel.clipsToBounds = YES;
     [_topBarView addSubview:_topStationLabel];
 
-    _topMetaLabel = [self makeLabelWithFrame:CGRectMake(150.0, 4.0, 84.0, 18.0)
+    _topMetaLabel = [self makeLabelWithFrame:CGRectMake(154.0, 4.0, 60.0, 18.0)
                                         text:@""
                                         font:[UIFont systemFontOfSize:10.0]
                                        color:[UIColor colorWithRed:0.541 green:0.573 blue:0.620 alpha:1.0]
                                    alignment:NSTextAlignmentLeft];
     _topMetaLabel.tag = 822;
+    _topMetaLabel.clipsToBounds = YES;
     [_topBarView addSubview:_topMetaLabel];
 
     _skinGroupView = [[UIView alloc] initWithFrame:CGRectMake(242.0, 3.0, 164.0, 20.0)];
@@ -696,6 +784,8 @@ static BOOL sRRLandscapeActive = NO;
     _vuAngleDeg = 0.0;
     _sevenSegmentDisplayText = nil;
     _lastTelemetryAt = 0.0;
+    RRLandscapeRateStateReset(&_swRateState);
+    _swRateStationKey = nil;
 }
 
 #pragma mark - Skin 0: Marantz blue-face receiver
@@ -715,19 +805,20 @@ static BOOL sRRLandscapeActive = NO;
     _vuScaleView.userInteractionEnabled = NO;
     [_chassisView addSubview:_vuScaleView];
 
-    _vuNeedleView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 6.0, 54.0)];
+    _vuNeedleView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 8.0, 36.0)];
     _vuNeedleView.tag = 862;
     _vuNeedleView.image = [RRLandscapeSkinRenderer marantzVUNeedleImage];
     _vuNeedleView.userInteractionEnabled = NO;
     _vuNeedleView.layer.anchorPoint = CGPointMake(0.5, 1.0);
     _vuNeedleView.center = CGPointMake(vuRect.origin.x + 44.0, vuRect.origin.y + 60.0);
-    _vuNeedleView.transform = CGAffineTransformMakeRotation((CGFloat)(-40.0 * M_PI / 180.0));
+    // Image points up (-90°); logical scale angle -128°..-50° needs +90°.
+    _vuNeedleView.transform = CGAffineTransformMakeRotation((CGFloat)((-128.0 + 90.0) * M_PI / 180.0));
     [_chassisView addSubview:_vuNeedleView];
 
-    _marantzStereoLabel = [self makeLabelWithFrame:CGRectMake(142.0, 29.0, 48.0, 13.0)
+    _marantzStereoLabel = [self makeLabelWithFrame:CGRectMake(148.0, 28.0, 50.0, 14.0)
                                                text:@"STEREO"
                                                font:[UIFont boldSystemFontOfSize:8.5]
-                                              color:[UIColor colorWithRed:0.48 green:0.29 blue:0.16 alpha:1.0]
+                                              color:[UIColor colorWithRed:0.949 green:0.706 blue:0.427 alpha:0.98]
                                           alignment:NSTextAlignmentCenter];
     _marantzStereoLabel.tag = 869;
     [_chassisView addSubview:_marantzStereoLabel];
@@ -737,13 +828,13 @@ static BOOL sRRLandscapeActive = NO;
     _marantzRxLed.hidden = YES;
     [_chassisView addSubview:_marantzRxLed];
 
-    _marantzTunerNeedle = [[UIImageView alloc] initWithFrame:CGRectMake(143.0, 28.0, 10.0, 54.0)];
+    _marantzTunerNeedle = [[UIImageView alloc] initWithFrame:CGRectMake(143.0, 62.0, 10.0, 24.0)];
     _marantzTunerNeedle.tag = 863;
     _marantzTunerNeedle.image = [RRLandscapeSkinRenderer marantzTunerNeedleImage];
     _marantzTunerNeedle.userInteractionEnabled = NO;
     [_chassisView addSubview:_marantzTunerNeedle];
 
-    _marantzScanDots = [[RRLandscapeScanDotsView alloc] initWithFrame:CGRectMake(144.0, 79.0, 274.0, 8.0)];
+    _marantzScanDots = [[RRLandscapeScanDotsView alloc] initWithFrame:CGRectMake(148.0, 74.0, 266.0, 8.0)];
     _marantzScanDots.tag = 864;
     _marantzScanDots.hidden = YES;
     [_chassisView addSubview:_marantzScanDots];
@@ -822,7 +913,9 @@ static BOOL sRRLandscapeActive = NO;
     [_chassisView addSubview:_marantzNextButton];
 
     // native MPVolumeView (98,210,96,22)
-    _volumeView = [[MPVolumeView alloc] initWithFrame:CGRectMake(98.0, 210.0, 96.0, 22.0)];
+    RRVolumeView *volume = [[RRVolumeView alloc] initWithFrame:CGRectMake(98.0, 210.0, 96.0, 22.0)];
+    volume.rrSkinStyle = RRLandscapeSkinMarantz;
+    _volumeView = volume;
     _volumeView.backgroundColor = [UIColor clearColor];
     _volumeView.tag = 854;
     [_chassisView addSubview:_volumeView];
@@ -959,7 +1052,7 @@ static BOOL sRRLandscapeActive = NO;
     _walnutDialGlow.userInteractionEnabled = NO;
     [_chassisView addSubview:_walnutDialGlow];
 
-    _walnutDialPointer = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 6.0, 64.0)];
+    _walnutDialPointer = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 10.0, 44.0)];
     _walnutDialPointer.tag = 883;
     _walnutDialPointer.image = [RRLandscapeSkinRenderer walnutDialPointerImage];
     _walnutDialPointer.userInteractionEnabled = NO;
@@ -994,9 +1087,9 @@ static BOOL sRRLandscapeActive = NO;
 
     // three brass micro-capsules y=218, 56x22
     NSArray *frames = @[
-        [NSValue valueWithCGRect:CGRectMake(267.0, 218.0, 56.0, 22.0)],
-        [NSValue valueWithCGRect:CGRectMake(328.0, 218.0, 56.0, 22.0)],
-        [NSValue valueWithCGRect:CGRectMake(389.0, 218.0, 56.0, 22.0)]
+        [NSValue valueWithCGRect:CGRectMake(267.0, 216.0, 56.0, 22.0)],
+        [NSValue valueWithCGRect:CGRectMake(328.0, 216.0, 56.0, 22.0)],
+        [NSValue valueWithCGRect:CGRectMake(389.0, 216.0, 56.0, 22.0)]
     ];
     NSArray *titles = @[@"收藏", @"定时", @"信息"];
     NSArray *actions = @[@"onFavTap", @"onTimerTap", @"onInfoTap"];
@@ -1025,7 +1118,9 @@ static BOOL sRRLandscapeActive = NO;
     }
 
     // bottom native MPVolumeView (w=166,h=22) with baked warm-gold speaker glyph
-    _volumeView = [[MPVolumeView alloc] initWithFrame:CGRectMake(280.0, 242.0, 166.0, 22.0)];
+    RRVolumeView *volume = [[RRVolumeView alloc] initWithFrame:CGRectMake(280.0, 246.0, 166.0, 22.0)];
+    volume.rrSkinStyle = RRLandscapeSkinWalnutTube;
+    _volumeView = volume;
     _volumeView.backgroundColor = [UIColor clearColor];
     _volumeView.tag = 854;
     [_chassisView addSubview:_volumeView];
@@ -1056,10 +1151,16 @@ static BOOL sRRLandscapeActive = NO;
     _braunCoverImageView.image = [RRTheme retroVinylArtworkOfSize:40.0];
     _braunCoverImageView.userInteractionEnabled = NO;
     [_braunCoverButton addSubview:_braunCoverImageView];
+    UIImageView *coverHairline = [[UIImageView alloc] initWithFrame:CGRectMake(0.0, 0.0, 46.0, 46.0)];
+    coverHairline.image = [RRLandscapeSkinRenderer braunCoverHairlineImage];
+    coverHairline.userInteractionEnabled = NO;
+    coverHairline.backgroundColor = [UIColor clearColor];
+    [_braunCoverButton addSubview:coverHairline];
 
     _braunTrack = [[RRLandscapeMarqueeView alloc] initWithFrame:CGRectMake(74.0, 216.0, 152.0, 22.0)];
     _braunTrack.tag = 906;
     _braunTrack.textAlignment = NSTextAlignmentLeft;
+    _braunTrack.hidden = NO;
     [_chassisView addSubview:_braunTrack];
 
     _braunTelemetryLabel = [self makeLabelWithFrame:CGRectMake(74.0, 240.0, 152.0, 18.0)
@@ -1071,18 +1172,18 @@ static BOOL sRRLandscapeActive = NO;
     [_chassisView addSubview:_braunTelemetryLabel];
 
     // pure black tuner window dynamics: 10-block meter, 2pt buffer, orange pointer
-    _braunMeter = [[RRLandscapeBarMeterView alloc] initWithFrame:CGRectMake(254.0, 56.0, 180.0, 12.0)
+    _braunMeter = [[RRLandscapeBarMeterView alloc] initWithFrame:CGRectMake(254.0, 54.0, 180.0, 12.0)
                                                            barCount:10
                                                               style:RRLandscapeMeterStyleWarmBlocks];
     _braunMeter.tag = 903;
     [_chassisView addSubview:_braunMeter];
 
-    _braunBuffer = [[RRLandscapeBufferView alloc] initWithFrame:CGRectMake(254.0, 74.0, 180.0, 2.0) segments:0];
+    _braunBuffer = [[RRLandscapeBufferView alloc] initWithFrame:CGRectMake(254.0, 74.0, 180.0, 3.0) segments:0];
     _braunBuffer.tag = 904;
     _braunBuffer.trackColor = [UIColor colorWithRed:0.16 green:0.16 blue:0.15 alpha:0.95];
     [_chassisView addSubview:_braunBuffer];
 
-    _braunTunerPointer = [[UIImageView alloc] initWithFrame:CGRectMake(251.0, 20.0, 6.0, 34.0)];
+    _braunTunerPointer = [[UIImageView alloc] initWithFrame:CGRectMake(251.0, 42.0, 6.0, 11.0)];
     _braunTunerPointer.tag = 901;
     _braunTunerPointer.image = [RRLandscapeSkinRenderer braunPointerImage];
     _braunTunerPointer.userInteractionEnabled = NO;
@@ -1106,7 +1207,7 @@ static BOOL sRRLandscapeActive = NO;
     _braunDiscGlyph = [[UIImageView alloc] initWithFrame:CGRectMake(31.0, 31.0, 30.0, 30.0)];
     _braunDiscGlyph.backgroundColor = [UIColor clearColor];
     _braunDiscGlyph.userInteractionEnabled = NO;
-    _braunDiscGlyph.image = [RRLandscapeSkinRenderer glyphImagePlaying:NO color:[UIColor colorWithRed:0.12 green:0.12 blue:0.11 alpha:1.0] size:30.0];
+    _braunDiscGlyph.image = [RRLandscapeSkinRenderer glyphImagePlaying:NO color:[UIColor colorWithRed:37.0/255.0 green:37.0/255.0 blue:34.0/255.0 alpha:1.0] size:30.0];
     [_braunDiscButton addSubview:_braunDiscGlyph];
 
     _activePlayButton = _braunDiscButton;
@@ -1141,7 +1242,9 @@ static BOOL sRRLandscapeActive = NO;
     [_chassisView addSubview:_braunCoverKeyButton];
 
     // bottom native MPVolumeView (204x24 row at 242,242)
-    _volumeView = [[MPVolumeView alloc] initWithFrame:CGRectMake(258.0, 243.0, 180.0, 22.0)];
+    RRVolumeView *volume = [[RRVolumeView alloc] initWithFrame:CGRectMake(258.0, 243.0, 180.0, 22.0)];
+    volume.rrSkinStyle = RRLandscapeSkinBraun;
+    _volumeView = volume;
     _volumeView.backgroundColor = [UIColor clearColor];
     _volumeView.tag = 854;
     [_chassisView addSubview:_volumeView];
@@ -1245,15 +1348,15 @@ static BOOL sRRLandscapeActive = NO;
         led.image = [RRTheme ledImageForState:1];
         led.hidden = YES;
         [b addSubview:led];
-        UILabel *ml = [self makeLabelWithFrame:CGRectMake(11.0, 1.0, 24.0, 10.0)
+        UILabel *ml = [self makeLabelWithFrame:CGRectMake(12.0, 2.0, 30.0, 9.0)
                                           text:[NSString stringWithFormat:@"M%ld", (long)(i + 1)]
-                                          font:[UIFont boldSystemFontOfSize:7.5]
-                                         color:[UIColor colorWithRed:0.612 green:0.639 blue:0.682 alpha:1.0]
+                                          font:[UIFont boldSystemFontOfSize:7.0]
+                                         color:[UIColor colorWithRed:0.612 green:0.643 blue:0.682 alpha:1.0]
                                      alignment:NSTextAlignmentLeft];
         [b addSubview:ml];
-        UILabel *nl = [self makeLabelWithFrame:CGRectMake(4.0, 12.0, 62.0, 15.0)
+        UILabel *nl = [self makeLabelWithFrame:CGRectMake(3.0, 12.0, 64.0, 14.0)
                                            text:@""
-                                           font:[UIFont systemFontOfSize:8.5]
+                                           font:[UIFont systemFontOfSize:8.0]
                                           color:[UIColor colorWithRed:0.902 green:0.910 blue:0.922 alpha:1.0]
                                       alignment:NSTextAlignmentCenter];
         [b addSubview:nl];
@@ -1326,13 +1429,15 @@ static BOOL sRRLandscapeActive = NO;
     [_chassisView addSubview:_swNextButton];
 
     // bottom-left native MPVolumeView (224x22 row at 16,244)
-    _volumeView = [[MPVolumeView alloc] initWithFrame:CGRectMake(32.0, 244.0, 208.0, 22.0)];
+    RRVolumeView *volume = [[RRVolumeView alloc] initWithFrame:CGRectMake(32.0, 244.0, 208.0, 22.0)];
+    volume.rrSkinStyle = RRLandscapeSkinShortwave;
+    _volumeView = volume;
     _volumeView.backgroundColor = [UIColor clearColor];
     _volumeView.tag = 854;
     [_chassisView addSubview:_volumeView];
 
-    // jog dial gesture overlay (366,174,82,82)
-    _swJogTouch = [[UIView alloc] initWithFrame:CGRectMake(366.0, 174.0, 82.0, 82.0)];
+    // jog dial gesture overlay (366,170,82,82)
+    _swJogTouch = [[UIView alloc] initWithFrame:CGRectMake(366.0, 170.0, 82.0, 82.0)];
     _swJogTouch.tag = 934;
     _swJogTouch.backgroundColor = [UIColor clearColor];
     UIPanGestureRecognizer *jogPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onShortwaveJogPan:)];
@@ -1519,8 +1624,9 @@ static BOOL sRRLandscapeActive = NO;
                              : [UIColor colorWithRed:0.96 green:0.91 blue:0.81 alpha:1.0];
         [_walnutTrack setText:text font:[UIFont boldSystemFontOfSize:11.0] color:c alignment:NSTextAlignmentCenter];
     } else if (_skinStyle == RRLandscapeSkinBraun && _braunTrack) {
-        UIColor *c = loading ? [UIColor colorWithRed:0.69 green:0.42 blue:0.11 alpha:1.0]
-                             : [UIColor colorWithRed:0.118 green:0.118 blue:0.110 alpha:1.0];
+        // Explicit deep charcoal #1E1E1C so the title stays legible on ivory.
+        UIColor *c = [UIColor colorWithRed:30.0/255.0 green:30.0/255.0 blue:28.0/255.0 alpha:1.0];
+        _braunTrack.hidden = NO;
         [_braunTrack setText:text font:[UIFont boldSystemFontOfSize:12.0] color:c alignment:NSTextAlignmentLeft];
     } else if (_skinStyle == RRLandscapeSkinShortwave && _swTrack) {
         UIColor *c = [UIColor colorWithRed:0.086 green:0.133 blue:0.071 alpha:1.0];
@@ -1531,8 +1637,9 @@ static BOOL sRRLandscapeActive = NO;
 - (void)refreshUI {
     RRAudioEngine *e = [RRAudioEngine sharedEngine];
     RRStation *st = e.currentStation;
-    _topStationLabel.text = st.name ?: @"RetroRadio";
-    _topMetaLabel.text = st ? [NSString stringWithFormat:@"· %@", [st qualitySummary]] : @"· 待机";
+    NSString *topTitle = st.name.length > 0 ? st.name : @"RetroRadio";
+    NSString *topMeta = st ? [NSString stringWithFormat:@"· %@", [st qualitySummary]] : @"· 待机";
+    [self layoutTopBarWithTitle:topTitle metaText:topMeta];
     NSInteger ledState = 3;
     if ([e isLoading]) ledState = 1;
     else if ([e isLivePlaying]) ledState = 0;
@@ -1565,11 +1672,37 @@ static BOOL sRRLandscapeActive = NO;
         if (_vuBgView.image != want) _vuBgView.image = want;
     }
     if (_walnutDialGlow) {
-        _walnutDialGlow.alpha = loading ? 0.22 : (live ? 0.58 : 0.10);
+        _walnutDialGlow.alpha = loading ? 0.26 : (live ? 0.40 : 0.10);
     }
     if (_swLcdDimView) {
         _swLcdDimView.alpha = live ? 0.0 : (e.state == RRAudioStatePaused ? 0.38 : 0.16);
     }
+}
+
+- (void)layoutTopBarWithTitle:(NSString *)title metaText:(NSString *)metaText {
+    if (!_topStationLabel || !_topMetaLabel) return;
+    _topStationLabel.text = title.length > 0 ? title : @"RetroRadio";
+    _topMetaLabel.text = metaText ?: @"· 待机";
+    const CGFloat x0 = 20.0;
+    const CGFloat groupX = 242.0;
+    const CGFloat rightSafety = 10.0;
+    const CGFloat gap = 6.0;
+    const CGFloat available = groupX - rightSafety - x0;
+    const CGFloat titleMax = 128.0;
+    const CGFloat metaMax = 84.0;
+    UIFont *titleFont = _topStationLabel.font;
+    UIFont *metaFont = _topMetaLabel.font;
+    CGFloat metaNatural = ceilf([_topMetaLabel.text sizeWithFont:metaFont].width) + 2.0;
+    CGFloat metaW = MAX(0.0, MIN(metaMax, metaNatural));
+    CGFloat titleBudget = MIN(titleMax, available - gap - metaW);
+    CGFloat fullTitleW = ceilf([_topStationLabel.text sizeWithFont:titleFont].width);
+    CGFloat titleW = MIN(fullTitleW, titleBudget);
+    _topStationLabel.frame = CGRectMake(x0, 4.0, titleW, 18.0);
+    _topMetaLabel.frame = CGRectMake(x0 + titleW + gap, 4.0, metaW, 18.0);
+}
+
+- (void)layoutTopBarLabels {
+    [self layoutTopBarWithTitle:_topStationLabel.text metaText:_topMetaLabel.text];
 }
 
 #pragma mark - Telemetry, tuning & LCD helpers
@@ -1594,6 +1727,7 @@ static BOOL sRRLandscapeActive = NO;
     CGFloat bf = [self bufferFraction];
     BOOL live = [e isLivePlaying];
     BOOL loading = [e isLoading];
+    RRStation *st = e.currentStation;
 
     if (_marantzRateLabel) {
         _marantzRateLabel.text = [NSString stringWithFormat:@"%.1f KB/s%@", kbps, icy ? @" · ICY" : @""];
@@ -1614,7 +1748,26 @@ static BOOL sRRLandscapeActive = NO;
         [_braunBuffer updateFraction:bf color:[UIColor colorWithRed:0.23 green:0.62 blue:0.32 alpha:0.95]];
     }
     if (_swRateLabel) {
-        _swRateLabel.text = [NSString stringWithFormat:@"%.1f KB/s", kbps];
+        NSString *displayRate = nil;
+        if (live && st && st.hls) {
+            NSString *key = [st normalizedURLKey] ?: @"";
+            if (![_swRateStationKey isEqualToString:key]) {
+                RRLandscapeRateStateReset(&_swRateState);
+                _swRateStationKey = [key copy];
+            }
+            double smoothed = RRLandscapeRateStateStep(&_swRateState, CFAbsoluteTimeGetCurrent(),
+                                                       relay.totalBytesForwarded, st.bitrate);
+            displayRate = RRLandscapeRateText(smoothed);
+        } else if (st.hls && loading) {
+            RRLandscapeRateStateReset(&_swRateState);
+            _swRateStationKey = nil;
+            displayRate = @"--.- KB/s";
+        } else {
+            RRLandscapeRateStateReset(&_swRateState);
+            _swRateStationKey = nil;
+            displayRate = [NSString stringWithFormat:@"%.1f KB/s", kbps];
+        }
+        _swRateLabel.text = displayRate;
         double lat = e.lastStartLatencyMs;
         NSString *latStr = @"--";
         if (lat >= 1.0) latStr = (lat >= 1000.0) ? [NSString stringWithFormat:@"%.1fs", lat / 1000.0]
@@ -1713,14 +1866,14 @@ static BOOL sRRLandscapeActive = NO;
         CGFloat cx = 148.0f + p * 266.0f;
         CGRect f = _marantzTunerNeedle.frame;
         f.origin.x = cx - 5.0f;
-        f.origin.y = 28.0f;
+        f.origin.y = 62.0f;
         _marantzTunerNeedle.frame = f;
     }
     if (_braunTunerPointer) {
         CGFloat cx = 254.0f + p * 180.0f;
         CGRect f = _braunTunerPointer.frame;
         f.origin.x = cx - 3.0f;
-        f.origin.y = 20.0f;
+        f.origin.y = 42.0f;
         _braunTunerPointer.frame = f;
     }
     if (_walnutDialPointer) {
@@ -1776,22 +1929,23 @@ static BOOL sRRLandscapeActive = NO;
         [_activeMeterView updateEnergy:raw loading:loading tick:_displayTick];
     }
 
-    // Marantz physical VU needle: energy-driven -40..+40 deg, fast attack / slow release
+    // Marantz physical VU needle follows the -130..-50 deg printed arc.
     if (_vuNeedleView) {
-        CGFloat angle = -40.0f;
+        CGFloat angle = -128.0f;
         if (loading) {
-            angle = 36.0f * sinf((float)_displayTick * 0.23f);
+            angle = -89.0f + 34.0f * sinf((float)_displayTick * 0.23f);
         } else if (live) {
             CGFloat target = MAX(0.0f, MIN(1.0f, raw));
             if (target > _vuEnergy) _vuEnergy += (target - _vuEnergy) * 0.55f;
             else _vuEnergy += (target - _vuEnergy) * 0.12f;
-            angle = -40.0f + _vuEnergy * 80.0f;
+            angle = -128.0f + _vuEnergy * 78.0f;
         } else {
             _vuEnergy *= 0.86f;
-            angle = -40.0f + _vuEnergy * 80.0f;
+            angle = -128.0f + _vuEnergy * 78.0f;
         }
+        angle = MAX(-128.0f, MIN(-50.0f, angle));
         _vuAngleDeg = angle;
-        _vuNeedleView.transform = CGAffineTransformMakeRotation((CGFloat)(angle * M_PI / 180.0));
+        _vuNeedleView.transform = CGAffineTransformMakeRotation((CGFloat)((angle + 90.0) * M_PI / 180.0));
     }
 
     // Marantz loading ping-pong dots + glowing tuner needle breathing
@@ -1810,8 +1964,8 @@ static BOOL sRRLandscapeActive = NO;
         _walnutTubeGlowView.alpha = MAX(0.18f, MIN(1.0f, a));
     }
     if (_walnutDialGlow) {
-        if (loading) _walnutDialGlow.alpha = 0.22f + 0.08f * (0.5f + 0.5f * sinf((float)_displayTick * 0.16f));
-        else if (live) _walnutDialGlow.alpha = 0.52f + 0.08f * MAX(0.0f, MIN(1.0f, raw));
+        if (loading) _walnutDialGlow.alpha = 0.26f + 0.05f * sinf((float)_displayTick * 0.16f);
+        else if (live) _walnutDialGlow.alpha = 0.40f + 0.10f * MAX(0.0f, MIN(1.0f, raw));
         else _walnutDialGlow.alpha = 0.10f;
     }
 
@@ -1837,6 +1991,7 @@ static BOOL sRRLandscapeActive = NO;
     if (_marantzTunerNeedle) {
         CGRect f = _marantzTunerNeedle.frame;
         f.origin.x = 148.0f + progress * 266.0f - 5.0f;
+        f.origin.y = 62.0f;
         _marantzTunerNeedle.frame = f;
     }
     NSArray *seeds = [RRStationStore sharedStore].seedStations;
@@ -1907,6 +2062,7 @@ static BOOL sRRLandscapeActive = NO;
     if (_braunTunerPointer) {
         CGRect f = _braunTunerPointer.frame;
         f.origin.x = 254.0f + progress * 180.0f - 3.0f;
+        f.origin.y = 42.0f;
         _braunTunerPointer.frame = f;
     }
     NSArray *seeds = [RRStationStore sharedStore].seedStations;
@@ -1953,7 +2109,7 @@ static BOOL sRRLandscapeActive = NO;
 }
 
 - (void)onShortwaveJogPan:(UIPanGestureRecognizer *)g {
-    CGFloat cx = 366.0f + 41.0f, cy = 174.0f + 41.0f;
+    CGFloat cx = 366.0f + 41.0f, cy = 170.0f + 41.0f;
     CGPoint p = [g locationInView:_chassisView];
     CGFloat ang = (CGFloat)(atan2((double)(p.y - cy), (double)(p.x - cx)) * 180.0 / M_PI);
     NSArray *seeds = [RRStationStore sharedStore].seedStations;
@@ -2132,6 +2288,7 @@ static BOOL sRRLandscapeActive = NO;
 - (CGFloat)vuNeedleAngleDegrees { return _vuAngleDeg; }
 - (CGFloat)activeMeterPeak { return _activeMeterView ? _activeMeterView.maxBarLevel : 0.0f; }
 - (NSString *)sevenSegmentDisplayText { return _sevenSegmentDisplayText ?: @""; }
+- (NSString *)shortwaveRateText { return _swRateLabel.text ?: @""; }
 - (CGFloat)rxPulseIntensity { return _rxPulse; }
 - (NSArray *)mKeyStations { return _mKeyStations ?: @[]; }
 - (BOOL)isWalnutShowingCover { return !_walnutShowTube; }
