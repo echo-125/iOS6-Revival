@@ -8,6 +8,8 @@ extern NSString *const RRCachesDir;
 @property (nonatomic, assign) BOOL verifiedOnly;
 @property (nonatomic, copy)   NSString *activeAPINode;
 @property (nonatomic, copy)   NSString *customM3UURL;
+@property (nonatomic, copy)   NSString *chineseCategory;
+@property (nonatomic, assign) BOOL autoSelectFastestNode;
 @property (nonatomic, assign) NSInteger sleepTimerMinutes;
 
 + (instancetype)sharedPreferences;

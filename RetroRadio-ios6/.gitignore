@@ -8,6 +8,8 @@ tmp/
 *.deb
 *.ipa
 *.log
+# 验收证据日志需随仓库归档（运行期日志仍忽略）
+!evidence/**/*.log
 .mh_secrets
 __pycache__/
 *.pyc

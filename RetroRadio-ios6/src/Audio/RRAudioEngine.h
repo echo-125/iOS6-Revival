@@ -4,19 +4,20 @@
 @class RRStation;
 
 typedef NS_ENUM(NSInteger, RRAudioState) {
-	RRAudioStateIdle = 0,
-	RRAudioStateResolving,
-	RRAudioStateBuffering,
-	RRAudioStatePlaying,
-	RRAudioStatePaused,
-	RRAudioStateReconnecting,
-	RRAudioStateFailed
+    RRAudioStateIdle = 0,
+    RRAudioStateResolving,
+    RRAudioStateBuffering,
+    RRAudioStatePlaying,
+    RRAudioStatePaused,
+    RRAudioStateReconnecting,
+    RRAudioStateFailed
 };
 
 extern NSString *const RRAudioEngineStateDidChangeNotification;
 extern NSString *const RRAudioEngineMetadataDidChangeNotification;
 extern NSString *const RRAudioEngineStationDidChangeNotification;
 extern NSString *const RRAudioEngineSleepTimerDidChangeNotification;
+extern NSString *const RRAudioEngineArtworkDidChangeNotification;
 
 @interface RRAudioEngine : NSObject
 
@@ -28,6 +29,20 @@ extern NSString *const RRAudioEngineSleepTimerDidChangeNotification;
 @property (nonatomic, readonly) NSTimeInterval lastStartLatencyMs;
 @property (nonatomic, readonly) NSInteger retryCount;
 @property (nonatomic, readonly) NSInteger sleepTimerRemainingSeconds;
+@property (nonatomic, readonly) NSInteger signalLevel; // legacy 0..5 activity level
+@property (nonatomic, readonly) BOOL isLoading;             // Resolving / Buffering / Reconnecting
+@property (nonatomic, readonly, copy) NSString *loadingStageText;
+@property (nonatomic, readonly) CGFloat currentAudioEnergy; // 0..1 audio energy delayed to playhead
+@property (nonatomic, readonly) double currentTransferKBps; // relay 1s sliding window
+@property (nonatomic, readonly) NSTimeInterval bufferedAheadSeconds; // -1 = unknown / fluent
+@property (nonatomic, readonly) CGFloat bufferHealth;       // 0..1 buffer sufficiency
+@property (nonatomic, readonly) NSInteger rxPulseCount;
+@property (nonatomic, readonly, strong) UIImage *albumArtwork;      // ICY-resolved album cover (240px)
+@property (nonatomic, readonly, strong) UIImage *stationArtwork;    // favicon fallback (240px)
+@property (nonatomic, readonly) NSInteger artworkSource;           // 0=default vinyl, 1=station cover, 2=album art
+@property (nonatomic, readonly) BOOL albumArtworkResolved;
+@property (nonatomic, readonly) BOOL albumArtworkDegraded;
+@property (nonatomic, readonly, copy) NSString *resolvedAlbumTitle;
 @property (nonatomic, copy) NSArray *playlist;
 @property (nonatomic, assign) NSInteger currentPlaylistIndex;
 
@@ -48,5 +63,7 @@ extern NSString *const RRAudioEngineSleepTimerDidChangeNotification;
 
 - (void)setSleepTimerMinutes:(NSInteger)minutes;
 - (NSString *)stateDisplayText;
+- (BOOL)isLivePlaying;      // YES only in RRAudioStatePlaying (green LED)
+- (BOOL)isTransportPlaying; // YES in Playing/Buffering/Reconnecting (pause icon)
 
 @end

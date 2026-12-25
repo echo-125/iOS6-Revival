@@ -31,6 +31,7 @@ RR_SOURCES = \
 	src/Network/RRHTTPClient.m \
 	src/Network/RRRadioBrowserAPI.m \
 	src/Network/RRImageCache.m \
+	src/Network/RRArtworkResolver.m \
 	src/Audio/RRStreamRelay.m \
 	src/Audio/RRAudioEngine.m \
 	src/UI/RRTheme.m \
@@ -41,6 +42,7 @@ RR_SOURCES = \
 	src/UI/RRFavoritesViewController.m \
 	src/UI/RRSearchViewController.m \
 	src/UI/RRSettingsViewController.m \
+	src/UI/RRNodeProbeViewController.m \
 	src/UI/RRMainTabBarController.m
 
 RR_INCLUDES = \
@@ -52,7 +54,7 @@ RR_INCLUDES = \
 	-Isrc/UI
 
 RetroRadio_FILES = $(RR_SOURCES) $(LNK_FILES)
-RetroRadio_FRAMEWORKS = UIKit Foundation CoreGraphics ImageIO Security QuartzCore AVFoundation CoreMedia MediaPlayer
+RetroRadio_FRAMEWORKS = UIKit Foundation CoreGraphics ImageIO Security QuartzCore AVFoundation CoreMedia MediaPlayer AudioToolbox
 RetroRadio_CFLAGS = -fobjc-arc -DRR_ENABLE_LNK=1 $(LNK_CFLAGS) $(RR_INCLUDES)
 RetroRadio_LDFLAGS = $(LNK_LDFLAGS)
 

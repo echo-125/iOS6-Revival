@@ -15,6 +15,9 @@
 @property (nonatomic, assign) BOOL hls;
 @property (nonatomic, assign) BOOL lastCheckOK;
 @property (nonatomic, assign) BOOL isSeed;
+@property (nonatomic, copy)   NSString *province;
+@property (nonatomic, copy)   NSString *category;
+@property (nonatomic, copy)   NSArray  *altURLs;
 
 + (instancetype)stationWithDictionary:(NSDictionary *)dict;
 + (instancetype)stationWithRadioBrowserJSON:(NSDictionary *)json;

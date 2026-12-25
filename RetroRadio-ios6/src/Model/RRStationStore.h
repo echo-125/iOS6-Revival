@@ -10,6 +10,12 @@ extern NSString *const RRStationStoreDidChangeNotification;
 @property (nonatomic, readonly, strong) NSArray *favorites;
 @property (nonatomic, readonly, strong) NSArray *recents;
 @property (nonatomic, readonly, strong) NSArray *customStations;
+@property (nonatomic, readonly, strong) NSArray *chineseCatalog;
+@property (nonatomic, readonly, strong) NSArray *chineseCategories;
+@property (nonatomic, readonly, strong) NSArray *importedM3UStations;
+
+- (NSArray *)chineseStationsForCategory:(NSString *)category;
+- (NSInteger)refreshCustomM3UImport;
 
 + (instancetype)sharedStore;
 

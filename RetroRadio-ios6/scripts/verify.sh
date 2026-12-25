@@ -81,7 +81,7 @@ fi
 echo
 echo "=== GATE 4/5: forbidden iOS 7+ symbols ==="
 FORBIDDEN_FAIL=0
-for sym in NSURLSession MPRemoteCommandCenter UIVisualEffectView NSLayoutConstraint CIQRCodeGenerator UIAlertController WKWebView preferredStatusBarStyle UIViewPropertyAnimator; do
+for sym in NSURLSession MPRemoteCommandCenter UIVisualEffectView NSLayoutConstraint CIQRCodeGenerator UIAlertController WKWebView preferredStatusBarStyle UIViewPropertyAnimator preferredFramesPerSecond; do
     CO=$($OTOOL -oV "$BIN" 2>/dev/null | grep -c "$sym" || true)
     CS=$($STRINGS -a "$BIN" 2>/dev/null | grep -c "$sym" || true)
     CN=$($NM -u "$BIN" 2>/dev/null | grep -c "$sym" || true)
@@ -238,6 +238,20 @@ fi
 
 # Check shell script LF endings
 echo
+echo "=== EXTRA: Chinese catalog & node probe ==="
+if [ -s "$APP/chinese_catalog.json" ]; then
+    echo "  PASS (chinese_catalog.json $(wc -c < "$APP/chinese_catalog.json") bytes)"
+else
+    fail_check "chinese_catalog.json missing or empty"
+fi
+if $STRINGS -a "$BIN" 2>/dev/null | grep -q "RRNodeProbeViewController"; then
+    echo "  PASS (node probe UI linked)"
+else
+    fail_check "node probe UI missing"
+fi
+
+echo
+echo
 echo "=== EXTRA: LF line endings ==="
 CRLF_FILES=$(grep -rl $'\r' "$R/scripts" "$R/layout" 2>/dev/null || true)
 if [ -n "$CRLF_FILES" ]; then
@@ -246,8 +260,6 @@ if [ -n "$CRLF_FILES" ]; then
 else
     echo "  PASS (all scripts and layout files are LF)"
 fi
-
-echo
 if [ "$FAILED" -eq 0 ]; then
     echo "=== ALL VERIFY GATES PASSED ==="
     exit 0
