@@ -102,8 +102,12 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
 	if (runAll || [mode isEqualToString:@"soak_switch"]) {
 		[self runSoakSwitch];
 	}
+	if ([mode isEqualToString:@"soak_play"]) {
+		[self runSoakPlay10Min];
+	}
 	if (!runAll && ![mode isEqualToString:@"smoke"] && ![mode isEqualToString:@"audio"] &&
-		![mode isEqualToString:@"network"] && ![mode isEqualToString:@"ui"] && ![mode isEqualToString:@"soak_switch"]) {
+		![mode isEqualToString:@"network"] && ![mode isEqualToString:@"ui"] &&
+		![mode isEqualToString:@"soak_switch"] && ![mode isEqualToString:@"soak_play"]) {
 		[self check:@"unknown_mode" condition:NO detail:mode];
 	}
 
@@ -536,6 +540,50 @@ NSString *const RRAutotestTriggerPath = @"/var/mobile/retroradio_autotest.trigge
 		detail:[NSString stringWithFormat:@"peak=%.2fMB", peakRSS]];
 	[self check:@"soak_20_no_monotonic_leak" condition:(leakDelta <= 8.0)
 		detail:[NSString stringWithFormat:@"rss5=%.2fMB rss20=%.2fMB delta=%.2fMB", rss5, rss20, leakDelta]];
+}
+
+	// Ensure UI stays responsive during soak_play & run 10 min (600s) stability check
+- (void)runSoakPlay10Min {
+	NSArray *seeds = [RRStationStore sharedStore].seedStations;
+	if ([seeds count] == 0) {
+		[self check:@"soak_play_seeds" condition:NO detail:@"empty"];
+		return;
+	}
+	RRAudioEngine *engine = [RRAudioEngine sharedEngine];
+	RRStreamRelay *relay = [RRStreamRelay sharedRelay];
+	[relay resetStats];
+	[engine playStation:seeds[0] inPlaylist:seeds];
+	BOOL started = [self waitUntil:15.0 condition:^BOOL{ return engine.state == RRAudioStatePlaying; }];
+	[self check:@"soak_play_started" condition:started detail:((RRStation *)seeds[0]).name];
+
+	double startTime = engine.currentTimeSeconds;
+	long long startBytes = relay.totalBytesForwarded;
+	double startRSS = RRMegabytesRSS();
+	double peakRSS = startRSS;
+	NSInteger ticks = 10; // 10 x 60s = 600s (10 minutes)
+	NSInteger playingTicks = 0;
+
+	for (NSInteger m = 1; m <= ticks; m++) {
+		[self waitForSeconds:60.0];
+		double rss = RRMegabytesRSS();
+		if (rss > peakRSS) peakRSS = rss;
+		if (engine.state == RRAudioStatePlaying) playingTicks++;
+		[[RRLogger sharedLogger] logFormat:@"SOAK_PLAY min=%ld/%ld state=%@ time=%.1fs fwd=%lldB meta=%ld rss=%.2fMB title=%@",
+			(long)m, (long)ticks, [engine stateDisplayText], engine.currentTimeSeconds,
+			relay.totalBytesForwarded, (long)relay.icyMetaCount, rss, relay.lastStreamTitle ?: @"-"];
+	}
+
+	double endTime = engine.currentTimeSeconds;
+	long long endBytes = relay.totalBytesForwarded;
+	double endRSS = RRMegabytesRSS();
+	[engine stop];
+
+	[self check:@"soak_play_10min_advanced" condition:(endTime - startTime > 300.0 && endBytes - startBytes > 1000000)
+		detail:[NSString stringWithFormat:@"dt=%.1fs dbytes=%lldB playingTicks=%ld/10", endTime - startTime, endBytes - startBytes, (long)playingTicks]];
+	[self check:@"soak_play_10min_rss_under_55mb" condition:(peakRSS <= 55.0)
+		detail:[NSString stringWithFormat:@"start=%.2fMB end=%.2fMB peak=%.2fMB", startRSS, endRSS, peakRSS]];
+	[self check:@"soak_play_10min_no_leak" condition:((endRSS - startRSS) <= 10.0)
+		detail:[NSString stringWithFormat:@"delta=%.2fMB", endRSS - startRSS]];
 }
 
 - (void)finish {

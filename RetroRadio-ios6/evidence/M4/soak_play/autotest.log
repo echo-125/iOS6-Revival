@@ -1,0 +1,29 @@
+[2026-12-25 06:55:28.250] RRHTTPClient initialized isolated LNK control+media channels (ca=/Applications/RetroRadio.app/ca-bundle.crt)
+[2026-12-25 06:55:28.264] RetroRadio launched bundle=com.example.retroradio ver=1.0.0 rss=10.85MB
+[2026-12-25 06:55:28.514] autotest trigger accepted: soak_play
+[2026-12-25 06:55:28.518] openURL: retroradio://
+[2026-12-25 06:55:29.315] === AUTOTEST START mode=soak_play rss=16.39MB ===
+[2026-12-25 06:55:29.318] audio state -> Buffering (101 Smooth Jazz)
+[2026-12-25 06:55:29.319] RRStreamRelay started on 127.0.0.1:59122
+[2026-12-25 06:55:29.433] switch_prof detach=0.0ms item=97.8ms kvo=1.1ms replace=3.2ms play=0.1ms
+[2026-12-25 06:55:30.915] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-25 06:55:31.544] relay status=200 ct=audio/mpeg metaint=8192
+[2026-12-25 06:55:32.668] audio state -> Playing (101 Smooth Jazz)
+[2026-12-25 06:55:32.669] PASS soak_play_started 101 Smooth Jazz
+[2026-12-25 06:56:32.759] SOAK_PLAY min=1/10 state=Playing time=60.1s fwd=2130288B meta=3 rss=16.53MB title=Brian Simpson (featuring Peter White) - Lost In Love
+[2026-12-25 06:57:32.761] SOAK_PLAY min=2/10 state=Playing time=120.1s fwd=3572758B meta=3 rss=16.54MB title=Brian Simpson (featuring Peter White) - Lost In Love
+[2026-12-25 06:58:32.771] SOAK_PLAY min=3/10 state=Playing time=180.1s fwd=5016081B meta=3 rss=16.55MB title=Brian Simpson (featuring Peter White) - Lost In Love
+[2026-12-25 06:59:32.775] SOAK_PLAY min=4/10 state=Playing time=240.1s fwd=6460725B meta=3 rss=16.57MB title=Brian Simpson (featuring Peter White) - Lost In Love
+[2026-12-25 07:00:32.783] SOAK_PLAY min=5/10 state=Playing time=300.1s fwd=7906286B meta=4 rss=16.57MB title=Stan Berger - Easy Chair
+[2026-12-25 07:01:32.793] SOAK_PLAY min=6/10 state=Playing time=360.1s fwd=9351804B meta=4 rss=16.59MB title=Stan Berger - Easy Chair
+[2026-12-25 07:02:32.877] SOAK_PLAY min=7/10 state=Playing time=420.2s fwd=10773943B meta=4 rss=16.61MB title=Stan Berger - Easy Chair
+[2026-12-25 07:03:32.907] SOAK_PLAY min=8/10 state=Playing time=480.2s fwd=12221089B meta=4 rss=16.62MB title=Stan Berger - Easy Chair
+[2026-12-25 07:04:32.922] SOAK_PLAY min=9/10 state=Playing time=540.2s fwd=13670292B meta=5 rss=16.64MB title=Advert: - Live365 - Advertisement
+[2026-12-25 07:05:32.929] SOAK_PLAY min=10/10 state=Playing time=600.2s fwd=15094828B meta=5 rss=16.66MB title=Advert: - Live365 - Advertisement
+[2026-12-25 07:05:32.933] audio state -> Idle (101 Smooth Jazz)
+[2026-12-25 07:05:32.934] PASS soak_play_10min_advanced dt=600.2s dbytes=14939696B playingTicks=10/10
+[2026-12-25 07:05:32.935] PASS soak_play_10min_rss_under_55mb start=17.36MB end=16.66MB peak=17.36MB
+[2026-12-25 07:05:32.936] PASS soak_play_10min_no_leak delta=-0.70MB
+[2026-12-25 07:05:32.936] === SUMMARY ===
+[2026-12-25 07:05:32.937] summary: checks=4 failures=0 rss=16.66MB
+[2026-12-25 07:05:32.938] autotest: DONE

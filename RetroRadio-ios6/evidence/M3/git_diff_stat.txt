@@ -1,0 +1,61 @@
+9b6a6d2 feat(M3): implement iOS 6 skeuomorphic 4-tab UI, MiniPlayerBar, NowPlaying deck, and icons
+28d826d feat(M2): integrate static LegacyNetworkKit TLS, HTTPS HLS relay, Radio Browser API, and store
+47708f0 feat(M1): implement HTTP/ICY relay, M3U/PLS parser, and audio engine
+9aafe21 feat(M0): scaffold RetroRadio iOS 6 app, gates, and smoke autotest
+2d07af1 feat(morninghub): add QR API key import and UI/interaction polish (v1.3.0)
+502094c fix(lumone): add Bodian and Migu unblock sources and filter Kuwo placeholders
+---
+commit 9b6a6d212971670c3e0e6c248c7fe9cd98120138
+Author: MorningHub Dev <dev@morninghub.local>
+Date:   Fri Dec 25 06:53:30 2026 +0800
+
+    feat(M3): implement iOS 6 skeuomorphic 4-tab UI, MiniPlayerBar, NowPlaying deck, and icons
+
+ RetroRadio-ios6/Makefile                           |  11 +-
+ RetroRadio-ios6/Resources/Icon-Small.png           | Bin 0 -> 1637 bytes
+ RetroRadio-ios6/Resources/Icon-Small@2x.png        | Bin 0 -> 4828 bytes
+ RetroRadio-ios6/Resources/Icon.png                 | Bin 0 -> 4733 bytes
+ RetroRadio-ios6/Resources/Icon@2x.png              | Bin 0 -> 12885 bytes
+ RetroRadio-ios6/Resources/Info.plist               |   4 +-
+ RetroRadio-ios6/control                            |   2 +-
+ RetroRadio-ios6/evidence/M2/git_diff_stat.txt      |  27 +
+ RetroRadio-ios6/evidence/M3/autotest.log           |  37 ++
+ RetroRadio-ios6/evidence/M3/crash_after.txt        |  92 ++++
+ RetroRadio-ios6/evidence/M3/crash_before.txt       |  92 ++++
+ RetroRadio-ios6/evidence/M3/crash_check.txt        |   2 +
+ RetroRadio-ios6/evidence/M3/install_check.txt      |  24 +
+ .../M3/screenshots/retroradio_shot_01_discover.png | Bin 0 -> 137965 bytes
+ .../screenshots/retroradio_shot_02_favorites.png   | Bin 0 -> 96559 bytes
+ .../M3/screenshots/retroradio_shot_03_search.png   | Bin 0 -> 84059 bytes
+ .../M3/screenshots/retroradio_shot_04_settings.png | Bin 0 -> 113044 bytes
+ .../retroradio_shot_05_discover_mini.png           | Bin 0 -> 150016 bytes
+ .../screenshots/retroradio_shot_06_nowplaying.png  | Bin 0 -> 343835 bytes
+ RetroRadio-ios6/evidence/M3/soak/autotest.log      |  49 ++
+ RetroRadio-ios6/evidence/M3/soak/crash_after.txt   |  92 ++++
+ RetroRadio-ios6/evidence/M3/soak/crash_before.txt  |  92 ++++
+ RetroRadio-ios6/evidence/M3/soak/crash_check.txt   |   2 +
+ RetroRadio-ios6/evidence/M3/verify.txt             |  81 +++
+ RetroRadio-ios6/scripts/make_icons.py              | 198 +++++++
+ RetroRadio-ios6/src/AppDelegate.m                  |   8 +-
+ RetroRadio-ios6/src/Core/RRAutotestRunner.m        | 208 +++++++-
+ RetroRadio-ios6/src/Network/RRImageCache.h         |  15 +
+ RetroRadio-ios6/src/Network/RRImageCache.m         | 155 ++++++
+ RetroRadio-ios6/src/UI/RRDiscoverViewController.h  |   5 +
+ RetroRadio-ios6/src/UI/RRDiscoverViewController.m  | 181 +++++++
+ RetroRadio-ios6/src/UI/RRFavoritesViewController.h |   5 +
+ RetroRadio-ios6/src/UI/RRFavoritesViewController.m | 229 +++++++++
+ RetroRadio-ios6/src/UI/RRMainTabBarController.h    |  13 +
+ RetroRadio-ios6/src/UI/RRMainTabBarController.m    |  96 ++++
+ RetroRadio-ios6/src/UI/RRMiniPlayerBar.h           |   8 +
+ RetroRadio-ios6/src/UI/RRMiniPlayerBar.m           | 120 +++++
+ .../src/UI/RRNowPlayingViewController.h            |   4 +
+ .../src/UI/RRNowPlayingViewController.m            | 316 ++++++++++++
+ RetroRadio-ios6/src/UI/RRSearchViewController.h    |   5 +
+ RetroRadio-ios6/src/UI/RRSearchViewController.m    | 214 ++++++++
+ RetroRadio-ios6/src/UI/RRSettingsViewController.h  |   5 +
+ RetroRadio-ios6/src/UI/RRSettingsViewController.m  | 207 ++++++++
+ RetroRadio-ios6/src/UI/RRStationCell.h             |  12 +
+ RetroRadio-ios6/src/UI/RRStationCell.m             | 115 +++++
+ RetroRadio-ios6/src/UI/RRTheme.h                   |  34 ++
+ RetroRadio-ios6/src/UI/RRTheme.m                   | 572 +++++++++++++++++++++
+ 47 files changed, 3324 insertions(+), 8 deletions(-)
