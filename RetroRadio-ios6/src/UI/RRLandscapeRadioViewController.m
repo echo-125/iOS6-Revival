@@ -390,6 +390,22 @@ static NSString *RRLandscapeRateText(double kbps) {
     [self finalizeTeardown];
 }
 
+- (BOOL)shouldAutorotate {
+    return YES;
+}
+
+- (NSUInteger)supportedInterfaceOrientations {
+    // Must intersect AppDelegate's Landscape-only window mask while presented;
+    // without this override UIKit's default controller mask has no landscape
+    // common orientation and throws UIApplicationInvalidInterfaceOrientation
+    // as soon as a device-orientation notification is delivered.
+    return UIInterfaceOrientationMaskLandscape;
+}
+
+- (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation {
+    return UIInterfaceOrientationLandscapeRight;
+}
+
 - (void)startDisplayLink {
     if (_displayLink) {
         _displayLink.paused = !(_visible && _appActive);

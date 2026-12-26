@@ -1,5 +1,6 @@
 #import "RRAutotestRunner.h"
 #import "RRLogger.h"
+#import <objc/message.h>
 #import "RRStation.h"
 #import "RRStationStore.h"
 #import "RRHTTPClient.h"
@@ -1190,6 +1191,35 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
     [self waitUntil:2.5 condition:^BOOL{
         return (fabs(landVC.view.bounds.size.width - 480.0) < 1.0 && fabs(landVC.view.bounds.size.height - 320.0) < 1.0);
     }];
+    // Regression: once AppDelegate narrows the window to Landscape, a device
+    // orientation notification must still find a common orientation with the
+    // presented controller, otherwise UIKit throws
+    // UIApplicationInvalidInterfaceOrientation.
+    BOOL orientContract = ([landVC shouldAutorotate] &&
+                           [landVC supportedInterfaceOrientations] == UIInterfaceOrientationMaskLandscape &&
+                           [landVC preferredInterfaceOrientationForPresentation] == UIInterfaceOrientationLandscapeRight);
+    BOOL rotateNoException = YES;
+    NSString *rotateDetail = @"no-device-notification";
+    @try {
+        SEL setOri = NSSelectorFromString(@"setOrientation:");
+        if ([[UIDevice currentDevice] respondsToSelector:setOri]) {
+            ((void (*)(id, SEL, NSInteger))objc_msgSend)([UIDevice currentDevice], setOri, UIDeviceOrientationLandscapeLeft);
+            [self waitForSeconds:0.5];
+            // Return the simulated device orientation to portrait so the later
+            // dismissal/portrait-restoration check runs from a normal state.
+            ((void (*)(id, SEL, NSInteger))objc_msgSend)([UIDevice currentDevice], setOri, UIDeviceOrientationPortrait);
+            [self waitForSeconds:0.4];
+            rotateDetail = [NSString stringWithFormat:@"status=%ld bounds=%@",
+                (long)[UIApplication sharedApplication].statusBarOrientation, NSStringFromCGRect(landVC.view.bounds)];
+        }
+    } @catch (NSException *ex) {
+        rotateNoException = NO;
+        rotateDetail = ex.reason ?: @"exception";
+    }
+    [self check:@"landscape_orientation_notification_no_exception"
+        condition:(orientContract && rotateNoException)
+        detail:[NSString stringWithFormat:@"contract=%@ rotate=%@ %@",
+            orientContract ? @"yes" : @"no", rotateNoException ? @"yes" : @"no", rotateDetail]];
 
     // 2) Landscape 480x320 canvas, 464x286 chassis ratio, status bar hidden, no overlap / overflow / shadows
     UIView *chassis = landVC.chassisView;

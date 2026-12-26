@@ -1,6 +1,7 @@
 # Changelog — RetroRadio (iOS 6.1.3 / armv7)
 
 ## v1.1.1 (2026-12-26) — Landscape Four-Skin Visual Refinement & HLS Rate Smoothing
+- 横屏闪退根治：`AppDelegate supportedInterfaceOrientationsForWindow:` 恒返回 `AllButUpsideDown`，补齐 `RRLandscapeRadioViewController` 方向声明（Landscape / LandscapeRight），消除竖屏控制器与 Landscape-only 窗口掩码交集为空导致的 `UIApplicationInvalidInterfaceOrientation`；新增真机方向通知回归断言，`main.m` 增加未捕获异常同步落盘日志。四皮肤音量旋钮底部增加 5.5pt 透明垫片使按钮与轨道严格居中。最终真机 `suite=all` **84/84**，横屏 20 次切台峰值 **47.40 MB**、均值 **11.09 ms**。
 - 封版前修补：`RRLandscapeMarqueeView` 改用 `CABasicAnimation` 平移变换保留 model 可见位置，修复博朗左下曲名在截图中消失；博朗曲名固定 `#1E1E1C` 并补充可见性断言；`RRArtworkResolver` 跳过 `advert`/`commercial`/`sponsor`/`station id` 等广告 ICY 封面误查；修复 `make_composites.py` 图注循环缩进使四屏图注完整。最终真机 `suite=all` **83/83**，横屏峰值 RSS **47.90 MB**，Release 冷启动 RSS **11.32 MB**。
 - 原生 `MPVolumeView` 内置 `UISlider` 四皮肤定制轨道与旋钮（冰蓝玻璃/暖铜滚花/石墨象牙橘红芯/琥珀黑金），公开 API 覆盖 Normal/Highlighted/Disabled/Selected，保留原生音量交互、无系统亮蓝残留。
 - 顶部栏台名与 `· 编码 码率` 按实测字宽动态排版，恒距 6pt、右侧安全线 `x≤232`。

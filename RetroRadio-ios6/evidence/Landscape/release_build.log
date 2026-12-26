@@ -1,6 +1,6 @@
 === Building RetroRadio (ENABLE_AUTOTEST=0) ===
 Build complete:
--rwxrwxrwx 1 root root 2.2M Dec 26 05:13 /mnt/d/workspace/agent/ios6/RetroRadio-ios6/packages/RetroRadio.ipa
--rwxrwxrwx 1 root root 2.2M Dec 26 05:13 /mnt/d/workspace/agent/ios6/RetroRadio-ios6/packages/com.example.retroradio_1.1.1_iphoneos-arm.deb
+-rwxrwxrwx 1 root root 2.2M Dec 26 14:40 /mnt/d/workspace/agent/ios6/RetroRadio-ios6/packages/RetroRadio.ipa
+-rwxrwxrwx 1 root root 2.2M Dec 26 14:40 /mnt/d/workspace/agent/ios6/RetroRadio-ios6/packages/com.example.retroradio_1.1.1_iphoneos-arm.deb
 ld: warning: building for iOS 6.0.0 is deprecated
 [0;36m==> [1;36mNotice:[m Neither plutil, ply, or libplist-utils are installed, so XML plist files were not optimized.

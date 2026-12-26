@@ -56,11 +56,15 @@
 
 - (NSUInteger)application:(UIApplication *)application supportedInterfaceOrientationsForWindow:(UIWindow *)window {
 	(void)application; (void)window;
-	// Strict iOS 6 orientation isolation: landscape ONLY while RRLandscapeRadioViewController is presented.
-	if ([RRLandscapeRadioViewController isLandscapeActive]) {
-		return UIInterfaceOrientationMaskLandscape;
-	}
-	return UIInterfaceOrientationMaskPortrait;
+	// Strict iOS 6 orientation isolation is enforced by each view controller's
+	// supportedInterfaceOrientations: root/tab/NowPlaying declare Portrait,
+	// RRLandscapeRadioViewController declares Landscape. The application-level
+	// mask must include both so that every controller in the presented hierarchy
+	// keeps a non-empty intersection with the application mask; returning a
+	// Landscape-only mask here while the portrait controllers are still in the
+	// hierarchy triggers UIApplicationInvalidInterfaceOrientation on device
+	// orientation notifications (~2-6s after entering landscape).
+	return UIInterfaceOrientationMaskAllButUpsideDown;
 }
 
 - (void)remoteControlReceivedWithEvent:(UIEvent *)event {

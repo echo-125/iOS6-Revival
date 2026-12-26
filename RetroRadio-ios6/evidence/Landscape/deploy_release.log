@@ -8,20 +8,20 @@ Setting up com.example.retroradio (1.1.1) ...
 --- dpkg ---
 ii  com.example.retroradio              1.1.1           iphoneos-arm Native iOS 6 skeuomorphic internet radio with 4-skin landscape receiver, ICY metadata and modern TLS relay.
 --- symlink & bundle ---
-lrwxr-xr-x 1 root admin 37 Dec 26 05:14 /Applications/RetroRadio.app -> /var/mobile/LegacyApps/RetroRadio.app
+lrwxr-xr-x 1 root admin 37 Dec 26 14:40 /Applications/RetroRadio.app -> /var/mobile/LegacyApps/RetroRadio.app
 total 4208
-drwxr-xr-x 2 mobile mobile     374 Dec 26 05:14 .
+drwxr-xr-x 2 mobile mobile     374 Dec 26 14:40 .
 drwxr-xr-x 7 mobile mobile     238 Dec 25 06:42 ..
 -rw-r--r-- 1 mobile mobile    1637 Dec 25 06:51 Icon-Small.png
 -rw-r--r-- 1 mobile mobile    4828 Dec 25 06:51 Icon-Small@2x.png
 -rw-r--r-- 1 mobile mobile    4733 Dec 25 06:51 Icon.png
 -rw-r--r-- 1 mobile mobile   12885 Dec 25 06:51 Icon@2x.png
 -rw-r--r-- 1 mobile mobile    1948 Dec 26 02:27 Info.plist
--rwxr-xr-x 1 mobile mobile 3847568 Dec 26 05:13 RetroRadio
+-rwxr-xr-x 1 mobile mobile 3847664 Dec 26 14:40 RetroRadio
 -rw-r--r-- 1 mobile mobile  189475 Dec 25 06:48 ca-bundle.crt
 -rw-r--r-- 1 mobile mobile  169445 Dec 25 19:43 chinese_catalog.json
 -rw-r--r-- 1 mobile mobile   49911 Dec 25 19:43 seed_stations.json
 --- disk ---
 Filesystem     1K-blocks    Used Available Use% Mounted on
-/dev/disk0s1s1   1222796 1176588     33984  98% /
-/dev/disk0s1s2   6518644 3355924   3162720  52% /private/var
+/dev/disk0s1s1   1222796 1176592     33980  98% /
+/dev/disk0s1s2   6518644 3359996   3158648  52% /private/var

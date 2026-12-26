@@ -1,8 +1,8 @@
 === deb: /mnt/d/workspace/agent/ios6/RetroRadio-ios6/packages/com.example.retroradio_1.1.1_iphoneos-arm.deb ===
--rwxrwxrwx 1 root root 2.2M Dec 26 05:13 /mnt/d/workspace/agent/ios6/RetroRadio-ios6/packages/com.example.retroradio_1.1.1_iphoneos-arm.deb
+-rwxrwxrwx 1 root root 2.2M Dec 26 14:40 /mnt/d/workspace/agent/ios6/RetroRadio-ios6/packages/com.example.retroradio_1.1.1_iphoneos-arm.deb
 
 === GATE 1/5: Mach-O ARM V7 EXECUTE PIE ===
-  /mnt/d/workspace/agent/ios6/RetroRadio-ios6/.theos/verify.1STulP/var/mobile/LegacyApps/RetroRadio.app/RetroRadio:
+  /mnt/d/workspace/agent/ios6/RetroRadio-ios6/.theos/verify.N5jUSy/var/mobile/LegacyApps/RetroRadio.app/RetroRadio:
   Mach header
         magic  cputype cpusubtype  caps    filetype ncmds sizeofcmds      flags
      MH_MAGIC      ARM         V7  0x00     EXECUTE    29       3356   NOUNDEFS DYLDLINK TWOLEVEL PIE
@@ -19,7 +19,7 @@
 === GATE 3/5: code signature Hash choices=sha1 ===
   Hash type=sha1 size=20
   Hash choices=sha1
-  CDHash=630bc2b58b70585dfbcf5d78867ee4aaa5fc30c1
+  CDHash=6691d5e160e1bfa03f4eeb0605cbee710f3860b2
   PASS
 
 === GATE 4/5: forbidden iOS 7+ symbols ===
@@ -42,8 +42,8 @@
   PASS
 
 === EXTRA: control.tar.gz maintainer script modes ===
-  drwxr-xr-x 0/root            0 2026-12-26 05:13 .
-  -rw-r--r-- 0/root          305 2026-12-26 05:13 ./control
+  drwxr-xr-x 0/root            0 2026-12-26 14:40 .
+  -rw-r--r-- 0/root          305 2026-12-26 14:40 ./control
   -rwxr-xr-x 0/root         1190 2026-12-25 06:42 ./postinst
   -rwxr-xr-x 0/root          233 2026-12-25 06:42 ./postrm
   PASS (postinst mode -rwxr-xr-x)

@@ -1299,7 +1299,12 @@ static UIImage *RRVolumeTrackImage(uint32_t c0, uint32_t c1, uint32_t c2,
 }
 
 + (UIImage *)volumeThumbForSkin:(NSInteger)style {
-    CGSize sz = (style == RRLandscapeSkinBraun) ? CGSizeMake(16.0, 16.0) : CGSizeMake(18.0, 18.0);
+    // iOS 6 UISlider centers the thumb image on the slider bounds while the
+    // custom track rect sits ~4pt higher. Extend the transparent canvas below
+    // the artwork (leaving the circle at its original top-left) so the visual
+    // knob lands exactly on the track center across all 4 skins.
+    CGFloat base = (style == RRLandscapeSkinBraun) ? 16.0 : 18.0;
+    CGSize sz = CGSizeMake(base, base + 5.5);
     UIGraphicsBeginImageContextWithOptions(sz, NO, 2.0);
     CGContextRef ctx = UIGraphicsGetCurrentContext();
     if (style == RRLandscapeSkinMarantz) {
