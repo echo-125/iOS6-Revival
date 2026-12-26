@@ -12,17 +12,17 @@ ENABLE_AUTOTEST=1 bash scripts/build.sh && bash scripts/verify.sh   # 自测版
 - 资源：`python scripts/make_assets.py`（Windows Python + Pillow）生成新 iOS 6 玻璃图标（4× 超采样 + LANCZOS，57/114/29/58 + 512 预览）、12 组搜索位图（@1x/@2x）、tab/播放器图形，并自动执行 `verify_fullscreen_glyphs()` 与 `verify_app_icons()`。
 - 图标额外门禁（v1.3.2 引入，v1.4.3 当前值）：`.app` 内图标 IHDR 像素 = `57x57 / 114x114 / 29x29 / 58x58`；`UIPrerenderedIcon=true` 与 `CFBundleIcons` 计数均为 0；4 个 `CFBundleIconFiles`；`CFBundleVersion=12`；12 组搜索资源 `@1x + @2x` 齐全；deb 内真实 App 必须位于 `/var/mobile/LegacyApps/PiliPlusIOS6.app`，且 `postinst` 创建 `/Applications/PiliPlusIOS6.app` 软链（详见 `verify.sh` 输出）。
 - 注意：`grep -E ... | head` 管道会让失败退出码被 `head` 吞掉；脚本串接时用 `set -o pipefail` 或先直接跑 `build.sh` 再判断输出。
-- 清理后 `.theos/obj/_` 等构建中间目录已删除；再次构建会重新生成，收尾时可按 `HANDOFF.md` §5 清单再次清理（保留 `evidence/v1.3.2` 与两份历史性能报告）。
+- 清理后 `.theos/obj/_` 等构建中间目录已删除；再次构建会重新生成。
 
 ## 2. 部署
 ```bash
-export DEVICE_IP=192.168.1.101
+export DEVICE_IP=192.168.1.x
 export DEVICE_PW="<设备 root 密码>"
 bash scripts/deploy.sh
 ```
 - SSH 旧算法：`KexAlgorithms=+diffie-hellman-group1-sha1`、`HostKeyAlgorithms=+ssh-rsa`、`PubkeyAcceptedAlgorithms=+ssh-rsa`、`ConnectTimeout=25`；`sshpass`。
 - 部署后 `su mobile -c /usr/bin/uicache`，`/usr/bin/uiopen 'piliplus://'` 拉起。
-- 设备日志 `/var/mobile/PiliPlusIOS6.log`；崩溃 `/var/mobile/Library/Logs/CrashReporter/PiliPlusIOS6_*.plist`；trigger `/var/mobile/piliplus_autotest.trigger`；结果 `/var/mobile/PiliPlusIOS6.autotest.result`；账号 `/var/mobile/Library/Application Support/PiliPlusIOS6/PPAccounts.plist`（**只允许核对元数据/哈希，禁止读取内容或覆盖**）。
+- 设备日志 `/var/mobile/PiliPlusIOS6.log`；崩溃 `/var/mobile/Library/Logs/CrashReporter/PiliPlusIOS6_*.plist`；trigger `/var/mobile/piliplus_autotest.trigger`；结果 `/var/mobile/PiliPlusIOS6.autotest.result`；本地账号配置文件（位于 `Application Support/PiliPlusIOS6/`，**只允许核对元数据/哈希，禁止读取内容或覆盖**）。
 - 设备 BusyBox `sh` 没有 `tail/head/ps/strings/md5sum/wc/pgrep`：查看日志先 `cat` 回本地再筛；前台确认用 `launchctl list | grep -i piliplus`（输出 `UIKitApplication:com.piliplus.ios6[...]`）与日志 `=== launch ===`/`becameActive`；哈希用 `openssl md5`。
 - 所有产物写入 `.theos/evidence/<version>/`（gitignored）。
 

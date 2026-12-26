@@ -46,7 +46,7 @@ ENABLE_AUTOTEST=1 bash scripts/build.sh && bash scripts/verify.sh    # 自测版
 ### 部署到真机
 
 ```bash
-export DEVICE_IP=192.168.1.101 DEVICE_PW="<root 密码>"
+export DEVICE_IP=192.168.1.x DEVICE_PW="<root 密码>"
 bash scripts/deploy.sh
 ```
 
@@ -84,7 +84,6 @@ PiliPlus-ios6/
 | [`docs/LESSONS_AND_GUARDRAILS.md`](docs/LESSONS_AND_GUARDRAILS.md) | 五项硬门禁、防回归铁律（现象 → 根因 → 现行防护） |
 | [`docs/BENCHMARKS_AND_RELEASE.md`](docs/BENCHMARKS_AND_RELEASE.md) | 版本演进、真机 A/B 实验、淘汰记录、包元数据 |
 | [`docs/DEV_AND_TESTING.md`](docs/DEV_AND_TESTING.md) | 构建/部署/自测模式、URL Scheme、常见排查、证据索引 |
-| [`HANDOFF.md`](HANDOFF.md) | 接手快照与历史版本速览 |
 
 变更记录（版本演进细节、根因分析、实测数据）见 `CHANGELOG.md`（本地文件，不纳入版本控制）。
 

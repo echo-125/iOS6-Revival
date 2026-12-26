@@ -8,7 +8,7 @@ iOS 6.1.3 / armv7 / iPhone 4s 越狱设备上的原生 Objective-C 客户端，
 
 | 项 | 值 |
 | :-- | :-- |
-| 当前版本 | **1.2.2**（tag `morninghub-ios6-v1.2.2-sealed`） |
+| 当前版本 | **1.3.0**（源码 / `control` / `Info.plist`；上一封版 tag `morninghub-ios6-v1.2.2-sealed`） |
 | bundle id | `com.he2000.morninghub` |
 | URL scheme | `morninghub://`（`briefing` / `news` / `alarm` / `monitor` / `bedside`） |
 | 目标平台 | `iPhone4,1` / iOS 6.1.3 / armv7 / 512 MB |
@@ -21,7 +21,8 @@ iOS 6.1.3 / armv7 / iPhone 4s 越狱设备上的原生 Objective-C 客户端，
 | :-- | :-- | :-- |
 | 1.0.0 | 首个封版（暗黑 UI 时期） | `morninghub-ios6-v1.0.0-sealed` |
 | 1.0.1 | 音频/网络契约加固 + App 图标 + 图标缓存 | `morninghub-ios6-v1.0.1-sealed` |
-| 1.2.2 | v1.1 原生浅色 UI + 闹钟多点连播修复 + v1.2 全量原生化打磨（当前） | `morninghub-ios6-v1.2.2-sealed` |
+| 1.2.2 | v1.1 原生浅色 UI + 闹钟多点连播修复 + v1.2 全量原生化打磨 | `morninghub-ios6-v1.2.2-sealed` |
+| 1.3.0 | 纯 C `quirc` 二维码导入 API Key + 全局 32pt 迷你播放条 + `MHStateView` + `UIRefreshControl` + 详情快进/字号档位 + 床头滑动调光（当前） | — |
 
 三个可执行文件：
 

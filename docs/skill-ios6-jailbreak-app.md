@@ -589,7 +589,7 @@ com.example.myapp_0.0.1_iphoneos-arm.deb: Debian binary package (format 2.0), wi
 宿主和手机必须在**同一个网段**。查宿主自己的地址和局域网里的候选设备：
 
 ```bash
-ip -4 addr show | grep -oP 'inet \K192\.168\.[0-9.]+'    # 宿主的地址，例如 192.168.1.100
+ip -4 addr show | grep -oP 'inet \K192\.168\.[0-9.]+'    # 宿主的地址，例如 192.168.1.x
 ```
 
 然后逐个试（把 `<手机IP>` 换成你实际扫到/在手机「设置→Wi-Fi→当前网络」里看到的地址）：

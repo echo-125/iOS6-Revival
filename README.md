@@ -45,7 +45,7 @@
 | 应用 | 定位 | 当前版本 / Tag | 核心亮点 | LNK 依赖 |
 | :--- | :--- | :--- | :--- | :---: |
 | [PiliPlus-ios6](PiliPlus-ios6/) | 原生 B 站客户端（旗舰参考实现） | **v1.4.3**（`v1.4.3`） | 点播 MP4 + 只读 HLS 直播双回环代理、卡片化搜索、24 MB 视频 RAM LRU 与 48 MB 图片池、数据分区软链修复图标圆角 | 是（`eb85009`） |
-| [MorningHubIOS6](MorningHubIOS6/) | 科技早报闹钟与资讯监控 | **v1.2.2**（`morninghub-ios6-v1.2.2-sealed`） | 4-Tab 浅色原生 UI、资讯阅读、云主机/Docker 监控、床头模式、launchd 锁屏免解锁自动播报 | 是（App + `mh_alarmd`） |
+| [MorningHubIOS6](MorningHubIOS6/) | 科技早报闹钟与资讯监控 | **v1.3.0**（前版 tag `morninghub-ios6-v1.2.2-sealed`） | 4-Tab 浅色原生 UI、纯 C `quirc` 扫码导入配置、全局迷你播放条、云主机/Docker 监控、床头滑动调光、launchd 锁屏自动播报 | 是（App + `mh_alarmd`） |
 | [lumone-ios6](lumone-ios6/) | 网易云音乐客户端与音乐闹钟 | **v2.0.0**（已封版） | Obsidian Studio 暗夜 UI、本地回环音频代理、RTC 音乐闹钟（`LumoneAlarmHook.dylib`），与 Kumone 共存 | 是 |
 | [kumone-ios6](kumone-ios6/) | 独立直连网易云客户端与闹钟 | **v1.3.1** | 系统 `NSURLConnection` + 自研 `eapi` 直连、双 `AVPlayer` 预载、云盘、三层歌词、RTC 闹钟 | 否 |
 | [RetroRadio-ios6](RetroRadio-ios6/) | iOS 6 拟物网络收音机 | **v1.2.1**（`retroradio-ios6-v1.2.1-sealed`） | 全幅 3× 超采样电波地图 + 三档滑盖抽屉、独立卡带盲盒、胡桃木电波滚轮、4 款横屏机壳、1,479 华语 + 全球快流目录 | 是（TLS + HLS 中继） |
@@ -62,7 +62,7 @@
 ```text
 底层公共基座
   LegacyNetworkKit (eb85009) ──静态链接──┬──> PiliPlus-ios6    (v1.4.3)
-  templates/project + scripts/           ├──> MorningHubIOS6   (v1.2.2)
+  templates/project + scripts/           ├──> MorningHubIOS6   (v1.3.0)
   docs/ (方法学 + 工程手册)              ├──> lumone-ios6      (v2.0.0)
                                          ├──> RetroRadio-ios6  (v1.2.1)
                                          └──> WeatherIOS6      (0.0.1)
@@ -78,7 +78,7 @@
 ├── templates/project/              ← 新 iOS 6 App 的 Theos 模板骨架
 ├── LegacyNetworkKit/               ← 现代 HTTPS 网络底座（冻结 eb85009）
 ├── PiliPlus-ios6/                  ← 原生 B 站客户端（v1.4.3）
-├── MorningHubIOS6/                 ← 科技早报闹钟与监控（v1.2.2）
+├── MorningHubIOS6/                 ← 科技早报闹钟与监控（v1.3.0）
 ├── lumone-ios6/                    ← 网易云音乐客户端 + 闹钟（v2.0.0）
 ├── kumone-ios6/                    ← 直连网易云客户端 + 闹钟（v1.3.1）
 ├── RetroRadio-ios6/                ← 拟物网络收音机（v1.2.1，含 assets/ 展示图）
@@ -145,7 +145,7 @@ bash scripts/deploy.sh         # 完整 .deb 安装并刷新图标缓存
 - **仓库总览与协作**：[docs/README.md](docs/README.md) · [agent.md](agent.md)
 - **工具链与工程手册**：[docs/skill-ios6-jailbreak-app.md](docs/skill-ios6-jailbreak-app.md) · [docs/LEGACY_CLIENT_ENGINEERING_PLAYBOOK.md](docs/LEGACY_CLIENT_ENGINEERING_PLAYBOOK.md)
 - **网络底座**：[LegacyNetworkKit/README.md](LegacyNetworkKit/README.md)
-- **旗舰参考实现**：[PiliPlus-ios6/README.md](PiliPlus-ios6/README.md) · [HANDOFF.md](PiliPlus-ios6/HANDOFF.md) · [docs/ARCHITECTURE.md](PiliPlus-ios6/docs/ARCHITECTURE.md) · [docs/BENCHMARKS_AND_RELEASE.md](PiliPlus-ios6/docs/BENCHMARKS_AND_RELEASE.md) · [docs/LESSONS_AND_GUARDRAILS.md](PiliPlus-ios6/docs/LESSONS_AND_GUARDRAILS.md) · [docs/DEV_AND_TESTING.md](PiliPlus-ios6/docs/DEV_AND_TESTING.md) · [docs/FEATURE_SCOPE.md](PiliPlus-ios6/docs/FEATURE_SCOPE.md)
+- **旗舰参考实现**：[PiliPlus-ios6/README.md](PiliPlus-ios6/README.md) · [docs/ARCHITECTURE.md](PiliPlus-ios6/docs/ARCHITECTURE.md) · [docs/BENCHMARKS_AND_RELEASE.md](PiliPlus-ios6/docs/BENCHMARKS_AND_RELEASE.md) · [docs/LESSONS_AND_GUARDRAILS.md](PiliPlus-ios6/docs/LESSONS_AND_GUARDRAILS.md) · [docs/DEV_AND_TESTING.md](PiliPlus-ios6/docs/DEV_AND_TESTING.md) · [docs/FEATURE_SCOPE.md](PiliPlus-ios6/docs/FEATURE_SCOPE.md)
 - **其他子项目**：[MorningHubIOS6/README.md](MorningHubIOS6/README.md) · [lumone-ios6/README.md](lumone-ios6/README.md) · [kumone-ios6/README.md](kumone-ios6/README.md) · [RetroRadio-ios6/README.md](RetroRadio-ios6/README.md) · [RetroRadio-ios6/CHANGELOG.md](RetroRadio-ios6/CHANGELOG.md) · [WeatherIOS6/README.md](WeatherIOS6/README.md)
 
 ### 第三方许可声明
@@ -183,7 +183,7 @@ bash scripts/deploy.sh         # 完整 .deb 安装并刷新图标缓存
 | App | Role | Version / Tag | Key Highlights | Uses LNK |
 | :--- | :--- | :--- | :--- | :---: |
 | [PiliPlus-ios6](PiliPlus-ios6/) | Native Bilibili client (flagship reference) | **v1.4.3** (`v1.4.3`) | Dual loopback proxies (VOD MP4 + read-only HLS live), card-based search, 24 MB video RAM LRU & 48 MB image pool, LegacyApps symlink icon-mask fix | Yes (`eb85009`) |
-| [MorningHubIOS6](MorningHubIOS6/) | Tech briefing alarm & host monitor | **v1.2.2** (`morninghub-ios6-v1.2.2-sealed`) | 4-tab light native UI, news reader, cloud/Docker monitor, bedside mode, launchd lock-screen auto-briefing | Yes (App + `mh_alarmd`) |
+| [MorningHubIOS6](MorningHubIOS6/) | Tech briefing alarm & host monitor | **v1.3.0** (prev tag `morninghub-ios6-v1.2.2-sealed`) | 4-tab light native UI, pure-C `quirc` QR config import, global mini player bar, cloud/Docker monitor, bedside brightness pan, launchd lock-screen briefing | Yes (App + `mh_alarmd`) |
 | [lumone-ios6](lumone-ios6/) | NetEase Cloud Music client & alarm | **v2.0.0** (sealed) | Obsidian Studio dark UI, loopback audio proxy, RTC music alarm (`LumoneAlarmHook.dylib`), coexists with Kumone | Yes |
 | [kumone-ios6](kumone-ios6/) | Standalone direct NetEase client & alarm | **v1.3.1** | System `NSURLConnection` + custom `eapi`, dual `AVPlayer` preload, cloud drive, 3-layer lyrics, RTC alarm | No |
 | [RetroRadio-ios6](RetroRadio-ios6/) | Skeuomorphic internet radio | **v1.2.1** (`retroradio-ios6-v1.2.1-sealed`) | Full-canvas 3× supersampled wave map + 3-detent sheet, cassette blindbox, walnut tuning dial, 4 landscape skins, 1,479 CN + global catalog | Yes (TLS + HLS relay) |
@@ -200,7 +200,7 @@ bash scripts/deploy.sh         # 完整 .deb 安装并刷新图标缓存
 ```text
 Shared Base Layer
   LegacyNetworkKit (eb85009) ──static link──┬──> PiliPlus-ios6    (v1.4.3)
-  templates/project + scripts/              ├──> MorningHubIOS6   (v1.2.2)
+  templates/project + scripts/              ├──> MorningHubIOS6   (v1.3.0)
   docs/ (methodology + playbook)            ├──> lumone-ios6      (v2.0.0)
                                             ├──> RetroRadio-ios6  (v1.2.1)
                                             └──> WeatherIOS6      (0.0.1)
@@ -216,7 +216,7 @@ Shared Base Layer
 ├── templates/project/              ← Theos iOS 6 app scaffold
 ├── LegacyNetworkKit/               ← Modern HTTPS static library (frozen eb85009)
 ├── PiliPlus-ios6/                  ← Native Bilibili client (v1.4.3)
-├── MorningHubIOS6/                 ← Tech briefing alarm & host monitor (v1.2.2)
+├── MorningHubIOS6/                 ← Tech briefing alarm & host monitor (v1.3.0)
 ├── lumone-ios6/                    ← NetEase Cloud Music client + alarm (v2.0.0)
 ├── kumone-ios6/                    ← Direct NetEase client + alarm (v1.3.1)
 ├── RetroRadio-ios6/                ← Skeuomorphic radio (v1.2.1, includes assets/)
@@ -283,7 +283,7 @@ bash scripts/deploy.sh         # install .deb and refresh icon cache
 - **Overview & Governance**: [docs/README.md](docs/README.md) · [agent.md](agent.md)
 - **Toolchain & Playbook**: [docs/skill-ios6-jailbreak-app.md](docs/skill-ios6-jailbreak-app.md) · [docs/LEGACY_CLIENT_ENGINEERING_PLAYBOOK.md](docs/LEGACY_CLIENT_ENGINEERING_PLAYBOOK.md)
 - **Networking Foundation**: [LegacyNetworkKit/README.md](LegacyNetworkKit/README.md)
-- **Flagship Reference**: [PiliPlus-ios6/README.md](PiliPlus-ios6/README.md) · [HANDOFF.md](PiliPlus-ios6/HANDOFF.md) · [docs/ARCHITECTURE.md](PiliPlus-ios6/docs/ARCHITECTURE.md) · [docs/BENCHMARKS_AND_RELEASE.md](PiliPlus-ios6/docs/BENCHMARKS_AND_RELEASE.md) · [docs/LESSONS_AND_GUARDRAILS.md](PiliPlus-ios6/docs/LESSONS_AND_GUARDRAILS.md) · [docs/DEV_AND_TESTING.md](PiliPlus-ios6/docs/DEV_AND_TESTING.md) · [docs/FEATURE_SCOPE.md](PiliPlus-ios6/docs/FEATURE_SCOPE.md)
+- **Flagship Reference**: [PiliPlus-ios6/README.md](PiliPlus-ios6/README.md) · [docs/ARCHITECTURE.md](PiliPlus-ios6/docs/ARCHITECTURE.md) · [docs/BENCHMARKS_AND_RELEASE.md](PiliPlus-ios6/docs/BENCHMARKS_AND_RELEASE.md) · [docs/LESSONS_AND_GUARDRAILS.md](PiliPlus-ios6/docs/LESSONS_AND_GUARDRAILS.md) · [docs/DEV_AND_TESTING.md](PiliPlus-ios6/docs/DEV_AND_TESTING.md) · [docs/FEATURE_SCOPE.md](PiliPlus-ios6/docs/FEATURE_SCOPE.md)
 - **Other Apps**: [MorningHubIOS6/README.md](MorningHubIOS6/README.md) · [lumone-ios6/README.md](lumone-ios6/README.md) · [kumone-ios6/README.md](kumone-ios6/README.md) · [RetroRadio-ios6/README.md](RetroRadio-ios6/README.md) · [RetroRadio-ios6/CHANGELOG.md](RetroRadio-ios6/CHANGELOG.md) · [WeatherIOS6/README.md](WeatherIOS6/README.md)
 
 ### Third-Party Notices & License

@@ -27,8 +27,14 @@ layout/Library/
 **/*PROPOSAL*.md
 **/*AUDIT*.md
 **/HISTORY.md
+**/HANDOFF.md
+**/NEXT_WORK.md
 **/docs/V*_PROPOSAL*.md
 **/docs/local/
+
+# 本地 POC 原型目录（保留瘦身后源码，不入库）
+WaveAtlas/
+TuningLab/
 
 # 本机私有 Agent 笔记与权限配置（不纳入版本控制；公开规范见根目录 agent.md）
 AGENT.local.md

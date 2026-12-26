@@ -3,8 +3,20 @@
 # Usage: DEVICE_IP=... DEVICE_PW=... bash scripts/p2_evidence.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
-: "${DEVICE_IP:?export DEVICE_IP=<phone ip>}"
-: "${DEVICE_PW:?export DEVICE_PW=<root password>}"
+if [ -z "${DEVICE_IP:-}" ] || [ -z "${DEVICE_PW:-}" ]; then
+    for _sf in "./.mh_secrets" "../.mh_secrets"; do
+        if [ -f "$_sf" ]; then
+            _env_ip="${DEVICE_IP:-}"; _env_pw="${DEVICE_PW:-}"
+            # shellcheck disable=SC1090
+            . "$_sf"
+            [ -n "$_env_ip" ] && DEVICE_IP="$_env_ip"
+            [ -n "$_env_pw" ] && DEVICE_PW="$_env_pw"
+            break
+        fi
+    done
+fi
+: "${DEVICE_IP:?DEVICE_IP not set (configure .mh_secrets or export DEVICE_IP=<phone ip>)}"
+: "${DEVICE_PW:?DEVICE_PW not set (configure .mh_secrets or export DEVICE_PW=<root password>)}"
 export THEOS="${THEOS:-/root/theos}"
 
 SSH_OPTS="-oConnectTimeout=25 -oStrictHostKeyChecking=no \

@@ -24,8 +24,8 @@
 
 | 项目 | 入口文档 | 架构 / 专项文档 |
 | :--- | :--- | :--- |
-| PiliPlus-ios6（v1.4.3，旗舰参考实现） | [README.md](../PiliPlus-ios6/README.md) · [HANDOFF.md](../PiliPlus-ios6/HANDOFF.md) | [ARCHITECTURE.md](../PiliPlus-ios6/docs/ARCHITECTURE.md) · [FEATURE_SCOPE.md](../PiliPlus-ios6/docs/FEATURE_SCOPE.md) · [LESSONS_AND_GUARDRAILS.md](../PiliPlus-ios6/docs/LESSONS_AND_GUARDRAILS.md) · [BENCHMARKS_AND_RELEASE.md](../PiliPlus-ios6/docs/BENCHMARKS_AND_RELEASE.md) · [DEV_AND_TESTING.md](../PiliPlus-ios6/docs/DEV_AND_TESTING.md) |
-| MorningHubIOS6（v1.2.2） | [README.md](../MorningHubIOS6/README.md) | 4-Tab 架构、锁屏播报、构建与封版（验收报告仅保留本地 `docs/UI_POLISH_ACCEPTANCE.md`） |
+| PiliPlus-ios6（v1.4.3，旗舰参考实现） | [README.md](../PiliPlus-ios6/README.md) | [ARCHITECTURE.md](../PiliPlus-ios6/docs/ARCHITECTURE.md) · [FEATURE_SCOPE.md](../PiliPlus-ios6/docs/FEATURE_SCOPE.md) · [LESSONS_AND_GUARDRAILS.md](../PiliPlus-ios6/docs/LESSONS_AND_GUARDRAILS.md) · [BENCHMARKS_AND_RELEASE.md](../PiliPlus-ios6/docs/BENCHMARKS_AND_RELEASE.md) · [DEV_AND_TESTING.md](../PiliPlus-ios6/docs/DEV_AND_TESTING.md) |
+| MorningHubIOS6（v1.3.0） | [README.md](../MorningHubIOS6/README.md) | 4-Tab 架构、纯 C `quirc` 扫码导入、全局迷你播放条、锁屏播报、构建与封版（验收报告仅保留本地） |
 | lumone-ios6（v2.0.0 封版） | [README.md](../lumone-ios6/README.md) | 音频回环代理、单播放器复用、图标管线与硬门禁 |
 | kumone-ios6（v1.3.1） | [README.md](../kumone-ios6/README.md) | 直连 eapi、双 AVPlayer 预载、RTC 闹钟 |
 | WeatherIOS6（MyWeather，0.0.1） | [README.md](../WeatherIOS6/README.md) | 六数据源表、`net:<idx>` 自测模式、NSURLConnection→LNK 迁移要点 |
@@ -35,5 +35,5 @@
 
 1. 先读总 [README.md](../README.md) 的「仓库地图」与「Agent 快速接手指南」；
 2. 再读本目录 [LEGACY_CLIENT_ENGINEERING_PLAYBOOK.md](LEGACY_CLIENT_ENGINEERING_PLAYBOOK.md) 的速查卡与对应专题；
-3. 接手具体项目时，读目标子项目的 `README.md`、`HANDOFF.md`（如有）与 `docs/`；
+3. 接手具体项目时，读目标子项目的 `README.md` 与 `docs/`；
 4. 动手前确认：`git status` 干净、目标目录隔离、`.mh_secrets` / 账号文件不读不写、不 push、不关机。

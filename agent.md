@@ -12,7 +12,7 @@
    - 所有 `evidence/` 目录（`**/evidence/`：真机自测日志、部署日志、CrashReporter 对比、中间过程截图、验证输出）；
    - 开发计划与规范草稿（`*DEVELOPMENT_PLAN*.md`、`PLAN*.md`、`SPEC*.md`）；
    - 阶段/最终验收与复盘报告（`*ACCEPTANCE_REPORT*.md`、`FINAL_ACCEPTANCE_REPORT.md`、`POC_RETROSPECTIVE_REPORT.md`、`*REPORT*.md`、`*ACCEPTANCE*.md`）；
-   - AI 施工提示词（`*PROMPT*.md`）、方案评审提案（`*PROPOSAL*.md`）、审计草稿（`*AUDIT*.md`）、过程归档（`HISTORY.md`、`docs/local/`）及临时实验记录。
+   - AI 施工提示词（`*PROMPT*.md`）、方案评审提案（`*PROPOSAL*.md`）、审计草稿（`*AUDIT*.md`）、交接快照与待办计划（`HANDOFF.md`、`NEXT_WORK.md`）、过程归档（`HISTORY.md`、`docs/local/`）及临时实验记录。
 2. **仅本地保留，绝不强制入库**：上述文件统一受根目录 `.gitignore` 保护，**严禁使用 `git add -f`** 将其推送至远端。
 3. **只取消追踪、不擅删本地证据**：清理已误追踪的过程文件时，一律使用 `git rm -r --cached`，保留本地磁盘文件供排查与复盘。
 
@@ -74,7 +74,7 @@
 
 1. 执行 `git status` 与 `git diff --cached --name-only`，确认暂存区：
    - **0 个** `evidence/` 目录或文件；
-   - **0 个** `*PLAN*`、`*REPORT*`、`*ACCEPTANCE*`、`*PROMPT*`、`*PROPOSAL*`、`*AUDIT*`、`HISTORY.md` 等过程文档；
+   - **0 个** `*PLAN*`、`*REPORT*`、`*ACCEPTANCE*`、`*PROMPT*`、`*PROPOSAL*`、`*AUDIT*`、`HANDOFF.md`、`NEXT_WORK.md`、`HISTORY.md` 等过程文档；
    - **0 个** `.deb` / `.ipa` / `.theos/` / `packages/` / `*.log` 大文件或构建缓存；
    - **0 个** 跨子项目误改文件。
 2. 扫描 `git diff --cached` 新增行，确认不含真实局域网 IP、root 密码、Cookie/Token、私钥或本机绝对路径。

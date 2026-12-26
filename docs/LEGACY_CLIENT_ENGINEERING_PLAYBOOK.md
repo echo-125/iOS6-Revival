@@ -4,7 +4,7 @@
 >
 > 适用对象：要在 **iOS 5–9 老 iPhone/iPad、旧版 Android 4–7、或低内存嵌入式 Linux 设备** 上做现代网络 / 媒体 / 原生 UI 客户端的开发者与 AI Agent。
 >
-> 主要实证来源：`PiliPlus-ios6`（iPhone 4s / iOS 6.1.3 / armv7 / A5 双核 / 512 MB / 320×480 pt@2x）的 `README.md`、`HANDOFF.md`、`docs/` 5 份文档，以及 `.theos/evidence/v1.3.0/V1_3_0_PERF_REPORT.md`、`.theos/evidence/v1.3.1/V1_3_1_PERF_REPORT.md`、`.theos/evidence/v1.4.0/DSH_FULL_REVIEW.md`、`.theos/evidence/v1.4.1/V1_4_1_REPORT.md`；底层网络库数据来自 `LegacyNetworkKit/README.md` 与 `REPORT.md`。
+> 主要实证来源：`PiliPlus-ios6`（iPhone 4s / iOS 6.1.3 / armv7 / A5 双核 / 512 MB / 320×480 pt@2x）的 `README.md`、`docs/` 5 份文档，以及本地保留的各版本性能/验收报告与全量代码审查记录；底层网络库数据来自 `LegacyNetworkKit/README.md`。
 
 ## 0. 使用说明与证据口径
 
@@ -463,7 +463,7 @@ PiliPlus v1.4.1 最终自测包 9 个模式、合计 **195 项断言全过**：
 ### 5.4 防凭据泄露与多账号保护规范
 
 - **本地凭据文件**（如 `.mh_secrets`）只允许被部署脚本 `source`；文档、日志、提交、Agent 汇报中**严禁出现内容**；不得读取打印、不得提交进 Git。根 `.gitignore` 与各子项目 `.gitignore` 双重兜底。
-- **账号文件**（如 PiliPlus 的 `PPAccounts.plist`）：只允许核对元数据/哈希（大小、SHA-256），**禁止读取内容、禁止覆盖**；安装前后核对哈希不变即可证明未被改动。
+- **账号文件**（如 PiliPlus 的本地账号配置文件）：只允许核对元数据/哈希（大小、SHA-256），**禁止读取内容、禁止覆盖**；安装前后核对哈希不变即可证明未被改动。
 - **多账号隔离**：`playurl` 缓存键必须含 `activeAccountKey`（匿名 `@anonymous`）；切换账号触发 `PPAccountChangedNotification`，相关列表清空重载；图片请求不注入 Cookie（`hdslb.com`/`biliimg.com`）；跨账号/画质不得复用 403/410 签名 URL。
 - **日志脱敏**：应用日志只记录事件/计数/耗时，不打印 Cookie、Token、URL 里的签名参数；日志单串行队列 + 512 KB 轮转（自测日志）或 1 MB 截断（应用日志）。
 - **部署脚本**：设备地址与密码从环境变量读取（`DEVICE_IP` / `DEVICE_PW`），文档示例用 `192.168.1.x` 与 `<root 密码>` 占位；不写死真实地址。
@@ -531,20 +531,19 @@ PiliPlus v1.4.1 最终自测包 9 个模式、合计 **195 项断言全过**：
 ### 受版本控制（可长期引用）
 
 - [PiliPlus-ios6/README.md](../PiliPlus-ios6/README.md) — 当前版本与功能总览。
-- [PiliPlus-ios6/HANDOFF.md](../PiliPlus-ios6/HANDOFF.md) — 最终接手快照与红线。
 - [PiliPlus-ios6/docs/ARCHITECTURE.md](../PiliPlus-ios6/docs/ARCHITECTURE.md) — 目录职责、点播/直播数据流、缓存与播放器约束。
 - [PiliPlus-ios6/docs/BENCHMARKS_AND_RELEASE.md](../PiliPlus-ios6/docs/BENCHMARKS_AND_RELEASE.md) — 版本演进、3 轮 A/B、清理统计。
 - [PiliPlus-ios6/docs/LESSONS_AND_GUARDRAILS.md](../PiliPlus-ios6/docs/LESSONS_AND_GUARDRAILS.md) — 门禁与防回归踩坑库。
 - [PiliPlus-ios6/docs/DEV_AND_TESTING.md](../PiliPlus-ios6/docs/DEV_AND_TESTING.md) — 构建、部署、自测模式与排查。
 - [PiliPlus-ios6/docs/FEATURE_SCOPE.md](../PiliPlus-ios6/docs/FEATURE_SCOPE.md) — 产品边界、UI 规范、永久裁剪。
-- [LegacyNetworkKit/README.md](../LegacyNetworkKit/README.md) · [REPORT.md](../LegacyNetworkKit/REPORT.md) — 网络底座接口、TLS 策略与验收。
+- [LegacyNetworkKit/README.md](../LegacyNetworkKit/README.md) — 网络底座接口与 TLS 策略（验收报告仅本地保留）。
 - [docs/skill-ios6-jailbreak-app.md](skill-ios6-jailbreak-app.md) — iOS 6 从零工程方法学。
 - [docs/README.md](README.md) — 总项目文档索引。
 
 ### 本地 gitignored 证据（按保留规则留在工作区）
 
 - `PiliPlus-ios6/.theos/evidence/v1.4.1/` — v1.4.1 终版证据：`V1_4_1_REPORT.md`、合成图、图标取证、9 模式日志、A/B 原始日志、双模式 `verify_*.txt`、正式包副本。
-- `PiliPlus-ios6/.theos/evidence/v1.4.0/DSH_FULL_REVIEW.md` — 只读全项目 Review（P1 六项 / P2 十六项）。
+- `PiliPlus-ios6/.theos/evidence/v1.4.0/` — 只读全量代码审查记录（P1 六项 / P2 十六项）。
 - `PiliPlus-ios6/.theos/evidence/v1.3.0/V1_3_0_PERF_REPORT.md`、`v1.3.1/V1_3_1_PERF_REPORT.md` — 性能基线文字报告。
 - `PiliPlus-ios6/.theos/evidence/v1.3.2/V1_3_2_REPORT.md` — 搜索页与图标验收。
 - `PiliPlus-ios6/packages/com.piliplus.ios6_1.4.3_iphoneos-arm.deb` — 最新正式包（v1.4.2/v1.4.1 包与对应 evidence 仍保留）。
@@ -585,7 +584,7 @@ PiliPlus v1.4.1 最终自测包 9 个模式、合计 **195 项断言全过**：
 ## 附录 D · PiliPlus 当前技术债与红线（接手必读）
 
 - **已修**：v1.4.1 完成直播独立 `LNKClient`、图片 `NSCondition` 去重、直播二级页底部遮挡、代理工作线程 256 KB 栈、看门狗 `NSRunLoopCommonModes`、滚动区最后两处圆角改预渲染 PNG、禁用符号扩至 14 类、release 移除 `-ISources/Debug`、日志 1 MB 截断。
-- **未做（按红线保留）**：`DSH_FULL_REVIEW` 的 **P1-04（合并点播/直播两套回环代理，约 1/3 重复代码）** 与 **P1-05（拆 `PPVideoDetailViewController` 1,879 行巨类与直播播放页重复 chrome）**。两者属大重构，不在 v1.4.x 精修范围；后续要做必须先补回归基线。
+- **未做（按红线保留）**：全量代码审查记录的 **P1-04（合并点播/直播两套回环代理，约 1/3 重复代码）** 与 **P1-05（拆 `PPVideoDetailViewController` 1,879 行巨类与直播播放页重复 chrome）**。两者属大重构，不在 v1.4.x 精修范围；后续要做必须先补回归基线。
 - **产品红线**：直播只读；无弹幕、聊天室、礼物、点赞/关注/发言、直播间搜索；不新增写交互；不接登录态关注开播横条。
 - **依赖红线**：`LegacyNetworkKit` 冻结 `eb85009`；不重新引入共享 X509_STORE、跨 CTX SSL_SESSION、HTTP/2、Host 归一、回环 Keep-Alive、全局 4/6 限流、4 MB/起播前预取、图片 mapped I/O、ShouldCache 直接解码。
-- **操作红线**：不读/输出账号内容、Cookie/Token；不覆盖 `PPAccounts.plist`；不 `git push`；不关机；无明确授权不 SSH 真机。
+- **操作红线**：不读/输出账号内容、Cookie/Token；不覆盖本地账号配置文件；不 `git push`；不关机；无明确授权不 SSH 真机。
