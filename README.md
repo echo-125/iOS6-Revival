@@ -22,10 +22,10 @@
 
 ## 中文版
 
-本仓库是一个 **iOS 6 复兴 Monorepo**：底层是跨项目复用的现代网络底座、脚手架与工程文档；上层是彼此隔离、可独立构建/部署/封版的原生应用矩阵。当前包含 **5 个已上真机验证的原生应用**（`PiliPlus-ios6`、`MorningHubIOS6`、`lumone-ios6`、`kumone-ios6`、`WeatherIOS6`），以及 `LegacyNetworkKit` 与 `templates/project`。
+本仓库是一个 **iOS 6 复兴 Monorepo**：底层是跨项目复用的现代网络底座、脚手架与工程文档；上层是彼此隔离、可独立构建/部署/封版的原生应用矩阵。当前包含 **6 个已上真机验证的原生应用**（`PiliPlus-ios6`、`MorningHubIOS6`、`lumone-ios6`、`kumone-ios6`、`RetroRadio-ios6`、`WeatherIOS6`），以及 `LegacyNetworkKit` 与 `templates/project`。
 
 > iOS 6 上不存在 Swift / SwiftUI / Flutter / React Native 运行时；本仓库全部采用 Objective-C / C / C++。
-> 设备内置 OpenSSL 为 `0.9.8zg`（不支持 TLS 1.2），现代严格 HTTPS 站点在系统栈下会握手失败；[LegacyNetworkKit](LegacyNetworkKit/) 通过静态链接 OpenSSL 3.5.8 + libcurl 8.23 + zlib 1.3.2 解决。`PiliPlus-ios6`、`MorningHubIOS6`、`lumone-ios6`、`WeatherIOS6` 均接入 LNK；`kumone-ios6` 走系统 `NSURLConnection` + 自研 `eapi` 直连。
+> 设备内置 OpenSSL 为 `0.9.8zg`（不支持 TLS 1.2），现代严格 HTTPS 站点在系统栈下会握手失败；[LegacyNetworkKit](LegacyNetworkKit/) 通过静态链接 OpenSSL 3.5.8 + libcurl 8.23 + zlib 1.3.2 解决。`PiliPlus-ios6`、`MorningHubIOS6`、`lumone-ios6`、`RetroRadio-ios6`、`WeatherIOS6` 均接入 LNK；`kumone-ios6` 走系统 `NSURLConnection` + 自研 `eapi` 直连。
 
 ### Monorepo 架构与定位
 
@@ -46,6 +46,7 @@
 | [MorningHubIOS6](MorningHubIOS6/) | 多源科技早报闹钟 + 资讯阅读 + 云主机监控 + 床头模式 + 锁屏自动播报 | **v1.2.2**（tag `morninghub-ios6-v1.2.2-sealed`）；正式包 4,062,846 B；229 项断言 0 失败；CrashReporter 零新增 | App 与 `mh_alarmd` 链接 LNK；`mh_sync` 仅 Foundation | 后端地址/密钥由本地 `.mh_secrets` 提供，不入库；4-Tab 原生浅色 UI |
 | [lumone-ios6](lumone-ios6/) | 网易云音乐客户端 + 本地回环音频代理 + RTC 音乐闹钟 | **v2.0.0 已封版**；正式包 2,365,096 B；`suite=all` 140/140；主线程切歌 8.13 ms；RSS 50.45/52.03 MB | 静态依赖 | Obsidian Studio 暗夜 UI；与 Kumone 同机共存；`LumoneAlarmHook.dylib` |
 | [kumone-ios6](kumone-ios6/) | 独立直连网易云音乐客户端 + 熄屏 RTC 音乐闹钟（Lumone 前身） | **v1.3.1**；正式包 398,702 B；已上真机（历史总览记录全量回归 68/68） | 不依赖 LNK；系统 `NSURLConnection` + `eapi` | 双 `AVPlayer` 待命预载、云盘、三层歌词；`KumoneAlarmHook.dylib`；与 Lumone 共存 |
+| [RetroRadio-ios6](RetroRadio-ios6/) | iOS 6 拟物网络收音机：竖屏 4-Tab + 横屏全屏四机壳（蓝光/胆机/博朗/短波） | **v1.1.1**；真机 `suite=all` 84/84、0 崩溃；Release 冷启动 `rss=10.82MB` | 静态 LNK（控制面/媒体回环中继、HLS 改写、静态 TLS） | 原生 `MPVolumeView` 四皮肤音量条、ICY 曲名/封面与广告 ICY 过滤、短波 HLS 速率平滑；详见 [FINAL_ACCEPTANCE_REPORT.md](RetroRadio-ios6/FINAL_ACCEPTANCE_REPORT.md) |
 | [WeatherIOS6](WeatherIOS6/) | 原生天气 App（`MyWeather`） | **0.0.1**；正式包 2,162,968 B；已上真机（历史记录 62 项自测） | 静态依赖 | 5 个外部 HTTPS 数据源 + 自动切换（设置页 6 个选项）；`WeatherIOS6/evidence/CODE_REVIEW.md` 仍列 21 项待修（含脚本 scheme 不一致等），本轮未改业务代码 |
 
 > **本地保留但不入库**：`DailyNews/`（半成品）、`yozora/`（第三方开源浏览器，自带独立 `.git`）、`AGENT.md`（本机 Agent 规范）、`kumone-ios6/Kumone-LocalAudioProxy-Feasibility.md`（本地调研）。它们已在 `.gitignore` 中显式排除；不要把它们纳入提交或与正式子项目混改。
@@ -57,6 +58,7 @@
   LegacyNetworkKit (eb85009) ──静态链接──┬──> PiliPlus-ios6      (v1.4.3)
   templates/project + scripts/           ├──> MorningHubIOS6    (v1.2.2)
   docs/ (方法学 + 工程手册)               ├──> lumone-ios6       (v2.0.0)
+                               ├──> RetroRadio-ios6    (v1.1.1)
                                          └──> WeatherIOS6       (0.0.1)
   kumone-ios6 (v1.3.1) ── 系统 NSURLConnection + eapi（不接 LNK）
 ```
@@ -151,7 +153,7 @@ iOS 6.1.3 真机无法运行 XCUITest / instruments，项目采用「App 内置�
 2. **断言**：记录 `PASS` / `FAIL`，汇总 `summary: checks=N failures=0` 与 `autotest: DONE`；
 3. **宿主驱动**：通过 `scripts/autotest.sh` 下发 trigger、拉起 App、轮询日志回传校验，并比对 `CrashReporter` 前后差量（必须为 0）。
 
-> 说明：正式版必须剥离测试代码（如 PiliPlus `ENABLE_AUTOTEST=0` → `PPAutotestRunner=0`、`trigger=0`；kumone 默认 `ENABLE_AUTOTEST=0`）；只有传 `ENABLE_AUTOTEST=1` 时才编入自测套件。自测日志、`.deb`、真机截图均为 gitignored 证据。
+> 说明：正式版必须剥离测试代码（如 PiliPlus `ENABLE_AUTOTEST=0` → `PPAutotestRunner=0`、`trigger=0`；kumone 默认 `ENABLE_AUTOTEST=0`）；只有传 `ENABLE_AUTOTEST=1` 时才编入自测套件。自测临时日志与 `.deb` 均为 gitignored 产物；各项目明确入库的终版证据保留在仓库内（如 RetroRadio-ios6 的 `evidence/Landscape/` 终版报告与截图）。
 
 ### 文档与组件说明
 
@@ -172,6 +174,9 @@ iOS 6.1.3 真机无法运行 XCUITest / instruments，项目采用「App 内置�
 - [lumone-ios6/README.md](lumone-ios6/README.md) — 音频回环代理架构、硬门禁实测值、图标管线、构建与部署
 - [kumone-ios6/README.md](kumone-ios6/README.md) — 直连 eapi、双 `AVPlayer` 预载与 RTC 音乐闹钟
 - [WeatherIOS6/README.md](WeatherIOS6/README.md) — 六数据源对照表、`net:<idx>` 自测模式、NSURLConnection 迁移要点
+- [RetroRadio-ios6/README.md](RetroRadio-ios6/README.md) — 拟物收音机 v1.1.1 功能、横屏四机壳、构建/自测命令与已知边界
+- [RetroRadio-ios6/FINAL_ACCEPTANCE_REPORT.md](RetroRadio-ios6/FINAL_ACCEPTANCE_REPORT.md) — v1.1.1 最终验收（84/84、横屏闪退根治、音量旋钮居中、Release 封版）
+- [RetroRadio-ios6/CHANGELOG.md](RetroRadio-ios6/CHANGELOG.md) — v1.0.0 → v1.1.1 版本记录
 - **第三方组件**：天气图标 [meteocons](https://github.com/basmilius/meteocons)（Bas Milius，MIT）仅用于本地预览缓存目录 `WeatherIOS6/evidence/`（已被 `.gitignore` 排除，不随源码仓库分发）；LegacyNetworkKit 内含 OpenSSL(Apache-2.0) / curl(MIT 类) / zlib / Mozilla CA bundle(MPL-2.0)，详见其 `THIRD_PARTY_NOTICES.txt`；其余代码均为原创。
 - **开源许可**：待定 —— 具体开源许可证由维护者后续确定。
 
@@ -206,6 +211,12 @@ iOS 6.1.3 真机无法运行 XCUITest / instruments，项目采用「App 内置�
 │   ├── README.md                   ← 直连 eapi、双播放器预载、构建与部署
 │   ├── Sources/ tweak/ scripts/    ← App / SpringBoard 插件 / 脚本
 │   └── packages/ (gitignored)      ← 最新正式包
+├── RetroRadio-ios6/                ← iOS 6 拟物网络收音机（v1.1.1）
+│   ├── README.md / CHANGELOG.md    ← 功能概览、构建自测与版本记录
+│   ├── FINAL_ACCEPTANCE_REPORT.md  ← v1.1.1 最终验收报告
+│   ├── src/ scripts/ Resources/    ← 源码、构建/验证/部署脚本与资源
+│   ├── evidence/                   ← 入库的终版真机证据（Landscape/v1.1.1_REPORT.md 等）
+│   └── packages/ (gitignored)      ← 最新正式包
 ├── WeatherIOS6/                    ← 原生天气 App（MyWeather，0.0.1）
 │   └── README.md                   ← 数据源表、自测模式、迁移要点
 └── .gitignore                      ← 忽略构建缓存、安装包、本地日志与本地凭据
@@ -214,9 +225,9 @@ iOS 6.1.3 真机无法运行 XCUITest / instruments，项目采用「App 内置�
 ### 仓库状态
 
 - 远程：`https://github.com/echo-125/iOS6-Revival.git`（`origin/main`）
-- `main` 与 `origin/main` 同步；最新应用发布标签为 `v1.4.3`（PiliPlus-ios6 图标圆角修复）。
+- `main` 与 `origin/main` 同步；最新应用发布标签为 `v1.4.3`（PiliPlus-ios6 图标圆角修复）；`RetroRadio-ios6` 已封版 **v1.1.1**（未打 tag）。
 - 查看本地与远端差异：`python scripts/remote_diff.py`。
-- 本地保留但不入库：`AGENT.md`、`DailyNews/`、`yozora/`、`kumone-ios6/Kumone-LocalAudioProxy-Feasibility.md`、各项目 `.mh_secrets`、`packages/`、`.theos/`、`evidence/`。
+- 本地保留但不入库：`AGENT.md`、`DailyNews/`、`yozora/`、`Flashlight/`、`kumone-ios6/Kumone-LocalAudioProxy-Feasibility.md`、各项目 `.mh_secrets`、`packages/`、`.theos/`、`evidence/`。
 
 ---
 
@@ -224,15 +235,15 @@ iOS 6.1.3 真机无法运行 XCUITest / instruments，项目采用「App 内置�
 
 ## English
 
-This repository is an **iOS 6 Revival monorepo**: a shared modern-TLS network foundation, a reusable Theos scaffold, cross-project engineering documentation, and an isolated matrix of native applications. It currently hosts **five device-verified native apps** (`PiliPlus-ios6`, `MorningHubIOS6`, `lumone-ios6`, `kumone-ios6`, `WeatherIOS6`), plus `LegacyNetworkKit` and `templates/project`.
+This repository is an **iOS 6 Revival monorepo**: a shared modern-TLS network foundation, a reusable Theos scaffold, cross-project engineering documentation, and an isolated matrix of native applications. It currently hosts **six device-verified native apps** (`PiliPlus-ios6`, `MorningHubIOS6`, `lumone-ios6`, `kumone-ios6`, `RetroRadio-ios6`, `WeatherIOS6`), plus `LegacyNetworkKit` and `templates/project`.
 
 > No Swift, SwiftUI, Flutter, or React Native runtime exists on iOS 6; everything here is written in Objective-C / C / C++.
-> The device ships OpenSSL `0.9.8zg` (no TLS 1.2), so modern strict HTTPS endpoints fail handshake on the system stack. [LegacyNetworkKit](LegacyNetworkKit/) solves this by statically linking OpenSSL 3.5.8 + libcurl 8.23 + zlib 1.3.2. `PiliPlus-ios6`, `MorningHubIOS6`, `lumone-ios6`, and `WeatherIOS6` link LNK; `kumone-ios6` uses the system `NSURLConnection` + its own `eapi` client.
+> The device ships OpenSSL `0.9.8zg` (no TLS 1.2), so modern strict HTTPS endpoints fail handshake on the system stack. [LegacyNetworkKit](LegacyNetworkKit/) solves this by statically linking OpenSSL 3.5.8 + libcurl 8.23 + zlib 1.3.2. `PiliPlus-ios6`, `MorningHubIOS6`, `lumone-ios6`, `RetroRadio-ios6`, and `WeatherIOS6` link LNK; `kumone-ios6` uses the system `NSURLConnection` + its own `eapi` client.
 
 ### Architecture at a Glance
 
 - **Shared base layer**: `LegacyNetworkKit` (frozen at `eb85009`), `templates/project`, root `scripts/`, and root `docs/`.
-- **Application matrix**: `PiliPlus-ios6` (v1.4.3, flagship media reference), `MorningHubIOS6` (v1.2.2), `lumone-ios6` (v2.0.0 sealed), `kumone-ios6` (v1.3.1), `WeatherIOS6` (0.0.1).
+- **Application matrix**: `PiliPlus-ios6` (v1.4.3, flagship media reference), `MorningHubIOS6` (v1.2.2), `lumone-ios6` (v2.0.0 sealed), `kumone-ios6` (v1.3.1), `RetroRadio-ios6` (v1.1.1, skeuomorphic radio), `WeatherIOS6` (0.0.1).
 - **Isolation**: one app per subdirectory; do not modify `LegacyNetworkKit` or other subprojects while working on one app; never read/print/commit `.mh_secrets`, account plists, cookies, or tokens.
 
 ### Projects
@@ -245,6 +256,7 @@ This repository is an **iOS 6 Revival monorepo**: a shared modern-TLS network fo
 | [lumone-ios6](lumone-ios6/) | NetEase Cloud Music client + loopback audio proxy + RTC alarm | **v2.0.0 sealed**; `suite=all` 140/140; 8.13 ms track switch | Static |
 | [kumone-ios6](kumone-ios6/) | Standalone direct-connect NetEase client + alarm tweak | **v1.3.1**; device-verified | No (system NSURLConnection + eapi) |
 | [WeatherIOS6](WeatherIOS6/) | Native weather app (`MyWeather`) | 0.0.1; device-verified (historical 62 checks); open review items in local `evidence/CODE_REVIEW.md` | Static |
+| [RetroRadio-ios6](RetroRadio-ios6/) | Native skeuomorphic internet radio: 4-tab portrait UI + full-screen 4-skin landscape receiver | **v1.1.1**; `suite=all` 84/84; 0 crashes; release cold start `rss=10.82 MB` | Static (loopback relay + HLS rewrite) |
 | [templates/project](templates/project/) | Theos iOS 6 project scaffold | Template | Optional |
 
 ### Docs & Quick Start
@@ -256,17 +268,19 @@ This repository is an **iOS 6 Revival monorepo**: a shared modern-TLS network fo
 - [LegacyNetworkKit/README.md](LegacyNetworkKit/README.md) · [REPORT.md](LegacyNetworkKit/REPORT.md) — API, TLS policy, build pitfalls, and device acceptance.
 - [PiliPlus-ios6/README.md](PiliPlus-ios6/README.md) · [HANDOFF.md](PiliPlus-ios6/HANDOFF.md) · [docs/](PiliPlus-ios6/docs/) — flagship architecture, benchmarks, guardrails, testing, and handoff.
 - [MorningHubIOS6/README.md](MorningHubIOS6/README.md) · [lumone-ios6/README.md](lumone-ios6/README.md) · [kumone-ios6/README.md](kumone-ios6/README.md) · [WeatherIOS6/README.md](WeatherIOS6/README.md).
+- [RetroRadio-ios6/README.md](RetroRadio-ios6/README.md) · [FINAL_ACCEPTANCE_REPORT.md](RetroRadio-ios6/FINAL_ACCEPTANCE_REPORT.md) · [CHANGELOG.md](RetroRadio-ios6/CHANGELOG.md).
 
 Build environment: Windows + WSL2 (`Ubuntu-26.04-LTS`), Theos, `iPhoneOS6.1.sdk`, `clang 11.1.0`, and a jailbroken iPhone 4s (`iOS 6.1.3`) with OpenSSH. Every project enforces the same four iOS 6 build gates (`TARGET := iphone:clang:6.1:6.0`, `ARCHS := armv7`, `-Hsha1 -S`, gzip `.deb` + `deb_pack.sh`). Verify the binary extracted from the `.deb`, never the unsigned `.theos/obj/` copy.
 
 ### Repository Layout
 
-See the Chinese section above for the full tree; top-level entries are `docs/`, `scripts/`, `templates/`, `LegacyNetworkKit/`, the five app projects, and `.gitignore`. Local-only, untracked items include `AGENT.md`, `DailyNews/`, `yozora/`, `.mh_secrets`, `.theos/`, `packages/`, and `evidence/`.
+See the Chinese section above for the full tree; top-level entries are `docs/`, `scripts/`, `templates/`, `LegacyNetworkKit/`, the six app projects, and `.gitignore`. Local-only, untracked items include `AGENT.md`, `DailyNews/`, `yozora/`, `Flashlight/`, `.mh_secrets`, `.theos/`, `packages/`, and `evidence/`.
 
 ### Repository Status
 
 - Remote: `https://github.com/echo-125/iOS6-Revival.git` (`origin/main`).
 - `main` is synchronized with `origin/main`; the latest app release tag is `v1.4.3` (PiliPlus-ios6 icon mask fix).
+- `RetroRadio-ios6` is sealed at **v1.1.1** (no tag yet).
 - Use `python scripts/remote_diff.py` to inspect local vs. remote differences.
 ---
 

@@ -31,6 +31,7 @@
 | lumone-ios6（v2.0.0 封版） | [README.md](../lumone-ios6/README.md) | 音频回环代理、单播放器复用、图标管线与硬门禁 |
 | kumone-ios6（v1.3.1） | [README.md](../kumone-ios6/README.md) | 直连 eapi、双 AVPlayer 预载、RTC 闹钟 |
 | WeatherIOS6（MyWeather，0.0.1） | [README.md](../WeatherIOS6/README.md) | 六数据源表、`net:<idx>` 自测模式、NSURLConnection→LNK 迁移要点 |
+| RetroRadio-ios6（v1.1.1） | [README.md](../RetroRadio-ios6/README.md) · [FINAL_ACCEPTANCE_REPORT.md](../RetroRadio-ios6/FINAL_ACCEPTANCE_REPORT.md) | [CHANGELOG.md](../RetroRadio-ios6/CHANGELOG.md) · [v1.1.1_REPORT.md](../RetroRadio-ios6/evidence/Landscape/v1.1.1_REPORT.md)（横屏四机壳、闪退根治、音量居中、Release 封版） |
 
 ## 3. 阅读顺序建议
 

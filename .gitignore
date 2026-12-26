@@ -23,10 +23,12 @@ AGENT.md
 kumone-ios6/Kumone-LocalAudioProxy-Feasibility.md
 
 # 保留但不入库的本地项目
-#   DailyNews/ —— 半成品，未完成
-#   yozora/    —— 第三方开源浏览器项目，自带独立 .git
+#   DailyNews/   —— 半成品，未完成
+#   yozora/      —— 第三方开源浏览器项目，自带独立 .git
+#   Flashlight/  —— 本地手电筒小工具，不纳入版本控制
 DailyNews/
 yozora/
+Flashlight/
 
 # 临时工作产物，不入库
 .scratch/
