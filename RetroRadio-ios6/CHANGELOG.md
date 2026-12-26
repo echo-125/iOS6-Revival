@@ -1,5 +1,17 @@
 # Changelog — RetroRadio (iOS 6.1.3 / armv7)
 
+## v1.2.1 (2026-12-27) — Full-Canvas Wave Map, 3-Detent Bottom Sheet & Braun Ellipsis Fix
+- **全幅电波地图（`320×321 pt`）**：
+  - `scripts/generate_wavemap_assets.py` 画布扩展至全幅 **`320×321 pt`**（3× 超采样 `1920×1926 px` → `Image.LANCZOS` 下采样 `640×642 px`：`map_china_base@2x.png` 155,274 B、`map_world_base@2x.png` 171,089 B），同步更新 `map_china.json`（49,824 B）与 `map_world.json`（47,033 B）；底部软过渡无缝衔接深海色 `#0A111A`（`MiniPlayerBar` 隐藏时 `367 pt` 无白边）。
+  - 放大态改为 `360×321 pt @2x`（`720×642 px ≈ 1.85 MB`）1:1 抗锯齿 `CGContext` 矢量聚焦烘焙（单活位图 + `@autoreleasepool`），拖动纯 GPU 位移零重绘；跨页互斥与 `viewWillAppear:` 自愈保持通过。
+- **三档物理滑盖抽屉（`RRMapBottomSheetView`）与双向智能联动**：
+  - 新增 `RRMapSheetDetent` 三档停靠（以有 MiniBar 时 `H=321 pt` 计）：`Minimized`（`y=287`, `mapVis=287 pt`, `34 pt` 拉丝枪灰把手栏 + 内凹防滑抓手）、`Half`（`y=165`, `mapVis=165 pt`, `26 pt` 独立 4 等宽筛选副条 + `96 pt` 精确显示 2 行 48pt 电台）、`Full`（`y=28`, 顶部 `28 pt` 半透明暗色露边点按收起 + `233 pt` 约 5 行电台）。
+  - 顶沿悬浮阴影改用预烘焙 `320×8 pt @2x` 渐变过渡图（`layer.shadowOpacity = 0`，零离屏阴影）；绑定把手栏与筛选条 `UIPanGestureRecognizer` 跟手拖拽 + 速度吸附（`vy < -260` 升档 / `vy > 260` 降档，纯 iOS 6 `UIViewAnimationOptionCurveEaseOut`，严禁 `usingSpringWithDamping`）。
+  - 双向智能联动：冷启动/退回全景/进入大区保持 `Minimized`；点选具体省/国自动弹至 `Half` 并将选中锚点精准居中于上半可视带（`广东 y=82.5`、`英国 y=82.5`）；`Half` 态拖动地图自动沉回 `Minimized`；`Full` 态轻点顶部 `28 pt` 露边收起至 `Half`。
+- **修复 `03 博朗` 横屏曲名硬截断**：`RRLandscapeMarqueeView` 新增 `truncateWithEllipsis` 模式，在 `03 博朗` 开启 `NSLineBreakByTruncatingTail`（枚举值 `4`）并保持安全区内对齐（`maxX=226.0`），消除超长曲名无省略号硬切。
+- **门禁升级**：`scripts/verify.sh` 新增 `usingSpringWithDamping` 三路扫描（**18/18** 禁用符号全 `0`）。
+- **真机全量回归与封版（`evidence/v1.2.1/`）**：`ENABLE_AUTOTEST=1` 真机 `suite=all` **90/90 PASS**（0 失败，0 新崩溃，新增 `wavemap_sheet_3detents_and_snap`、`wavemap_sheet_smart_linking`、`landscape_braun_track_truncation`）；横屏 20 次切台峰值 RSS **`49.20 MB`**（`avg=10.37 ms`），`soak_20` 峰值 **`47.29 MB`**（`avg=19.85 ms`）；Release（`ENABLE_AUTOTEST=0`）`verify.sh` 全绿（`RRAutotestRunner strings=0`，`Info.plist=1.2.1 / control=1.2.1`），真机冷启动 **`ver=1.2.1 rss=10.88 MB`**，15s 前后台往返 0 崩溃。
+
 ## v1.2.0 (2026-12-27) — Crisp Wave Map, Cassette BlindBox & Walnut Dial Player
 - **电波地图清晰度与缩放彻底重构**：
   - 全景底图 `scripts/generate_wavemap_assets.py` 升级为 **3× 超采样（`1920×1212` → `Image.LANCZOS` 下采样 `640×404`）**；世界地图升级为 **Robinson 投影**（消除极地平切、改善大洲比例、保留弯曲经纬网与航海罗盘暗纹、零 ±180° 撕裂）；收紧 Douglas-Peucker 简化并输出 171 条世界背景陆地环（`map_china.json` 40,057 B / `map_world.json` 43,896 B）。

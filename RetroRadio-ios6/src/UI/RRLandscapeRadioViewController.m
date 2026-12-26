@@ -1177,6 +1177,7 @@ static NSString *RRLandscapeRateText(double kbps) {
     _braunTrack = [[RRLandscapeMarqueeView alloc] initWithFrame:CGRectMake(74.0, 216.0, 152.0, 22.0)];
     _braunTrack.tag = 906;
     _braunTrack.textAlignment = NSTextAlignmentLeft;
+    _braunTrack.truncateWithEllipsis = YES;
     _braunTrack.hidden = NO;
     [_chassisView addSubview:_braunTrack];
 

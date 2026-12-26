@@ -12,6 +12,7 @@ typedef NS_ENUM(NSInteger, RRLandscapeMeterStyle) {
 
 @interface RRLandscapeMarqueeView : UIView
 @property (nonatomic, assign) NSTextAlignment textAlignment;
+@property (nonatomic, assign) BOOL truncateWithEllipsis; // YES = static tail ellipsis (NSLineBreakByTruncatingTail)
 - (void)setText:(NSString *)text font:(UIFont *)font color:(UIColor *)color;
 - (void)setText:(NSString *)text font:(UIFont *)font color:(UIColor *)color alignment:(NSTextAlignment)alignment;
 @end

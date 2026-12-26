@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Generate crisp retro-aviation cartography assets for RetroRadio v1.2.0 WaveMap.
+"""Generate crisp retro-aviation cartography assets for RetroRadio v1.2.1 full-canvas WaveMap.
 
 Outputs into RetroRadio-ios6/Resources/:
-  - map_china_base@2x.png  (640x404 px, 3x supersampled from 1920x1212 via LANCZOS)
+  - map_china_base@2x.png  (640x642 px, 3x supersampled from 1920x1926 via LANCZOS)
   - map_china.json         (34 provinces, 7 regions, tightened rings, precomputed zoom)
-  - map_world_base@2x.png  (640x404 px, 3x supersampled from 1920x1212 via LANCZOS)
+  - map_world_base@2x.png  (640x642 px, 3x supersampled from 1920x1926 via LANCZOS)
   - map_world.json         (6 continents, 23 countries, bgRings, tightened rings, precomputed zoom)
 
 Read-only inputs:
@@ -41,17 +41,17 @@ WORLD_STATIONS_SRC = os.path.join(RR_ROOT, "Resources", "world_stations.json")
 RES_DIR = os.path.join(RR_ROOT, "Resources")
 
 MAP_W = 320.0
-MAP_H = 202.0
-FINAL_SCALE = 2         # @2x => 640x404 px
-SUPERSAMPLE = 3         # 3x supersampling => 1920x1212 px drawing canvas
+MAP_H = 321.0
+FINAL_SCALE = 2         # @2x => 640x642 px
+SUPERSAMPLE = 3         # 3x supersampling => 1920x1926 px drawing canvas
 DRAW_SCALE = FINAL_SCALE * SUPERSAMPLE  # 6x logical pt
 FW = int(MAP_W * FINAL_SCALE)
 FH = int(MAP_H * FINAL_SCALE)
 DW = int(MAP_W * DRAW_SCALE)
 DH = int(MAP_H * DRAW_SCALE)
 
-# South China Sea inset (logical pt)
-SCS_BOX = (266.0, 141.0, 46.0, 54.0)
+# South China Sea inset (logical pt, sits cleanly above 34pt minimized sheet bar y=287)
+SCS_BOX = (262.0, 212.0, 48.0, 62.0)
 
 PROV_SHORT = {
     "北京市": "北京", "天津市": "天津", "河北省": "河北", "山西省": "山西", "内蒙古自治区": "内蒙古",
@@ -186,14 +186,14 @@ def make_world_to_ui():
     x0, x1 = min(xs), max(xs)
     y0, y1 = min(ys), max(ys)
     dx, dy = x1 - x0, y1 - y0
-    pad_x, pad_y = 2.0, 5.0
+    pad_x, pad_y = 2.0, 38.0
     avail_w = MAP_W - pad_x * 2.0
     avail_h = MAP_H - pad_y * 2.0
     sx = avail_w / dx
-    # Mild vertical lift (max 1.15x of sx) keeps continents balanced without stretching Europe
-    sy = min(avail_h / dy, sx * 1.15)
+    # Mild vertical lift (max 1.24x of sx) keeps continents balanced without stretching Europe
+    sy = min(avail_h / dy, sx * 1.24)
     ox = pad_x + (avail_w - dx * sx) * 0.5
-    oy = pad_y + (avail_h - dy * sy) * 0.5
+    oy = pad_y + (avail_h - dy * sy) * 0.44
 
     def to_ui(lon, lat):
         rx, ry = robinson_raw(lon, lat)
@@ -210,15 +210,15 @@ def make_ocean_canvas(compass_xy=(34.0, 162.0), graticule_step=None, world_to_ui
     hw, hh = FW, FH
     vig = Image.new("RGBA", (hw, hh))
     px = vig.load()
-    cx, cy = hw * 0.50, hh * 0.44
-    max_r = math.hypot(hw * 0.62, hh * 0.66)
+    cx, cy = hw * 0.50, hh * 0.46
+    max_r = math.hypot(hw * 0.62, hh * 0.64)
     for y in range(hh):
         dy = y - cy
         for x in range(hw):
             t = min(1.0, math.hypot(x - cx, dy) / max_r)
             s = t * t * (3.0 - 2.0 * t)
-            r = int(28 + (9 - 28) * s)
-            g = int(49 + (16 - 49) * s)
+            r = int(28 + (10 - 28) * s)
+            g = int(49 + (17 - 49) * s)
             b = int(75 + (26 - 75) * s)
             px[x, y] = (r, g, b, 255)
     img = vig.resize((DW, DH), Image.BICUBIC)
@@ -274,22 +274,21 @@ def make_ocean_canvas(compass_xy=(34.0, 162.0), graticule_step=None, world_to_ui
 
 
 def apply_viewport_frame_final(img):
-    """Apply crisp 1px warm brass bezel + 8pt recessed top shadow directly at final @2x resolution."""
+    """Apply crisp 1px warm top brass bezel + recessed top shadow + seamless #0A111A bottom fade."""
     ov = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
     od = ImageDraw.Draw(ov)
-    shadow_h = 16
+    shadow_h = 18
     for y in range(shadow_h):
         t = 1.0 - (y / float(shadow_h))
-        od.line([(0, y), (FW - 1, y)], fill=(3, 6, 12, int(122 * t * t)))
-    for i in range(8):
-        t = (i + 1) / 8.0
-        od.line([(0, FH - 8 + i), (FW - 1, FH - 8 + i)], fill=(3, 6, 12, int(60 * t)))
-    od.line([(0, 0), (0, FH - 1)], fill=(4, 8, 14, 140), width=1)
-    od.line([(FW - 1, 0), (FW - 1, FH - 1)], fill=(4, 8, 14, 140), width=1)
+        od.line([(0, y), (FW - 1, y)], fill=(3, 6, 12, int(120 * t * t)))
+    # Soft fade into #0A111A (10,17,26) at bottom edge for seamless MiniBar-hidden height (367pt)
+    fade_h = 44
+    for i in range(fade_h):
+        t = (i + 1) / float(fade_h)
+        od.line([(0, FH - fade_h + i), (FW - 1, FH - fade_h + i)], fill=(10, 17, 26, int(255 * t * t)))
+    od.line([(0, 0), (0, FH - 1)], fill=(4, 8, 14, 120), width=1)
+    od.line([(FW - 1, 0), (FW - 1, FH - 1)], fill=(4, 8, 14, 120), width=1)
     od.line([(1, 1), (FW - 2, 1)], fill=(198, 158, 78, 178), width=2)
-    od.line([(1, FH - 2), (FW - 2, FH - 2)], fill=(138, 102, 46, 178), width=2)
-    od.line([(1, 1), (1, FH - 2)], fill=(168, 128, 60, 140), width=2)
-    od.line([(FW - 2, 1), (FW - 2, FH - 2)], fill=(168, 128, 60, 140), width=2)
     return Image.alpha_composite(img, ov)
 
 
@@ -468,17 +467,20 @@ def relax_labels(items, w_fn, h_fn, bounds=(6.0, 6.0, MAP_W - 6.0, MAP_H - 6.0),
 
 
 def compute_region_zoom(bbox, pad=0.78, min_scale=1.35, max_scale=3.4):
-    """Compute isotropic zoom centered in MAP_W x MAP_H."""
+    """Compute isotropic zoom framed comfortably in full 320x321 canvas (focus Y=148pt)."""
     x0, y0, x1, y1 = bbox
     bw = max(x1 - x0, 20.0)
     bh = max(y1 - y0, 18.0)
+    # Use upper playable height (~246pt) so zoomed regions stay clear of top hint & bottom sheet
+    usable_h = MAP_H - 72.0
     sx = (MAP_W * pad) / bw
-    sy = (MAP_H * pad) / bh
+    sy = (usable_h * pad) / bh
     s = max(min_scale, min(max_scale, min(sx, sy)))
     cx = (x0 + x1) * 0.5
     cy = (y0 + y1) * 0.5
+    target_cy = 148.0
     tx = MAP_W * 0.5 - cx * s
-    ty = MAP_H * 0.5 - cy * s
+    ty = target_cy - cy * s
     return (round(s, 3), round(tx, 2), round(ty, 2))
 
 
@@ -532,22 +534,22 @@ def build_china():
     my0 = min(p[1] for p in main_pts)
     my1 = max(p[1] for p in main_pts)
 
-    # Tighter framing so China fills the viewport richly while leaving SCS room
-    pad_l, pad_r, pad_t, pad_b = 10.0, 18.0, 10.0, 8.0
+    # Spacious full-canvas framing: clear top status capsule & bottom 34pt minimized sheet bar
+    pad_l, pad_r, pad_t, pad_b = 10.0, 16.0, 38.0, 48.0
     avail_w = MAP_W - pad_l - pad_r
     avail_h = MAP_H - pad_t - pad_b
     sc = min(avail_w / (mx1 - mx0), avail_h / (my1 - my0))
     draw_w = (mx1 - mx0) * sc
     draw_h = (my1 - my0) * sc
-    ox = pad_l + (avail_w - draw_w) * 0.36
-    oy = pad_t + (avail_h - draw_h) * 0.50
+    ox = pad_l + (avail_w - draw_w) * 0.42
+    oy = pad_t + (avail_h - draw_h) * 0.46
 
     def to_ui(mp):
         ux = ox + (mp[0] - mx0) * sc
         uy = oy + (my1 - mp[1]) * sc
         return (ux, uy)
 
-    img = make_ocean_canvas(compass_xy=(34.0, 160.0), graticule_step=44)
+    img = make_ocean_canvas(compass_xy=(38.0, 240.0), graticule_step=44)
 
     all_px_rings = []
     prov_ui_rings = {}
@@ -555,7 +557,7 @@ def build_china():
         u_rings, p_rings = [], []
         for r in rings:
             ur = [to_ui(mp) for mp in r]
-            if p == "海南" and max(pt[1] for pt in ur) > MAP_H - 2.0:
+            if p == "海南" and max(pt[1] for pt in ur) > oy + draw_h + 14.0:
                 continue
             u_rings.append(ur)
             pr = [(pt[0] * DRAW_SCALE, pt[1] * DRAW_SCALE) for pt in ur]
@@ -691,7 +693,7 @@ def build_china():
         })
 
     relax_labels(reg_items, lambda it: 50.0, lambda it: 17.0,
-                 bounds=(8.0, 26.0, MAP_W - 60.0, MAP_H - 10.0), pad=4.0, anchor_pull=0.06)
+                 bounds=(8.0, 32.0, MAP_W - 62.0, MAP_H - 44.0), pad=4.0, anchor_pull=0.06)
 
     for i in range(len(reg_items)):
         a = (reg_items[i]["lx"] - 25, reg_items[i]["ly"] - 8.5, 50, 17)
@@ -707,7 +709,7 @@ def build_china():
             pd = provinces_json[pname]
             sub.append({"name": pname, "ax": pd["ax"] * s + tx, "ay": pd["ay"] * s + ty})
         relax_labels(sub, lambda it: 40.0, lambda it: 16.0,
-                     bounds=(24.0, 32.0, MAP_W - 24.0, MAP_H - 14.0), pad=4.0, anchor_pull=0.08)
+                     bounds=(24.0, 36.0, MAP_W - 24.0, MAP_H - 46.0), pad=4.0, anchor_pull=0.08)
         for it in sub:
             provinces_json[it["name"]]["lx"] = round((it["lx"] - tx) / s, 1)
             provinces_json[it["name"]]["ly"] = round((it["ly"] - ty) / s, 1)
@@ -831,7 +833,7 @@ def build_world():
 
     to_ui = make_world_to_ui()
     arcs = decode_topo_arcs(topo)
-    img = make_ocean_canvas(compass_xy=(34.0, 152.0), world_to_ui=to_ui)
+    img = make_ocean_canvas(compass_xy=(38.0, 248.0), world_to_ui=to_ui)
 
     bg_polys = []        # (pr, col, closed, ur)
     target_polys = defaultdict(list)  # cc -> list of (ur, pr, is_outlier)
@@ -943,18 +945,21 @@ def build_world():
         f"World E-W FAIL: {cx('US'), cx('GB'), cx('DE'), cx('CN'), cx('JP')}"
 
     cont_items = []
-    cont_anchors_hint = {
-        "北美": (64.0, 60.0),
-        "拉美": (106.0, 146.0),
-        "欧洲": (166.0, 48.0),
-        "东亚": (254.0, 68.0),
-        "亚非中东": (198.0, 114.0),
-        "大洋洲": (280.0, 156.0),
-    }
+    cont_anchors_hint = {}
+    for cn, cclist, col in WORLD_CONTINENTS:
+        xs = [countries_json[c]["ax"] for c in cclist]
+        ys = [countries_json[c]["ay"] for c in cclist]
+        cont_anchors_hint[cn] = (sum(xs) / len(xs), sum(ys) / len(ys))
     for cn, cclist, col in WORLD_CONTINENTS:
         cbbs = [countries_json[c]["bbox"] for c in cclist]
         bb = union_bbox(cbbs)
         ax, ay = cont_anchors_hint[cn]
+        if cn == "北美": ax, ay = ax - 4.0, ay - 6.0
+        elif cn == "拉美": ax, ay = ax + 2.0, ay + 6.0
+        elif cn == "欧洲": ax, ay = ax, ay - 10.0
+        elif cn == "东亚": ax, ay = ax + 4.0, ay - 2.0
+        elif cn == "亚非中东": ax, ay = ax - 2.0, ay + 8.0
+        elif cn == "大洋洲": ax, ay = ax + 2.0, ay + 6.0
         total = sum(countries_json[c]["count"] for c in cclist)
         max_sc = 6.5 if cn == "欧洲" else 3.6
         pad_f = 0.80 if cn == "欧洲" else 0.78
@@ -971,7 +976,7 @@ def build_world():
         })
 
     relax_labels(cont_items, lambda it: 54.0, lambda it: 17.0,
-                 bounds=(8.0, 28.0, MAP_W - 8.0, MAP_H - 10.0), pad=4.0, anchor_pull=0.06)
+                 bounds=(8.0, 32.0, MAP_W - 8.0, MAP_H - 44.0), pad=4.0, anchor_pull=0.06)
     for i in range(len(cont_items)):
         a = (cont_items[i]["lx"] - 27, cont_items[i]["ly"] - 8.5, 54, 17)
         for j in range(i + 1, len(cont_items)):
@@ -997,11 +1002,11 @@ def build_world():
                 elif it["cc"] == "CH": it["ax"] += 6.0; it["ay"] += 2.0
                 elif it["cc"] == "IT": it["ax"] += 22.0; it["ay"] += 4.0
             relax_labels(sub, lambda it: pw, lambda it: ph,
-                         bounds=(22.0, 34.0, MAP_W - 22.0, MAP_H - 14.0), pad=6.0, anchor_pull=0.14, max_iter=450)
+                         bounds=(22.0, 36.0, MAP_W - 22.0, MAP_H - 46.0), pad=6.0, anchor_pull=0.14, max_iter=450)
         else:
             pw, ph = 42.0, 17.0
             relax_labels(sub, lambda it: pw, lambda it: ph,
-                         bounds=(22.0, 34.0, MAP_W - 22.0, MAP_H - 14.0), pad=4.0, anchor_pull=0.08, max_iter=360)
+                         bounds=(22.0, 36.0, MAP_W - 22.0, MAP_H - 46.0), pad=4.0, anchor_pull=0.08, max_iter=360)
 
         for it in sub:
             countries_json[it["cc"]]["lx"] = round((it["lx"] - tx) / s, 1)

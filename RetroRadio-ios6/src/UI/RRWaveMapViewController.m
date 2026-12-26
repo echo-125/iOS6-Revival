@@ -14,16 +14,127 @@
 NSString *const RRDidEnterImmersiveLandscapeNotification = @"RRDidEnterImmersiveLandscapeNotification";
 
 static const CGFloat kRRMapLogicalW = 320.0;
-static const CGFloat kRRMapLogicalH = 202.0;
-static const CGFloat kRRMapCompactH = 108.0;
-static const CGFloat kRRDrawerHeaderH = 28.0;
+static const CGFloat kRRMapLogicalH = 321.0;
 static const CGFloat kRRMapRowH = 48.0;
 
-// 1:1 zoomed vector focus canvas (~720x456 px @2x => ~1.31 MB decoded)
+// 3-detent bottom sheet constants
+static const CGFloat kRRSheetHandleH = 34.0;
+static const CGFloat kRRSheetFilterH = 26.0;
+static const CGFloat kRRSheetHeaderTotalH = 60.0; // handle (34) + filter (26)
+static const CGFloat kRRSheetMinH = 34.0;         // Minimized: only handle bar
+static const CGFloat kRRSheetHalfH = 156.0;       // Half: 34 + 26 + 96 (2 full 48pt rows)
+static const CGFloat kRRSheetFullTopY = 28.0;     // Full: 28pt top map peek
+static const CGFloat kRRSheetShadowH = 8.0;
+static const CGFloat kRRSheetSnapVelocity = 260.0;
+
+// 1:1 zoomed vector focus canvas (720x642 px @2x => ~1.85 MB decoded)
 static const CGFloat kRRFocusPadX = 20.0;
-static const CGFloat kRRFocusPadY = 13.0;
 static const CGFloat kRRFocusCanvasW = 360.0; // 320 + 2 * 20
-static const CGFloat kRRFocusCanvasH = 228.0; // 202 + 2 * 13
+static const CGFloat kRRFocusCanvasH = 321.0;
+
+// Seamless deep ocean fallback color (#0A111A)
+static UIColor *RROceanFallbackColor(void) {
+    return [UIColor colorWithRed:10.0/255.0 green:17.0/255.0 blue:26.0/255.0 alpha:1.0];
+}
+
+#pragma mark - Pre-baked Sheet Textures (Zero Offscreen Shadows)
+
+static UIImage *RRSheetTopShadowImage(void) {
+    static UIImage *sImg = nil;
+    if (sImg) return sImg;
+    CGSize sz = CGSizeMake(kRRMapLogicalW, kRRSheetShadowH);
+    UIGraphicsBeginImageContextWithOptions(sz, NO, 2.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    if (ctx) {
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CGFloat comps[8] = {
+            0.0, 0.0, 0.0, 0.0,
+            0.0, 0.0, 0.0, 0.42
+        };
+        CGFloat locs[2] = {0.0, 1.0};
+        CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 2);
+        CGContextDrawLinearGradient(ctx, grad, CGPointMake(0, 0), CGPointMake(0, sz.height), 0);
+        CGGradientRelease(grad);
+        CGColorSpaceRelease(cs);
+    }
+    sImg = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return sImg;
+}
+
+static UIImage *RRSheetHandleBarImage(void) {
+    static UIImage *sImg = nil;
+    if (sImg) return sImg;
+    CGSize sz = CGSizeMake(kRRMapLogicalW, kRRSheetHandleH);
+    UIGraphicsBeginImageContextWithOptions(sz, YES, 2.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    if (ctx) {
+        // Dark gunmetal brushed gradient
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CGFloat comps[12] = {
+            54.0/255.0, 60.0/255.0, 69.0/255.0, 1.0,
+            34.0/255.0, 39.0/255.0, 46.0/255.0, 1.0,
+            24.0/255.0, 28.0/255.0, 34.0/255.0, 1.0
+        };
+        CGFloat locs[3] = {0.0, 0.52, 1.0};
+        CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 3);
+        CGContextDrawLinearGradient(ctx, grad, CGPointMake(0, 0), CGPointMake(0, sz.height), 0);
+        CGGradientRelease(grad);
+        CGColorSpaceRelease(cs);
+
+        // Subtle horizontal brushed-metal hairlines
+        for (CGFloat y = 2.0; y < sz.height - 1.0; y += 2.0) {
+            CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, (fmodf(y, 4.0) < 2.0) ? 0.028 : 0.012);
+            CGContextFillRect(ctx, CGRectMake(0, y, sz.width, 0.5));
+        }
+        // Top 1px warm specular highlight line
+        CGContextSetRGBFillColor(ctx, 0.78, 0.65, 0.38, 0.72);
+        CGContextFillRect(ctx, CGRectMake(0, 0, sz.width, 0.5));
+        CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.16);
+        CGContextFillRect(ctx, CGRectMake(0, 0.5, sz.width, 0.5));
+
+        // Centered 32x4pt recessed metal grip groove
+        CGRect grip = CGRectMake((sz.width - 32.0) * 0.5, 4.0, 32.0, 4.0);
+        UIBezierPath *gp = [UIBezierPath bezierPathWithRoundedRect:grip cornerRadius:2.0];
+        CGContextSetRGBFillColor(ctx, 0.06, 0.07, 0.09, 0.88);
+        [gp fill];
+        // Bottom lip specular highlight on recessed groove
+        CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.22);
+        CGContextFillRect(ctx, CGRectMake(grip.origin.x + 2.0, CGRectGetMaxY(grip), grip.size.width - 4.0, 0.5));
+
+        // Bottom crisp seam
+        CGContextSetRGBFillColor(ctx, 0.04, 0.05, 0.07, 0.90);
+        CGContextFillRect(ctx, CGRectMake(0, sz.height - 0.5, sz.width, 0.5));
+    }
+    sImg = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return sImg;
+}
+
+static UIImage *RRSheetArrowIcon(BOOL pointDown) {
+    CGSize sz = CGSizeMake(12.0, 10.0);
+    UIGraphicsBeginImageContextWithOptions(sz, NO, 2.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    if (ctx) {
+        CGContextSetShouldAntialias(ctx, true);
+        CGContextBeginPath(ctx);
+        if (pointDown) {
+            CGContextMoveToPoint(ctx, 2.0, 3.0);
+            CGContextAddLineToPoint(ctx, 10.0, 3.0);
+            CGContextAddLineToPoint(ctx, 6.0, 7.6);
+        } else {
+            CGContextMoveToPoint(ctx, 6.0, 2.4);
+            CGContextAddLineToPoint(ctx, 10.0, 7.0);
+            CGContextAddLineToPoint(ctx, 2.0, 7.0);
+        }
+        CGContextClosePath(ctx);
+        CGContextSetRGBFillColor(ctx, 0.92, 0.94, 0.98, 0.95);
+        CGContextFillPath(ctx);
+    }
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return img;
+}
 
 #pragma mark - Beacon View
 
@@ -202,6 +313,145 @@ static const CGFloat kRRFocusCanvasH = 228.0; // 202 + 2 * 13
 
 @end
 
+#pragma mark - Skeuomorphic 3-Detent Bottom Sheet View
+
+@interface RRMapBottomSheetView : UIView
+@property (nonatomic, strong) UIImageView *shadowStrip;
+@property (nonatomic, strong) UIView *handleBar;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UIButton *drillChinaBtn;
+@property (nonatomic, strong) UIButton *randomBtn;
+@property (nonatomic, strong) UIButton *expandBtn;
+@property (nonatomic, strong) UIView *filterBar;
+@property (nonatomic, strong) NSArray *filterButtons;
+@property (nonatomic, strong) UITableView *tableView;
+- (void)layoutContentForHeight:(CGFloat)sheetH showChinaDrill:(BOOL)showChinaDrill;
+- (void)setArrowPointDown:(BOOL)pointDown;
+- (void)setSelectedFilterIndex:(NSInteger)idx;
+@end
+
+@implementation RRMapBottomSheetView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.opaque = YES;
+        self.clipsToBounds = NO; // allow pre-baked -8pt gradient shadow strip above top edge
+        self.backgroundColor = [RRTheme listBackgroundColor];
+
+        // Pre-baked 320x8pt transparent -> black alpha 0.42 gradient strip (zero layer.shadowOpacity!)
+        _shadowStrip = [[UIImageView alloc] initWithFrame:CGRectMake(0, -kRRSheetShadowH, kRRMapLogicalW, kRRSheetShadowH)];
+        _shadowStrip.image = RRSheetTopShadowImage();
+        _shadowStrip.userInteractionEnabled = NO;
+        [self addSubview:_shadowStrip];
+
+        // Handle bar (h = 34pt)
+        _handleBar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kRRMapLogicalW, kRRSheetHandleH)];
+        _handleBar.backgroundColor = [UIColor colorWithRed:0.13 green:0.15 blue:0.19 alpha:1.0];
+        _handleBar.opaque = YES;
+        [self addSubview:_handleBar];
+
+        UIImageView *handleBg = [[UIImageView alloc] initWithFrame:_handleBar.bounds];
+        handleBg.image = RRSheetHandleBarImage();
+        handleBg.userInteractionEnabled = NO;
+        [_handleBar addSubview:handleBg];
+
+        _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(10, 10, 224, 20)];
+        _titleLabel.backgroundColor = [UIColor clearColor];
+        _titleLabel.font = [UIFont boldSystemFontOfSize:11.5];
+        _titleLabel.textColor = [UIColor whiteColor];
+        _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        _titleLabel.text = @"国家总台 · 41台";
+        [_handleBar addSubview:_titleLabel];
+
+        _drillChinaBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+        _drillChinaBtn.frame = CGRectMake(170, 9, 72, 22);
+        [_drillChinaBtn setBackgroundImage:[RRTheme mapPillImageSelected:YES size:CGSizeMake(72, 22)] forState:UIControlStateNormal];
+        [_drillChinaBtn setTitle:@"中国省图 ›" forState:UIControlStateNormal];
+        [_drillChinaBtn setTitleColor:[UIColor colorWithRed:0.22 green:0.14 blue:0.03 alpha:1.0] forState:UIControlStateNormal];
+        _drillChinaBtn.titleLabel.font = [UIFont boldSystemFontOfSize:9.5];
+        _drillChinaBtn.hidden = YES;
+        [_handleBar addSubview:_drillChinaBtn];
+
+        _randomBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+        _randomBtn.frame = CGRectMake(250, 7, 28, 24);
+        [_randomBtn setBackgroundImage:[RRTheme mapPillImageSelected:NO size:CGSizeMake(28, 24)] forState:UIControlStateNormal];
+        [_randomBtn setImage:[RRTheme diceIconImageOfSize:14.0 dark:NO] forState:UIControlStateNormal];
+        _randomBtn.accessibilityLabel = @"随机播放";
+        [_handleBar addSubview:_randomBtn];
+
+        _expandBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+        _expandBtn.frame = CGRectMake(284, 7, 28, 24);
+        [_expandBtn setBackgroundImage:[RRTheme mapPillImageSelected:NO size:CGSizeMake(28, 24)] forState:UIControlStateNormal];
+        [_expandBtn setImage:RRSheetArrowIcon(NO) forState:UIControlStateNormal];
+        _expandBtn.accessibilityLabel = @"切换抽屉档位";
+        [_handleBar addSubview:_expandBtn];
+
+        // Independent filter sub-bar (y = 34..60, h = 26pt)
+        _filterBar = [[UIView alloc] initWithFrame:CGRectMake(0, kRRSheetHandleH, kRRMapLogicalW, kRRSheetFilterH)];
+        _filterBar.backgroundColor = [UIColor colorWithRed:0.11 green:0.13 blue:0.17 alpha:1.0];
+        _filterBar.opaque = YES;
+        [self addSubview:_filterBar];
+
+        UIView *fBotLine = [[UIView alloc] initWithFrame:CGRectMake(0, kRRSheetFilterH - 1.0, kRRMapLogicalW, 1.0)];
+        fBotLine.backgroundColor = [UIColor colorWithRed:0.04 green:0.05 blue:0.08 alpha:0.95];
+        [_filterBar addSubview:fBotLine];
+
+        NSArray *titles = @[@"全", @"音", @"新", @"交"];
+        NSMutableArray *fBtns = [NSMutableArray array];
+        CGFloat bw = 71.0, bh = 20.0, gap = 4.0, startX = 12.0;
+        for (NSInteger i = 0; i < 4; i++) {
+            UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+            b.frame = CGRectMake(startX + (CGFloat)i * (bw + gap), 3.0, bw, bh);
+            b.tag = i;
+            [b setTitle:titles[(NSUInteger)i] forState:UIControlStateNormal];
+            b.titleLabel.font = [UIFont boldSystemFontOfSize:10.5];
+            [_filterBar addSubview:b];
+            [fBtns addObject:b];
+        }
+        _filterButtons = [fBtns copy];
+        [self setSelectedFilterIndex:0];
+
+        // Station list table (y = 60..sheetH)
+        CGFloat initTableH = MAX(0.0, frame.size.height - kRRSheetHeaderTotalH);
+        _tableView = [[UITableView alloc] initWithFrame:CGRectMake(0, kRRSheetHeaderTotalH, kRRMapLogicalW, initTableH) style:UITableViewStylePlain];
+        _tableView.rowHeight = kRRMapRowH;
+        _tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+        _tableView.backgroundColor = [RRTheme listBackgroundColor];
+        _tableView.opaque = YES;
+        _tableView.alwaysBounceVertical = YES;
+        [self addSubview:_tableView];
+    }
+    return self;
+}
+
+- (void)layoutContentForHeight:(CGFloat)sheetH showChinaDrill:(BOOL)showChinaDrill {
+    _drillChinaBtn.hidden = !showChinaDrill;
+    CGFloat titleRight = showChinaDrill ? 164.0 : 242.0;
+    _titleLabel.frame = CGRectMake(10, 10, titleRight - 10.0, 20);
+    CGFloat bodyH = MAX(0.0, sheetH - kRRSheetHandleH);
+    _filterBar.hidden = (bodyH < 4.0);
+    CGFloat tableH = MAX(0.0, sheetH - kRRSheetHeaderTotalH);
+    _tableView.hidden = (tableH < 1.0);
+    _tableView.frame = CGRectMake(0, kRRSheetHeaderTotalH, kRRMapLogicalW, tableH);
+}
+
+- (void)setArrowPointDown:(BOOL)pointDown {
+    [_expandBtn setImage:RRSheetArrowIcon(pointDown) forState:UIControlStateNormal];
+}
+
+- (void)setSelectedFilterIndex:(NSInteger)idx {
+    for (UIButton *b in _filterButtons) {
+        BOOL sel = (b.tag == idx);
+        [b setBackgroundImage:[RRTheme mapPillImageSelected:sel size:b.frame.size] forState:UIControlStateNormal];
+        [b setTitleColor:(sel ? [UIColor colorWithRed:0.22 green:0.13 blue:0.02 alpha:1.0]
+                              : [UIColor colorWithRed:0.86 green:0.90 blue:0.95 alpha:1.0])
+                forState:UIControlStateNormal];
+    }
+}
+
+@end
+
 #pragma mark - Polygon Helpers
 
 static BOOL RRPointInRing(CGPoint pt, NSArray *ring) {
@@ -253,7 +503,6 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     UIView *_mapViewport;
     UIImageView *_mapImageView;   // STRICT single active bitmap (overview OR 1:1 focus bake)
     UIView *_bezelTopLine;
-    UIView *_bezelBottomLine;
     UIView *_pillOverlayView;
     RRWaveBeaconView *_beaconView;
 
@@ -261,21 +510,17 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     UILabel *_hintLabel;
     UIButton *_backBtn;
     UIButton *_topRightQuickBtn;
+    UIView *_fullPeekDimView;     // dark overlay shown when sheet is Full; tap collapses to Half
 
-    UIView *_drawerHeader;
-    UILabel *_drawerTitleLabel;
-    UISegmentedControl *_filterSeg;
-    UIButton *_drillChinaBtn;
-    UIButton *_randomBtn;
-    UIButton *_expandBtn;
-    UITableView *_tableView;
+    RRMapBottomSheetView *_bottomSheet;
+    RRMapSheetDetent _sheetDetent;
+    CGFloat _sheetDragStartY;
 
     NSDictionary *_mapData;
     UIImage *_focusMapImage;      // nil when in overview; released immediately on exit/purge
     NSInteger _scope;             // 0=China 1=World
     NSString *_zoomedRegion;      // nil at level 1
     NSString *_selectedArea;      // province name (China) or country code (World)
-    BOOL _drawerExpanded;
     NSInteger _filterIdx;         // 0=全 1=音 2=新 3=交
     CGFloat _miniInset;
 
@@ -291,6 +536,9 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     NSMutableArray *_level2Pills;
     UITapGestureRecognizer *_mapTapGR;
     UIPanGestureRecognizer *_mapPanGR;
+    UIPanGestureRecognizer *_sheetPanGR;
+    UITapGestureRecognizer *_sheetHandleTapGR;
+    UITapGestureRecognizer *_peekTapGR;
     BOOL _visible;
     BOOL _hasPurged;
 }
@@ -303,13 +551,61 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
 - (BOOL)isUsingVectorFocusImage { return (_zoomedRegion != nil && _focusMapImage != nil && _mapImageView.image == _focusMapImage); }
 - (NSString *)zoomedRegionName { return _zoomedRegion; }
 - (NSString *)selectedAreaName { return _selectedArea; }
-- (BOOL)drawerExpanded { return _drawerExpanded; }
+- (RRMapSheetDetent)sheetDetent { return _sheetDetent; }
+- (BOOL)drawerExpanded { return (_sheetDetent != RRMapSheetDetentMinimized); }
+- (CGRect)bottomSheetFrame { return _bottomSheet ? _bottomSheet.frame : CGRectZero; }
 - (NSInteger)activeFilterIndex { return _filterIdx; }
 - (BOOL)isBeaconAnimating { return _beaconView ? _beaconView.isAnimating : NO; }
 - (BOOL)isShowingChinaMapImage { return (_scope == 0 && _mapImageView && _mapImageView.image != nil); }
 - (CGPoint)currentPanOffset { return _panOffset; }
-- (UITableView *)tableView { return _tableView; }
+- (UITableView *)tableView { return _bottomSheet.tableView; }
 - (NSUInteger)currentStationCount { return [_filteredStations count]; }
+
+- (CGFloat)availableStageHeight {
+    CGFloat vh = self.view.bounds.size.height;
+    if (vh < 200.0) vh = 367.0;
+    return MAX(160.0, vh - _miniInset);
+}
+
+- (CGFloat)sheetOriginYForDetent:(RRMapSheetDetent)detent stageHeight:(CGFloat)H {
+    switch (detent) {
+        case RRMapSheetDetentFull:      return kRRSheetFullTopY;
+        case RRMapSheetDetentHalf:      return H - kRRSheetHalfH;
+        case RRMapSheetDetentMinimized:
+        default:                        return H - kRRSheetMinH;
+    }
+}
+
+- (CGFloat)visibleMapHeight {
+    if (_bottomSheet) return _bottomSheet.frame.origin.y;
+    return [self sheetOriginYForDetent:_sheetDetent stageHeight:[self availableStageHeight]];
+}
+
+- (CGPoint)selectedAreaScreenPoint {
+    if (!_mapData || [_selectedArea length] == 0) return CGPointZero;
+    NSDictionary *ad = [self areaDicts][_selectedArea];
+    if (!ad) return CGPointZero;
+    CGFloat ax = [ad[@"ax"] floatValue];
+    CGFloat ay = [ad[@"ay"] floatValue];
+    if (_zoomedRegion) {
+        return CGPointMake(ax * _zoomScale + _zoomTX + _panOffset.x,
+                           ay * _zoomScale + _zoomTY + _panOffset.y);
+    }
+    return CGPointMake(ax, ay);
+}
+
+- (BOOL)hasShadowInHierarchy:(UIView *)v {
+    if (!v) return NO;
+    if (v.layer.shadowOpacity > 0.01f) return YES;
+    for (UIView *sub in v.subviews) {
+        if ([self hasShadowInHierarchy:sub]) return YES;
+    }
+    return NO;
+}
+
+- (BOOL)hasBottomSheetShadowOpacity {
+    return [self hasShadowInHierarchy:_bottomSheet];
+}
 
 - (BOOL)hasDoubleTapGesture {
     for (UIGestureRecognizer *gr in _mapViewport.gestureRecognizers) {
@@ -327,6 +623,7 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
         self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"地图" image:[RRTheme tabIconNamed:@"map"] tag:0];
         _scope = [RRPreferences sharedPreferences].lastMapScope;
         if (_scope != 1) _scope = 0;
+        _sheetDetent = RRMapSheetDetentMinimized;
         _zoomScale = 1.0;
         _rawAreaStations = @[];
         _filteredStations = @[];
@@ -340,11 +637,12 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     [super viewDidLoad];
     [self.navigationController.navigationBar setBackgroundImage:[RRTheme navBarBackgroundImage] forBarMetrics:UIBarMetricsDefault];
     self.navigationController.navigationBar.barStyle = UIBarStyleBlack;
-    self.view.backgroundColor = [RRTheme listBackgroundColor];
+    self.view.backgroundColor = RROceanFallbackColor();
+    self.view.opaque = YES;
 
-    [self buildNavItems];
     [self buildMapViewport];
-    [self buildDrawer];
+    [self buildNavItems];
+    [self buildBottomSheet];
 
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(onAudioChanged) name:RRAudioEngineStationDidChangeNotification object:nil];
@@ -380,13 +678,20 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     }
     [self layoutStageAnimated:NO];
     [self updateBeaconPositionAndAnimation];
-    [_tableView reloadData];
+    [_bottomSheet.tableView reloadData];
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     _visible = NO;
     [_beaconView stopPulsing];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    if (_bottomSheet && _mapViewport) {
+        [self layoutStageAnimated:NO];
+    }
 }
 
 - (void)onAppResignActive {
@@ -405,7 +710,7 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     _mapData = nil;
     _rawAreaStations = @[];
     _filteredStations = @[];
-    [_tableView reloadData];
+    [_bottomSheet.tableView reloadData];
     for (UIView *v in _level1Pills) [v removeFromSuperview];
     [_level1Pills removeAllObjects];
     for (UIView *v in _level2Pills) [v removeFromSuperview];
@@ -462,17 +767,18 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     [self switchToScope:_scopeSeg.selectedSegmentIndex animated:YES];
 }
 
-#pragma mark - Map Viewport
+#pragma mark - Full-Canvas Map Viewport (320 x 321 pt, #0A111A seamless backdrop)
 
 - (void)buildMapViewport {
-    _mapViewport = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kRRMapLogicalW, kRRMapLogicalH)];
-    _mapViewport.backgroundColor = [UIColor colorWithRed:0.04 green:0.07 blue:0.11 alpha:1.0];
+    CGFloat vh = MAX(kRRMapLogicalH, self.view.bounds.size.height > 200.0 ? self.view.bounds.size.height : 367.0);
+    _mapViewport = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kRRMapLogicalW, vh)];
+    _mapViewport.backgroundColor = RROceanFallbackColor();
     _mapViewport.opaque = YES;
     _mapViewport.clipsToBounds = YES;
     [self.view addSubview:_mapViewport];
 
     _mapImageView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, kRRMapLogicalW, kRRMapLogicalH)];
-    _mapImageView.backgroundColor = [UIColor clearColor];
+    _mapImageView.backgroundColor = RROceanFallbackColor();
     _mapImageView.contentMode = UIViewContentModeScaleToFill;
     _mapImageView.userInteractionEnabled = NO;
     [_mapViewport addSubview:_mapImageView];
@@ -481,29 +787,23 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     _beaconView.hidden = YES;
     [_mapViewport addSubview:_beaconView];
 
-    _pillOverlayView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kRRMapLogicalW, kRRMapLogicalH)];
+    _pillOverlayView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kRRMapLogicalW, vh)];
     _pillOverlayView.backgroundColor = [UIColor clearColor];
     _pillOverlayView.userInteractionEnabled = YES;
     [_mapViewport addSubview:_pillOverlayView];
 
-    // Subtle crisp brass bezel hairlines for zoomed mode (overview has baked bezel)
+    // Top brass hairline for zoomed mode (overview has baked top bezel)
     _bezelTopLine = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kRRMapLogicalW, 1.0)];
     _bezelTopLine.backgroundColor = [UIColor colorWithRed:0.78 green:0.62 blue:0.30 alpha:0.72];
     _bezelTopLine.userInteractionEnabled = NO;
     _bezelTopLine.hidden = YES;
     [_mapViewport addSubview:_bezelTopLine];
 
-    _bezelBottomLine = [[UIView alloc] initWithFrame:CGRectMake(0, kRRMapLogicalH - 1.0, kRRMapLogicalW, 1.0)];
-    _bezelBottomLine.backgroundColor = [UIColor colorWithRed:0.54 green:0.40 blue:0.18 alpha:0.72];
-    _bezelBottomLine.userInteractionEnabled = NO;
-    _bezelBottomLine.hidden = YES;
-    [_mapViewport addSubview:_bezelBottomLine];
-
-    _hintPill = [[UIView alloc] initWithFrame:CGRectMake(8, 6, 134, 18)];
-    _hintPill.backgroundColor = [UIColor colorWithRed:0.04 green:0.07 blue:0.11 alpha:0.76];
-    _hintPill.layer.cornerRadius = 9.0;
+    _hintPill = [[UIView alloc] initWithFrame:CGRectMake(8, 6, 136, 19)];
+    _hintPill.backgroundColor = [UIColor colorWithRed:0.04 green:0.07 blue:0.11 alpha:0.78];
+    _hintPill.layer.cornerRadius = 9.5;
     _hintPill.userInteractionEnabled = NO;
-    _hintLabel = [[UILabel alloc] initWithFrame:CGRectMake(8, 1, 118, 16)];
+    _hintLabel = [[UILabel alloc] initWithFrame:CGRectMake(8, 1.5, 120, 16)];
     _hintLabel.backgroundColor = [UIColor clearColor];
     _hintLabel.font = [UIFont systemFontOfSize:9.5];
     _hintLabel.textColor = [UIColor colorWithRed:0.86 green:0.91 blue:0.96 alpha:0.95];
@@ -529,7 +829,18 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     [_topRightQuickBtn addTarget:self action:@selector(onTopRightQuickTap) forControlEvents:UIControlEventTouchUpInside];
     [_mapViewport addSubview:_topRightQuickBtn];
 
-    // Single-tap ONLY (NO double-tap gesture, zero requireGestureRecognizerToFail delay!)
+    // Dark translucent overlay covering the top 28pt peek when sheet is Full
+    _fullPeekDimView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kRRMapLogicalW, vh)];
+    _fullPeekDimView.backgroundColor = [UIColor colorWithRed:0.02 green:0.03 blue:0.05 alpha:1.0];
+    _fullPeekDimView.alpha = 0.0;
+    _fullPeekDimView.userInteractionEnabled = NO;
+    [self.view addSubview:_fullPeekDimView];
+
+    _peekTapGR = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapTopPeekDimArea)];
+    _peekTapGR.numberOfTapsRequired = 1;
+    [_fullPeekDimView addGestureRecognizer:_peekTapGR];
+
+    // Single-tap ONLY on map viewport (zero double-tap delay!)
     _mapTapGR = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onMapTap:)];
     _mapTapGR.numberOfTapsRequired = 1;
     _mapTapGR.cancelsTouchesInView = NO;
@@ -546,153 +857,166 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     return YES;
 }
 
-#pragma mark - Drawer
+#pragma mark - 3-Detent Bottom Sheet
 
-- (void)buildDrawer {
-    _drawerHeader = [[UIView alloc] initWithFrame:CGRectMake(0, kRRMapLogicalH, kRRMapLogicalW, kRRDrawerHeaderH)];
-    _drawerHeader.backgroundColor = [UIColor colorWithRed:0.13 green:0.15 blue:0.19 alpha:1.0];
-    _drawerHeader.opaque = YES;
-    [self.view addSubview:_drawerHeader];
+- (void)buildBottomSheet {
+    CGFloat H = [self availableStageHeight];
+    CGFloat y = [self sheetOriginYForDetent:_sheetDetent stageHeight:H];
+    _bottomSheet = [[RRMapBottomSheetView alloc] initWithFrame:CGRectMake(0, y, kRRMapLogicalW, H - y)];
+    _bottomSheet.tableView.dataSource = self;
+    _bottomSheet.tableView.delegate = self;
+    [_bottomSheet.drillChinaBtn addTarget:self action:@selector(drillToChinaFromWorld) forControlEvents:UIControlEventTouchUpInside];
+    [_bottomSheet.randomBtn addTarget:self action:@selector(playRandomInCurrentList) forControlEvents:UIControlEventTouchUpInside];
+    [_bottomSheet.expandBtn addTarget:self action:@selector(toggleDrawerExpanded) forControlEvents:UIControlEventTouchUpInside];
+    for (UIButton *fb in _bottomSheet.filterButtons) {
+        [fb addTarget:self action:@selector(onFilterButtonTap:) forControlEvents:UIControlEventTouchUpInside];
+    }
 
-    UIView *topLine = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kRRMapLogicalW, 1)];
-    topLine.backgroundColor = [UIColor colorWithRed:0.68 green:0.54 blue:0.28 alpha:0.65];
-    [_drawerHeader addSubview:topLine];
+    _sheetHandleTapGR = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onSheetHandleTap:)];
+    _sheetHandleTapGR.numberOfTapsRequired = 1;
+    _sheetHandleTapGR.delegate = self;
+    [_bottomSheet.handleBar addGestureRecognizer:_sheetHandleTapGR];
 
-    _drawerTitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(8, 4, 128, 20)];
-    _drawerTitleLabel.backgroundColor = [UIColor clearColor];
-    _drawerTitleLabel.font = [UIFont boldSystemFontOfSize:11.0];
-    _drawerTitleLabel.textColor = [UIColor whiteColor];
-    _drawerTitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-    _drawerTitleLabel.text = @"国家总台 · 41台";
-    [_drawerHeader addSubview:_drawerTitleLabel];
+    _sheetPanGR = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onSheetPan:)];
+    _sheetPanGR.delegate = self;
+    [_bottomSheet.handleBar addGestureRecognizer:_sheetPanGR];
 
-    _filterSeg = [[UISegmentedControl alloc] initWithItems:@[@"全", @"音", @"新", @"交"]];
-    _filterSeg.segmentedControlStyle = UISegmentedControlStyleBar;
-    _filterSeg.frame = CGRectMake(138, 4, 108, 20);
-    _filterSeg.tintColor = [UIColor colorWithRed:0.28 green:0.34 blue:0.42 alpha:1.0];
-    [_filterSeg setTitleTextAttributes:@{UITextAttributeFont: [UIFont boldSystemFontOfSize:10.0]} forState:UIControlStateNormal];
-    _filterSeg.selectedSegmentIndex = 0;
-    [_filterSeg addTarget:self action:@selector(onFilterChanged) forControlEvents:UIControlEventValueChanged];
-    [_drawerHeader addSubview:_filterSeg];
+    // Also allow dragging up/down from the filter sub-bar
+    UIPanGestureRecognizer *filterPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onSheetPan:)];
+    filterPan.delegate = self;
+    [_bottomSheet.filterBar addGestureRecognizer:filterPan];
 
-    _drillChinaBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    _drillChinaBtn.frame = CGRectMake(176, 4, 70, 20);
-    [_drillChinaBtn setBackgroundImage:[RRTheme mapPillImageSelected:YES size:CGSizeMake(70, 20)] forState:UIControlStateNormal];
-    [_drillChinaBtn setTitle:@"中国省图 ›" forState:UIControlStateNormal];
-    [_drillChinaBtn setTitleColor:[UIColor colorWithRed:0.22 green:0.14 blue:0.03 alpha:1.0] forState:UIControlStateNormal];
-    _drillChinaBtn.titleLabel.font = [UIFont boldSystemFontOfSize:9.5];
-    [_drillChinaBtn addTarget:self action:@selector(drillToChinaFromWorld) forControlEvents:UIControlEventTouchUpInside];
-    _drillChinaBtn.hidden = YES;
-    [_drawerHeader addSubview:_drillChinaBtn];
-
-    _randomBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    _randomBtn.frame = CGRectMake(252, 3, 28, 22);
-    [_randomBtn setBackgroundImage:[RRTheme mapPillImageSelected:NO size:CGSizeMake(28, 22)] forState:UIControlStateNormal];
-    [_randomBtn setImage:[RRTheme diceIconImageOfSize:14.0 dark:NO] forState:UIControlStateNormal];
-    [_randomBtn addTarget:self action:@selector(playRandomInCurrentList) forControlEvents:UIControlEventTouchUpInside];
-    _randomBtn.accessibilityLabel = @"随机播放";
-    [_drawerHeader addSubview:_randomBtn];
-
-    _expandBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    _expandBtn.frame = CGRectMake(286, 3, 26, 22);
-    [_expandBtn setBackgroundImage:[RRTheme mapPillImageSelected:NO size:CGSizeMake(26, 22)] forState:UIControlStateNormal];
-    [_expandBtn setTitle:@"▲" forState:UIControlStateNormal];
-    [_expandBtn setTitleColor:[UIColor colorWithWhite:0.90 alpha:1.0] forState:UIControlStateNormal];
-    _expandBtn.titleLabel.font = [UIFont boldSystemFontOfSize:9.5];
-    [_expandBtn addTarget:self action:@selector(toggleDrawerExpanded) forControlEvents:UIControlEventTouchUpInside];
-    [_drawerHeader addSubview:_expandBtn];
-
-    UITapGestureRecognizer *htap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onDrawerHeaderTap:)];
-    htap.delegate = self;
-    [_drawerHeader addGestureRecognizer:htap];
-
-    _tableView = [[UITableView alloc] initWithFrame:CGRectMake(0, kRRMapLogicalH + kRRDrawerHeaderH, kRRMapLogicalW, 91.0) style:UITableViewStylePlain];
-    _tableView.dataSource = self;
-    _tableView.delegate = self;
-    _tableView.rowHeight = kRRMapRowH;
-    _tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
-    _tableView.backgroundColor = [RRTheme listBackgroundColor];
-    _tableView.opaque = YES;
-    _tableView.alwaysBounceVertical = YES;
-    [self.view addSubview:_tableView];
+    [self.view addSubview:_bottomSheet];
 }
 
-- (void)onDrawerHeaderTap:(UITapGestureRecognizer *)gr {
-    CGPoint p = [gr locationInView:_drawerHeader];
-    if (p.x >= 134 && p.x <= 284 && !_drillChinaBtn.hidden) return;
-    if (p.x >= 138 && p.x <= 246 && !_filterSeg.hidden) return;
+- (void)onSheetHandleTap:(UITapGestureRecognizer *)gr {
+    (void)gr;
     [self toggleDrawerExpanded];
 }
 
 - (void)toggleDrawerExpanded {
-    _drawerExpanded = !_drawerExpanded;
-    if (_drawerExpanded && _zoomedRegion) {
-        [self autoCenterSelectedAreaForExpandedDrawer];
-    } else if (!_drawerExpanded && _zoomedRegion) {
-        _panOffset = [self clampedPanOffset:_panOffset];
-    }
-    [self layoutStageAnimated:YES];
+    // Cycle: Minimized -> Half -> Full -> Minimized
+    RRMapSheetDetent next = RRMapSheetDetentMinimized;
+    if (_sheetDetent == RRMapSheetDetentMinimized) next = RRMapSheetDetentHalf;
+    else if (_sheetDetent == RRMapSheetDetentHalf) next = RRMapSheetDetentFull;
+    else next = RRMapSheetDetentMinimized;
+    [self setSheetDetent:next animated:YES];
 }
 
-- (CGPoint)viewportCenterOffsetForSelectedArea {
-    CGFloat mapH = _drawerExpanded ? kRRMapCompactH : kRRMapLogicalH;
-    CGFloat baseY = (mapH - kRRMapLogicalH) * 0.5;
-    if (!_drawerExpanded || !_zoomedRegion || [_selectedArea length] == 0) {
-        return CGPointMake(0.0, baseY);
+- (void)tapTopPeekDimArea {
+    if (_sheetDetent == RRMapSheetDetentFull) {
+        [self setSheetDetent:RRMapSheetDetentHalf animated:YES];
     }
+}
+
+- (void)setSheetDetent:(RRMapSheetDetent)detent animated:(BOOL)animated {
+    _sheetDetent = detent;
+    if (detent == RRMapSheetDetentHalf && _zoomedRegion && [_selectedArea length] > 0) {
+        [self autoCenterSelectedAreaForHalfSheet];
+    } else if (_zoomedRegion) {
+        _panOffset = [self clampedPanOffset:_panOffset forVisibleMapHeight:[self sheetOriginYForDetent:detent stageHeight:[self availableStageHeight]]];
+    }
+    [self layoutStageAnimated:animated];
+}
+
+- (CGFloat)dimAlphaForSheetY:(CGFloat)sheetY stageHeight:(CGFloat)H {
+    CGFloat halfY = H - kRRSheetHalfH;
+    if (sheetY >= halfY) return 0.0;
+    CGFloat span = MAX(1.0, halfY - kRRSheetFullTopY);
+    CGFloat t = MAX(0.0, MIN(1.0, (halfY - sheetY) / span));
+    return t * 0.48;
+}
+
+- (void)applySheetY:(CGFloat)sheetY stageHeight:(CGFloat)H {
+    CGFloat clampedY = MAX(kRRSheetFullTopY, MIN(H - kRRSheetMinH, sheetY));
+    CGFloat sheetH = MAX(kRRSheetMinH, H - clampedY);
+    _bottomSheet.frame = CGRectMake(0, clampedY, kRRMapLogicalW, sheetH);
+    BOOL showChinaDrill = (_scope == 1 && [_selectedArea isEqualToString:@"CN"]);
+    [_bottomSheet layoutContentForHeight:sheetH showChinaDrill:showChinaDrill];
+    _fullPeekDimView.alpha = [self dimAlphaForSheetY:clampedY stageHeight:H];
+    _fullPeekDimView.userInteractionEnabled = (_sheetDetent == RRMapSheetDetentFull && clampedY <= kRRSheetFullTopY + 12.0);
+}
+
+- (RRMapSheetDetent)targetDetentForSheetY:(CGFloat)sheetY velocityY:(CGFloat)vy stageHeight:(CGFloat)H {
+    if (vy < -kRRSheetSnapVelocity) {
+        if (_sheetDetent == RRMapSheetDetentMinimized) return RRMapSheetDetentHalf;
+        return RRMapSheetDetentFull;
+    }
+    if (vy > kRRSheetSnapVelocity) {
+        if (_sheetDetent == RRMapSheetDetentFull) return RRMapSheetDetentHalf;
+        return RRMapSheetDetentMinimized;
+    }
+    CGFloat yMin = [self sheetOriginYForDetent:RRMapSheetDetentMinimized stageHeight:H];
+    CGFloat yHalf = [self sheetOriginYForDetent:RRMapSheetDetentHalf stageHeight:H];
+    CGFloat yFull = [self sheetOriginYForDetent:RRMapSheetDetentFull stageHeight:H];
+    CGFloat dMin = fabsf(sheetY - yMin);
+    CGFloat dHalf = fabsf(sheetY - yHalf);
+    CGFloat dFull = fabsf(sheetY - yFull);
+    if (dFull <= dHalf && dFull <= dMin) return RRMapSheetDetentFull;
+    if (dHalf <= dMin) return RRMapSheetDetentHalf;
+    return RRMapSheetDetentMinimized;
+}
+
+- (void)onSheetPan:(UIPanGestureRecognizer *)gr {
+    CGFloat H = [self availableStageHeight];
+    if (gr.state == UIGestureRecognizerStateBegan) {
+        _sheetDragStartY = _bottomSheet.frame.origin.y;
+    } else if (gr.state == UIGestureRecognizerStateChanged) {
+        CGFloat dy = [gr translationInView:self.view].y;
+        // Pure sheet frame update — zero map redraw!
+        [self applySheetY:(_sheetDragStartY + dy) stageHeight:H];
+    } else if (gr.state == UIGestureRecognizerStateEnded || gr.state == UIGestureRecognizerStateCancelled) {
+        CGFloat vy = [gr velocityInView:self.view].y;
+        RRMapSheetDetent target = [self targetDetentForSheetY:_bottomSheet.frame.origin.y velocityY:vy stageHeight:H];
+        [self setSheetDetent:target animated:YES];
+    }
+}
+
+- (void)simulateSheetPanWithTranslationY:(CGFloat)dy velocityY:(CGFloat)vy ended:(BOOL)ended {
+    CGFloat H = [self availableStageHeight];
+    CGFloat startY = [self sheetOriginYForDetent:_sheetDetent stageHeight:H];
+    CGFloat curY = MAX(kRRSheetFullTopY, MIN(H - kRRSheetMinH, startY + dy));
+    [self applySheetY:curY stageHeight:H];
+    if (ended) {
+        RRMapSheetDetent target = [self targetDetentForSheetY:curY velocityY:vy stageHeight:H];
+        [self setSheetDetent:target animated:NO];
+    }
+}
+
+- (void)autoCenterSelectedAreaForHalfSheet {
+    if (!_zoomedRegion || [_selectedArea length] == 0) return;
     NSDictionary *ad = [self areaDicts][_selectedArea];
-    if (!ad) return CGPointMake(0.0, baseY);
-    CGFloat ax = [ad[@"ax"] floatValue];
-    CGFloat ay = [ad[@"ay"] floatValue];
-    // Anchor position in the unpanned 320x202 zoomed screen
-    CGFloat sx = ax * _zoomScale + _zoomTX;
-    CGFloat sy = ay * _zoomScale + _zoomTY;
-    CGFloat desiredX = kRRMapLogicalW * 0.5 - sx;
-    CGFloat desiredY = mapH * 0.5 - sy;
-    // Clamp strictly inside the 360x228 baked focus canvas so NO empty margin is ever exposed!
-    CGFloat minX = -kRRFocusPadX;
-    CGFloat maxX = kRRFocusPadX;
-    CGFloat minY = mapH - (kRRMapLogicalH + kRRFocusPadY);
-    CGFloat maxY = kRRFocusPadY;
-    return CGPointMake(MAX(minX, MIN(maxX, desiredX)),
-                       MAX(minY, MIN(maxY, desiredY)));
-}
-
-- (void)autoCenterSelectedAreaForExpandedDrawer {
-    CGFloat mapH = kRRMapCompactH;
-    NSDictionary *ad = (_selectedArea.length > 0) ? [self areaDicts][_selectedArea] : nil;
     if (!ad) return;
+    CGFloat H = [self availableStageHeight];
+    CGFloat mapVis = [self sheetOriginYForDetent:RRMapSheetDetentHalf stageHeight:H];
     CGFloat ax = [ad[@"ax"] floatValue];
     CGFloat ay = [ad[@"ay"] floatValue];
-    CGFloat sx = ax * _zoomScale + _zoomTX;
-    CGFloat sy = ay * _zoomScale + _zoomTY;
-    CGFloat baseY = (mapH - kRRMapLogicalH) * 0.5;
-    CGFloat wantPanX = kRRMapLogicalW * 0.5 - sx;
-    CGFloat wantPanY = (mapH * 0.5 - sy) - baseY;
-    _panOffset = [self clampedPanOffset:CGPointMake(wantPanX, wantPanY)];
+    CGFloat sxUnpanned = ax * _zoomScale + _zoomTX;
+    CGFloat syUnpanned = ay * _zoomScale + _zoomTY;
+    CGFloat wantPanX = kRRMapLogicalW * 0.5 - sxUnpanned;
+    CGFloat wantPanY = mapVis * 0.5 - syUnpanned;
+    _panOffset = [self clampedPanOffset:CGPointMake(wantPanX, wantPanY) forVisibleMapHeight:mapVis];
 }
 
 - (void)layoutStageAnimated:(BOOL)animated {
     CGFloat vh = self.view.bounds.size.height;
     if (vh < 200.0) vh = 367.0;
-    CGFloat mapH = _drawerExpanded ? kRRMapCompactH : kRRMapLogicalH;
-    CGFloat drawerY = mapH;
-    CGFloat tableY = drawerY + kRRDrawerHeaderH;
+    CGFloat H = [self availableStageHeight];
+    CGFloat targetSheetY = [self sheetOriginYForDetent:_sheetDetent stageHeight:H];
+
+    _mapViewport.frame = CGRectMake(0, 0, kRRMapLogicalW, vh);
+    _pillOverlayView.frame = CGRectMake(0, 0, kRRMapLogicalW, vh);
+    _fullPeekDimView.frame = CGRectMake(0, 0, kRRMapLogicalW, vh);
 
     void (^apply)(void) = ^{
-        self->_mapViewport.frame = CGRectMake(0, 0, kRRMapLogicalW, mapH);
-        self->_drawerHeader.frame = CGRectMake(0, drawerY, kRRMapLogicalW, kRRDrawerHeaderH);
-        self->_tableView.frame = CGRectMake(0, tableY, kRRMapLogicalW, vh - tableY);
-        self->_tableView.contentInset = UIEdgeInsetsMake(0, 0, self->_miniInset, 0);
-        self->_tableView.scrollIndicatorInsets = UIEdgeInsetsMake(0, 0, self->_miniInset, 0);
-        [self->_expandBtn setTitle:(self->_drawerExpanded ? @"▼" : @"▲") forState:UIControlStateNormal];
-        self->_bezelBottomLine.frame = CGRectMake(0, mapH - 1.0, kRRMapLogicalW, 1.0);
-        self->_pillOverlayView.frame = CGRectMake(0, 0, kRRMapLogicalW, mapH);
+        [self applySheetY:targetSheetY stageHeight:H];
+        [self->_bottomSheet setArrowPointDown:(self->_sheetDetent == RRMapSheetDetentFull)];
         [self applyMapPosition];
     };
 
     if (animated) {
-        [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:apply completion:nil];
+        // Strict iOS 6 animation API (no usingSpringWithDamping!)
+        [UIView animateWithDuration:0.24 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:apply completion:nil];
     } else {
         apply();
     }
@@ -701,7 +1025,6 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
 #pragma mark - Scope Loading & 1:1 Vector Focus Bake (STRICT Single-Active Bitmap)
 
 - (void)loadOverviewBitmapForCurrentScope {
-    // Release focus image before loading overview so peak memory stays minimal
     _focusMapImage = nil;
     _mapImageView.image = nil;
     NSString *imgName = (_scope == 0) ? @"map_china_base@2x" : @"map_world_base@2x";
@@ -710,7 +1033,6 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
         _mapImageView.image = [UIImage imageWithContentsOfFile:ip];
     }
     _bezelTopLine.hidden = YES;
-    _bezelBottomLine.hidden = YES;
 }
 
 - (void)loadScopeAssets:(NSInteger)scope {
@@ -775,18 +1097,18 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
     CGFloat comps[8] = {
         28.0/255.0, 50.0/255.0, 76.0/255.0, 1.0,
-         9.0/255.0, 16.0/255.0, 26.0/255.0, 1.0
+        10.0/255.0, 17.0/255.0, 26.0/255.0, 1.0
     };
     CGFloat locs[2] = {0.0, 1.0};
     CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 2);
-    CGPoint gCenter = CGPointMake(sz.width * 0.50, sz.height * 0.46);
-    CGFloat gRadius = hypotf(sz.width * 0.62, sz.height * 0.66);
+    CGPoint gCenter = CGPointMake(sz.width * 0.50, sz.height * 0.44);
+    CGFloat gRadius = hypotf(sz.width * 0.62, sz.height * 0.64);
     CGContextDrawRadialGradient(ctx, grad, gCenter, 0.0, gCenter, gRadius, kCGGradientDrawsAfterEndLocation);
     CGGradientRelease(grad);
     CGColorSpaceRelease(cs);
 
     CGFloat ox = _zoomTX + kRRFocusPadX;
-    CGFloat oy = _zoomTY + kRRFocusPadY;
+    CGFloat oy = _zoomTY;
     CGFloat sc = _zoomScale;
 
     // 2. Subtle graticule aligned to map space
@@ -906,7 +1228,6 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
         CGContextSetRGBFillColor(ctx, 0.34, 0.42, 0.38, 0.98);
         CGContextFillPath(ctx);
 
-        // Warm gold tint wash
         CGContextBeginPath(ctx);
         for (NSArray *ring in selRings) {
             if ([ring isKindOfClass:[NSArray class]]) RRAddRingPathToContext(ctx, ring, sc, ox, oy);
@@ -940,7 +1261,6 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     }
     _mapImageView.image = _focusMapImage;
     _bezelTopLine.hidden = NO;
-    _bezelBottomLine.hidden = NO;
 }
 
 - (void)restoreInitialSelection {
@@ -977,7 +1297,8 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     _zoomTX = 0.0;
     _zoomTY = 0.0;
     _filterIdx = 0;
-    _filterSeg.selectedSegmentIndex = 0;
+    [_bottomSheet setSelectedFilterIndex:0];
+    _sheetDetent = RRMapSheetDetentMinimized;
 
     RRPreferences *prefs = [RRPreferences sharedPreferences];
     prefs.lastMapScope = target;
@@ -987,7 +1308,7 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
 
     [self loadScopeAssets:target];
     _selectedArea = (target == 0) ? @"全国" : @"__FEATURED__";
-    [self applyMapPosition];
+    [self layoutStageAnimated:NO];
     [self reloadStationsForSelection];
     [self updateBeaconPositionAndAnimation];
 
@@ -1037,7 +1358,6 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
         CGFloat ly = [r[@"ly"] floatValue];
         UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
         btn.frame = CGRectMake(floorf(lx - pw * 0.5), floorf(ly - ph * 0.5), pw, ph);
-        btn.tag = 0;
         [btn setBackgroundImage:[RRTheme mapPillImageSelected:NO size:CGSizeMake(pw, ph)] forState:UIControlStateNormal];
         [btn setTitle:[NSString stringWithFormat:@"%@ %ld", name, (long)cnt] forState:UIControlStateNormal];
         [btn setTitleColor:[UIColor colorWithRed:0.93 green:0.96 blue:0.99 alpha:1.0] forState:UIControlStateNormal];
@@ -1051,15 +1371,11 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
 }
 
 - (void)repositionLevel1Pills {
-    CGFloat mapH = _drawerExpanded ? kRRMapCompactH : kRRMapLogicalH;
-    CGFloat yBase = (mapH - kRRMapLogicalH) * 0.5;
     NSArray *regs = [self regionArray];
     for (NSUInteger i = 0; i < [_level1Pills count] && i < [regs count]; i++) {
         UIButton *btn = _level1Pills[i];
         NSDictionary *r = regs[i];
-        CGFloat lx = [r[@"lx"] floatValue];
-        CGFloat ly = [r[@"ly"] floatValue] + yBase;
-        btn.center = CGPointMake(lx, ly);
+        btn.center = CGPointMake([r[@"lx"] floatValue], [r[@"ly"] floatValue]);
     }
 }
 
@@ -1097,8 +1413,6 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
 }
 
 - (void)repositionLevel2Pills {
-    CGFloat mapH = _drawerExpanded ? kRRMapCompactH : kRRMapLogicalH;
-    CGFloat yBase = (mapH - kRRMapLogicalH) * 0.5;
     NSDictionary *areas = [self areaDicts];
     for (UIButton *btn in _level2Pills) {
         NSString *k = btn.accessibilityLabel;
@@ -1107,7 +1421,7 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
         CGFloat lx = [ad[@"lx"] floatValue];
         CGFloat ly = [ad[@"ly"] floatValue];
         CGFloat sx = lx * _zoomScale + _zoomTX + _panOffset.x;
-        CGFloat sy = ly * _zoomScale + _zoomTY + _panOffset.y + yBase;
+        CGFloat sy = ly * _zoomScale + _zoomTY + _panOffset.y;
         btn.frame = CGRectMake(floorf(sx - btn.frame.size.width * 0.5),
                                floorf(sy - btn.frame.size.height * 0.5),
                                btn.frame.size.width, btn.frame.size.height);
@@ -1125,7 +1439,6 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
 }
 
 - (void)onRegionPillTap:(UIButton *)btn {
-    if (_drawerExpanded) [self toggleDrawerExpanded];
     [self zoomToRegionNamed:btn.accessibilityLabel animated:YES];
 }
 
@@ -1140,7 +1453,10 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
 - (void)onTopRightQuickTap {
     _selectedArea = (_scope == 0) ? @"全国" : @"__FEATURED__";
     if (_zoomedRegion) [self zoomOutToOverviewAnimated:YES];
-    else [self reloadStationsForSelection];
+    else {
+        [self reloadStationsForSelection];
+        [self setSheetDetent:RRMapSheetDetentHalf animated:YES];
+    }
 }
 
 #pragma mark - Zoom & Pure GPU Pan
@@ -1162,41 +1478,39 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     CGFloat bw = MAX(x1 - x0, 20.0);
     CGFloat bh = MAX(y1 - y0, 18.0);
     BOOL isEurope = (_scope == 1 && [region[@"name"] isEqualToString:@"欧洲"]);
-    CGFloat pad = 0.78;
+    CGFloat pad = isEurope ? 0.80 : 0.78;
     CGFloat maxS = isEurope ? 6.5 : ((_scope == 0) ? 3.2 : 3.6);
     if (_scope == 0 && [region[@"name"] isEqualToString:@"华南"]) maxS = 2.85;
-    CGFloat s = MAX(1.35, MIN(maxS, MIN((kRRMapLogicalW * pad) / bw, (kRRMapLogicalH * pad) / bh)));
+    CGFloat usableH = kRRMapLogicalH - 72.0;
+    CGFloat s = MAX(1.35, MIN(maxS, MIN((kRRMapLogicalW * pad) / bw, (usableH * pad) / bh)));
     CGFloat cx = (x0 + x1) * 0.5;
     CGFloat cy = (y0 + y1) * 0.5;
     _zoomScale = s;
     _zoomTX = kRRMapLogicalW * 0.5 - cx * s;
-    _zoomTY = kRRMapLogicalH * 0.5 - cy * s;
+    _zoomTY = 148.0 - cy * s;
 }
 
 - (void)applyMapPosition {
-    CGFloat mapH = _drawerExpanded ? kRRMapCompactH : kRRMapLogicalH;
-    CGFloat yBase = (mapH - kRRMapLogicalH) * 0.5;
     if (!_zoomedRegion) {
-        _mapImageView.frame = CGRectMake(0, yBase, kRRMapLogicalW, kRRMapLogicalH);
+        _mapImageView.frame = CGRectMake(0, 0, kRRMapLogicalW, kRRMapLogicalH);
         [self repositionLevel1Pills];
     } else {
-        // Pure GPU position shift on the 1:1 baked 360x228 canvas (zero scaling, zero redraw!)
+        // Pure GPU position shift on the 1:1 baked 360x321 canvas (zero scaling, zero redraw!)
         _mapImageView.bounds = CGRectMake(0, 0, kRRFocusCanvasW, kRRFocusCanvasH);
         _mapImageView.center = CGPointMake(kRRMapLogicalW * 0.5 + _panOffset.x,
-                                           mapH * 0.5 + _panOffset.y);
+                                           kRRFocusCanvasH * 0.5 + _panOffset.y);
         [self repositionLevel2Pills];
     }
     [self updateBeaconCenter];
 }
 
-- (CGPoint)clampedPanOffset:(CGPoint)offset {
+- (CGPoint)clampedPanOffset:(CGPoint)offset forVisibleMapHeight:(CGFloat)mapVis {
     if (!_zoomedRegion) return CGPointZero;
-    CGFloat mapH = _drawerExpanded ? kRRMapCompactH : kRRMapLogicalH;
     CGFloat limitX = kRRFocusPadX;
-    // Vertically, the 228pt baked canvas has extra slack when drawer is expanded (mapH=108)!
-    CGFloat limitY = kRRFocusPadY + MAX(0.0, (kRRMapLogicalH - mapH) * 0.5);
+    CGFloat minY = MIN(0.0, mapVis - kRRFocusCanvasH);
+    CGFloat maxY = 0.0;
     return CGPointMake(MAX(-limitX, MIN(limitX, offset.x)),
-                       MAX(-limitY, MIN(limitY, offset.y)));
+                       MAX(minY, MIN(maxY, offset.y)));
 }
 
 - (void)zoomToRegionNamed:(NSString *)regionName animated:(BOOL)animated {
@@ -1205,6 +1519,9 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     _zoomedRegion = [regionName copy];
     _panOffset = CGPointZero;
     [self computeZoomForRegion:reg];
+
+    // Smart linking: zooming into a region keeps the sheet Minimized so user sees the whole region clearly
+    _sheetDetent = RRMapSheetDetentMinimized;
 
     RRPreferences *prefs = [RRPreferences sharedPreferences];
     prefs.lastMapRegion = _zoomedRegion;
@@ -1219,15 +1536,11 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
         _selectedArea = keys[0];
     }
 
-    if (_drawerExpanded) {
-        [self autoCenterSelectedAreaForExpandedDrawer];
-    }
-
     // Bake 1:1 vector focus image & drop overview bitmap (strict single active!)
     [self refreshFocusImageIfZoomed];
     [self rebuildLevel2PillsForRegion:reg];
     [self reloadStationsForSelection];
-    [self applyMapPosition];
+    [self layoutStageAnimated:animated];
 
     if (animated) {
         _mapImageView.alpha = 0.65;
@@ -1244,6 +1557,8 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     _zoomScale = 1.0;
     _zoomTX = 0.0;
     _zoomTY = 0.0;
+    // Smart linking: returning to overview always collapses sheet to Minimized (full 287pt canvas!)
+    _sheetDetent = RRMapSheetDetentMinimized;
 
     RRPreferences *prefs = [RRPreferences sharedPreferences];
     prefs.lastMapRegion = @"";
@@ -1258,10 +1573,10 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
 
     // Immediately free zoomed focus image before reloading overview
     [self loadOverviewBitmapForCurrentScope];
-    [self applyMapPosition];
 
     _selectedArea = (_scope == 0) ? @"全国" : @"__FEATURED__";
     [self reloadStationsForSelection];
+    [self layoutStageAnimated:animated];
 
     if (animated) {
         _mapImageView.alpha = 0.65;
@@ -1280,14 +1595,18 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     NSString *regKey = (_scope == 0) ? ad[@"region"] : ad[@"continent"];
     if (!_zoomedRegion && regKey) {
         [self zoomToRegionNamed:regKey animated:YES];
+        // Now immediately pop Half & center selected area anchor in upper 165pt band
+        _sheetDetent = RRMapSheetDetentHalf;
+        [self autoCenterSelectedAreaForHalfSheet];
+        [self layoutStageAnimated:YES];
     } else {
-        if (_drawerExpanded) {
-            [self autoCenterSelectedAreaForExpandedDrawer];
-        }
+        // Smart linking: selecting a province/country pops sheet to Half + centers anchor in upper band!
+        _sheetDetent = RRMapSheetDetentHalf;
+        [self autoCenterSelectedAreaForHalfSheet];
         [self refreshFocusImageIfZoomed];
-        [self applyMapPosition];
         [self updateLevel2PillSelection];
         [self reloadStationsForSelection];
+        [self layoutStageAnimated:YES];
     }
     RRPreferences *prefs = [RRPreferences sharedPreferences];
     prefs.lastMapArea = _selectedArea;
@@ -1298,14 +1617,11 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
 #pragma mark - Polygon Hit-Testing & Pan Gestures
 
 - (CGPoint)viewportPointToMapPoint:(CGPoint)vpPt {
-    CGFloat mapH = _drawerExpanded ? kRRMapCompactH : kRRMapLogicalH;
-    CGFloat yBase = (mapH - kRRMapLogicalH) * 0.5;
-    CGFloat sy = vpPt.y - yBase;
     if (!_zoomedRegion || _zoomScale <= 1.001) {
-        return CGPointMake(vpPt.x, sy);
+        return vpPt;
     }
     CGFloat mx = (vpPt.x - _panOffset.x - _zoomTX) / _zoomScale;
-    CGFloat my = (sy - _panOffset.y - _zoomTY) / _zoomScale;
+    CGFloat my = (vpPt.y - _panOffset.y - _zoomTY) / _zoomScale;
     return CGPointMake(mx, my);
 }
 
@@ -1334,11 +1650,12 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
 }
 
 - (void)onMapTap:(UITapGestureRecognizer *)gr {
-    if (_drawerExpanded) {
-        [self toggleDrawerExpanded];
+    if (_sheetDetent == RRMapSheetDetentFull) {
+        [self setSheetDetent:RRMapSheetDetentHalf animated:YES];
         return;
     }
     CGPoint vp = [gr locationInView:_mapViewport];
+    if (vp.y >= _bottomSheet.frame.origin.y) return;
     CGPoint mp = [self viewportPointToMapPoint:vp];
     NSString *hit = [self polygonHitAreaAtMapPoint:mp];
     if (!hit) {
@@ -1358,20 +1675,31 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     }
 }
 
+- (void)simulateMapPanBegan {
+    if (_sheetDetent == RRMapSheetDetentHalf) {
+        [self setSheetDetent:RRMapSheetDetentMinimized animated:NO];
+    }
+}
+
 - (void)onMapPan:(UIPanGestureRecognizer *)gr {
     if (!_zoomedRegion) return;
     CGPoint trans = [gr translationInView:_mapViewport];
     if (gr.state == UIGestureRecognizerStateBegan) {
         _panStartOffset = _panOffset;
+        // Smart linking: dragging the map yields the full canvas by sinking Half sheet -> Minimized!
+        if (_sheetDetent == RRMapSheetDetentHalf) {
+            [self setSheetDetent:RRMapSheetDetentMinimized animated:YES];
+        }
     } else if (gr.state == UIGestureRecognizerStateChanged) {
-        // Pure GPU translation during drag (zero redraw!)
+        CGFloat mapVis = [self visibleMapHeight];
         CGPoint raw = CGPointMake(_panStartOffset.x + trans.x, _panStartOffset.y + trans.y);
-        CGPoint clamped = [self clampedPanOffset:raw];
+        CGPoint clamped = [self clampedPanOffset:raw forVisibleMapHeight:mapVis];
         _panOffset = CGPointMake(clamped.x + (raw.x - clamped.x) * 0.25,
                                  clamped.y + (raw.y - clamped.y) * 0.25);
         [self applyMapPosition];
     } else if (gr.state == UIGestureRecognizerStateEnded || gr.state == UIGestureRecognizerStateCancelled) {
-        CGPoint target = [self clampedPanOffset:_panOffset];
+        CGFloat mapVis = [self visibleMapHeight];
+        CGPoint target = [self clampedPanOffset:_panOffset forVisibleMapHeight:mapVis];
         [UIView animateWithDuration:0.20 animations:^{
             self->_panOffset = target;
             [self applyMapPosition];
@@ -1381,8 +1709,9 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
 
 - (void)simulatePanDelta:(CGPoint)delta ended:(BOOL)ended {
     if (!_zoomedRegion) return;
+    CGFloat mapVis = [self visibleMapHeight];
     CGPoint raw = CGPointMake(_panOffset.x + delta.x, _panOffset.y + delta.y);
-    _panOffset = ended ? [self clampedPanOffset:raw] : raw;
+    _panOffset = ended ? [self clampedPanOffset:raw forVisibleMapHeight:mapVis] : raw;
     [self applyMapPosition];
 }
 
@@ -1394,16 +1723,14 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     NSString *key = (_scope == 0) ? cur.province : [cur.countryCode uppercaseString];
     NSDictionary *ad = ([key length] > 0) ? [self areaDicts][key] : nil;
     if (!ad) return;
-    CGFloat mapH = _drawerExpanded ? kRRMapCompactH : kRRMapLogicalH;
-    CGFloat yBase = (mapH - kRRMapLogicalH) * 0.5;
     CGFloat ax = [ad[@"ax"] floatValue];
     CGFloat ay = [ad[@"ay"] floatValue];
     if (_zoomedRegion) {
         CGFloat sx = ax * _zoomScale + _zoomTX + _panOffset.x;
-        CGFloat sy = ay * _zoomScale + _zoomTY + _panOffset.y + yBase;
+        CGFloat sy = ay * _zoomScale + _zoomTY + _panOffset.y;
         _beaconView.center = CGPointMake(sx, sy);
     } else {
-        _beaconView.center = CGPointMake(ax, ay + yBase);
+        _beaconView.center = CGPointMake(ax, ay);
     }
 }
 
@@ -1431,8 +1758,7 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
 
 - (void)updateHeaderChrome {
     BOOL showChinaDrill = (_scope == 1 && [_selectedArea isEqualToString:@"CN"]);
-    _drillChinaBtn.hidden = !showChinaDrill;
-    _filterSeg.hidden = showChinaDrill;
+    [_bottomSheet layoutContentForHeight:_bottomSheet.frame.size.height showChinaDrill:showChinaDrill];
 }
 
 - (void)reloadStationsForSelection {
@@ -1475,18 +1801,18 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
         }
         _filteredStations = ([out count] > 0) ? [out copy] : @[];
     }
-    _drawerTitleLabel.text = [NSString stringWithFormat:@"%@ · %lu台", prefix, (unsigned long)[_filteredStations count]];
-    [_tableView setContentOffset:CGPointZero animated:NO];
-    [_tableView reloadData];
+    _bottomSheet.titleLabel.text = [NSString stringWithFormat:@"%@ · %lu台", prefix, (unsigned long)[_filteredStations count]];
+    [_bottomSheet.tableView setContentOffset:CGPointZero animated:NO];
+    [_bottomSheet.tableView reloadData];
 }
 
-- (void)onFilterChanged {
-    [self selectFilterIndex:_filterSeg.selectedSegmentIndex];
+- (void)onFilterButtonTap:(UIButton *)btn {
+    [self selectFilterIndex:btn.tag];
 }
 
 - (void)selectFilterIndex:(NSInteger)filterIdx {
     _filterIdx = MAX(0, MIN(3, filterIdx));
-    _filterSeg.selectedSegmentIndex = _filterIdx;
+    [_bottomSheet setSelectedFilterIndex:_filterIdx];
     NSString *prefix = _selectedArea ?: @"";
     if (_scope == 0 && ([prefix length] == 0 || [prefix isEqualToString:@"全国"])) prefix = @"国家总台";
     else if (_scope == 1) {
@@ -1501,15 +1827,15 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
     if ([pool count] == 0) return;
     NSUInteger idx = (NSUInteger)(arc4random() % (uint32_t)[pool count]);
     RRStation *st = pool[idx];
-    NSString *title = _drawerTitleLabel.text ?: @"地图电台";
+    NSString *title = _bottomSheet.titleLabel.text ?: @"地图电台";
     [[RRAudioEngine sharedEngine] playStation:st inPlaylist:pool title:title];
-    [_tableView reloadData];
+    [_bottomSheet.tableView reloadData];
 }
 
 - (void)onAudioChanged {
     if (_visible) {
         [self updateBeaconPositionAndAnimation];
-        [_tableView reloadData];
+        [_bottomSheet.tableView reloadData];
     }
 }
 
@@ -1534,9 +1860,9 @@ static void RRAddRingPathToContext(CGContextRef ctx, NSArray *ring, CGFloat scal
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     RRStation *s = _filteredStations[(NSUInteger)indexPath.row];
-    NSString *title = _drawerTitleLabel.text ?: @"地图电台";
+    NSString *title = _bottomSheet.titleLabel.text ?: @"地图电台";
     [[RRAudioEngine sharedEngine] playStation:s inPlaylist:_filteredStations title:title];
-    [_tableView reloadData];
+    [_bottomSheet.tableView reloadData];
 }
 
 #pragma mark - Self-Test Verification Helpers

@@ -140,6 +140,13 @@ double RRLandscapeRateStateStep(RRLandscapeRateState *state, double now,
     [self setNeedsLayout];
 }
 
+- (void)setTruncateWithEllipsis:(BOOL)truncateWithEllipsis {
+    if (_truncateWithEllipsis == truncateWithEllipsis) return;
+    _truncateWithEllipsis = truncateWithEllipsis;
+    _lastLayoutSize = CGSizeZero;
+    [self setNeedsLayout];
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGSize b = self.bounds.size;
@@ -152,6 +159,8 @@ double RRLandscapeRateStateStep(RRLandscapeRateState *state, double now,
     lab.frame = CGRectMake(0, 0, b.width, b.height);
     lab.textAlignment = self.textAlignment;
     lab.lineBreakMode = NSLineBreakByTruncatingTail;
+
+    if (_truncateWithEllipsis) return;
 
     NSString *txt = _currentText ?: @"";
     UIFont *font = _currentFont ?: [UIFont systemFontOfSize:12.0];

@@ -892,10 +892,15 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
     [mapVC simulatePanDelta:CGPointMake(400.0, 400.0) ended:YES];
     CGPoint clamped = mapVC.currentPanOffset;
     BOOL panClamped = (fabs(clamped.x) < 220.0 && fabs(clamped.y) < 180.0);
-    // Re-center Europe cleanly after pan clamp assertion so screenshot 04 frames Europe centered!
+    // Re-center Europe cleanly and verify smart linking on GB -> Half + anchor in [24, 145]
     [mapVC zoomToRegionNamed:@"欧洲" animated:NO];
+    [self waitForSeconds:0.15];
+    BOOL euZoomStayedMin = (mapVC.sheetDetent == RRMapSheetDetentMinimized);
     [mapVC selectAreaNamed:@"GB"];
     [self waitForSeconds:0.25];
+    BOOL gbAutoHalf = (mapVC.sheetDetent == RRMapSheetDetentHalf);
+    CGPoint gbScreenPt = mapVC.selectedAreaScreenPoint;
+    BOOL gbInUpperBand = (gbScreenPt.y >= 24.0 && gbScreenPt.y <= 145.0 && gbScreenPt.y < mapVC.visibleMapHeight);
     NSString *euSpreadDetail = @"";
     BOOL euSpreadOK = [mapVC verifyEuropeSpatialSpread:&euSpreadDetail];
     [self check:@"wavemap_europe_spatial_spread" condition:euSpreadOK detail:euSpreadDetail];
@@ -906,7 +911,9 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
         euPlaying = [self waitUntil:20.0 condition:^BOOL{ return [engine isLivePlaying]; }];
     }
     [tab refreshMiniPlayerVisibility];
-    [self waitForSeconds:0.5];
+    // Sink sheet to Minimized so shot 04 displays all 6 European countries unclipped
+    [mapVC setSheetDetent:RRMapSheetDetentMinimized animated:NO];
+    [self waitForSeconds:0.45];
     BOOL shotM2_04 = [self captureScreenshotNamed:@"retroradio_shot_m2_04_map_world_europe_play.png"];
     [self check:@"shot_m2_04_map_world_europe_play" condition:shotM2_04 detail:@"retroradio_shot_m2_04_map_world_europe_play.png"];
 
@@ -927,7 +934,7 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
             noDoubleTap, gbHit ?: @"-", gdHit ?: @"-", euOv, clamped.x, clamped.y,
             drilledCN, (long)mapVC.activeMapImageCount, euPlaying]];
 
-    // Play a fast Guangdong station & capture 01 China overview with amber beacon + 02 zoomed South expanded
+    // Play a fast Guangdong station & capture 01 China overview (Minimized 287pt) + sheet 3-state shots
     NSArray *gdList = [store stationsForProvince:@"广东"];
     if ([gdList count] > 0) {
         [engine playStation:gdList[0] inPlaylist:gdList title:@"广东"];
@@ -940,17 +947,87 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
     [tab refreshMiniPlayerVisibility];
     [mapVC zoomOutToOverviewAnimated:NO];
     [self waitForSeconds:0.45];
+
+    // Verify 3-detent exact geometry, velocity snapping, and zero layer.shadowOpacity
+    CGFloat stageH = mapVC.availableStageHeight;
+    BOOL ovMinOK = (mapVC.sheetDetent == RRMapSheetDetentMinimized);
+    CGRect fMin = mapVC.bottomSheetFrame;
+    CGFloat visMin = mapVC.visibleMapHeight;
+    BOOL geomMinOK = (fabs(stageH - 321.0) < 1.5 && fabs(fMin.origin.y - (stageH - 34.0)) < 1.5 && fabs(visMin - 287.0) < 1.5);
+
+    [mapVC setSheetDetent:RRMapSheetDetentHalf animated:NO];
+    [self waitForSeconds:0.15];
+    CGRect fHalf = mapVC.bottomSheetFrame;
+    CGFloat visHalf = mapVC.visibleMapHeight;
+    CGFloat tblHalfH = mapVC.tableView.frame.size.height;
+    BOOL geomHalfOK = (fabs(fHalf.origin.y - (stageH - 156.0)) < 1.5 && fabs(visHalf - 165.0) < 1.5 && fabs(tblHalfH - 96.0) < 1.5);
+
+    [mapVC setSheetDetent:RRMapSheetDetentFull animated:NO];
+    [self waitForSeconds:0.15];
+    CGRect fFull = mapVC.bottomSheetFrame;
+    CGFloat visFull = mapVC.visibleMapHeight;
+    CGFloat tblFullH = mapVC.tableView.frame.size.height;
+    BOOL geomFullOK = (fabs(fFull.origin.y - 28.0) < 1.5 && fabs(visFull - 28.0) < 1.5 && tblFullH >= 230.0);
+
+    // Velocity snap checks (pure iOS 6 snap logic)
+    [mapVC setSheetDetent:RRMapSheetDetentMinimized animated:NO];
+    [mapVC simulateSheetPanWithTranslationY:-30.0 velocityY:-400.0 ended:YES];
+    BOOL snapUp1 = (mapVC.sheetDetent == RRMapSheetDetentHalf);
+    [mapVC simulateSheetPanWithTranslationY:-30.0 velocityY:-400.0 ended:YES];
+    BOOL snapUp2 = (mapVC.sheetDetent == RRMapSheetDetentFull);
+    [mapVC simulateSheetPanWithTranslationY:30.0 velocityY:400.0 ended:YES];
+    BOOL snapDn1 = (mapVC.sheetDetent == RRMapSheetDetentHalf);
+    [mapVC simulateSheetPanWithTranslationY:30.0 velocityY:400.0 ended:YES];
+    BOOL snapDn2 = (mapVC.sheetDetent == RRMapSheetDetentMinimized);
+    [mapVC simulateSheetPanWithTranslationY:-135.0 velocityY:0.0 ended:YES];
+    BOOL snapNear = (mapVC.sheetDetent == RRMapSheetDetentHalf);
+    BOOL zeroSheetShadow = !mapVC.hasBottomSheetShadowOpacity;
+    [self check:@"wavemap_sheet_3detents_and_snap"
+        condition:(geomMinOK && geomHalfOK && geomFullOK && snapUp1 && snapUp2 && snapDn1 && snapDn2 && snapNear && zeroSheetShadow)
+        detail:[NSString stringWithFormat:@"H=%.0f minY=%.0f/vis=%.0f halfY=%.0f/vis=%.0f/tbl=%.0f fullY=%.0f/tbl=%.0f snap=%d%d%d%d%d shadow0=%d",
+            stageH, fMin.origin.y, visMin, fHalf.origin.y, visHalf, tblHalfH, fFull.origin.y, tblFullH,
+            snapUp1, snapUp2, snapDn1, snapDn2, snapNear, zeroSheetShadow]];
+
+    // Capture 01 China overview & sheet 3-state shot 1 (Minimized 287pt)
+    [mapVC setSheetDetent:RRMapSheetDetentMinimized animated:NO];
+    [self waitForSeconds:0.35];
     BOOL shotM2_01 = [self captureScreenshotNamed:@"retroradio_shot_m2_01_map_china.png"];
+    [self captureScreenshotNamed:@"retroradio_shot_v121_sheet_01_min.png"];
     [self check:@"shot_m2_01_map_china" condition:shotM2_01 detail:@"retroradio_shot_m2_01_map_china.png"];
 
+    // Smart linking check on 华南 -> 广东
     [mapVC zoomToRegionNamed:@"华南" animated:NO];
+    [self waitForSeconds:0.2];
+    BOOL cnZoomStayedMin = (mapVC.sheetDetent == RRMapSheetDetentMinimized);
     [mapVC selectAreaNamed:@"广东"];
-    if (!mapVC.drawerExpanded) [mapVC toggleDrawerExpanded];
     [self waitForSeconds:0.45];
+    BOOL gdAutoHalf = (mapVC.sheetDetent == RRMapSheetDetentHalf);
+    CGPoint gdScreenPt = mapVC.selectedAreaScreenPoint;
+    BOOL gdInUpperBand = (gdScreenPt.y >= 24.0 && gdScreenPt.y <= 145.0 && gdScreenPt.y < mapVC.visibleMapHeight);
+
+    // Capture 02 South China Half expanded & sheet 3-state shot 2
     BOOL shotM2_02 = [self captureScreenshotNamed:@"retroradio_shot_m2_02_map_china_gd_expanded.png"];
+    [self captureScreenshotNamed:@"retroradio_shot_v121_sheet_02_half.png"];
     [self check:@"shot_m2_02_map_china_gd_expanded" condition:shotM2_02 detail:@"retroradio_shot_m2_02_map_china_gd_expanded.png"];
-    if (mapVC.drawerExpanded) [mapVC toggleDrawerExpanded];
-    [self waitForSeconds:0.25];
+
+    // Capture sheet 3-state shot 3 (Full 28pt peek + ~5 rows) and test peek tap collapse
+    [mapVC setSheetDetent:RRMapSheetDetentFull animated:NO];
+    [self waitForSeconds:0.4];
+    [self captureScreenshotNamed:@"retroradio_shot_v121_sheet_03_full.png"];
+    [mapVC tapTopPeekDimArea];
+    [self waitForSeconds:0.2];
+    BOOL peekCollapsedHalf = (mapVC.sheetDetent == RRMapSheetDetentHalf);
+
+    // Dragging map while Half yields canvas -> Minimized
+    [mapVC simulateMapPanBegan];
+    [self waitForSeconds:0.2];
+    BOOL panAutoMin = (mapVC.sheetDetent == RRMapSheetDetentMinimized);
+
+    [self check:@"wavemap_sheet_smart_linking"
+        condition:(ovMinOK && cnZoomStayedMin && gdAutoHalf && gdInUpperBand && euZoomStayedMin && gbAutoHalf && gbInUpperBand && peekCollapsedHalf && panAutoMin)
+        detail:[NSString stringWithFormat:@"ovMin=%d cnZMin=%d gdHalf=%d gdY=%.1f euZMin=%d gbHalf=%d gbY=%.1f peek->Half=%d pan->Min=%d",
+            ovMinOK, cnZoomStayedMin, gdAutoHalf, gdScreenPt.y, euZoomStayedMin, gbAutoHalf, gbScreenPt.y,
+            peekCollapsedHalf, panAutoMin]];
 
     // Verify offscreen shadow cleanliness on map drawer table
     [self check:@"discover_zero_offscreen" condition:([self countOffscreenViolationsIn:mapVC.tableView] == 0) detail:@"corner+mask+shadow=0"];
@@ -1673,6 +1750,19 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
                         (marquee.hidden || titleLabel.hidden) ? @"YES" : @"NO",
                         coveredBySibling ? @"YES" : @"NO", inPlace ? @"yes" : @"no",
                         NSStringFromCGRect(marquee.frame)]];
+            BOOL truncOK = (titleLabel != nil &&
+                            titleLabel.lineBreakMode == NSLineBreakByTruncatingTail &&
+                            nonEmpty &&
+                            CGRectGetMaxX(marquee.frame) <= 236.0 &&
+                            titleLabel.frame.size.width <= marquee.bounds.size.width + 0.5);
+            [self check:@"landscape_braun_track_truncation"
+                condition:truncOK
+                detail:[NSString stringWithFormat:@"lineBreak=%ld textLen=%lu maxX=%.1f lblW=%.1f boxW=%.1f",
+                        (long)(titleLabel ? titleLabel.lineBreakMode : -1),
+                        (unsigned long)titleLabel.text.length,
+                        CGRectGetMaxX(marquee.frame),
+                        titleLabel ? titleLabel.frame.size.width : -1.0,
+                        marquee ? marquee.bounds.size.width : -1.0]];
         }
         [[RRLogger sharedLogger] logFormat:@"LANDSCAPE pre-shot skin=%ld rss=%.2fMB", (long)style, RRMegabytesRSS()];
         BOOL shot = [self captureLandscapeView:landVC.view named:shotNames[(NSUInteger)style]];

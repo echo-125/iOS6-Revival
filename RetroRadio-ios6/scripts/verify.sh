@@ -79,7 +79,7 @@ else
 fi
 
 echo
-echo "=== GATE 4/5: forbidden iOS 7+ & OpenGL ES symbols (17 total) ==="
+echo "=== GATE 4/5: forbidden iOS 7+ & OpenGL ES symbols (18 total) ==="
 FORBIDDEN_FAIL=0
 FORBIDDEN_SYMS=(
     NSURLSession
@@ -93,6 +93,7 @@ FORBIDDEN_SYMS=(
     prefersStatusBarHidden
     UIViewPropertyAnimator
     preferredFramesPerSecond
+    usingSpringWithDamping
     firstObject
     "scheduledTimerWithTimeInterval:repeats:block:"
     "timerWithTimeInterval:repeats:block:"
@@ -111,7 +112,7 @@ for sym in "${FORBIDDEN_SYMS[@]}"; do
         FORBIDDEN_FAIL=1
     fi
 done
-[ "$FORBIDDEN_FAIL" -eq 0 ] && echo "  PASS (17/17 forbidden symbols clean)" || true
+[ "$FORBIDDEN_FAIL" -eq 0 ] && echo "  PASS (18/18 forbidden symbols clean)" || true
 
 echo
 echo "=== GATE 5/5: Debian package gzip compression ==="
