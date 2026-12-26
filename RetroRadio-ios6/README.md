@@ -5,13 +5,13 @@
 
 - **当前封版版本**：`v1.2.1`（`CFBundleVersion=9`，`com.example.retroradio`，tag `retroradio-ios6-v1.2.1-sealed`）
 - **终版真机验收**：`suite=all` **90/90 PASS**（0 失败，CrashReporter **0 新增**）· 冷启动 RSS **`10.88 MB`** · 横屏 20 次切台峰值 RSS **`49.20 MB`**（均值 **`10.37 ms`**）· 竖屏 `soak_20` 峰值 **`47.29 MB`**（均值 **`19.85 ms`**）· Release `verify.sh` **18/18** 禁用符号三路全 **`0`**、`RRAutotestRunner strings=0`
-- **终版报告与日志**：[evidence/v1.2.1/FINAL_ACCEPTANCE_REPORT.md](evidence/v1.2.1/FINAL_ACCEPTANCE_REPORT.md) · [evidence/HISTORY.md](evidence/HISTORY.md) · [CHANGELOG.md](CHANGELOG.md)
+- **终版证据（仅本地保留）**：`evidence/v1.2.1/` 与 `evidence/HISTORY.md` · 版本记录见 [CHANGELOG.md](CHANGELOG.md)
 
-![v1.2.1 全幅电波地图与三档滑盖抽屉](evidence/v1.2.1/sheet_3states_composite.png)
+![v1.2.1 全幅电波地图与三档滑盖抽屉](assets/sheet_3states_composite.png)
 
-![v1.2.1 真机 10 屏竖屏总览](evidence/v1.2.1/v121_ui_composite.png)
+![v1.2.1 真机 10 屏竖屏总览](assets/v121_ui_composite.png)
 
-![v1.2.1 四款横屏拟物机壳总览](evidence/v1.2.1/landscape_skins_composite.png)
+![v1.2.1 四款横屏拟物机壳总览](assets/landscape_skins_composite.png)
 
 ---
 
@@ -89,15 +89,12 @@ RetroRadio-ios6/
 │   ├── Core/                           RRPreferences、RRLogger、RRAutotestRunner（仅 ENABLE_AUTOTEST=1）
 │   └── UI/                             全幅地图+滑盖抽屉、卡带盲盒、滚轮播放页、横屏四皮肤
 ├── scripts/                            build / verify / deploy / dev / run_autotest / 资产与合成图脚本
+├── assets/                             README 展示用最终成品总览图
 ├── layout/DEBIAN/                      postinst / postrm（LegacyApps 软链布局）
-├── evidence/
-│   ├── v1.2.1/                         终版封版证据（报告、3 张总览图、verify/autotest/launch 日志与原图）
-│   └── HISTORY.md                      M0–v1.2.1 全里程碑关键数据与根因修复归档
-├── docs/                               历史设计提案与施工单（已标注完成状态）
-├── CHANGELOG.md                        v0.1.0–v1.2.1 完整版本日志
-├── FINAL_ACCEPTANCE_REPORT.md          v1.2.1 最终验收报告摘要
-└── DEVELOPMENT_PLAN.md                 原始 M0–M4 开发流程规范（已完成）
+└── CHANGELOG.md                        v0.1.0–v1.2.1 完整版本日志
 ```
+
+> 说明：真机自测证据（`evidence/`）、开发计划（`DEVELOPMENT_PLAN.md`）、验收报告（`FINAL_ACCEPTANCE_REPORT.md`）与历史提案/提示词（`docs/`）仅保存在本地，受根目录 `.gitignore` 保护，不上传至远端。
 
 ## 已知边界与待办
 - 仅面向 iOS 6.x（`armv7`）；`CFBundleIdentifier` 目前仍为占位 `com.example.retroradio`，公开发布前应替换并补齐第三方与电台来源许可声明。

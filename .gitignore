@@ -4,7 +4,7 @@ obj/
 tmp/
 packages/
 release-staging/
-evidence/*
+**/evidence/
 layout/Library/
 *.o
 *.Td
@@ -14,10 +14,24 @@ layout/Library/
 *.deb
 *.ipa
 
-# 本地 Agent 规范，不纳入版本控制
-AGENT.md
+# 开发过程文档与历史验收记录（仅本地保留，禁止上传远端）
+**/*DEVELOPMENT_PLAN*.md
+**/PLAN*.md
+**/SPEC*.md
+**/*ACCEPTANCE_REPORT*.md
+**/FINAL_ACCEPTANCE_REPORT.md
+**/POC_RETROSPECTIVE_REPORT.md
+**/REPORT*.md
+**/*ACCEPTANCE*.md
+**/*PROMPT*.md
+**/*PROPOSAL*.md
+**/*AUDIT*.md
+**/HISTORY.md
+**/docs/V*_PROPOSAL*.md
+**/docs/local/
 
-# Claude Code 本地权限配置（含本机路径与调试命令），不入库
+# 本机私有 Agent 笔记与权限配置（不纳入版本控制；公开规范见根目录 agent.md）
+AGENT.local.md
 .claude/
 # Kumone 的可行性分析是本地调研材料，不随仓库分发
 kumone-ios6/Kumone-LocalAudioProxy-Feasibility.md

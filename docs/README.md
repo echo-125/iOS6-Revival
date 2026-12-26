@@ -10,7 +10,6 @@
 | :--- | :--- | :--- |
 | [skill-ios6-jailbreak-app.md](skill-ios6-jailbreak-app.md) | 从零搭建 Theos / iPhoneOS 6.1 SDK / 交叉工具链，10 文件工程模板，iOS 6 API 账本，真机自测与部署排障。 | 第一次接手 iOS 6 工程的开发者与 AI Agent |
 | [LEGACY_CLIENT_ENGINEERING_PLAYBOOK.md](LEGACY_CLIENT_ENGINEERING_PLAYBOOK.md) | 从 `PiliPlus-ios6` v0.2 → v1.4.3 复盘的六模块工程手册：现代 TLS 网络层与通道隔离、点播/直播回环代理、512 MB 性能方法论、iOS 6 UI 陷阱、双模式门禁与真机自动化、跨老机型迁移表。 | 要在老机型上做媒体/网络客户端的开发者与 AI Agent |
-| [UI_POLISH_ACCEPTANCE.md](UI_POLISH_ACCEPTANCE.md) | `MorningHubIOS6` v1.2 / v1.2.1 / v1.2.2 纯 UI 原生化打磨验收报告与封版记录（历史专项报告）。 | 查 MorningHub UI 验收细节与 iOS 6 原生控件经验 |
 | [IMG_0153.PNG](IMG_0153.PNG) · [IMG_0154.PNG](IMG_0154.PNG) · [IMG_0155.PNG](IMG_0155.PNG) · [IMG_0156.PNG](IMG_0156.PNG) | 总 README 展示用的真机截图（KumoneIOS6 / MyWeather）。 | 首次了解项目观感 |
 
 ## 2. 子项目文档入口
@@ -18,7 +17,6 @@
 ### 2.1 底层公共基座
 
 - [LegacyNetworkKit/README.md](../LegacyNetworkKit/README.md) — 接口、TLS 校验策略、接入片段、依赖构建四个坑。
-- [LegacyNetworkKit/REPORT.md](../LegacyNetworkKit/REPORT.md) — P0–P4 实施报告：静态库体积、真机 13+8 项验收、已知局限。
 - [templates/project/](../templates/project/) — 新 iOS 6 App 的 Theos 模板骨架。
 - [scripts/new-project.sh](../scripts/new-project.sh) — 脚手架生成器；[scripts/remote_diff.py](../scripts/remote_diff.py) — 本地与 `origin/main` 只读差异报告。
 
@@ -27,11 +25,11 @@
 | 项目 | 入口文档 | 架构 / 专项文档 |
 | :--- | :--- | :--- |
 | PiliPlus-ios6（v1.4.3，旗舰参考实现） | [README.md](../PiliPlus-ios6/README.md) · [HANDOFF.md](../PiliPlus-ios6/HANDOFF.md) | [ARCHITECTURE.md](../PiliPlus-ios6/docs/ARCHITECTURE.md) · [FEATURE_SCOPE.md](../PiliPlus-ios6/docs/FEATURE_SCOPE.md) · [LESSONS_AND_GUARDRAILS.md](../PiliPlus-ios6/docs/LESSONS_AND_GUARDRAILS.md) · [BENCHMARKS_AND_RELEASE.md](../PiliPlus-ios6/docs/BENCHMARKS_AND_RELEASE.md) · [DEV_AND_TESTING.md](../PiliPlus-ios6/docs/DEV_AND_TESTING.md) |
-| MorningHubIOS6（v1.2.2） | [README.md](../MorningHubIOS6/README.md) | 验收报告见本目录 [UI_POLISH_ACCEPTANCE.md](UI_POLISH_ACCEPTANCE.md) |
+| MorningHubIOS6（v1.2.2） | [README.md](../MorningHubIOS6/README.md) | 4-Tab 架构、锁屏播报、构建与封版（验收报告仅保留本地 `docs/UI_POLISH_ACCEPTANCE.md`） |
 | lumone-ios6（v2.0.0 封版） | [README.md](../lumone-ios6/README.md) | 音频回环代理、单播放器复用、图标管线与硬门禁 |
 | kumone-ios6（v1.3.1） | [README.md](../kumone-ios6/README.md) | 直连 eapi、双 AVPlayer 预载、RTC 闹钟 |
 | WeatherIOS6（MyWeather，0.0.1） | [README.md](../WeatherIOS6/README.md) | 六数据源表、`net:<idx>` 自测模式、NSURLConnection→LNK 迁移要点 |
-| RetroRadio-ios6（v1.1.1） | [README.md](../RetroRadio-ios6/README.md) · [FINAL_ACCEPTANCE_REPORT.md](../RetroRadio-ios6/FINAL_ACCEPTANCE_REPORT.md) | [CHANGELOG.md](../RetroRadio-ios6/CHANGELOG.md) · [v1.1.1_REPORT.md](../RetroRadio-ios6/evidence/Landscape/v1.1.1_REPORT.md)（横屏四机壳、闪退根治、音量居中、Release 封版） |
+| RetroRadio-ios6（v1.2.1） | [README.md](../RetroRadio-ios6/README.md) | [CHANGELOG.md](../RetroRadio-ios6/CHANGELOG.md)（全幅地图+三档抽屉、横屏四机壳、`90/90` 封版；验收证据仅保留本地 `evidence/v1.2.1/`） |
 
 ## 3. 阅读顺序建议
 

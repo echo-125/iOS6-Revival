@@ -1,6 +1,0 @@
-[2026-12-27 03:12:24.347] RRHTTPClient initialized isolated LNK control+media channels (ca=/Applications/RetroRadio.app/ca-bundle.crt)
-[2026-12-27 03:12:24.355] RetroRadio launched bundle=com.example.retroradio ver=1.2.1 rss=10.88MB
-[2026-12-27 03:12:25.042] catalog_cn loaded total=1479 nat=41 provs=34
-[2026-12-27 03:12:25.152] world_stations lazy-loaded featured=20 countries=23
-[2026-12-27 03:12:25.195] openURL: retroradio://
-[2026-12-27 03:12:45.659] openURL: retroradio://
