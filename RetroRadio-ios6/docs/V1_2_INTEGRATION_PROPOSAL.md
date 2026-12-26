@@ -1,5 +1,7 @@
 # RetroRadio v1.2.0 架构审查与 TuningLab 融合设计方案
 
+> **状态标注**：本提案**已于 `v1.2.0` / `v1.2.1` 完整实现并封版**（`suite=all` **90/90 PASS**，详见 [README.md](../README.md) 与 [evidence/v1.2.1/FINAL_ACCEPTANCE_REPORT.md](../evidence/v1.2.1/FINAL_ACCEPTANCE_REPORT.md)）。以下内容保留作为历史设计决策记录。
+
 > **文档性质**：只读架构审查与产品/技术融合设计提案（供评审拍板）。本轮未修改 `RetroRadio-ios6/`、`TuningLab/`、`WaveAtlas/`、`LegacyNetworkKit/` 中的任何源码、plist、Makefile 或资源文件。
 >
 > **基线版本**：`RetroRadio-ios6` `v1.1.1`（`CFBundleVersion=7`，真机 `suite=all` **84/84**，横屏 20 次切台峰值 RSS **47.40–49.06 MB**，硬红线 **≤ 55 MB**）；`TuningLab` `v0.1.0`（4 模式 `suite=all` **10/10**，4 模式全轮切峰值 RSS **32.15 MB**，89 次速率采样 `zeroRate=0`）。

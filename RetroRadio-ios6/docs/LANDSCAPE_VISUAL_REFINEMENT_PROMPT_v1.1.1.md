@@ -1,5 +1,7 @@
 # RetroRadio v1.1.1 横屏四机壳视觉精修施工单
 
+> **状态标注**：本施工单**已于 `v1.1.1` 实现并在 `v1.2.1` 持续通过回归封版**（详见 [CHANGELOG.md](../CHANGELOG.md)）。以下内容保留作为历史需求记录。
+
 ## 给 DSH / Antigravity 的完整 Prompt
 
 你正在施工一个原生 Objective-C iOS 6 App：**RetroRadio**。目标设备是已越狱 iPhone 4s（iPhone4,1 / iOS 6.1.3 / 32-bit armv7 / 512 MB RAM / 320×480 pt @2x）。本轮只做**横屏 480×320 pt 全屏收音机的视觉精修、遥测修复与真机验收**，不是重写架构。工作基线是仓库 `RetroRadio-ios6` 的 v1.1.0，commit `0f87d76`。先读 `Makefile`、`src/UI/RRLandscapeSkinRenderer.{h,m}`、`src/UI/RRLandscapeRadioViewController.{h,m}`、`src/UI/RRLandscapeWidgets.{h,m}`、`src/Audio/RRStreamRelay.{h,m}`、`src/Core/RRAutotestRunner.m`、`scripts/build.sh`、`scripts/run_autotest.sh`、`scripts/verify.sh`、`scripts/make_composites.py` 和 `evidence/Landscape/REPORT.md`，再动代码。不得回退或覆盖无关的脏工作区文件。

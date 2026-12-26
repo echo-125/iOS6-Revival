@@ -1,11 +1,8 @@
 # RetroRadio（iOS 6.1.3 / armv7）证据归档与关键记录
 
-> 本文档在进入 `v1.2.0 M2` 前梳理汇总 `RetroRadio-ios6/evidence/` 全部历史真机验收记录，清理了重复日志、中间崩溃快照、早期单屏截图与过期产物。
-> 当前保留文件：
-> - `evidence/HISTORY.md`（本汇总）
-> - `evidence/Landscape/v1.1.1_REPORT.md`（v1.1.1 横屏视觉精修与闪退根治详报，供 `README.md` / `FINAL_ACCEPTANCE_REPORT.md` 引用）
-> - `evidence/Landscape/landscape_skins_composite.png`（v1.1.1 横屏四机壳总览图，供 `README.md` 引用）
-> - `evidence/M1/{verify.txt, autotest.log, crash_check.txt}`（当前阶段 **v1.2.0 M1** 最新原始验收证据）
+> 本文档归档 `RetroRadio-ios6` 自 `M0` 至 **`v1.2.1` 封版**的全部真机验收关键记录。早期中间阶段零散目录（`Landscape/`、`M1/`、`M2/`、`M3/`）已在 `v1.2.1` 封版清理时移除以瘦身仓库，当前完整保留：
+> - `evidence/HISTORY.md`（本全里程碑汇总）
+> - `evidence/v1.2.1/`（**当前终版封版证据**：`FINAL_ACCEPTANCE_REPORT.md`、`sheet_3states_composite.png`、`v121_ui_composite.png`、`landscape_skins_composite.png`、`verify_release.txt`、`autotest.log`、`release_launch.log`、`release_crash_check.txt` 与全部 `@2x` 原图）
 
 ---
 
@@ -25,6 +22,9 @@
 | **Landscape**（2026-12-26） | `1.1.0 (6)` | suite `77/77` | 横屏 `49.56 MB` / `10.61 ms` | `11.35 MB` | 0 | 4 款 480×320 横屏拟物机壳（蓝光/胆机/博朗/短波）、单活 960×640 缓存、方向隔离 |
 | **v1.1.1**（2026-12-26） | `1.1.1 (7)` | suite `84/84` | 横屏 `47.40 MB` / `11.09 ms` | `10.82–11.32 MB` | 0 | 四机壳精修、HLS 4s 滑动平滑防 `0 KB/s`、博朗曲名修复、广告封面过滤、横屏闪退根治、音量旋钮居中 |
 | **v1.2.0 M1**（2026-12-27） | 施工中 | suite **`89/89`** | 横屏 **`48.96 MB`** / `11.67 ms`；竖屏 **`47.02 MB`** / `19.61 ms` | — | 0 | 统一 34 省短键目录（1,481 台）、世界库懒加载（23 国/20 精选）、拼音台降权、缓存收紧至 `4MB/64`、队列联动修复、`triggerMKey:` 保留当前队列、17 项禁用 API/OpenGL ES 三路全 `0` |
+| **v1.2.0 M2**（2026-12-27） | 施工中 | suite **`85/85`** | 横屏 **`48.10 MB`** | — | 0 | 4-Tab 架构落地（地图/盲盒/收藏/搜索）、二级页 MiniBar 贴底 `y=434`、胡桃木电波滚轮 `292×168` + 3D 翻面封面卡、跨页内存互斥 |
+| **v1.2.0 M3**（2026-12-27） | `1.2.0 (8)` | suite **`87/87`** | 横屏 **`48.96 MB`** / `9.64 ms`；竖屏 `soak_20` `46.09 MB` / `19.60 ms` | **`10.85 MB`** | 0 | 3× 超采样地图 + Robinson 投影 + `1:1` 矢量聚焦图、法属圭亚那飞地修复（欧洲 `6.44×`）、竖屏跑马灯/HLS 速率平滑、剔除 `live.fm891.net`（401）、网址型 ICY 过滤 |
+| **`v1.2.1` 封版**（2026-12-27） | **`1.2.1 (9)`** | suite **`90/90`** | 横屏 **`49.20 MB`** / `10.37 ms`；竖屏 `soak_20` `47.29 MB` / `19.85 ms` | **`10.88 MB`** | 0 | `320×321 pt` 全幅地图 + 三档可拖拽滑盖抽屉（`Minimized/Half/Full`，零 `shadowOpacity`、双向智能联动）、博朗曲名 `NSLineBreakByTruncatingTail` 修复、**18/18** 禁用符号（新增 `usingSpringWithDamping`）三路全 `0` |
 
 ---
 
@@ -62,3 +62,5 @@
 8. **ICY 广告误查专辑封面**（v1.1.1）：`RRArtworkResolver +isNonMusicStreamTitle:` 过滤 `advert/commercial/sponsor/station id`。
 9. **横屏 `triggerMKey:` 覆盖调谐队列**（v1.2.0 M1）：若预设台已存在于 `activeTuningPlaylist` 中则保留原队列，避免 LCD 与上一台/下一台跳回 M 键列表索引 0。
 10. **iOS 6 环境约束**：手机端无 `ps/top/head/tail/awk/sort/screencapture`；`/` 分区仅剩 ~33 MB 必须装 `/var/mobile/LegacyApps/RetroRadio.app` 并建软链；禁止 `killall -9 SpringBoard`；音频测试前先 `killall -9 'Music~iphone'`。
+11. **欧洲竖排根因（v1.2.0）**：`countries-110m.json` 中法属圭亚那把法国 bbox 拉至北美/南美边缘，剔除海外飞地后欧洲放大升至 `6.50×`，`xSpan=119.0pt` 呈真实东西南北分散分布。
+12. **全幅抽屉与零离屏阴影（v1.2.1）**：顶沿阴影改为预烘焙 `320×8 pt @2x` 渐变条（`layer.shadowOpacity=0`）；拖拽与吸附统一使用 `UIViewAnimationOptionCurveEaseOut`，严禁 iOS 7+ `usingSpringWithDamping:`。

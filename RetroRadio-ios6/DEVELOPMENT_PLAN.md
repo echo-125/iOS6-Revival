@@ -1,5 +1,7 @@
 # iOS 6 原生风格网络收音机（RetroRadio）开发流程与验收规范
 
+> **状态标注**：本文档为初始 `M0–M4`（`v1.0.0`）开发规范，**已全部完成并演进至 `v1.2.1` 封版**（最新架构与验收数据请见 [README.md](README.md) 与 [evidence/v1.2.1/FINAL_ACCEPTANCE_REPORT.md](evidence/v1.2.1/FINAL_ACCEPTANCE_REPORT.md)）。
+
 > **适用对象**：本规范面向本地自动化开发代理（DSH）执行，同时定义每个里程碑提交给验收方的标准化证据包。DSH 必须严格按 **M0 → M1 → M2 → M3 → M4** 顺序推进，**上一阶段未通过验收前不得跳过或直接进入下一阶段**。
 
 ---

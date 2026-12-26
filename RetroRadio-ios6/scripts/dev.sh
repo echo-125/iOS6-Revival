@@ -7,9 +7,12 @@ export THEOS="${THEOS:-/root/theos}"
 if [[ -f "$R/.mh_secrets" ]]; then
     # shellcheck disable=SC1091
     source "$R/.mh_secrets"
+elif [[ -f "$R/../.mh_secrets" ]]; then
+    # shellcheck disable=SC1091
+    source "$R/../.mh_secrets"
 fi
-DEVICE_IP="${DEVICE_IP:-192.168.1.101}"
-DEVICE_PW="${DEVICE_PW:-alpine}"
+: "${DEVICE_IP:?DEVICE_IP not set (configure .mh_secrets or export DEVICE_IP)}"
+: "${DEVICE_PW:?DEVICE_PW not set (configure .mh_secrets or export DEVICE_PW)}"
 AUTOTEST="${ENABLE_AUTOTEST:-1}"
 
 SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=25
