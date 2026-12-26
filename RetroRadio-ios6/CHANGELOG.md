@@ -1,5 +1,19 @@
 # Changelog — RetroRadio (iOS 6.1.3 / armv7)
 
+## v1.2.0 (2026-12-27) — Crisp Wave Map, Cassette BlindBox & Walnut Dial Player
+- **电波地图清晰度与缩放彻底重构**：
+  - 全景底图 `scripts/generate_wavemap_assets.py` 升级为 **3× 超采样（`1920×1212` → `Image.LANCZOS` 下采样 `640×404`）**；世界地图升级为 **Robinson 投影**（消除极地平切、改善大洲比例、保留弯曲经纬网与航海罗盘暗纹、零 ±180° 撕裂）；收紧 Douglas-Peucker 简化并输出 171 条世界背景陆地环（`map_china.json` 40,057 B / `map_world.json` 43,896 B）。
+  - 放大态改用 **`CGContext` 1:1 抗锯齿矢量烘焙**（含平移余量 `360×228 pt @2x = 720×456 px ≈ 1.31 MB`），单指平移纯 GPU 位移（零逐帧重绘），选中省/国金色高亮描边填充；严守单活位图与 `RRDidEnterImmersiveLandscapeNotification` 跨页互斥释放、`viewWillAppear:` 无黑屏自愈。
+  - 修复法国海外领地（法属圭亚那）污染欧洲 bbox 导致 `zoom=1.84×` 与 6 国竖排的根因：欧洲放大比例提升至 **`6.44×`**，6 国胶囊按真实地理方位分散排布（`GB.x=99.0 < DE.x=202.0`、`FR.x=126.0 < IT.x=218.0`，X 跨度 **`119.0 pt`**，零重叠）；修复海南远海环拉低华南缩放的问题（华南 `2.85×`），抽屉展开态（`mapH=108 pt`）自动居中当前选中省/国锚点。
+- **M2 验收遗留 4 项细节修复**：
+  - 修复竖屏播放页超长曲名跑马灯消失 Bug：`RRNowPlayingViewController` 改用 `CABasicAnimation`（`transform.translation.x`），保持 model 层位于裁切框内并在 `viewWillAppear:`/`viewDidAppear:` 自愈动画；新增 `nowplaying_track_title_visible` 断言。
+  - 竖屏播放页接入 `RRLandscapeRateStateStep` 4s 字节滑窗 + `bitrate/8` 兜底平滑器，消除 HLS（`CNR-1 中国之声`）Playing 态 `0.0KB/s`；收紧 `stream_telemetry_throughput_live` 校验显示速率严格 `> 0.0 KB/s`。
+  - `scripts/build_unified_catalog.py` 加入 `live.fm891.net` 黑名单剔除 HTTP 401 失效源（同步更新 `catalog_cn.json` 为 **1,479 台 / 国家总台 41 台**，并在 `chinese_catalog.json` 移除后自动回退读取 git HEAD）。
+  - `RRArtworkResolver` 增加网址型 ICY 标题过滤（`www.` / `http://` / `https://` / `.com` / `.co.uk` / `.org` / `.net`），防止误反查 iTunes 封面；同步扩展 `artwork_ad_icy_filter` 断言（10/10 样本）。
+- **跨页互斥内存再收紧**：横屏通知触发时同步清理 `WaveMap` 离屏列表单元格引用及 `NowPlaying` 背面封面位图，并给 `bakeFocusImageForRegion:` 加 `@autoreleasepool`；横屏 20 次切台峰值 RSS 降至 **`48.96 MB`**（较 v1.1.0 基线 `-0.60 MB`，均值 `9.64 ms`），退出横屏释放 **`1.92 MB`**。
+- **M3 真机全量验收与封版（`evidence/M3/`）**：`suite=all` **87/87 PASS**（0 失败，0 新崩溃）；`ENABLE_AUTOTEST=0` 纯净 Release `verify.sh` 全绿（`RRAutotestRunner strings=0`，17/17 禁用符号三路全 `0`，`Info.plist=1.2.0 / control=1.2.0`）；真机冷启动 **`ver=1.2.0 rss=10.85 MB`**，15s 系统应用前后台往返 0 崩溃。
+- **正式 Release 包**：`com.example.retroradio_1.2.0_iphoneos-arm.deb`（2,687,542 B）、`RetroRadio.ipa`（2,687,795 B），`CFBundleShortVersionString=1.2.0` / `CFBundleVersion=8`。
+
 ## v1.1.1 (2026-12-26) — Landscape Four-Skin Visual Refinement & HLS Rate Smoothing
 - 横屏闪退根治：`AppDelegate supportedInterfaceOrientationsForWindow:` 恒返回 `AllButUpsideDown`，补齐 `RRLandscapeRadioViewController` 方向声明（Landscape / LandscapeRight），消除竖屏控制器与 Landscape-only 窗口掩码交集为空导致的 `UIApplicationInvalidInterfaceOrientation`；新增真机方向通知回归断言，`main.m` 增加未捕获异常同步落盘日志。四皮肤音量旋钮底部增加 5.5pt 透明垫片使按钮与轨道严格居中。最终真机 `suite=all` **84/84**，横屏 20 次切台峰值 **47.40 MB**、均值 **11.09 ms**。
 - 封版前修补：`RRLandscapeMarqueeView` 改用 `CABasicAnimation` 平移变换保留 model 可见位置，修复博朗左下曲名在截图中消失；博朗曲名固定 `#1E1E1C` 并补充可见性断言；`RRArtworkResolver` 跳过 `advert`/`commercial`/`sponsor`/`station id` 等广告 ICY 封面误查；修复 `make_composites.py` 图注循环缩进使四屏图注完整。最终真机 `suite=all` **83/83**，横屏峰值 RSS **47.90 MB**，Release 冷启动 RSS **11.32 MB**。

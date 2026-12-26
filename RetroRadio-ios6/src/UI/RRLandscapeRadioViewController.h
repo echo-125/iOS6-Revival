@@ -33,5 +33,8 @@
 - (void)dismissCoverPreview;
 - (void)toggleMarantzCoverOverlay;
 - (void)layoutTopBarWithTitle:(NSString *)title metaText:(NSString *)metaText;
+- (NSInteger)currentSeedIndex;
+- (CGFloat)stationProgress;
+- (void)stepStationBy:(NSInteger)delta;
 
 @end

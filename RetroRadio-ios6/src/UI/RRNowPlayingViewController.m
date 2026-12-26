@@ -1,7 +1,9 @@
 #import "RRNowPlayingViewController.h"
+#import "RRWaveMapViewController.h"
 #import "RRTheme.h"
 #import "RRLogger.h"
 #import "RRLandscapeRadioViewController.h"
+#import "RRLandscapeWidgets.h"
 #import "RRAudioEngine.h"
 #import "RRStation.h"
 #import "RRStationStore.h"
@@ -10,6 +12,18 @@
 #import <MediaPlayer/MediaPlayer.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <QuartzCore/QuartzCore.h>
+
+// Cabinet & dial wheel geometry (292x168 pt)
+static const CGFloat kRRCabX = 14.0;
+static const CGFloat kRRCabY = 10.0;
+static const CGFloat kRRCabW = 292.0;
+static const CGFloat kRRCabH = 168.0;
+static const CGFloat kRRDialWinX = 10.0;
+static const CGFloat kRRDialWinY = 34.0;
+static const CGFloat kRRDialWinW = 272.0;
+static const CGFloat kRRDialWinH = 106.0;
+static const CGFloat kRRSlotW = 52.0;
+static const NSInteger kRRMaxSlotPool = 9;
 
 // Meter geometry (relative to meterBezelView, 72x12pt): 4pt side padding, 3pt top/bottom padding
 static const CGFloat kRRMeterBezelW = 72.0;
@@ -20,27 +34,122 @@ static const CGFloat kRRMeterGap = 3.0;
 static const CGFloat kRRMeterBarW = 10.4; // (72 - 8 - 4*3) / 5
 static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
 
-@interface RRNowPlayingViewController () <UIActionSheetDelegate, UIGestureRecognizerDelegate> {
+#pragma mark - Reusable Dial Slot View
+
+@interface RRDialSlotView : UIView {
+    UIImageView *_scaleView;
+    UILabel *_freqLabel;
+    UILabel *_locLabel;
+    UILabel *_nameLabel;
+}
+@property (nonatomic, assign) NSInteger slotIndex;
+- (void)setScaleTileImage:(UIImage *)tile;
+- (void)configureWithStation:(RRStation *)station index:(NSInteger)idx highlighted:(BOOL)hi;
+@end
+
+@implementation RRDialSlotView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.backgroundColor = [UIColor clearColor];
+        _scaleView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, kRRSlotW, kRRDialWinH)];
+        _scaleView.contentMode = UIViewContentModeScaleToFill;
+        [self addSubview:_scaleView];
+
+        _freqLabel = [[UILabel alloc] initWithFrame:CGRectMake(2, 6, kRRSlotW - 4, 14)];
+        _freqLabel.backgroundColor = [UIColor clearColor];
+        _freqLabel.font = [RRTheme monoFontOfSize:10.0 bold:YES];
+        _freqLabel.textAlignment = NSTextAlignmentCenter;
+        [self addSubview:_freqLabel];
+
+        _locLabel = [[UILabel alloc] initWithFrame:CGRectMake(2, 22, kRRSlotW - 4, 13)];
+        _locLabel.backgroundColor = [UIColor clearColor];
+        _locLabel.font = [UIFont systemFontOfSize:8.5];
+        _locLabel.textAlignment = NSTextAlignmentCenter;
+        [self addSubview:_locLabel];
+
+        _nameLabel = [[UILabel alloc] initWithFrame:CGRectMake(2, 36, kRRSlotW - 4, 24)];
+        _nameLabel.backgroundColor = [UIColor clearColor];
+        _nameLabel.font = [UIFont boldSystemFontOfSize:9.0];
+        _nameLabel.textAlignment = NSTextAlignmentCenter;
+        _nameLabel.numberOfLines = 2;
+        _nameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        [self addSubview:_nameLabel];
+    }
+    return self;
+}
+
+- (void)setScaleTileImage:(UIImage *)tile {
+    _scaleView.image = tile;
+}
+
+- (void)configureWithStation:(RRStation *)station index:(NSInteger)idx highlighted:(BOOL)hi {
+    self.slotIndex = idx;
+    CGFloat freq = 88.1f + fmodf((CGFloat)idx * 0.4f, 19.8f);
+    _freqLabel.text = [NSString stringWithFormat:@"%.1f", freq];
+    NSString *loc = ([station.province length] > 0) ? station.province
+                  : (([station.countryCode length] > 0) ? station.countryCode : @"FM");
+    _locLabel.text = loc;
+    NSString *shortName = station.name ?: @"电台";
+    if ([shortName length] > 8) shortName = [shortName substringToIndex:8];
+    _nameLabel.text = shortName;
+
+    if (hi) {
+        _freqLabel.textColor = [UIColor colorWithRed:1.0 green:0.86 blue:0.46 alpha:1.0];
+        _locLabel.textColor = [UIColor colorWithRed:1.0 green:0.74 blue:0.34 alpha:0.96];
+        _nameLabel.textColor = [UIColor whiteColor];
+    } else {
+        _freqLabel.textColor = [UIColor colorWithRed:0.84 green:0.68 blue:0.40 alpha:0.78];
+        _locLabel.textColor = [UIColor colorWithRed:0.74 green:0.60 blue:0.38 alpha:0.68];
+        _nameLabel.textColor = [UIColor colorWithRed:0.88 green:0.82 blue:0.70 alpha:0.75];
+    }
+}
+
+@end
+
+#pragma mark - RRNowPlayingViewController
+
+@interface RRNowPlayingViewController () <UIActionSheetDelegate, UIGestureRecognizerDelegate, UIScrollViewDelegate> {
     UIImageView *_backdropView;
 
-    UIView *_cabinetContainerView;   // (24,12,272,160)
+    UIView *_cabinetContainerView;   // (14,10,292,168)
     UIView *_frontRadioView;
     UIView *_backCoverCardView;
 
     // Front face
     UIImageView *_frontCabinetView;
-    UIImageView *_dialGlowView;
-    UIView *_dialHitArea;
-    UIImageView *_needleView;
+    UIButton *_bandPillBtn;          // top-left queue/band switcher
+    UIImageView *_rxLedView;
     UIView *_meterBezelView;
     NSMutableArray *_signalBars;
-    UIImageView *_rxLedView;
+
+    UIView *_dialWindowView;         // (10,34,272,106)
+    UIView *_dialWarmOverlay;        // soft amber warm-up veil
+    UIScrollView *_dialScrollView;   // horizontal inertial wheel
+    UIImageView *_needleView;        // strictly in lower scale zone (y=68..104 in window)
+    UIImage *_scaleTileImage;
+    NSMutableDictionary *_visibleSlots;
+    NSMutableArray *_slotPool;
+    NSArray *_boundPlaylist;
+    NSInteger _centeredSlotIdx;
+    NSInteger _lastTickSlotIdx;
+    CFAbsoluteTime _lastTickAt;
+    BOOL _syncingScroll;
+    BOOL _userDraggingDial;
+    NSInteger _dialMidDragSwitchCount;
+    NSInteger _dialLockSwitchCount;
+    SystemSoundID _tickSoundID;
+    BOOL _tickSoundLoaded;
+
+    UIButton *_coverBadgeBtn;        // bottom-left 封面 flip hint
+    UIImageView *_coverDotView;
     UIButton *_fullscreenButton;
     UIImageView *_fullscreenIconView;
     UITapGestureRecognizer *_cabinetTapGR;
     BOOL _landscapeSuspended;
 
-    // Back face
+    // Back face (292x168)
     UIImageView *_backPlateView;
     UIView *_backCoverFrameView;
     UIImageView *_backCoverImageView;
@@ -91,6 +200,10 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     BOOL _showsPauseIcon;
     BOOL _showingBack;
     BOOL _flipping;
+    NSInteger _activeActionSheetKind; // 0=sleep timer, 1=band quick switch
+    RRLandscapeRateState _rateState;
+    NSString *_rateStationKey;
+    BOOL _marqueeActive;
 }
 @end
 
@@ -104,6 +217,14 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
 - (NSString *)loadingStageText { return [RRAudioEngine sharedEngine].loadingStageText; }
 - (BOOL)isLoadingSpinnerVisible { return (_playSpinner != nil && !_playSpinner.hidden && [_playSpinner isAnimating]); }
 - (BOOL)isDisplayLinkPaused { return (_displayLink == nil) ? YES : _displayLink.paused; }
+- (NSInteger)dialMidDragSwitchCount { return _dialMidDragSwitchCount; }
+- (NSInteger)dialLockSwitchCount { return _dialLockSwitchCount; }
+- (BOOL)isCabinetImageLoaded { return (_frontCabinetView != nil && _frontCabinetView.image != nil); }
+- (CGRect)cabinetFrame { return _cabinetContainerView ? _cabinetContainerView.frame : CGRectZero; }
+- (CGRect)backCardFrame { return _backCoverCardView ? _backCoverCardView.frame : CGRectZero; }
+- (CGRect)dialNeedleFrameInWindow { return _needleView ? _needleView.frame : CGRectZero; }
+- (CGRect)dialTextZoneInWindow { return CGRectMake(0, 0, kRRDialWinW, 60.0); }
+- (UIScrollView *)dialScrollView { return _dialScrollView; }
 
 - (NSString *)artworkSourceLabel {
     NSInteger src = [RRAudioEngine sharedEngine].artworkSource;
@@ -120,7 +241,13 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
 
 - (instancetype)init {
     self = [super init];
-    if (self) self.title = @"正在播放";
+    if (self) {
+        self.title = @"正在播放";
+        _visibleSlots = [NSMutableDictionary dictionary];
+        _slotPool = [NSMutableArray array];
+        _centeredSlotIdx = -1;
+        _lastTickSlotIdx = -1;
+    }
     return self;
 }
 
@@ -166,6 +293,7 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     _backdropView.image = [RRTheme nowPlayingBackdropImage];
     [self.view addSubview:_backdropView];
 
+    [self loadTickSound];
     [self buildFlipCabinet];
     [self buildStatusAndTrack];
     [self buildControlDeck];
@@ -178,50 +306,74 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     [nc addObserver:self selector:@selector(refreshUI) name:RRAudioEngineArtworkDidChangeNotification object:nil];
     [nc addObserver:self selector:@selector(refreshUI) name:RRAudioEngineSleepTimerDidChangeNotification object:nil];
     [nc addObserver:self selector:@selector(refreshUI) name:RRStationStoreDidChangeNotification object:nil];
+    [nc addObserver:self selector:@selector(purgeForImmersiveLandscape) name:RRDidEnterImmersiveLandscapeNotification object:nil];
     [nc addObserver:self selector:@selector(onAppResignActive) name:UIApplicationWillResignActiveNotification object:nil];
     [nc addObserver:self selector:@selector(onAppBecomeActive) name:UIApplicationDidBecomeActiveNotification object:nil];
 
     [self refreshUI];
 }
 
-#pragma mark - Flip Cabinet
+- (void)loadTickSound {
+    if (_tickSoundLoaded) return;
+    NSURL *url = [[NSBundle mainBundle] URLForResource:@"tick" withExtension:@"wav"];
+    if (url) {
+        AudioServicesCreateSystemSoundID((__bridge CFURLRef)url, &_tickSoundID);
+        _tickSoundLoaded = YES;
+    }
+}
+
+- (void)playThrottledTick {
+    if (!_tickSoundLoaded) return;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now - _lastTickAt < 0.05) return; // >= 50ms throttle
+    _lastTickAt = now;
+    AudioServicesPlaySystemSound(_tickSoundID);
+}
+
+#pragma mark - Flip Cabinet (292x168 Walnut Dial Wheel)
 
 - (void)buildFlipCabinet {
-    _cabinetContainerView = [[UIView alloc] initWithFrame:CGRectMake(24, 12, 272, 160)];
+    _cabinetContainerView = [[UIView alloc] initWithFrame:CGRectMake(kRRCabX, kRRCabY, kRRCabW, kRRCabH)];
     _cabinetContainerView.tag = 780;
     _cabinetContainerView.backgroundColor = [UIColor clearColor];
     [self.view addSubview:_cabinetContainerView];
 
     // ---------- FRONT FACE ----------
-    _frontRadioView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 272, 160)];
+    _frontRadioView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kRRCabW, kRRCabH)];
     _frontRadioView.tag = 785;
     _frontRadioView.backgroundColor = [UIColor clearColor];
     [_cabinetContainerView addSubview:_frontRadioView];
 
-    _frontCabinetView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 272, 160)];
-    _frontCabinetView.image = [RRTheme vintageRadioCabinetOfSize:CGSizeMake(272, 160)];
+    _frontCabinetView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, kRRCabW, kRRCabH)];
+    _frontCabinetView.image = [RRTheme dialWheelCabinetOfSize:CGSizeMake(kRRCabW, kRRCabH)];
     [_frontRadioView addSubview:_frontCabinetView];
 
-    CGRect dialRect = CGRectMake(14, 12, 244, 54);
-    _dialGlowView = [[UIImageView alloc] initWithFrame:dialRect];
-    _dialGlowView.image = [RRTheme dialWarmGlowOverlayOfSize:dialRect.size];
-    _dialGlowView.backgroundColor = [UIColor clearColor];
-    _dialGlowView.alpha = 0.28;
-    [_frontRadioView addSubview:_dialGlowView];
+    // Top-left band/queue quick-switch pill (y=8..30 slot)
+    _bandPillBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    _bandPillBtn.frame = CGRectMake(14, 10, 152, 18);
+    [_bandPillBtn setBackgroundImage:[RRTheme mapPillImageSelected:NO size:CGSizeMake(152, 18)] forState:UIControlStateNormal];
+    _bandPillBtn.titleLabel.font = [UIFont boldSystemFontOfSize:9.5];
+    [_bandPillBtn setTitleColor:[UIColor colorWithRed:0.98 green:0.84 blue:0.46 alpha:1.0] forState:UIControlStateNormal];
+    [_bandPillBtn setTitle:@"精选电台 ▾" forState:UIControlStateNormal];
+    _bandPillBtn.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [_bandPillBtn addTarget:self action:@selector(onBandPillTap) forControlEvents:UIControlEventTouchUpInside];
+    [_frontRadioView addSubview:_bandPillBtn];
 
-    _needleView = [[UIImageView alloc] initWithFrame:CGRectMake(21, dialRect.origin.y + 22, 14, 30)];
-    _needleView.tag = 771;
-    _needleView.image = [RRTheme tuningNeedleImageOfHeight:30.0];
-    _needleView.backgroundColor = [UIColor clearColor];
-    [_frontRadioView addSubview:_needleView];
+    // RX data-flow pulse LED inside top slot (next to baked RX label)
+    _rxLedView = [[UIImageView alloc] initWithFrame:CGRectMake(kRRCabW - 102, 13.5, 11, 11)];
+    _rxLedView.tag = 779;
+    _rxLedView.image = [RRTheme rxPulseLedImage];
+    _rxLedView.backgroundColor = [UIColor clearColor];
+    _rxLedView.hidden = YES;
+    [_frontRadioView addSubview:_rxLedView];
 
-    // Recessed meter bezel at dial lower-right (182,50,72,12), clipsToBounds = YES
-    _meterBezelView = [[UIView alloc] initWithFrame:CGRectMake(182, 50, kRRMeterBezelW, kRRMeterBezelH)];
+    // Strictly recessed 5-bar meter bezel in top slot right edge
+    _meterBezelView = [[UIView alloc] initWithFrame:CGRectMake(kRRCabW - 86, 13, kRRMeterBezelW, kRRMeterBezelH)];
     _meterBezelView.tag = 796;
-    _meterBezelView.backgroundColor = [UIColor colorWithRed:0.22 green:0.13 blue:0.045 alpha:0.86];
+    _meterBezelView.backgroundColor = [UIColor colorWithRed:0.18 green:0.10 blue:0.03 alpha:0.90];
     _meterBezelView.layer.cornerRadius = 2.5;
     _meterBezelView.layer.borderWidth = 0.8;
-    _meterBezelView.layer.borderColor = [UIColor colorWithRed:0.48 green:0.33 blue:0.14 alpha:0.65].CGColor;
+    _meterBezelView.layer.borderColor = [UIColor colorWithRed:0.54 green:0.38 blue:0.16 alpha:0.70].CGColor;
     _meterBezelView.clipsToBounds = YES;
     [_frontRadioView addSubview:_meterBezelView];
 
@@ -237,24 +389,60 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
         [_signalBars addObject:bar];
     }
 
-    _dialHitArea = [[UIView alloc] initWithFrame:dialRect];
-    _dialHitArea.tag = 770;
-    _dialHitArea.backgroundColor = [UIColor clearColor];
-    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onDialPan:)];
-    [_dialHitArea addGestureRecognizer:pan];
-    [_frontRadioView addSubview:_dialHitArea];
+    // Core horizontal inertial dial wheel glass window (10,34,272,106)
+    _dialWindowView = [[UIView alloc] initWithFrame:CGRectMake(kRRDialWinX, kRRDialWinY, kRRDialWinW, kRRDialWinH)];
+    _dialWindowView.tag = 770;
+    _dialWindowView.backgroundColor = [UIColor clearColor];
+    _dialWindowView.clipsToBounds = YES;
+    [_frontRadioView addSubview:_dialWindowView];
 
-    // RX data-flow pulse LED overlay (socket + RX label are pre-baked in cabinet bitmap)
-    _rxLedView = [[UIImageView alloc] initWithFrame:CGRectMake(180, 140, 12, 12)];
-    _rxLedView.tag = 779;
-    _rxLedView.image = [RRTheme rxPulseLedImage];
-    _rxLedView.backgroundColor = [UIColor clearColor];
-    _rxLedView.hidden = YES;
-    [_frontRadioView addSubview:_rxLedView];
+    _dialWarmOverlay = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kRRDialWinW, kRRDialWinH)];
+    _dialWarmOverlay.backgroundColor = [UIColor colorWithRed:0.98 green:0.72 blue:0.24 alpha:0.14];
+    _dialWarmOverlay.alpha = 0.25;
+    _dialWarmOverlay.userInteractionEnabled = NO;
+    [_dialWindowView addSubview:_dialWarmOverlay];
+
+    _scaleTileImage = [RRTheme dialScaleTileOfSize:CGSizeMake(kRRSlotW, kRRDialWinH)];
+
+    _dialScrollView = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, kRRDialWinW, kRRDialWinH)];
+    _dialScrollView.delegate = self;
+    _dialScrollView.showsHorizontalScrollIndicator = NO;
+    _dialScrollView.decelerationRate = UIScrollViewDecelerationRateFast;
+    _dialScrollView.backgroundColor = [UIColor clearColor];
+    CGFloat inset = (kRRDialWinW - kRRSlotW) * 0.5; // 110pt so first/last slot centers under needle
+    _dialScrollView.contentInset = UIEdgeInsetsMake(0, inset, 0, inset);
+    [_dialWindowView addSubview:_dialScrollView];
+
+    // Fixed orange-red glowing tuning needle strictly in lower scale zone (y=68..104 -> NEVER overlaps text!)
+    _needleView = [[UIImageView alloc] initWithFrame:CGRectMake(floorf((kRRDialWinW - 12.0) * 0.5), 68.0, 12.0, 36.0)];
+    _needleView.tag = 771;
+    _needleView.image = [RRTheme dialWheelNeedleImageOfHeight:36.0];
+    _needleView.userInteractionEnabled = NO;
+    [_dialWindowView addSubview:_needleView];
+
+    // Bottom-left 封面 tap badge with mini live artwork dot
+    _coverBadgeBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    _coverBadgeBtn.frame = CGRectMake(14, 144, 58, 18);
+    [_coverBadgeBtn setBackgroundImage:[RRTheme mapPillImageSelected:NO size:CGSizeMake(58, 18)] forState:UIControlStateNormal];
+    [_coverBadgeBtn addTarget:self action:@selector(onFlipBadgeTap) forControlEvents:UIControlEventTouchUpInside];
+    _coverDotView = [[UIImageView alloc] initWithFrame:CGRectMake(5, 3, 12, 12)];
+    _coverDotView.layer.cornerRadius = 2.0;
+    _coverDotView.clipsToBounds = YES;
+    _coverDotView.image = [RRTheme retroVinylArtworkOfSize:12.0];
+    _coverDotView.userInteractionEnabled = NO;
+    [_coverBadgeBtn addSubview:_coverDotView];
+    UILabel *coverTxt = [[UILabel alloc] initWithFrame:CGRectMake(20, 1, 34, 16)];
+    coverTxt.backgroundColor = [UIColor clearColor];
+    coverTxt.font = [UIFont boldSystemFontOfSize:9.5];
+    coverTxt.textColor = [UIColor colorWithRed:0.96 green:0.86 blue:0.64 alpha:1.0];
+    coverTxt.text = @"封面";
+    coverTxt.userInteractionEnabled = NO;
+    [_coverBadgeBtn addSubview:coverTxt];
+    [_frontRadioView addSubview:_coverBadgeBtn];
 
     // Bottom-right fullscreen expand icon: 20x20pt glyph inside a 36x36pt hit zone.
     _fullscreenButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    _fullscreenButton.frame = CGRectMake(232, 120, 36, 36);
+    _fullscreenButton.frame = CGRectMake(kRRCabW - 40, kRRCabH - 36, 36, 36);
     _fullscreenButton.tag = 786;
     _fullscreenButton.backgroundColor = [UIColor clearColor];
     _fullscreenButton.showsTouchWhenHighlighted = NO;
@@ -268,34 +456,34 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     [_fullscreenButton addSubview:_fullscreenIconView];
     [_frontRadioView addSubview:_fullscreenButton];
 
-    // ---------- BACK FACE ----------
-    _backCoverCardView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 272, 160)];
+    // ---------- BACK FACE (292x168) ----------
+    _backCoverCardView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kRRCabW, kRRCabH)];
     _backCoverCardView.tag = 790;
     _backCoverCardView.backgroundColor = [UIColor clearColor];
     _backCoverCardView.hidden = YES;
     [_cabinetContainerView addSubview:_backCoverCardView];
 
-    _backPlateView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 272, 160)];
-    _backPlateView.image = [RRTheme vintageRadioBackplateOfSize:CGSizeMake(272, 160)];
+    _backPlateView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, kRRCabW, kRRCabH)];
+    _backPlateView.image = [RRTheme vintageRadioBackplateOfSize:CGSizeMake(kRRCabW, kRRCabH)];
     [_backCoverCardView addSubview:_backPlateView];
 
-    _backCoverFrameView = [[UIView alloc] initWithFrame:CGRectMake(14, 18, 124, 124)];
+    _backCoverFrameView = [[UIView alloc] initWithFrame:CGRectMake(14, 18, 132, 132)];
     _backCoverFrameView.tag = 791;
     _backCoverFrameView.backgroundColor = [UIColor colorWithWhite:0.05 alpha:0.85];
     [_backCoverCardView addSubview:_backCoverFrameView];
 
-    _backCoverImageView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 124, 124)];
+    _backCoverImageView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 132, 132)];
     _backCoverImageView.backgroundColor = [UIColor clearColor];
     _backCoverImageView.contentMode = UIViewContentModeScaleToFill;
-    _backCoverImageView.image = [RRTheme retroVinylArtworkOfSize:124.0];
+    _backCoverImageView.image = [RRTheme retroVinylArtworkOfSize:132.0];
     [_backCoverFrameView addSubview:_backCoverImageView];
 
-    _coverGlassView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 124, 124)];
-    _coverGlassView.image = [RRTheme coverGlassOverlayOfSize:124.0];
+    _coverGlassView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 132, 132)];
+    _coverGlassView.image = [RRTheme coverGlassOverlayOfSize:132.0];
     _coverGlassView.backgroundColor = [UIColor clearColor];
     [_backCoverFrameView addSubview:_coverGlassView];
 
-    _coverSourceLabel = [[UILabel alloc] initWithFrame:CGRectMake(148, 20, 110, 14)];
+    _coverSourceLabel = [[UILabel alloc] initWithFrame:CGRectMake(158, 22, 120, 14)];
     _coverSourceLabel.tag = 792;
     _coverSourceLabel.backgroundColor = [UIColor clearColor];
     _coverSourceLabel.font = [UIFont boldSystemFontOfSize:10.0];
@@ -303,7 +491,7 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     _coverSourceLabel.text = @"RETRO VINYL";
     [_backCoverCardView addSubview:_coverSourceLabel];
 
-    _coverTitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(148, 38, 110, 38)];
+    _coverTitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(158, 40, 120, 40)];
     _coverTitleLabel.tag = 793;
     _coverTitleLabel.backgroundColor = [UIColor clearColor];
     _coverTitleLabel.font = [UIFont boldSystemFontOfSize:14.0];
@@ -312,7 +500,7 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     _coverTitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [_backCoverCardView addSubview:_coverTitleLabel];
 
-    _coverSubtitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(148, 80, 110, 36)];
+    _coverSubtitleLabel = [[UILabel alloc] initWithFrame:CGRectMake(158, 84, 120, 38)];
     _coverSubtitleLabel.tag = 794;
     _coverSubtitleLabel.backgroundColor = [UIColor clearColor];
     _coverSubtitleLabel.font = [UIFont systemFontOfSize:11.0];
@@ -321,12 +509,12 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     _coverSubtitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [_backCoverCardView addSubview:_coverSubtitleLabel];
 
-    _coverHintLabel = [[UILabel alloc] initWithFrame:CGRectMake(148, 128, 110, 14)];
+    _coverHintLabel = [[UILabel alloc] initWithFrame:CGRectMake(158, 134, 120, 14)];
     _coverHintLabel.tag = 795;
     _coverHintLabel.backgroundColor = [UIColor clearColor];
     _coverHintLabel.font = [UIFont systemFontOfSize:10.0];
     _coverHintLabel.textColor = [UIColor colorWithRed:0.80 green:0.58 blue:0.22 alpha:0.95];
-    _coverHintLabel.text = @"轻点翻回调谐盘";
+    _coverHintLabel.text = @"轻点翻回调谐滚轮";
     [_backCoverCardView addSubview:_coverHintLabel];
 
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onCabinetTap:)];
@@ -335,6 +523,204 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     tap.delegate = self;
     _cabinetTapGR = tap;
     [_cabinetContainerView addGestureRecognizer:tap];
+}
+
+#pragma mark - Dial Wheel Reuse Pool & Zero-Mid-Drag Switching
+
+- (RRDialSlotView *)dequeueSlot {
+    RRDialSlotView *slot = nil;
+    if ([_slotPool count] > 0) {
+        slot = [_slotPool lastObject];
+        [_slotPool removeLastObject];
+    } else {
+        slot = [[RRDialSlotView alloc] initWithFrame:CGRectMake(0, 0, kRRSlotW, kRRDialWinH)];
+    }
+    if (!_scaleTileImage) {
+        _scaleTileImage = [RRTheme dialScaleTileOfSize:CGSizeMake(kRRSlotW, kRRDialWinH)];
+    }
+    [slot setScaleTileImage:_scaleTileImage];
+    return slot;
+}
+
+- (NSInteger)nearestSlotIndexForOffsetX:(CGFloat)offsetX {
+    if ([_boundPlaylist count] == 0) return 0;
+    CGFloat centerX = offsetX + kRRDialWinW * 0.5;
+    NSInteger idx = (NSInteger)lround((centerX - kRRSlotW * 0.5) / kRRSlotW);
+    return MAX(0, MIN((NSInteger)[_boundPlaylist count] - 1, idx));
+}
+
+- (CGFloat)offsetXForSlotIndex:(NSInteger)idx {
+    return (CGFloat)idx * kRRSlotW - _dialScrollView.contentInset.left;
+}
+
+- (void)layoutVisibleDialSlots {
+    NSUInteger count = [_boundPlaylist count];
+    if (count == 0) return;
+    NSInteger centerIdx = [self nearestSlotIndexForOffsetX:_dialScrollView.contentOffset.x];
+    NSInteger minIdx = MAX(0, centerIdx - 3);
+    NSInteger maxIdx = MIN((NSInteger)count - 1, centerIdx + 3);
+
+    NSMutableArray *toRemove = [NSMutableArray array];
+    for (NSNumber *k in _visibleSlots) {
+        NSInteger idx = [k integerValue];
+        if (idx < minIdx || idx > maxIdx) [toRemove addObject:k];
+    }
+    for (NSNumber *k in toRemove) {
+        RRDialSlotView *slot = _visibleSlots[k];
+        [slot removeFromSuperview];
+        [_visibleSlots removeObjectForKey:k];
+        if ([_slotPool count] < kRRMaxSlotPool) [_slotPool addObject:slot];
+    }
+
+    for (NSInteger idx = minIdx; idx <= maxIdx; idx++) {
+        RRDialSlotView *slot = _visibleSlots[@(idx)];
+        if (!slot) {
+            slot = [self dequeueSlot];
+            [_dialScrollView addSubview:slot];
+            _visibleSlots[@(idx)] = slot;
+        }
+        slot.frame = CGRectMake((CGFloat)idx * kRRSlotW, 0, kRRSlotW, kRRDialWinH);
+        [slot configureWithStation:_boundPlaylist[(NSUInteger)idx] index:idx highlighted:(idx == centerIdx)];
+    }
+
+    if (centerIdx != _centeredSlotIdx) {
+        _centeredSlotIdx = centerIdx;
+        if (_userDraggingDial && centerIdx != _lastTickSlotIdx) {
+            _lastTickSlotIdx = centerIdx;
+            [self playThrottledTick];
+        }
+    }
+}
+
+- (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {
+    (void)scrollView;
+    _userDraggingDial = YES;
+}
+
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    (void)scrollView;
+    // STRICT zero-jank rule: NEVER call AVPlayer / playStation: inside scrollViewDidScroll!
+    [self layoutVisibleDialSlots];
+}
+
+- (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
+    (void)scrollView;
+    if (!decelerate) {
+        [self snapAndLockDialSelection];
+    }
+}
+
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView {
+    (void)scrollView;
+    [self snapAndLockDialSelection];
+}
+
+- (void)snapAndLockDialSelection {
+    _userDraggingDial = NO;
+    if ([_boundPlaylist count] == 0) return;
+    NSInteger idx = [self nearestSlotIndexForOffsetX:_dialScrollView.contentOffset.x];
+    CGFloat targetX = [self offsetXForSlotIndex:idx];
+    _syncingScroll = YES;
+    [_dialScrollView setContentOffset:CGPointMake(targetX, 0) animated:YES];
+    _syncingScroll = NO;
+    [self layoutVisibleDialSlots];
+
+    RRStation *want = _boundPlaylist[(NSUInteger)idx];
+    RRAudioEngine *e = [RRAudioEngine sharedEngine];
+    if (!e.currentStation || ![[e.currentStation normalizedURLKey] isEqualToString:[want normalizedURLKey]]) {
+        _dialLockSwitchCount++;
+        [e playStation:want inPlaylist:_boundPlaylist];
+    }
+}
+
+- (void)resetDialCounters {
+    _dialMidDragSwitchCount = 0;
+    _dialLockSwitchCount = 0;
+}
+
+- (void)simulateDialScrollBySlots:(NSInteger)slotDelta lockOnEnd:(BOOL)lock {
+    if ([_boundPlaylist count] < 2) return;
+    NSInteger startIdx = [self nearestSlotIndexForOffsetX:_dialScrollView.contentOffset.x];
+    NSInteger targetIdx = MAX(0, MIN((NSInteger)[_boundPlaylist count] - 1, startIdx + slotDelta));
+    NSInteger beforeSwitches = _dialLockSwitchCount;
+    _userDraggingDial = YES;
+    NSInteger steps = (slotDelta >= 0) ? slotDelta : -slotDelta;
+    CGFloat startX = [self offsetXForSlotIndex:startIdx];
+    CGFloat endX = [self offsetXForSlotIndex:targetIdx];
+    for (NSInteger i = 1; i <= steps; i++) {
+        CGFloat t = (steps > 0) ? ((CGFloat)i / (CGFloat)steps) : 1.0;
+        CGFloat x = startX + (endX - startX) * t;
+        [_dialScrollView setContentOffset:CGPointMake(x, 0) animated:NO];
+        [self layoutVisibleDialSlots];
+    }
+    _dialMidDragSwitchCount += (_dialLockSwitchCount - beforeSwitches);
+    if (lock) {
+        [self snapAndLockDialSelection];
+    } else {
+        _userDraggingDial = NO;
+    }
+}
+
+- (void)syncNeedleToStation {
+    NSArray *list = [RRAudioEngine sharedEngine].activeTuningPlaylist;
+    BOOL listChanged = ([list count] != [_boundPlaylist count]);
+    if (!listChanged && [list count] > 0) {
+        NSString *k0 = [((RRStation *)list[0]) normalizedURLKey];
+        NSString *b0 = [((RRStation *)_boundPlaylist[0]) normalizedURLKey];
+        if (![k0 isEqualToString:b0]) listChanged = YES;
+    }
+    if (listChanged) {
+        _boundPlaylist = [list copy];
+        for (NSNumber *k in _visibleSlots) {
+            UIView *v = _visibleSlots[k];
+            [v removeFromSuperview];
+        }
+        [_visibleSlots removeAllObjects];
+        CGFloat cw = ([_boundPlaylist count] > 0) ? ((CGFloat)[_boundPlaylist count] * kRRSlotW) : kRRSlotW;
+        _dialScrollView.contentSize = CGSizeMake(cw, kRRDialWinH);
+    }
+
+    RRStation *st = [RRAudioEngine sharedEngine].currentStation;
+    if (!_userDraggingDial && [_boundPlaylist count] > 0 && st) {
+        NSString *key = [st normalizedURLKey];
+        for (NSUInteger i = 0; i < [_boundPlaylist count]; i++) {
+            if ([[((RRStation *)_boundPlaylist[i]) normalizedURLKey] isEqualToString:key]) {
+                CGFloat ox = [self offsetXForSlotIndex:(NSInteger)i];
+                if (fabsf(_dialScrollView.contentOffset.x - ox) > 1.0) {
+                    _syncingScroll = YES;
+                    [_dialScrollView setContentOffset:CGPointMake(ox, 0) animated:NO];
+                    _syncingScroll = NO;
+                }
+                break;
+            }
+        }
+    }
+    [self layoutVisibleDialSlots];
+
+    // Update top-left band/queue pill title
+    NSString *pt = [RRAudioEngine sharedEngine].playlistTitle;
+    if ([pt length] == 0) pt = @"精选电台";
+    if ([pt rangeOfString:@"台"].location == NSNotFound) {
+        [_bandPillBtn setTitle:[NSString stringWithFormat:@"%@ · %lu台 ▾", pt, (unsigned long)[_boundPlaylist count]] forState:UIControlStateNormal];
+    } else {
+        [_bandPillBtn setTitle:[NSString stringWithFormat:@"%@ ▾", pt] forState:UIControlStateNormal];
+    }
+}
+
+#pragma mark - Cabinet Gestures & Transitions
+
+- (void)onBandPillTap {
+    _activeActionSheetKind = 1;
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"快速切换调谐队列"
+                                                       delegate:self
+                                              cancelButtonTitle:@"取消"
+                                         destructiveButtonTitle:nil
+                                              otherButtonTitles:@"精选电台", @"国家总台", @"华语音乐", @"全球精选", @"我的收藏", nil];
+    [sheet showInView:self.view];
+}
+
+- (void)onFlipBadgeTap {
+    if (!_flipping) [self flipCoverCardAnimated:YES];
 }
 
 - (void)onCabinetTap:(UITapGestureRecognizer *)gr {
@@ -353,17 +739,19 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
         [self flipCoverCardAnimated:YES];
         return;
     }
-    // The bottom-right 36x36 corner is reserved for the fullscreen expand button;
-    // every other non-dial area keeps the original 3D flip-to-cover gesture.
     if (_fullscreenButton && CGRectContainsPoint(_fullscreenButton.frame, pointInFrontView)) return;
-    if (CGRectContainsPoint(_dialHitArea.frame, pointInFrontView)) return;
+    if (_bandPillBtn && CGRectContainsPoint(_bandPillBtn.frame, pointInFrontView)) return;
+    if (_dialWindowView && CGRectContainsPoint(_dialWindowView.frame, pointInFrontView)) return;
     [self flipCoverCardAnimated:YES];
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
-    if (gestureRecognizer == _cabinetTapGR && !_showingBack && _fullscreenButton) {
+    if (gestureRecognizer == _cabinetTapGR && !_showingBack) {
         CGPoint p = [touch locationInView:_frontRadioView];
-        if (CGRectContainsPoint(_fullscreenButton.frame, p)) return NO;
+        if (_fullscreenButton && CGRectContainsPoint(_fullscreenButton.frame, p)) return NO;
+        if (_bandPillBtn && CGRectContainsPoint(_bandPillBtn.frame, p)) return NO;
+        if (_coverBadgeBtn && CGRectContainsPoint(_coverBadgeBtn.frame, p)) return NO;
+        if (_dialWindowView && CGRectContainsPoint(_dialWindowView.frame, p)) return NO;
     }
     return YES;
 }
@@ -398,7 +786,7 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
         _backCoverCardView.hidden = !toBack;
         _showingBack = toBack;
         if (toBack) {
-            _displayLink.paused = YES;
+            if (_displayLink) _displayLink.paused = YES;
             [self refreshCoverBackContent];
         } else {
             [self updateDisplayLinkState];
@@ -406,7 +794,7 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
         return;
     }
     _flipping = YES;
-    if (toBack && _displayLink) _displayLink.paused = YES; // no background spinning while flipped
+    if (toBack && _displayLink) _displayLink.paused = YES;
     UIViewAnimationOptions opt = toBack ? UIViewAnimationOptionTransitionFlipFromLeft
                                         : UIViewAnimationOptionTransitionFlipFromRight;
     [UIView transitionWithView:_cabinetContainerView
@@ -423,10 +811,8 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
                         if (toBack) {
                             if (self->_displayLink) self->_displayLink.paused = YES;
                             [self refreshCoverBackContent];
-                            [self updateDisplayLinkState];
-                        } else {
-                            [self updateDisplayLinkState];
                         }
+                        [self updateDisplayLinkState];
                     }];
 }
 
@@ -437,8 +823,9 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     UIImage *art = nil;
     if (src >= 2 && e.albumArtwork) art = e.albumArtwork;
     else if (src >= 1 && e.stationArtwork) art = e.stationArtwork;
-    else art = [RRTheme retroVinylArtworkOfSize:124.0];
+    else art = [RRTheme retroVinylArtworkOfSize:132.0];
     _backCoverImageView.image = art;
+    _coverDotView.image = art;
     _coverSourceLabel.text = [self artworkSourceLabel];
     NSString *title = ([e.currentStreamTitle length] > 0) ? e.currentStreamTitle : (st.name ?: @"RetroRadio");
     _coverTitleLabel.text = title;
@@ -449,15 +836,15 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     }
 }
 
-#pragma mark - Status, Telemetry & Track (y=176..238 budget)
+#pragma mark - Status, Telemetry & Track
 
 - (void)buildStatusAndTrack {
-    _ledView = [[UIImageView alloc] initWithFrame:CGRectMake(60, 180, 10, 10)];
+    _ledView = [[UIImageView alloc] initWithFrame:CGRectMake(60, 184, 10, 10)];
     _ledView.tag = 783;
     _ledView.image = [RRTheme ledImageForState:3];
     [self.view addSubview:_ledView];
 
-    _signalLabel = [[UILabel alloc] initWithFrame:CGRectMake(78, 176, 288, 18)];
+    _signalLabel = [[UILabel alloc] initWithFrame:CGRectMake(78, 180, 288, 18)];
     _signalLabel.tag = 799;
     _signalLabel.backgroundColor = [UIColor clearColor];
     _signalLabel.opaque = NO;
@@ -467,8 +854,7 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     _signalLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [self.view addSubview:_signalLabel];
 
-    // 2.5pt recessed buffer/throughput micro bar (160pt wide, centered)
-    _bufferTrackView = [[UIView alloc] initWithFrame:CGRectMake(80, 196.5, 160, 2.5)];
+    _bufferTrackView = [[UIView alloc] initWithFrame:CGRectMake(80, 200.5, 160, 2.5)];
     _bufferTrackView.tag = 797;
     _bufferTrackView.backgroundColor = [UIColor colorWithRed:0.14 green:0.15 blue:0.18 alpha:0.92];
     _bufferTrackView.layer.cornerRadius = 1.25;
@@ -481,7 +867,8 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     _bufferFillView.backgroundColor = [UIColor colorWithRed:0.22 green:0.86 blue:0.38 alpha:0.95];
     [_bufferTrackView addSubview:_bufferFillView];
 
-    _trackLabel = [[UILabel alloc] initWithFrame:CGRectMake(18, 202, 284, 32)];
+    _trackLabel = [[UILabel alloc] initWithFrame:CGRectMake(18, 206, 284, 32)];
+    _trackLabel.tag = 768;
     _trackLabel.backgroundColor = [UIColor clearColor];
     _trackLabel.opaque = NO;
     _trackLabel.font = [UIFont boldSystemFontOfSize:14.0];
@@ -491,11 +878,13 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     _trackLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [self.view addSubview:_trackLabel];
 
-    _marqueeClip = [[UIView alloc] initWithFrame:CGRectMake(18, 202, 284, 32)];
+    _marqueeClip = [[UIView alloc] initWithFrame:CGRectMake(18, 206, 284, 32)];
+    _marqueeClip.tag = 769;
     _marqueeClip.backgroundColor = [UIColor clearColor];
     _marqueeClip.clipsToBounds = YES;
     _marqueeClip.hidden = YES;
-    _marqueeLabel = [[UILabel alloc] initWithFrame:CGRectMake(284, 0, 284, 32)];
+    _marqueeLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 284, 32)];
+    _marqueeLabel.tag = 767;
     _marqueeLabel.font = [UIFont boldSystemFontOfSize:14.0];
     _marqueeLabel.textColor = [UIColor whiteColor];
     _marqueeLabel.backgroundColor = [UIColor clearColor];
@@ -512,8 +901,8 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     CGFloat clampedW = MIN(sz.width + 2.0, 286.0);
     CGFloat totalW = 10.0 + 6.0 + clampedW;
     CGFloat startX = floorf((320.0 - totalW) * 0.5);
-    _ledView.frame = CGRectMake(startX, 180.0, 10.0, 10.0);
-    _signalLabel.frame = CGRectMake(startX + 16.0, 176.0, clampedW, 18.0);
+    _ledView.frame = CGRectMake(startX, 184.0, 10.0, 10.0);
+    _signalLabel.frame = CGRectMake(startX + 16.0, 180.0, clampedW, 18.0);
 }
 
 - (void)setBufferFillFraction:(CGFloat)frac color:(UIColor *)color {
@@ -525,12 +914,23 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
 - (void)updateTelemetry {
     RRAudioEngine *e = [RRAudioEngine sharedEngine];
     if (![e isLivePlaying]) return;
-    double kbps = [e currentTransferKBps];
+    RRStation *st = e.currentStation;
+    RRStreamRelay *relay = [RRStreamRelay sharedRelay];
+    NSString *key = st ? ([st normalizedURLKey] ?: @"") : @"";
+    if (![_rateStationKey isEqualToString:key]) {
+        RRLandscapeRateStateReset(&_rateState);
+        _rateStationKey = [key copy];
+    }
+    double smoothed = RRLandscapeRateStateStep(&_rateState, CFAbsoluteTimeGetCurrent(),
+                                               relay.totalBytesForwarded, st ? st.bitrate : 0);
+    double kbps = (smoothed > 0.05) ? smoothed : [e currentTransferKBps];
+    if (kbps < 0.1) {
+        kbps = (st && st.bitrate > 0) ? ((double)st.bitrate / 8.0) : 0.1;
+    }
     NSTimeInterval ahead = [e bufferedAheadSeconds];
     NSString *bufStr = (ahead < 0) ? @"流畅" : [NSString stringWithFormat:@"%.1fs", ahead];
-    NSString *icy = ([RRStreamRelay sharedRelay].lastMetaint > 0) ? @" · ICY" : @"";
-    // Restore startup latency readout alongside rate / buffer telemetry
-    double latencyMs = [RRAudioEngine sharedEngine].lastStartLatencyMs;
+    NSString *icy = (relay.lastMetaint > 0) ? @" · ICY" : @"";
+    double latencyMs = e.lastStartLatencyMs;
     NSString *latStr = @"--";
     if (latencyMs >= 1.0) {
         latStr = (latencyMs >= 1000.0) ? [NSString stringWithFormat:@"%.1fs", latencyMs / 1000.0]
@@ -540,16 +940,12 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     [self layoutStatusRowWithText:txt color:[UIColor colorWithRed:0.42 green:0.95 blue:0.55 alpha:1.0] ledState:0];
     UIColor *green = [UIColor colorWithRed:0.22 green:0.86 blue:0.38 alpha:0.95];
     UIColor *amber = [UIColor colorWithRed:0.99 green:0.72 blue:0.20 alpha:0.95];
-    if (ahead < 0) {
-        [self setBufferFillFraction:1.0 color:green];
-    } else if (ahead < 0.5) {
-        [self setBufferFillFraction:0.22 + (ahead / 0.5) * 0.30 color:amber];
-    } else {
-        [self setBufferFillFraction:MIN(1.0, 0.35 + (ahead / 3.0) * 0.65) color:green];
-    }
+    if (ahead < 0) [self setBufferFillFraction:1.0 color:green];
+    else if (ahead < 0.5) [self setBufferFillFraction:0.22 + (ahead / 0.5) * 0.30 color:amber];
+    else [self setBufferFillFraction:MIN(1.0, 0.35 + (ahead / 3.0) * 0.65) color:green];
 }
 
-#pragma mark - Control Deck
+#pragma mark - Control Deck (172 pt)
 
 - (void)buildControlDeck {
     _deckView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 244, 320, 172)];
@@ -627,11 +1023,11 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     [_deckView addSubview:spMax];
 }
 
-#pragma mark - CADisplayLink Visualizer
+#pragma mark - CADisplayLink Visualizer & Mutex Purge
 
 - (void)setupDisplayLink {
     _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(onDisplayTick)];
-    _displayLink.frameInterval = 3; // ~20 FPS on iPhone 4s (iOS 6 API; never preferredFramesPerSecond)
+    _displayLink.frameInterval = 3; // ~20 FPS on iPhone 4s
     [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
     _displayLink.paused = YES;
     _lastPulseCount = [RRStreamRelay sharedRelay].rxPulseCount;
@@ -647,6 +1043,41 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
         [self zeroMeterBars];
         _rxLedView.hidden = YES;
         _rxPulse = 0;
+    }
+}
+
+- (void)purgeForImmersiveLandscape {
+    if (_displayLink) _displayLink.paused = YES;
+    _frontCabinetView.image = nil;
+    _backPlateView.image = nil;
+    _backCoverImageView.image = nil;
+    _coverDotView.image = nil;
+    _scaleTileImage = nil;
+    for (NSNumber *k in _visibleSlots) {
+        [_visibleSlots[k] setScaleTileImage:nil];
+    }
+    for (RRDialSlotView *s in _slotPool) {
+        [s setScaleTileImage:nil];
+    }
+    [RRTheme purgeM2TransientCaches];
+    [[RRLogger sharedLogger] logLine:@"NowPlaying purged dial cabinet, cover & tile caches for landscape"];
+}
+
+- (void)restoreCabinetAssetsIfNeeded {
+    if (!_frontCabinetView.image) {
+        _frontCabinetView.image = [RRTheme dialWheelCabinetOfSize:CGSizeMake(kRRCabW, kRRCabH)];
+    }
+    if (!_backPlateView.image) {
+        _backPlateView.image = [RRTheme vintageRadioBackplateOfSize:CGSizeMake(kRRCabW, kRRCabH)];
+    }
+    if (!_scaleTileImage) {
+        _scaleTileImage = [RRTheme dialScaleTileOfSize:CGSizeMake(kRRSlotW, kRRDialWinH)];
+        for (NSNumber *k in _visibleSlots) {
+            [_visibleSlots[k] setScaleTileImage:_scaleTileImage];
+        }
+    }
+    if (!_needleView.image) {
+        _needleView.image = [RRTheme dialWheelNeedleImageOfHeight:36.0];
     }
 }
 
@@ -683,7 +1114,6 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
 - (void)renderMusicMeter {
     RRAudioEngine *e = [RRAudioEngine sharedEngine];
     CGFloat raw = [e currentAudioEnergy];
-    // Fast attack, slow release envelope
     if (raw > _meterEnergy) _meterEnergy += (raw - _meterEnergy) * 0.55f;
     else _meterEnergy += (raw - _meterEnergy) * 0.12f;
 
@@ -698,7 +1128,6 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
         float target = _meterEnergy * sens[i] * wobble;
         if (target < 0.0f) target = 0.0f;
         if (target > 1.0f) target = 1.0f;
-        // gravity damping: fast rise, slow fall
         if (target > _barLevels[i]) _barLevels[i] += (target - _barLevels[i]) * 0.62f;
         else _barLevels[i] += (target - _barLevels[i]) * 0.085f;
         if (_barLevels[i] < 0.015f) _barLevels[i] = 0.0f;
@@ -712,7 +1141,6 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
 }
 
 - (void)renderLoadingSweep {
-    // Vintage tuner lock-in sweep: amber ping-pong across the 5 LEDs
     double cycle = 1.6;
     double phase = fmod((double)_displayTick / 20.0, cycle) / cycle;
     double pos = ((phase < 0.5) ? (phase * 2.0) : ((1.0 - phase) * 2.0)) * 4.0;
@@ -747,11 +1175,11 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     RRAudioEngine *e = [RRAudioEngine sharedEngine];
     if ([e isLoading]) {
         [self renderLoadingSweep];
-        _dialGlowView.alpha = 0.42 + 0.20 * (0.5 + 0.5 * sinf(_displayTick * 0.16f));
+        _dialWarmOverlay.alpha = 0.42 + 0.20 * (0.5 + 0.5 * sinf(_displayTick * 0.16f));
         _ledView.alpha = 0.45 + 0.55 * (0.5 + 0.5 * sinf(_displayTick * 0.52f));
     } else if ([e isLivePlaying]) {
         [self renderMusicMeter];
-        _dialGlowView.alpha = MIN(1.0, _dialGlowView.alpha + 0.05);
+        _dialWarmOverlay.alpha = MIN(1.0, _dialWarmOverlay.alpha + 0.05);
         _ledView.alpha = 1.0;
     } else {
         [self zeroMeterBars];
@@ -769,14 +1197,18 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     _appActive = ([UIApplication sharedApplication].applicationState == UIApplicationStateActive);
+    [self restoreCabinetAssetsIfNeeded];
+    [self refreshCoverBackContent];
     [self syncNeedleToStation];
     _lastPulseCount = [RRStreamRelay sharedRelay].rxPulseCount;
+    [self ensureTrackMarqueeAnimating];
     [self updateDisplayLinkState];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     if (!_landscapeSuspended) [self updateDisplayLinkState];
+    [self ensureTrackMarqueeAnimating];
     UIApplication *app = [UIApplication sharedApplication];
     if (![RRLandscapeRadioViewController isLandscapeActive] && app.statusBarOrientation != UIInterfaceOrientationPortrait) {
         [app setStatusBarOrientation:UIInterfaceOrientationPortrait animated:NO];
@@ -791,9 +1223,6 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
 
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
-    // Break CADisplayLink -> target retain cycle on every real exit.
-    // When landscape full-screen is on top we set _landscapeSuspended = YES first,
-    // so that single transition keeps the paused link for resume-on-dismiss.
     if (!_landscapeSuspended && _displayLink) {
         [_displayLink invalidate];
         _displayLink = nil;
@@ -802,71 +1231,69 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
 
 - (void)dealloc {
     [[RRLogger sharedLogger] logLine:@"RRNowPlaying dealloc"];
+    if (_tickSoundLoaded) {
+        AudioServicesDisposeSystemSoundID(_tickSoundID);
+        _tickSoundLoaded = NO;
+    }
     [_displayLink invalidate];
     _displayLink = nil;
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
-#pragma mark - Tuner Interaction
+#pragma mark - Track Marquee & Refresh
 
-- (CGFloat)needleOriginXForProgress:(CGFloat)progress {
-    return 21.0 + MAX(0.0, MIN(1.0, progress)) * (258.0 - 28.0);
+- (void)startMarqueeAnimationWithWidth:(CGFloat)labelW {
+    [_marqueeLabel.layer removeAllAnimations];
+    // Animate presentation layer ONLY via transform.translation.x so the model
+    // frame stays inside _marqueeClip (both live UI and renderInContext: stay visible!).
+    _marqueeLabel.frame = CGRectMake(0.0, 0.0, labelW, 32.0);
+    CGFloat travel = labelW - 284.0 + 36.0;
+    if (travel < 24.0) travel = 24.0;
+    CABasicAnimation *scroll = [CABasicAnimation animationWithKeyPath:@"transform.translation.x"];
+    scroll.fromValue = @(0.0);
+    scroll.toValue = @(-travel);
+    scroll.duration = MAX(5.0, (labelW + 284.0) / 34.0);
+    scroll.beginTime = CACurrentMediaTime() + 0.55;
+    scroll.autoreverses = YES;
+    scroll.repeatCount = HUGE_VALF;
+    scroll.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    scroll.removedOnCompletion = NO;
+    [_marqueeLabel.layer addAnimation:scroll forKey:@"RRNowPlayingMarqueeScroll"];
 }
 
-- (void)onDialPan:(UIPanGestureRecognizer *)gesture {
-    CGFloat x = [gesture locationInView:_dialHitArea].x;
-    CGFloat progress = MAX(0.0, MIN(1.0, (x - 14.0) / (244.0 - 28.0)));
-    CGRect nf = _needleView.frame;
-    nf.origin.x = [self needleOriginXForProgress:progress];
-    _needleView.frame = nf;
-    if (gesture.state == UIGestureRecognizerStateBegan) {
-        AudioServicesPlaySystemSound(kSystemSoundID_Vibrate);
-    } else if (gesture.state == UIGestureRecognizerStateEnded) {
-        NSArray *list = [RRStationStore sharedStore].seedStations;
-        if ([list count] > 1) {
-            NSUInteger idx = MIN((NSUInteger)lround(progress * (double)([list count] - 1)), [list count] - 1);
-            [[RRAudioEngine sharedEngine] playStation:list[idx] inPlaylist:list];
-            [self syncNeedleToStation];
-        }
-    }
-}
-
-- (void)syncNeedleToStation {
-    NSArray *list = [RRStationStore sharedStore].seedStations;
-    RRStation *st = [RRAudioEngine sharedEngine].currentStation;
-    if ([list count] < 2 || !st) return;
-    NSString *key = [st normalizedURLKey];
-    for (NSUInteger i = 0; i < [list count]; i++) {
-        if ([[((RRStation *)list[i]) normalizedURLKey] isEqualToString:key]) {
-            CGRect nf = _needleView.frame;
-            nf.origin.x = [self needleOriginXForProgress:((CGFloat)i / (CGFloat)([list count] - 1))];
-            _needleView.frame = nf;
-            return;
+- (void)ensureTrackMarqueeAnimating {
+    if (_marqueeActive && !_marqueeClip.hidden && [_marqueeLabel.text length] > 0) {
+        if (![_marqueeLabel.layer animationForKey:@"RRNowPlayingMarqueeScroll"]) {
+            CGFloat w = [_marqueeLabel.text sizeWithFont:_marqueeLabel.font].width;
+            [self startMarqueeAnimationWithWidth:w + 24.0];
         }
     }
 }
 
 - (void)applyTrackText:(NSString *)text {
-    if ([text isEqualToString:_lastTrackKey]) return;
-    _lastTrackKey = [text copy];
-    CGFloat w = [text sizeWithFont:_trackLabel.font].width;
-    if ([text length] > 18 && w > 260.0) {
+    NSString *safe = (text ?: @"");
+    if ([safe isEqualToString:_lastTrackKey]) {
+        [self ensureTrackMarqueeAnimating];
+        return;
+    }
+    _lastTrackKey = [safe copy];
+    CGFloat w = [safe sizeWithFont:_trackLabel.font].width;
+    if ([safe length] > 18 && w > 268.0) {
+        _marqueeActive = YES;
         _trackLabel.hidden = YES;
         _marqueeClip.hidden = NO;
-        [_marqueeLabel.layer removeAllAnimations];
-        _marqueeLabel.text = text;
-        CGFloat labelW = w + 24.0;
-        _marqueeLabel.frame = CGRectMake(284.0, 0, labelW, 32.0);
-        NSTimeInterval dur = MAX(5.0, (labelW + 284.0) / 32.0);
-        [UIView animateWithDuration:dur delay:0
-                            options:UIViewAnimationOptionCurveLinear | UIViewAnimationOptionRepeat
-                         animations:^{ _marqueeLabel.frame = CGRectMake(-labelW, 0, labelW, 32.0); }
-                         completion:nil];
+        _marqueeClip.alpha = 1.0;
+        _marqueeLabel.hidden = NO;
+        _marqueeLabel.alpha = 1.0;
+        _marqueeLabel.text = safe;
+        [self startMarqueeAnimationWithWidth:w + 24.0];
     } else {
+        _marqueeActive = NO;
         [_marqueeLabel.layer removeAllAnimations];
         _marqueeClip.hidden = YES;
         _trackLabel.hidden = NO;
-        _trackLabel.text = text;
+        _trackLabel.alpha = 1.0;
+        _trackLabel.text = safe;
     }
 }
 
@@ -876,10 +1303,10 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     _lastWarmState = state;
     BOOL playing = (state == RRAudioStatePlaying);
     if (playing && !wasPlaying) {
-        _dialGlowView.alpha = 0.30;
+        _dialWarmOverlay.alpha = 0.30;
         _ledView.alpha = 1.0;
     } else if (!playing) {
-        _dialGlowView.alpha = 0.28;
+        _dialWarmOverlay.alpha = 0.22;
         _ledView.alpha = 0.78;
     }
 }
@@ -894,8 +1321,6 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     } forState:UIControlStateNormal];
 }
 
-#pragma mark - Refresh
-
 - (void)refreshUI {
     RRAudioEngine *e = [RRAudioEngine sharedEngine];
     RRStation *st = e.currentStation;
@@ -909,6 +1334,8 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     BOOL playing = _showsPlayingLED;
 
     if (loading) {
+        RRLandscapeRateStateReset(&_rateState);
+        _rateStationKey = nil;
         NSString *stage = ([e.loadingStageText length] > 0) ? e.loadingStageText : @"正在建立连接…";
         [self layoutStatusRowWithText:stage color:[RRTheme amberGlowColor] ledState:1];
         if (e.state == RRAudioStateReconnecting) {
@@ -947,7 +1374,7 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
     NSString *trackTxt = nil;
     if ([e.currentStreamTitle length] > 0) trackTxt = e.currentStreamTitle;
     else if (st) trackTxt = ([st.tags length] > 0) ? [NSString stringWithFormat:@"%@ · %@", st.name, st.tags] : st.name;
-    else trackTxt = @"请选择一个电台开始收听 · 拖动刻度盘选台";
+    else trackTxt = @"请选择一个电台开始收听 · 左右拨动滚轮选台";
     [self applyTrackText:trackTxt];
     [self animateWarmupForState:e.state];
     [self syncNeedleToStation];
@@ -982,6 +1409,7 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
 }
 
 - (void)onSleepTap {
+    _activeActionSheetKind = 0;
     UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"定时停播"
                                                        delegate:self
                                               cancelButtonTitle:@"取消"
@@ -992,6 +1420,20 @@ static const CGFloat kRRMeterMaxH = 6.0;  // 12 - 3 - 3
 
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
     (void)actionSheet;
+    if (_activeActionSheetKind == 1) {
+        RRStationStore *store = [RRStationStore sharedStore];
+        NSArray *list = nil;
+        NSString *title = nil;
+        if (buttonIndex == 0) { list = store.seedStations; title = @"精选电台"; }
+        else if (buttonIndex == 1) { list = store.nationalStations; title = @"国家总台"; }
+        else if (buttonIndex == 2) { list = [store chineseStationsForCategory:@"音乐"]; title = @"华语音乐"; }
+        else if (buttonIndex == 3) { list = [store worldFeaturedStations]; title = @"全球精选"; }
+        else if (buttonIndex == 4) { list = store.favorites; title = @"我的收藏"; }
+        if (list && [list count] > 0) {
+            [[RRAudioEngine sharedEngine] playStation:list[0] inPlaylist:list title:title];
+        }
+        return;
+    }
     if (buttonIndex == 0) [[RRAudioEngine sharedEngine] setSleepTimerMinutes:0];
     else if (buttonIndex == 1) [[RRAudioEngine sharedEngine] setSleepTimerMinutes:15];
     else if (buttonIndex == 2) [[RRAudioEngine sharedEngine] setSleepTimerMinutes:30];

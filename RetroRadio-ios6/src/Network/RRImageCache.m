@@ -171,8 +171,8 @@ static RRImageFormat RRDetectImageFormat(NSData *data, NSString *url) {
     self = [super init];
     if (self) {
         _memCache = [[NSCache alloc] init];
-        _memCache.countLimit = 96;
-        _memCache.totalCostLimit = 6 * 1024 * 1024; // 6 MB cap
+        _memCache.countLimit = 64;
+        _memCache.totalCostLimit = 4 * 1024 * 1024; // 4 MB cap (v1.2 memory budget)
         _diskDir = [RRCachesDir stringByAppendingPathComponent:@"favicons"];
         _artworkDiskDir = [_diskDir stringByAppendingPathComponent:@"artworks"];
         NSFileManager *fm = [NSFileManager defaultManager];
@@ -190,6 +190,8 @@ static RRImageFormat RRDetectImageFormat(NSData *data, NSString *url) {
 - (NSInteger)failedCount { return _failedCount; }
 - (NSInteger)httpsDecodedCount { return _httpsDecodedCount; }
 - (NSInteger)icoDecodedCount { return _icoDecodedCount; }
+- (NSUInteger)memoryCountLimit { return _memCache.countLimit; }
+- (NSUInteger)memoryCostLimit { return _memCache.totalCostLimit; }
 
 - (NSString *)statsSummary {
     return [NSString stringWithFormat:@"hit=%ld decoded=%ld failed=%ld httpsDecoded=%ld ico=%ld",

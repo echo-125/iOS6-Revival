@@ -1,5 +1,6 @@
 #import "RRAudioEngine.h"
 #import "RRStation.h"
+#import "RRStationStore.h"
 #import "RRStreamRelay.h"
 #import "RRM3UParser.h"
 #import "RRLogger.h"
@@ -204,6 +205,16 @@ static void *kRRPlayerItemLikelyToKeepUpCtx = &kRRPlayerItemLikelyToKeepUpCtx;
     }
     _currentItem = nil;
     _player = nil;
+}
+
+- (NSArray *)activeTuningPlaylist {
+    if (self.playlist && [self.playlist count] > 0) return self.playlist;
+    return [RRStationStore sharedStore].seedStations ?: @[];
+}
+
+- (void)playStation:(RRStation *)station inPlaylist:(NSArray *)playlist title:(NSString *)title {
+    self.playlistTitle = title;
+    [self playStation:station inPlaylist:playlist];
 }
 
 - (void)playStation:(RRStation *)station inPlaylist:(NSArray *)playlist {

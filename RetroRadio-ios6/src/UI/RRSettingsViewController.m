@@ -22,7 +22,7 @@
     self = [super init];
     if (self) {
         self.title = @"设置";
-        self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"设置" image:[RRTheme tabIconNamed:@"settings"] tag:3];
+        self.hidesBottomBarWhenPushed = YES;
     }
     return self;
 }
@@ -165,7 +165,7 @@
                                                   cancelButtonTitle:@"取消"
                                              destructiveButtonTitle:@"关闭定时"
                                                   otherButtonTitles:@"15 分钟", @"30 分钟", @"45 分钟", @"60 分钟", nil];
-        [sheet showFromTabBar:self.tabBarController.tabBar];
+        [sheet showInView:self.view];
     } else if (indexPath.section == 1 && indexPath.row == 0) {
         RRNodeProbeViewController *probe = [[RRNodeProbeViewController alloc] init];
         [self.navigationController pushViewController:probe animated:YES];

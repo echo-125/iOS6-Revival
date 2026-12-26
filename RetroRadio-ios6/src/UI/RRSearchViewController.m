@@ -29,7 +29,7 @@ static const NSInteger kRRSearchPageSize = 30;
     self = [super init];
     if (self) {
         self.title = @"搜索";
-        self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"搜索" image:[RRTheme tabIconNamed:@"search"] tag:2];
+        self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"搜索" image:[RRTheme tabIconNamed:@"search"] tag:3];
         _results = [NSMutableArray array];
     }
     return self;

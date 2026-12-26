@@ -44,6 +44,8 @@ extern NSString *const RRAudioEngineArtworkDidChangeNotification;
 @property (nonatomic, readonly) BOOL albumArtworkDegraded;
 @property (nonatomic, readonly, copy) NSString *resolvedAlbumTitle;
 @property (nonatomic, copy) NSArray *playlist;
+@property (nonatomic, copy) NSString *playlistTitle;
+@property (nonatomic, readonly, copy) NSArray *activeTuningPlaylist;
 @property (nonatomic, assign) NSInteger currentPlaylistIndex;
 
 + (instancetype)sharedEngine;
@@ -51,6 +53,7 @@ extern NSString *const RRAudioEngineArtworkDidChangeNotification;
 - (void)configureAudioSession;
 - (void)playStation:(RRStation *)station;
 - (void)playStation:(RRStation *)station inPlaylist:(NSArray *)playlist;
+- (void)playStation:(RRStation *)station inPlaylist:(NSArray *)playlist title:(NSString *)title;
 - (void)pause;
 - (void)resume;
 - (void)togglePlayPause;

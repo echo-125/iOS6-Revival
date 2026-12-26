@@ -27,6 +27,10 @@ static NSString *const kRRPrefsFilename = @"preferences.plist";
         _autoSelectFastestNode = NO;
         _sleepTimerMinutes = 0;
         _landscapeSkinStyle = 0;
+        _lastMapScope = 0;
+        _lastMapRegion = @"";
+        _lastMapArea = @"";
+        _hometownProvince = @"北京";
     }
     return self;
 }
@@ -56,6 +60,19 @@ static NSString *const kRRPrefsFilename = @"preferences.plist";
         NSInteger st = [dict[@"landscapeSkinStyle"] integerValue];
         self.landscapeSkinStyle = MAX(0, MIN(3, st));
     }
+    if (dict[@"lastMapScope"] != nil) {
+        NSInteger sc = [dict[@"lastMapScope"] integerValue];
+        self.lastMapScope = (sc == 1) ? 1 : 0;
+    }
+    if ([dict[@"lastMapRegion"] isKindOfClass:[NSString class]]) {
+        self.lastMapRegion = dict[@"lastMapRegion"];
+    }
+    if ([dict[@"lastMapArea"] isKindOfClass:[NSString class]]) {
+        self.lastMapArea = dict[@"lastMapArea"];
+    }
+    if ([dict[@"hometownProvince"] isKindOfClass:[NSString class]] && [dict[@"hometownProvince"] length] > 0) {
+        self.hometownProvince = dict[@"hometownProvince"];
+    }
 }
 
 - (void)saveToDisk {
@@ -68,7 +85,11 @@ static NSString *const kRRPrefsFilename = @"preferences.plist";
         @"sleepTimerMinutes": @(self.sleepTimerMinutes),
         @"chineseCategory": self.chineseCategory ?: @"全部",
         @"autoSelectFastestNode": @(self.autoSelectFastestNode),
-        @"landscapeSkinStyle": @(self.landscapeSkinStyle)
+        @"landscapeSkinStyle": @(self.landscapeSkinStyle),
+        @"lastMapScope": @(self.lastMapScope),
+        @"lastMapRegion": self.lastMapRegion ?: @"",
+        @"lastMapArea": self.lastMapArea ?: @"",
+        @"hometownProvince": self.hometownProvince ?: @"北京"
     };
     [dict writeToFile:[self prefsPath] atomically:YES];
 }

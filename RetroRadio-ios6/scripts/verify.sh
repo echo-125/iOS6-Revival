@@ -79,20 +79,39 @@ else
 fi
 
 echo
-echo "=== GATE 4/5: forbidden iOS 7+ symbols ==="
+echo "=== GATE 4/5: forbidden iOS 7+ & OpenGL ES symbols (17 total) ==="
 FORBIDDEN_FAIL=0
-for sym in NSURLSession MPRemoteCommandCenter UIVisualEffectView NSLayoutConstraint CIQRCodeGenerator UIAlertController WKWebView preferredStatusBarStyle prefersStatusBarHidden UIViewPropertyAnimator preferredFramesPerSecond; do
+FORBIDDEN_SYMS=(
+    NSURLSession
+    MPRemoteCommandCenter
+    UIVisualEffectView
+    NSLayoutConstraint
+    CIQRCodeGenerator
+    UIAlertController
+    WKWebView
+    preferredStatusBarStyle
+    prefersStatusBarHidden
+    UIViewPropertyAnimator
+    preferredFramesPerSecond
+    firstObject
+    "scheduledTimerWithTimeInterval:repeats:block:"
+    "timerWithTimeInterval:repeats:block:"
+    OpenGLES
+    EAGLContext
+    CAEAGLLayer
+)
+for sym in "${FORBIDDEN_SYMS[@]}"; do
     CO=$($OTOOL -oV "$BIN" 2>/dev/null | grep -c "$sym" || true)
     CS=$($STRINGS -a "$BIN" 2>/dev/null | grep -c "$sym" || true)
     CN=$($NM -u "$BIN" 2>/dev/null | grep -c "$sym" || true)
     TOTAL=$((CO + CS + CN))
-    printf '  %-24s otool=%s strings=%s nm=%s\n' "$sym" "$CO" "$CS" "$CN"
+    printf '  %-46s otool=%s strings=%s nm=%s\n' "$sym" "$CO" "$CS" "$CN"
     if [ "$TOTAL" -ne 0 ]; then
         fail_check "forbidden symbol present: $sym"
         FORBIDDEN_FAIL=1
     fi
 done
-[ "$FORBIDDEN_FAIL" -eq 0 ] && echo "  PASS" || true
+[ "$FORBIDDEN_FAIL" -eq 0 ] && echo "  PASS (17/17 forbidden symbols clean)" || true
 
 echo
 echo "=== GATE 5/5: Debian package gzip compression ==="
@@ -182,6 +201,11 @@ if [ -f "$R/Makefile" ] && grep -q "LegacyNetworkKit.mk" "$R/Makefile"; then
     else
         fail_check "LNK static linkage check failed"
     fi
+    if grep -q -- '-DRR_ENABLE_LNK=1' "$R/Makefile"; then
+        echo "  PASS (-DRR_ENABLE_LNK=1 enabled in Makefile)"
+    else
+        fail_check "-DRR_ENABLE_LNK=1 missing from Makefile"
+    fi
 fi
 
 # Autotest build mode check
@@ -238,11 +262,18 @@ fi
 
 # Check shell script LF endings
 echo
-echo "=== EXTRA: Chinese catalog & node probe ==="
-if [ -s "$APP/chinese_catalog.json" ]; then
-    echo "  PASS (chinese_catalog.json $(wc -c < "$APP/chinese_catalog.json") bytes)"
+echo "=== EXTRA: unified catalogs, map assets & node probe ==="
+for res in catalog_cn.json world_stations.json map_china_base@2x.png map_china.json map_world_base@2x.png map_world.json tick.wav; do
+    if [ -s "$APP/$res" ]; then
+        echo "  PASS ($res $(wc -c < "$APP/$res") bytes)"
+    else
+        fail_check "$res missing or empty"
+    fi
+done
+if [ -e "$APP/chinese_catalog.json" ]; then
+    fail_check "deprecated chinese_catalog.json still bundled"
 else
-    fail_check "chinese_catalog.json missing or empty"
+    echo "  PASS (deprecated chinese_catalog.json removed)"
 fi
 if $STRINGS -a "$BIN" 2>/dev/null | grep -q "RRNodeProbeViewController"; then
     echo "  PASS (node probe UI linked)"

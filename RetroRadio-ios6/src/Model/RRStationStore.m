@@ -15,7 +15,16 @@ static const NSUInteger kRRMaxRecents = 50;
     NSArray *_seedStations;
     NSArray *_chineseCatalog;
     NSArray *_chineseCategories;
+    NSArray *_nationalStations;
+    NSArray *_allProvinces;
+    NSArray *_allRegions;
+    NSDictionary *_stationsByProvince;
+    NSDictionary *_stationsByRegion;
+    NSDictionary *_provinceToRegion;
     NSArray *_importedM3UStations;
+    BOOL _worldLoaded;
+    NSArray *_worldFeatured;
+    NSDictionary *_worldByCountry;
 }
 @end
 
@@ -48,32 +57,147 @@ static const NSUInteger kRRMaxRecents = 50;
 - (NSArray *)seedStations { return _seedStations; }
 - (NSArray *)chineseCatalog { return _chineseCatalog; }
 - (NSArray *)chineseCategories { return _chineseCategories; }
+- (NSArray *)nationalStations { return _nationalStations; }
+- (NSArray *)allProvinces { return _allProvinces; }
+- (NSArray *)allRegions { return _allRegions; }
 - (NSArray *)importedM3UStations { return _importedM3UStations; }
+- (BOOL)worldStationsLoaded { return _worldLoaded; }
+
++ (BOOL)isMainlandPinyinName:(NSString *)name province:(NSString *)province {
+    if ([province length] == 0) return NO;
+    if ([province isEqualToString:@"全国"] || [province isEqualToString:@"香港"] ||
+        [province isEqualToString:@"台湾"] || [province isEqualToString:@"澳门"]) {
+        return NO;
+    }
+    NSString *n = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if ([n length] == 0) return NO;
+    for (NSUInteger i = 0; i < [n length]; i++) {
+        unichar ch = [n characterAtIndex:i];
+        if (ch >= 0x4E00 && ch <= 0x9FFF) return NO;
+    }
+    return YES;
+}
+
+static RRStation *RRStationFromCompactCNDict(NSDictionary *dict) {
+    if (![dict isKindOfClass:[NSDictionary class]]) return nil;
+    NSString *url = [dict[@"u"] isKindOfClass:[NSString class]] ? dict[@"u"] : @"";
+    if ([url length] == 0) return nil;
+    RRStation *s = [[RRStation alloc] init];
+    s.stationUUID = [dict[@"id"] isKindOfClass:[NSString class]] ? dict[@"id"] : @"";
+    s.name = [dict[@"n"] isKindOfClass:[NSString class]] ? dict[@"n"] : @"未命名电台";
+    s.streamURL = url;
+    s.faviconURL = [dict[@"f"] isKindOfClass:[NSString class]] ? dict[@"f"] : @"";
+    s.province = [dict[@"p"] isKindOfClass:[NSString class]] ? dict[@"p"] : @"全国";
+    if ([s.province isEqualToString:@"香港"]) {
+        s.country = @"中国香港";
+        s.countryCode = @"HK";
+    } else if ([s.province isEqualToString:@"台湾"]) {
+        s.country = @"中国台湾";
+        s.countryCode = @"TW";
+    } else if ([s.province isEqualToString:@"澳门"]) {
+        s.country = @"中国澳门";
+        s.countryCode = @"MO";
+    } else {
+        s.country = @"中国";
+        s.countryCode = @"CN";
+    }
+    s.language = @"chinese";
+    s.hls = (dict[@"h"] && [dict[@"h"] respondsToSelector:@selector(boolValue)]) ? [dict[@"h"] boolValue] : NO;
+    NSString *codec = [dict[@"k"] isKindOfClass:[NSString class]] ? dict[@"k"] : @"";
+    if ([codec length] == 0) codec = s.hls ? @"HLS" : @"MP3";
+    s.codec = [codec uppercaseString];
+    s.bitrate = [dict[@"b"] respondsToSelector:@selector(integerValue)] ? [dict[@"b"] integerValue] : 0;
+    s.tags = [dict[@"t"] isKindOfClass:[NSString class]] ? dict[@"t"] : @"";
+    s.category = [dict[@"c"] isKindOfClass:[NSString class]] ? dict[@"c"] : @"综合";
+    s.isSeed = (dict[@"s"] && [dict[@"s"] respondsToSelector:@selector(boolValue)]) ? [dict[@"s"] boolValue] : NO;
+    s.lastCheckOK = YES;
+    id alts = dict[@"a"];
+    if ([alts isKindOfClass:[NSArray class]]) s.altURLs = [alts copy];
+    if ([s.stationUUID length] == 0) s.stationUUID = [s normalizedURLKey];
+    return s;
+}
+
+static RRStation *RRStationFromWorldDict(NSDictionary *dict) {
+    if (![dict isKindOfClass:[NSDictionary class]]) return nil;
+    NSString *url = [dict[@"url"] isKindOfClass:[NSString class]] ? dict[@"url"] : @"";
+    if ([url length] == 0) return nil;
+    RRStation *s = [[RRStation alloc] init];
+    s.stationUUID = [dict[@"id"] isKindOfClass:[NSString class]] ? dict[@"id"] : @"";
+    s.name = [dict[@"name"] isKindOfClass:[NSString class]] ? dict[@"name"] : @"Unnamed";
+    s.streamURL = url;
+    s.faviconURL = [dict[@"favicon"] isKindOfClass:[NSString class]] ? dict[@"favicon"] : @"";
+    s.country = [dict[@"country"] isKindOfClass:[NSString class]] ? dict[@"country"] : @"";
+    s.countryCode = [dict[@"countryCode"] isKindOfClass:[NSString class]] ? [dict[@"countryCode"] uppercaseString] : @"";
+    s.language = [dict[@"language"] isKindOfClass:[NSString class]] ? dict[@"language"] : @"";
+    s.hls = [dict[@"hls"] respondsToSelector:@selector(boolValue)] ? [dict[@"hls"] boolValue] : NO;
+    NSString *codec = [dict[@"codec"] isKindOfClass:[NSString class]] ? dict[@"codec"] : @"";
+    if ([codec length] == 0) codec = s.hls ? @"HLS" : @"MP3";
+    s.codec = [codec uppercaseString];
+    s.bitrate = [dict[@"bitrate"] respondsToSelector:@selector(integerValue)] ? [dict[@"bitrate"] integerValue] : 0;
+    s.tags = [dict[@"tags"] isKindOfClass:[NSString class]] ? dict[@"tags"] : @"";
+    s.category = [dict[@"category"] isKindOfClass:[NSString class]] ? dict[@"category"] : @"";
+    s.lastCheckOK = YES;
+    if ([s.stationUUID length] == 0) s.stationUUID = [s normalizedURLKey];
+    return s;
+}
 
 - (void)loadChineseCatalog {
-    NSString *path = [[NSBundle mainBundle] pathForResource:@"chinese_catalog" ofType:@"json"];
-    if (!path) {
-        _chineseCatalog = @[];
-        _chineseCategories = @[];
-        return;
-    }
-    NSData *d = [NSData dataWithContentsOfFile:path];
-    id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL] : nil;
-    if (![obj isKindOfClass:[NSArray class]]) {
-        _chineseCatalog = @[];
-        _chineseCategories = @[];
-        return;
-    }
-    NSMutableArray *list = [NSMutableArray array];
+    _allRegions = @[@"华北", @"东北", @"华东", @"华中", @"华南", @"西南", @"西北"];
+    NSMutableArray *allList = [NSMutableArray array];
+    NSMutableArray *natList = [NSMutableArray array];
+    NSMutableDictionary *byProv = [NSMutableDictionary dictionary];
+    NSMutableDictionary *byReg = [NSMutableDictionary dictionary];
+    NSMutableDictionary *p2r = [NSMutableDictionary dictionary];
     NSMutableSet *cats = [NSMutableSet set];
-    for (id item in (NSArray *)obj) {
-        if (![item isKindOfClass:[NSDictionary class]]) continue;
-        RRStation *s = [RRStation stationWithDictionary:item];
-        if (!s) continue;
-        [list addObject:s];
-        if ([s.category length] > 0) [cats addObject:s.category];
+
+    NSString *unifiedPath = [[NSBundle mainBundle] pathForResource:@"catalog_cn" ofType:@"json"];
+    NSData *ud = unifiedPath ? [NSData dataWithContentsOfFile:unifiedPath] : nil;
+    id uobj = ud ? [NSJSONSerialization JSONObjectWithData:ud options:0 error:NULL] : nil;
+
+    if ([uobj isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *root = (NSDictionary *)uobj;
+        NSArray *rawNat = [root[@"national"] isKindOfClass:[NSArray class]] ? root[@"national"] : @[];
+        NSArray *rawProv = [root[@"provinces"] isKindOfClass:[NSArray class]] ? root[@"provinces"] : @[];
+        for (id item in rawNat) {
+            RRStation *s = RRStationFromCompactCNDict(item);
+            if (!s) continue;
+            [natList addObject:s];
+            [allList addObject:s];
+            if ([s.category length] > 0 && ![s.category isEqualToString:@"国家台"]) [cats addObject:s.category];
+        }
+        for (id item in rawProv) {
+            if (![item isKindOfClass:[NSDictionary class]]) continue;
+            RRStation *s = RRStationFromCompactCNDict(item);
+            if (!s) continue;
+            NSString *prov = s.province ?: @"";
+            NSString *reg = [item[@"r"] isKindOfClass:[NSString class]] ? item[@"r"] : @"";
+            [allList addObject:s];
+            if ([prov length] > 0) {
+                NSMutableArray *pa = byProv[prov];
+                if (!pa) { pa = [NSMutableArray array]; byProv[prov] = pa; }
+                [pa addObject:s];
+                if ([reg length] > 0) p2r[prov] = reg;
+            }
+            if ([reg length] > 0) {
+                NSMutableArray *ra = byReg[reg];
+                if (!ra) { ra = [NSMutableArray array]; byReg[reg] = ra; }
+                [ra addObject:s];
+            }
+            if ([s.category length] > 0) [cats addObject:s.category];
+        }
     }
-    _chineseCatalog = [RRStationStore deduplicateStations:list];
+
+    _nationalStations = [natList copy];
+    _chineseCatalog = [RRStationStore deduplicateStations:allList];
+    NSMutableDictionary *frozenProv = [NSMutableDictionary dictionaryWithCapacity:[byProv count]];
+    for (NSString *k in byProv) frozenProv[k] = [byProv[k] copy];
+    _stationsByProvince = [frozenProv copy];
+    NSMutableDictionary *frozenReg = [NSMutableDictionary dictionaryWithCapacity:[byReg count]];
+    for (NSString *k in byReg) frozenReg[k] = [byReg[k] copy];
+    _stationsByRegion = [frozenReg copy];
+    _provinceToRegion = [p2r copy];
+    _allProvinces = [[byProv allKeys] sortedArrayUsingSelector:@selector(compare:)];
+
     NSArray *order = @[@"音乐", @"新闻", @"交通", @"经济", @"文艺", @"生活", @"外语", @"民族", @"农村", @"体育", @"综合"];
     NSMutableArray *ordered = [NSMutableArray array];
     for (NSString *c in order) {
@@ -83,6 +207,86 @@ static const NSUInteger kRRMaxRecents = 50;
         if (![ordered containsObject:c]) [ordered addObject:c];
     }
     _chineseCategories = [ordered copy];
+    [[RRLogger sharedLogger] logFormat:@"catalog_cn loaded total=%lu nat=%lu provs=%lu",
+        (unsigned long)[_chineseCatalog count], (unsigned long)[_nationalStations count], (unsigned long)[_allProvinces count]];
+}
+
+- (NSArray *)stationsForProvince:(NSString *)province {
+    if ([province length] == 0) return @[];
+    if ([province isEqualToString:@"全国"]) return _nationalStations ?: @[];
+    return _stationsByProvince[province] ?: @[];
+}
+
+- (NSArray *)stationsForRegion:(NSString *)region {
+    if ([region length] == 0) return @[];
+    if ([region isEqualToString:@"全国"]) return _nationalStations ?: @[];
+    return _stationsByRegion[region] ?: @[];
+}
+
+- (NSString *)regionForProvince:(NSString *)province {
+    if ([province length] == 0) return @"";
+    if ([province isEqualToString:@"全国"]) return @"全国";
+    return _provinceToRegion[province] ?: @"";
+}
+
+- (void)ensureWorldStationsLoaded {
+    if (_worldLoaded) return;
+    @autoreleasepool {
+        NSString *path = [[NSBundle mainBundle] pathForResource:@"world_stations" ofType:@"json"];
+        NSData *d = path ? [NSData dataWithContentsOfFile:path] : nil;
+        id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL] : nil;
+        if (![obj isKindOfClass:[NSDictionary class]]) {
+            _worldFeatured = @[];
+            _worldByCountry = @{};
+            _worldLoaded = YES;
+            return;
+        }
+        NSDictionary *root = (NSDictionary *)obj;
+        NSMutableArray *feat = [NSMutableArray array];
+        NSArray *rawFeat = [root[@"featured"] isKindOfClass:[NSArray class]] ? root[@"featured"] : @[];
+        for (id item in rawFeat) {
+            RRStation *s = RRStationFromWorldDict(item);
+            if (s) [feat addObject:s];
+        }
+        NSMutableDictionary *byC = [NSMutableDictionary dictionary];
+        NSDictionary *rawCountries = [root[@"countries"] isKindOfClass:[NSDictionary class]] ? root[@"countries"] : @{};
+        for (NSString *cc in rawCountries) {
+            NSArray *arr = [rawCountries[cc] isKindOfClass:[NSArray class]] ? rawCountries[cc] : @[];
+            NSMutableArray *list = [NSMutableArray arrayWithCapacity:[arr count]];
+            for (id item in arr) {
+                RRStation *s = RRStationFromWorldDict(item);
+                if (s) [list addObject:s];
+            }
+            byC[[cc uppercaseString]] = [list copy];
+        }
+        _worldFeatured = [feat copy];
+        _worldByCountry = [byC copy];
+        _worldLoaded = YES;
+        [[RRLogger sharedLogger] logFormat:@"world_stations lazy-loaded featured=%lu countries=%lu",
+            (unsigned long)[_worldFeatured count], (unsigned long)[_worldByCountry count]];
+    }
+}
+
+- (NSArray *)worldFeaturedStations {
+    [self ensureWorldStationsLoaded];
+    return _worldFeatured ?: @[];
+}
+
+- (NSDictionary *)worldCountries {
+    [self ensureWorldStationsLoaded];
+    return _worldByCountry ?: @{};
+}
+
+- (NSArray *)worldStationsForCountryCode:(NSString *)countryCode {
+    if ([countryCode length] == 0) return @[];
+    [self ensureWorldStationsLoaded];
+    return _worldByCountry[[countryCode uppercaseString]] ?: @[];
+}
+
+- (void)unloadWorldStations {
+    _worldFeatured = nil;
+    _worldByCountry = nil;
+    _worldLoaded = NO;
 }
 
 - (NSArray *)chineseStationsForCategory:(NSString *)category {

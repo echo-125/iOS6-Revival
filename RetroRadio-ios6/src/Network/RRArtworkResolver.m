@@ -33,7 +33,10 @@ static const NSTimeInterval kRRArtworkDebounceSeconds = 1.0;
 
 + (BOOL)isNonMusicStreamTitle:(NSString *)streamTitle {
     if ([streamTitle length] == 0) return NO;
-    NSArray *keywords = @[@"advert", @"advertisement", @"commercial", @"sponsor", @"station id"];
+    NSArray *keywords = @[
+        @"advert", @"advertisement", @"commercial", @"sponsor", @"station id",
+        @"www.", @"http://", @"https://", @".com", @".co.uk", @".org", @".net"
+    ];
     for (NSString *keyword in keywords) {
         if ([streamTitle rangeOfString:keyword options:NSCaseInsensitiveSearch].location != NSNotFound) {
             return YES;

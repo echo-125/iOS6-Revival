@@ -1,0 +1,106 @@
+=== deb: /mnt/d/workspace/agent/ios6/RetroRadio-ios6/packages/com.example.retroradio_1.2.0_iphoneos-arm.deb ===
+-rwxrwxrwx 1 root root 2.6M Dec 27 02:40 /mnt/d/workspace/agent/ios6/RetroRadio-ios6/packages/com.example.retroradio_1.2.0_iphoneos-arm.deb
+
+=== GATE 1/5: Mach-O ARM V7 EXECUTE PIE ===
+  /mnt/d/workspace/agent/ios6/RetroRadio-ios6/.theos/verify.gfb5R6/var/mobile/LegacyApps/RetroRadio.app/RetroRadio:
+  Mach header
+        magic  cputype cpusubtype  caps    filetype ncmds sizeofcmds      flags
+     MH_MAGIC      ARM         V7  0x00     EXECUTE    29       3356   NOUNDEFS DYLDLINK TWOLEVEL PIE
+  PASS (ARM V7 EXECUTE PIE)
+
+=== GATE 2/5: LC_VERSION_MIN_IPHONEOS 6.0 / sdk 6.1 ===
+        cmd LC_VERSION_MIN_IPHONEOS
+    cmdsize 16
+    version 6.0
+        sdk 6.1
+  Load command 10
+  PASS
+
+=== GATE 3/5: code signature Hash choices=sha1 ===
+  Hash type=sha1 size=20
+  Hash choices=sha1
+  CDHash=0ead542b70886d17c85f8ac8cc1ef915f7e35732
+  PASS
+
+=== GATE 4/5: forbidden iOS 7+ & OpenGL ES symbols (17 total) ===
+  NSURLSession                                   otool=0 strings=0 nm=0
+  MPRemoteCommandCenter                          otool=0 strings=0 nm=0
+  UIVisualEffectView                             otool=0 strings=0 nm=0
+  NSLayoutConstraint                             otool=0 strings=0 nm=0
+  CIQRCodeGenerator                              otool=0 strings=0 nm=0
+  UIAlertController                              otool=0 strings=0 nm=0
+  WKWebView                                      otool=0 strings=0 nm=0
+  preferredStatusBarStyle                        otool=0 strings=0 nm=0
+  prefersStatusBarHidden                         otool=0 strings=0 nm=0
+  UIViewPropertyAnimator                         otool=0 strings=0 nm=0
+  preferredFramesPerSecond                       otool=0 strings=0 nm=0
+  firstObject                                    otool=0 strings=0 nm=0
+  scheduledTimerWithTimeInterval:repeats:block:  otool=0 strings=0 nm=0
+  timerWithTimeInterval:repeats:block:           otool=0 strings=0 nm=0
+  OpenGLES                                       otool=0 strings=0 nm=0
+  EAGLContext                                    otool=0 strings=0 nm=0
+  CAEAGLLayer                                    otool=0 strings=0 nm=0
+  PASS (17/17 forbidden symbols clean)
+
+=== GATE 5/5: Debian package gzip compression ===
+  members: debian-binary control.tar.gz data.tar.gz 
+  /mnt/d/workspace/agent/ios6/RetroRadio-ios6/packages/com.example.retroradio_1.2.0_iphoneos-arm.deb: Debian binary package (format 2.0), with control.tar.gz , data compression gz
+  PASS
+
+=== EXTRA: control.tar.gz maintainer script modes ===
+  drwxr-xr-x 0/root            0 2026-12-27 02:40 .
+  -rw-r--r-- 0/root          305 2026-12-27 02:40 ./control
+  -rwxr-xr-x 0/root         1190 2026-12-25 06:42 ./postinst
+  -rwxr-xr-x 0/root          233 2026-12-25 06:42 ./postrm
+  PASS (postinst mode -rwxr-xr-x)
+  PASS (postrm mode -rwxr-xr-x)
+
+=== EXTRA: data-partition install layout ===
+  PASS (no real app under /Applications)
+  PASS (postinst symlinks /Applications/RetroRadio.app -> /var/mobile/LegacyApps/RetroRadio.app)
+
+=== EXTRA: Info.plist identity ===
+  CFBundleIdentifier=com.example.retroradio
+  CFBundleExecutable=RetroRadio
+  MinimumOSVersion=6.0
+  URL scheme=retroradio
+  Info.plist version=1.2.0 / control version=1.2.0
+  PASS (UIBackgroundModes=audio present)
+  PASS (no UIPrerenderedIcon)
+
+=== EXTRA: LegacyNetworkKit static linkage & ca-bundle.crt ===
+  PASS (ca-bundle.crt 189475 bytes)
+  PASS (static LNK linkage OK, no dynamic libcurl/libssl/libcrypto)
+  PASS (-DRR_ENABLE_LNK=1 enabled in Makefile)
+
+=== EXTRA: build mode check (ENABLE_AUTOTEST=0) ===
+  RRAutotestRunner strings=0
+  PASS
+
+=== EXTRA: app icon PNG dimensions ===
+  Icon.png: 57x57 (expected 57x57)
+  Icon@2x.png: 114x114 (expected 114x114)
+  Icon-Small.png: 29x29 (expected 29x29)
+  Icon-Small@2x.png: 58x58 (expected 58x58)
+  PASS
+
+=== EXTRA: unified catalogs, map assets & node probe ===
+  PASS (catalog_cn.json 327319 bytes)
+  PASS (world_stations.json 226894 bytes)
+  PASS (map_china_base@2x.png 117009 bytes)
+  PASS (map_china.json 40057 bytes)
+  PASS (map_world_base@2x.png 153556 bytes)
+  PASS (map_world.json 43896 bytes)
+  PASS (tick.wav 660 bytes)
+  PASS (deprecated chinese_catalog.json removed)
+  PASS (node probe UI linked)
+
+
+
+=== EXTRA: landscape receiver & strict orientation isolation ===
+  PASS (RRLandscapeRadioViewController linked)
+  PASS (RRLandscapeSkinRenderer linked)
+  PASS (portrait + landscape Left/Right declared in Info.plist)
+=== EXTRA: LF line endings ===
+  PASS (all scripts and layout files are LF)
+=== ALL VERIFY GATES PASSED ===

@@ -1,0 +1,9 @@
+[2026-12-27 02:41:32.247] RRHTTPClient initialized isolated LNK control+media channels (ca=/Applications/RetroRadio.app/ca-bundle.crt)
+[2026-12-27 02:41:32.262] RetroRadio launched bundle=com.example.retroradio ver=1.2.0 rss=10.85MB
+[2026-12-27 02:41:33.015] catalog_cn loaded total=1479 nat=41 provs=34
+[2026-12-27 02:41:33.126] world_stations lazy-loaded featured=20 countries=23
+[2026-12-27 02:41:33.209] openURL: retroradio://
+[2026-12-27 02:41:35.943] IMG decoded fmt=1 px=80 hit=0 decoded=1 failed=0 httpsDecoded=1 ico=0 host=onlineradio.com.tr
+[2026-12-27 02:41:36.161] IMG fail status=503 bytes=162 hit=0 decoded=1 failed=1 httpsDecoded=1 ico=0 host=i.karnavalcdn.com
+[2026-12-27 02:41:52.948] openURL: retroradio://
+[2026-12-27 02:41:52.950] IMG fail status=0 bytes=0 hit=0 decoded=1 failed=2 httpsDecoded=1 ico=0 host=www.damarturkfm.com

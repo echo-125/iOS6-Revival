@@ -1,4 +1,5 @@
 #import "RRLandscapeRadioViewController.h"
+#import "RRWaveMapViewController.h"
 #import "RRLandscapeSkinRenderer.h"
 #import "RRLandscapeWidgets.h"
 #import "RRNowPlayingViewController.h"
@@ -366,8 +367,8 @@ static NSString *RRLandscapeRateText(double kbps) {
     [super viewDidAppear:animated];
     if (!_trimmedImageMemoryForLandscape) {
         _trimmedImageMemoryForLandscape = YES;
-        // The full-screen receiver replaces the portrait image grid. Drop
-        // decoded cache entries that no visible view retains; disk cache stays.
+        // Post mutex notification so WaveMap, BlindBox, NowPlaying & ImageCache release offscreen bitmaps
+        [[NSNotificationCenter defaultCenter] postNotificationName:RRDidEnterImmersiveLandscapeNotification object:self];
         [[RRImageCache sharedCache] clearMemoryCache];
     }
     if ([self.presentingViewController isKindOfClass:[RRNowPlayingViewController class]]) {
@@ -1847,7 +1848,7 @@ static NSString *RRLandscapeRateText(double kbps) {
         _swSevenSeg.displayText = @"---.--";
         return;
     }
-    NSArray *seeds = [RRStationStore sharedStore].seedStations;
+    NSArray *seeds = [RRAudioEngine sharedEngine].activeTuningPlaylist;
     NSInteger idx = [self currentSeedIndex];
     CGFloat progress = (seeds.count > 1 && idx != NSNotFound) ? ((CGFloat)idx / (CGFloat)(seeds.count - 1)) : 0.0f;
     CGFloat freq = 88.10f + progress * 19.80f;
@@ -1858,7 +1859,7 @@ static NSString *RRLandscapeRateText(double kbps) {
 }
 
 - (NSInteger)currentSeedIndex {
-    NSArray *seeds = [RRStationStore sharedStore].seedStations;
+    NSArray *seeds = [RRAudioEngine sharedEngine].activeTuningPlaylist;
     RRStation *st = [RRAudioEngine sharedEngine].currentStation;
     if (!st || [seeds count] == 0) return NSNotFound;
     NSString *key = [st normalizedURLKey];
@@ -1869,7 +1870,7 @@ static NSString *RRLandscapeRateText(double kbps) {
 }
 
 - (CGFloat)stationProgress {
-    NSArray *seeds = [RRStationStore sharedStore].seedStations;
+    NSArray *seeds = [RRAudioEngine sharedEngine].activeTuningPlaylist;
     if ([seeds count] < 2) return 0.0f;
     NSInteger idx = [self currentSeedIndex];
     if (idx == NSNotFound) return 0.0f;
@@ -1899,7 +1900,7 @@ static NSString *RRLandscapeRateText(double kbps) {
 }
 
 - (void)stepStationBy:(NSInteger)delta {
-    NSArray *seeds = [RRStationStore sharedStore].seedStations;
+    NSArray *seeds = [RRAudioEngine sharedEngine].activeTuningPlaylist;
     if ([seeds count] < 2 || delta == 0) return;
     NSInteger idx = [self currentSeedIndex];
     if (idx == NSNotFound) {
@@ -2010,7 +2011,7 @@ static NSString *RRLandscapeRateText(double kbps) {
         f.origin.y = 62.0f;
         _marantzTunerNeedle.frame = f;
     }
-    NSArray *seeds = [RRStationStore sharedStore].seedStations;
+    NSArray *seeds = [RRAudioEngine sharedEngine].activeTuningPlaylist;
     if (g.state == UIGestureRecognizerStateBegan) {
         AudioServicesPlaySystemSound(kSystemSoundID_Vibrate);
     } else if (g.state == UIGestureRecognizerStateEnded && [seeds count] > 1) {
@@ -2040,7 +2041,7 @@ static NSString *RRLandscapeRateText(double kbps) {
     CGFloat cx = 287.0f + 68.0f, cy = 24.0f + 68.0f;
     CGPoint p = [g locationInView:_chassisView];
     CGFloat ang = (CGFloat)(atan2((double)(p.y - cy), (double)(p.x - cx)) * 180.0 / M_PI);
-    NSArray *seeds = [RRStationStore sharedStore].seedStations;
+    NSArray *seeds = [RRAudioEngine sharedEngine].activeTuningPlaylist;
     if (g.state == UIGestureRecognizerStateBegan) {
         _lastAngle = ang;
         _dialAccum = 0.0f;
@@ -2081,7 +2082,7 @@ static NSString *RRLandscapeRateText(double kbps) {
         f.origin.y = 42.0f;
         _braunTunerPointer.frame = f;
     }
-    NSArray *seeds = [RRStationStore sharedStore].seedStations;
+    NSArray *seeds = [RRAudioEngine sharedEngine].activeTuningPlaylist;
     if (g.state == UIGestureRecognizerStateBegan) {
         AudioServicesPlaySystemSound(kSystemSoundID_Vibrate);
     } else if (g.state == UIGestureRecognizerStateEnded && [seeds count] > 1) {
@@ -2095,7 +2096,7 @@ static NSString *RRLandscapeRateText(double kbps) {
     CGFloat cx = 350.0f + 46.0f, cy = 106.0f + 46.0f;
     CGPoint p = [g locationInView:_chassisView];
     CGFloat ang = (CGFloat)(atan2((double)(p.y - cy), (double)(p.x - cx)) * 180.0 / M_PI);
-    NSArray *seeds = [RRStationStore sharedStore].seedStations;
+    NSArray *seeds = [RRAudioEngine sharedEngine].activeTuningPlaylist;
     if (g.state == UIGestureRecognizerStateBegan) {
         _lastAngle = ang;
         _dialAccum = 0.0f;
@@ -2128,7 +2129,7 @@ static NSString *RRLandscapeRateText(double kbps) {
     CGFloat cx = 366.0f + 41.0f, cy = 170.0f + 41.0f;
     CGPoint p = [g locationInView:_chassisView];
     CGFloat ang = (CGFloat)(atan2((double)(p.y - cy), (double)(p.x - cx)) * 180.0 / M_PI);
-    NSArray *seeds = [RRStationStore sharedStore].seedStations;
+    NSArray *seeds = [RRAudioEngine sharedEngine].activeTuningPlaylist;
     if (g.state == UIGestureRecognizerStateBegan) {
         _lastAngle = ang;
         _dialAccum = 0.0f;
@@ -2287,9 +2288,23 @@ static NSString *RRLandscapeRateText(double kbps) {
 - (void)triggerMKey:(NSInteger)index {
     if (!_mKeyStations || index < 0 || index >= (NSInteger)[_mKeyStations count]) return;
     RRStation *st = _mKeyStations[(NSUInteger)index];
-    [[RRAudioEngine sharedEngine] playStation:st inPlaylist:_mKeyStations];
+    RRAudioEngine *e = [RRAudioEngine sharedEngine];
+    NSArray *active = e.activeTuningPlaylist;
+    NSString *key = [st normalizedURLKey];
+    BOOL inActive = NO;
+    for (RRStation *cand in active) {
+        if ([[cand normalizedURLKey] isEqualToString:key]) {
+            inActive = YES;
+            break;
+        }
+    }
+    if (inActive && [active count] > 0) {
+        [e playStation:st inPlaylist:active];
+    } else {
+        [e playStation:st inPlaylist:_mKeyStations];
+    }
     AudioServicesPlaySystemSound(kSystemSoundID_Vibrate);
-    [[RRLogger sharedLogger] logFormat:@"LANDSCAPE M%ld -> %@", (long)(index + 1), st.name ?: @"-"];
+    [[RRLogger sharedLogger] logFormat:@"LANDSCAPE M%ld -> %@ (keepBand=%d)", (long)(index + 1), st.name ?: @"-", inActive ? 1 : 0];
 }
 
 #pragma mark - Public state getters

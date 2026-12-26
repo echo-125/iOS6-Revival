@@ -22,7 +22,7 @@
     self = [super init];
     if (self) {
         self.title = @"收藏";
-        self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"收藏" image:[RRTheme tabIconNamed:@"favorites"] tag:1];
+        self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"收藏" image:[RRTheme tabIconNamed:@"favorites"] tag:2];
     }
     return self;
 }

@@ -549,7 +549,33 @@ static void RRDrawRadialGradient(CGContextRef ctx, CGPoint center, CGFloat r1, C
     CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
     CGContextSetLineWidth(ctx, 1.8);
 
-    if ([name isEqualToString:@"discover"]) {
+    if ([name isEqualToString:@"map"]) {
+        // Retro aviation compass / globe icon
+        CGContextSetLineWidth(ctx, 1.6);
+        CGContextStrokeEllipseInRect(ctx, CGRectMake(3, 3, 18, 18));
+        CGContextBeginPath(ctx);
+        CGContextMoveToPoint(ctx, 12, 5.2);
+        CGContextAddLineToPoint(ctx, 14.6, 12.0);
+        CGContextAddLineToPoint(ctx, 12, 18.8);
+        CGContextAddLineToPoint(ctx, 9.4, 12.0);
+        CGContextClosePath(ctx);
+        CGContextFillPath(ctx);
+        CGContextSetBlendMode(ctx, kCGBlendModeClear);
+        CGContextFillEllipseInRect(ctx, CGRectMake(10.5, 10.5, 3, 3));
+        CGContextSetBlendMode(ctx, kCGBlendModeNormal);
+    } else if ([name isEqualToString:@"blindbox"]) {
+        // Classic cassette tape icon
+        CGContextSetLineWidth(ctx, 1.6);
+        RRAddRoundedRect(ctx, CGRectMake(2.5, 5.5, 19, 13), 2.5);
+        CGContextStrokePath(ctx);
+        CGContextStrokeEllipseInRect(ctx, CGRectMake(6.2, 9.2, 4.2, 4.2));
+        CGContextStrokeEllipseInRect(ctx, CGRectMake(13.6, 9.2, 4.2, 4.2));
+        CGContextMoveToPoint(ctx, 6.0, 18.2);
+        CGContextAddLineToPoint(ctx, 7.6, 15.2);
+        CGContextAddLineToPoint(ctx, 16.4, 15.2);
+        CGContextAddLineToPoint(ctx, 18.0, 18.2);
+        CGContextStrokePath(ctx);
+    } else if ([name isEqualToString:@"discover"]) {
         // Radio tower / broadcast waves
         CGContextFillEllipseInRect(ctx, CGRectMake(9.5, 9.5, 5, 5));
         CGContextAddArc(ctx, 12, 12, 6.2, -0.7, 0.7, 0);
@@ -1205,6 +1231,422 @@ static void RRDrawRadialGradient(CGContextRef ctx, CGPoint center, CGFloat r1, C
     }
     UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
+    return img;
+}
+
+#pragma mark - M2 v1.2 Skeuomorphic Helpers (purgeable)
+
+static NSCache *RRM2TransientCache(void) {
+    static NSCache *sCache = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        sCache = [[NSCache alloc] init];
+        sCache.countLimit = 24;
+    });
+    return sCache;
+}
+
++ (void)purgeM2TransientCaches {
+    [RRM2TransientCache() removeAllObjects];
+}
+
++ (UIImage *)navGearIconImage {
+    UIImage *cached = [RRM2TransientCache() objectForKey:@"nav_gear"];
+    if (cached) return cached;
+    CGFloat sz = 18.0;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(sz, sz), NO, 0.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    CGFloat cx = sz * 0.5, cy = sz * 0.5;
+    // Drop shadow pass
+    for (int pass = 0; pass < 2; pass++) {
+        CGFloat oy = (pass == 0) ? 0.8 : 0.0;
+        CGContextSetRGBFillColor(ctx,
+            pass == 0 ? 0.02 : 0.90,
+            pass == 0 ? 0.03 : 0.93,
+            pass == 0 ? 0.05 : 0.96,
+            pass == 0 ? 0.65 : 0.96);
+        for (int i = 0; i < 8; i++) {
+            CGFloat a = (CGFloat)i * (M_PI * 0.25);
+            CGContextSaveGState(ctx);
+            CGContextTranslateCTM(ctx, cx, cy + oy);
+            CGContextRotateCTM(ctx, a);
+            CGContextFillRect(ctx, CGRectMake(-1.6, -7.8, 3.2, 3.2));
+            CGContextRestoreGState(ctx);
+        }
+        CGContextFillEllipseInRect(ctx, CGRectMake(cx - 5.6, cy - 5.6 + oy, 11.2, 11.2));
+        if (pass == 1) {
+            CGContextSetBlendMode(ctx, kCGBlendModeClear);
+            CGContextFillEllipseInRect(ctx, CGRectMake(cx - 2.3, cy - 2.3, 4.6, 4.6));
+            CGContextSetBlendMode(ctx, kCGBlendModeNormal);
+        }
+    }
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    [RRM2TransientCache() setObject:img forKey:@"nav_gear"];
+    return img;
+}
+
++ (UIImage *)diceIconImageOfSize:(CGFloat)size dark:(BOOL)dark {
+    NSString *key = [NSString stringWithFormat:@"dice|%.0f|%d", size, dark ? 1 : 0];
+    UIImage *cached = [RRM2TransientCache() objectForKey:key];
+    if (cached) return cached;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, 0.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    CGRect r = CGRectInset(CGRectMake(0, 0, size, size), 1.5, 1.5);
+    CGContextSetRGBStrokeColor(ctx, dark ? 0.20 : 0.95, dark ? 0.13 : 0.96, dark ? 0.04 : 0.98, 0.96);
+    CGContextSetRGBFillColor(ctx, dark ? 0.20 : 0.95, dark ? 0.13 : 0.96, dark ? 0.04 : 0.98, 0.96);
+    CGContextSetLineWidth(ctx, MAX(1.2, size * 0.085));
+    RRAddRoundedRect(ctx, r, size * 0.18);
+    CGContextStrokePath(ctx);
+    CGFloat pr = size * 0.095;
+    CGFloat pts[5][2] = {
+        {0.32, 0.32}, {0.68, 0.32}, {0.50, 0.50}, {0.32, 0.68}, {0.68, 0.68}
+    };
+    for (int i = 0; i < 5; i++) {
+        CGFloat x = pts[i][0] * size;
+        CGFloat y = pts[i][1] * size;
+        CGContextFillEllipseInRect(ctx, CGRectMake(x - pr, y - pr, pr * 2.0, pr * 2.0));
+    }
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    [RRM2TransientCache() setObject:img forKey:key];
+    return img;
+}
+
++ (UIImage *)mapPillImageSelected:(BOOL)selected size:(CGSize)size {
+    NSString *key = [NSString stringWithFormat:@"pill|%d|%.0fx%.0f", selected ? 1 : 0, size.width, size.height];
+    UIImage *cached = [RRM2TransientCache() objectForKey:key];
+    if (cached) return cached;
+    UIGraphicsBeginImageContextWithOptions(size, NO, 0.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    CGRect r = CGRectInset(CGRectMake(0, 0, size.width, size.height), 0.6, 0.6);
+    CGFloat rad = r.size.height * 0.5;
+    CGContextSaveGState(ctx);
+    RRAddRoundedRect(ctx, r, rad);
+    CGContextClip(ctx);
+    if (selected) {
+        RRDrawVerticalGradient(ctx, r, 0.96, 0.78, 0.38, 0.78, 0.52, 0.14);
+        CGContextSetRGBFillColor(ctx, 1.0, 0.96, 0.80, 0.42);
+        CGContextFillRect(ctx, CGRectMake(r.origin.x, r.origin.y, r.size.width, 1.2));
+    } else {
+        RRDrawVerticalGradient(ctx, r, 0.22, 0.30, 0.40, 0.10, 0.16, 0.24);
+        CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.22);
+        CGContextFillRect(ctx, CGRectMake(r.origin.x, r.origin.y, r.size.width, 1.0));
+    }
+    CGContextRestoreGState(ctx);
+    RRAddRoundedRect(ctx, r, rad);
+    if (selected) {
+        CGContextSetRGBStrokeColor(ctx, 0.99, 0.86, 0.52, 0.95);
+    } else {
+        CGContextSetRGBStrokeColor(ctx, 0.44, 0.60, 0.76, 0.72);
+    }
+    CGContextSetLineWidth(ctx, 0.9);
+    CGContextStrokePath(ctx);
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    [RRM2TransientCache() setObject:img forKey:key];
+    return img;
+}
+
++ (UIImage *)amberButtonImageOfSize:(CGSize)size highlighted:(BOOL)highlighted {
+    NSString *key = [NSString stringWithFormat:@"amberbtn|%d|%.0fx%.0f", highlighted ? 1 : 0, size.width, size.height];
+    UIImage *cached = [RRM2TransientCache() objectForKey:key];
+    if (cached) return cached;
+    UIGraphicsBeginImageContextWithOptions(size, NO, 0.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    CGRect r = CGRectInset(CGRectMake(0, 0, size.width, size.height), 0.75, 0.75);
+    CGContextSaveGState(ctx);
+    RRAddRoundedRect(ctx, r, 7.0);
+    CGContextClip(ctx);
+    if (highlighted) {
+        RRDrawVerticalGradient(ctx, r, 0.72, 0.48, 0.14, 0.88, 0.64, 0.22);
+    } else {
+        RRDrawVerticalGradient(ctx, r, 0.96, 0.78, 0.36, 0.78, 0.50, 0.12);
+        CGContextSetRGBFillColor(ctx, 1.0, 0.96, 0.82, 0.48);
+        CGContextFillRect(ctx, CGRectMake(r.origin.x, r.origin.y, r.size.width, 1.2));
+    }
+    for (CGFloat y = r.origin.y + 3; y < CGRectGetMaxY(r); y += 2.0) {
+        CGContextSetRGBFillColor(ctx, 0.30, 0.18, 0.04, 0.04);
+        CGContextFillRect(ctx, CGRectMake(r.origin.x, y, r.size.width, 1.0));
+    }
+    CGContextRestoreGState(ctx);
+    RRAddRoundedRect(ctx, r, 7.0);
+    CGContextSetRGBStrokeColor(ctx, 0.36, 0.22, 0.05, 0.92);
+    CGContextSetLineWidth(ctx, 1.0);
+    CGContextStrokePath(ctx);
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    [RRM2TransientCache() setObject:img forKey:key];
+    return img;
+}
+
++ (UIImage *)cassetteShellImageOfSize:(CGSize)size accentColor:(UIColor *)accent moodKey:(NSString *)moodKey {
+    NSString *key = [NSString stringWithFormat:@"cassette|%@|%.0fx%.0f", moodKey ?: @"def", size.width, size.height];
+    UIImage *cached = [RRM2TransientCache() objectForKey:key];
+    if (cached) return cached;
+    UIGraphicsBeginImageContextWithOptions(size, NO, 0.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    CGRect outer = CGRectInset(CGRectMake(0, 0, size.width, size.height), 0.5, 0.5);
+    CGContextSaveGState(ctx);
+    RRAddRoundedRect(ctx, outer, 10.0);
+    CGContextClip(ctx);
+    RRDrawVerticalGradient(ctx, outer, 0.19, 0.21, 0.24, 0.10, 0.11, 0.14);
+    // Subtle brushed texture
+    for (CGFloat y = 2; y < size.height; y += 3.0) {
+        CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, (fmodf(y, 6.0) < 3.0) ? 0.025 : 0.01);
+        CGContextFillRect(ctx, CGRectMake(0, y, size.width, 1.0));
+    }
+    // Top mood color stripe
+    CGFloat ar = 0.88, ag = 0.64, ab = 0.22, aa = 1.0;
+    if (accent) [accent getRed:&ar green:&ag blue:&ab alpha:&aa];
+    CGRect band = CGRectMake(0, 0, size.width, 28.0);
+    RRDrawVerticalGradient(ctx, band, ar, ag, ab, ar * 0.72, ag * 0.72, ab * 0.72);
+    CGContextSetRGBFillColor(ctx, 0.0, 0.0, 0.0, 0.35);
+    CGContextFillRect(ctx, CGRectMake(0, 27.0, size.width, 1.0));
+    // Inner top specular
+    CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.28);
+    CGContextFillRect(ctx, CGRectMake(8, 1.0, size.width - 16, 1.0));
+    // Recessed tape reel window on right side of upper-mid section
+    CGRect win = CGRectMake(100.0, 42.0, 126.0, 68.0);
+    RRAddRoundedRect(ctx, win, 6.0);
+    CGContextSetRGBFillColor(ctx, 0.07, 0.075, 0.09, 0.95);
+    CGContextFillPath(ctx);
+    RRAddRoundedRect(ctx, win, 6.0);
+    CGContextSetRGBStrokeColor(ctx, 0.48, 0.50, 0.54, 0.45);
+    CGContextSetLineWidth(ctx, 1.0);
+    CGContextStrokePath(ctx);
+    // Subtle magnetic tape strip bridge inside window
+    CGContextSetRGBFillColor(ctx, 0.14, 0.10, 0.08, 0.90);
+    CGContextFillRect(ctx, CGRectMake(114.0, 70.0, 98.0, 12.0));
+    // Bottom recessed trapezoid lip
+    CGContextSetRGBFillColor(ctx, 0.06, 0.065, 0.08, 0.65);
+    CGContextBeginPath(ctx);
+    CGContextMoveToPoint(ctx, 32, size.height);
+    CGContextAddLineToPoint(ctx, 42, size.height - 8);
+    CGContextAddLineToPoint(ctx, size.width - 42, size.height - 8);
+    CGContextAddLineToPoint(ctx, size.width - 32, size.height);
+    CGContextClosePath(ctx);
+    CGContextFillPath(ctx);
+    CGContextRestoreGState(ctx);
+
+    // Outer metallic hairline
+    RRAddRoundedRect(ctx, outer, 10.0);
+    CGContextSetRGBStrokeColor(ctx, 0.48, 0.52, 0.58, 0.58);
+    CGContextSetLineWidth(ctx, 1.0);
+    CGContextStrokePath(ctx);
+
+    // 4 tiny corner screws
+    CGFloat sc[4][2] = { {9, 9}, {size.width - 9, 9}, {9, size.height - 9}, {size.width - 9, size.height - 9} };
+    for (int i = 0; i < 4; i++) {
+        CGFloat sx = sc[i][0], sy = sc[i][1];
+        CGContextSetRGBFillColor(ctx, 0.08, 0.09, 0.11, 0.85);
+        CGContextFillEllipseInRect(ctx, CGRectMake(sx - 3.2, sy - 3.2, 6.4, 6.4));
+        CGContextSetRGBFillColor(ctx, 0.58, 0.60, 0.64, 0.72);
+        CGContextFillEllipseInRect(ctx, CGRectMake(sx - 2.3, sy - 2.3, 4.6, 4.6));
+        CGContextSetRGBStrokeColor(ctx, 0.18, 0.19, 0.22, 0.85);
+        CGContextSetLineWidth(ctx, 0.8);
+        CGContextMoveToPoint(ctx, sx - 1.6, sy - 1.0);
+        CGContextAddLineToPoint(ctx, sx + 1.6, sy + 1.0);
+        CGContextStrokePath(ctx);
+    }
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    [RRM2TransientCache() setObject:img forKey:key];
+    return img;
+}
+
++ (UIImage *)cassetteReelImageOfSize:(CGFloat)size {
+    NSString *key = [NSString stringWithFormat:@"reel|%.0f", size];
+    UIImage *cached = [RRM2TransientCache() objectForKey:key];
+    if (cached) return cached;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, 0.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    CGFloat cx = size * 0.5, cy = size * 0.5;
+    CGFloat ro = size * 0.45, ri = size * 0.28;
+    // Outer dark tape spool rim
+    CGContextSetRGBFillColor(ctx, 0.14, 0.11, 0.09, 0.96);
+    CGContextFillEllipseInRect(ctx, CGRectMake(cx - ro, cy - ro, ro * 2, ro * 2));
+    CGContextSetRGBStrokeColor(ctx, 0.82, 0.78, 0.72, 0.82);
+    CGContextSetLineWidth(ctx, 1.3);
+    CGContextStrokeEllipseInRect(ctx, CGRectMake(cx - ri, cy - ri, ri * 2, ri * 2));
+    // 6 inner gear teeth
+    CGContextSetRGBFillColor(ctx, 0.88, 0.86, 0.82, 0.95);
+    for (int i = 0; i < 6; i++) {
+        CGFloat a = (CGFloat)i * (M_PI / 3.0);
+        CGContextSaveGState(ctx);
+        CGContextTranslateCTM(ctx, cx, cy);
+        CGContextRotateCTM(ctx, a);
+        CGContextFillRect(ctx, CGRectMake(-1.4, -ri, 2.8, ri * 0.48));
+        CGContextRestoreGState(ctx);
+    }
+    // Center hole
+    CGContextSetRGBFillColor(ctx, 0.05, 0.055, 0.07, 1.0);
+    CGContextFillEllipseInRect(ctx, CGRectMake(cx - ri * 0.42, cy - ri * 0.42, ri * 0.84, ri * 0.84));
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    [RRM2TransientCache() setObject:img forKey:key];
+    return img;
+}
+
++ (UIImage *)dialWheelCabinetOfSize:(CGSize)size {
+    NSString *key = [NSString stringWithFormat:@"dialcab|%.0fx%.0f", size.width, size.height];
+    UIImage *cached = [RRM2TransientCache() objectForKey:key];
+    if (cached) return cached;
+    UIGraphicsBeginImageContextWithOptions(size, NO, 0.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    CGRect outer = CGRectMake(0, 0, size.width, size.height);
+    CGContextSaveGState(ctx);
+    RRAddRoundedRect(ctx, outer, 10.0);
+    CGContextClip(ctx);
+    // Rich walnut grain
+    RRDrawVerticalGradient(ctx, outer, 0.42, 0.25, 0.13, 0.15, 0.08, 0.04);
+    for (CGFloat y = 2; y < size.height; y += 3.5) {
+        CGFloat wave = sinf(y * 0.17) * 2.0;
+        CGFloat a = (fmodf(y, 7.0) < 3.5) ? 0.14 : 0.07;
+        CGContextSetRGBFillColor(ctx, 0.04, 0.02, 0.01, a);
+        CGContextFillRect(ctx, CGRectMake(wave, y, size.width - 2 * wave, 1.2));
+    }
+    // Top specular
+    CGContextSetRGBFillColor(ctx, 1.0, 0.92, 0.78, 0.28);
+    CGContextFillRect(ctx, CGRectMake(10, 0.5, size.width - 20, 1.0));
+    CGContextRestoreGState(ctx);
+
+    // Outer brass trim
+    RRAddRoundedRect(ctx, CGRectInset(outer, 2.5, 2.5), 8.0);
+    CGContextSetRGBStrokeColor(ctx, 0.80, 0.64, 0.36, 0.85);
+    CGContextSetLineWidth(ctx, 1.4);
+    CGContextStrokePath(ctx);
+
+    // Top instrument slot (y=8..30)
+    CGRect topSlot = CGRectMake(10, 8, size.width - 20, 22);
+    RRAddRoundedRect(ctx, topSlot, 4.0);
+    CGContextSetRGBFillColor(ctx, 0.08, 0.06, 0.04, 0.82);
+    CGContextFillPath(ctx);
+    RRAddRoundedRect(ctx, topSlot, 4.0);
+    CGContextSetRGBStrokeColor(ctx, 0.56, 0.42, 0.22, 0.55);
+    CGContextSetLineWidth(ctx, 0.8);
+    CGContextStrokePath(ctx);
+
+    // RX socket baked next to meter (right side of top slot)
+    CGContextSetRGBFillColor(ctx, 0.04, 0.03, 0.02, 0.96);
+    CGContextFillEllipseInRect(ctx, CGRectMake(size.width - 102, 13.5, 11, 11));
+    CGContextSetRGBStrokeColor(ctx, 0.68, 0.54, 0.30, 0.72);
+    CGContextSetLineWidth(ctx, 0.8);
+    CGContextStrokeEllipseInRect(ctx, CGRectMake(size.width - 101.6, 13.9, 10.2, 10.2));
+    CGContextSetRGBFillColor(ctx, 0.88, 0.74, 0.46, 0.88);
+    [@"RX" drawAtPoint:CGPointMake(size.width - 117, 14.5) withFont:[UIFont boldSystemFontOfSize:7.5]];
+
+    // Core dial wheel glass window (y=34..140, h=106)
+    CGRect win = CGRectMake(10, 34, size.width - 20, 106);
+    CGContextSaveGState(ctx);
+    RRAddRoundedRect(ctx, CGRectInset(win, -1.2, -1.2), 5.0);
+    CGContextSetRGBFillColor(ctx, 0.05, 0.03, 0.02, 1.0);
+    CGContextFillPath(ctx);
+    RRAddRoundedRect(ctx, win, 4.0);
+    CGContextClip(ctx);
+    // Warm amber radial backlight with r0=0 (ZERO pinhole!)
+    const CGFloat gc[12] = { 0.34, 0.24, 0.12, 1.0, 0.20, 0.13, 0.06, 1.0, 0.09, 0.06, 0.03, 1.0 };
+    const CGFloat gl[3] = { 0.0, 0.55, 1.0 };
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGGradientRef gg = CGGradientCreateWithColorComponents(cs, gc, gl, 3);
+    CGPoint wc = CGPointMake(CGRectGetMidX(win), CGRectGetMidY(win) - 6.0);
+    CGContextDrawRadialGradient(ctx, gg, wc, 0.0, wc, win.size.width * 0.65, 0);
+    CGGradientRelease(gg);
+    CGColorSpaceRelease(cs);
+    // Horizontal recessed divider above precision ticks zone
+    CGContextSetRGBFillColor(ctx, 0.0, 0.0, 0.0, 0.35);
+    CGContextFillRect(ctx, CGRectMake(win.origin.x, win.origin.y + 66.0, win.size.width, 1.0));
+    // Soft diagonal glass sheen
+    CGContextSetRGBFillColor(ctx, 1.0, 0.96, 0.88, 0.09);
+    CGContextBeginPath(ctx);
+    CGContextMoveToPoint(ctx, win.origin.x, win.origin.y);
+    CGContextAddLineToPoint(ctx, win.origin.x + win.size.width * 0.44, win.origin.y);
+    CGContextAddLineToPoint(ctx, win.origin.x + win.size.width * 0.18, CGRectGetMaxY(win));
+    CGContextAddLineToPoint(ctx, win.origin.x, CGRectGetMaxY(win));
+    CGContextClosePath(ctx);
+    CGContextFillPath(ctx);
+    CGContextRestoreGState(ctx);
+    RRAddRoundedRect(ctx, win, 4.0);
+    CGContextSetRGBStrokeColor(ctx, 0.78, 0.62, 0.34, 0.78);
+    CGContextSetLineWidth(ctx, 1.0);
+    CGContextStrokePath(ctx);
+
+    // Bottom slot brass FM STEREO nameplate (centered at y=145..160)
+    CGRect plate = CGRectMake((size.width - 66.0) * 0.5, 145.5, 66.0, 15.0);
+    RRAddRoundedRect(ctx, plate, 2.5);
+    CGContextSetRGBFillColor(ctx, 0.76, 0.60, 0.34, 0.94);
+    CGContextFillPath(ctx);
+    CGContextSetRGBStrokeColor(ctx, 0.28, 0.18, 0.06, 0.85);
+    CGContextSetLineWidth(ctx, 0.7);
+    CGContextStrokePath(ctx);
+    CGContextSetRGBFillColor(ctx, 0.16, 0.10, 0.04, 0.96);
+    UIFont *pf = [UIFont boldSystemFontOfSize:7.5];
+    NSString *ptxt = @"FM STEREO";
+    CGSize psz = [ptxt sizeWithFont:pf];
+    [ptxt drawAtPoint:CGPointMake(CGRectGetMidX(plate) - psz.width * 0.5, plate.origin.y + 3.0) withFont:pf];
+
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    [RRM2TransientCache() setObject:img forKey:key];
+    return img;
+}
+
++ (UIImage *)dialScaleTileOfSize:(CGSize)size {
+    NSString *key = [NSString stringWithFormat:@"dialtile|%.0fx%.0f", size.width, size.height];
+    UIImage *cached = [RRM2TransientCache() objectForKey:key];
+    if (cached) return cached;
+    UIGraphicsBeginImageContextWithOptions(size, NO, 0.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    // Draw repeating precision tick marks with major tick dead-center at w * 0.5
+    CGFloat w = size.width;
+    CGFloat baseY = size.height - 6.0;
+    CGFloat step = w / 4.0;
+    for (int i = 0; i < 4; i++) {
+        CGFloat x = (CGFloat)i * step;
+        BOOL major = (i == 2); // exact center w * 0.5 = 26.0pt -> aligns dead-on under red needle!
+        CGFloat th = major ? 18.0 : 9.0;
+        CGContextSetRGBStrokeColor(ctx,
+            major ? 0.98 : 0.72,
+            major ? 0.80 : 0.56,
+            major ? 0.42 : 0.30,
+            major ? 0.92 : 0.55);
+        CGContextSetLineWidth(ctx, major ? 1.6 : 0.9);
+        CGContextMoveToPoint(ctx, x, baseY - th);
+        CGContextAddLineToPoint(ctx, x, baseY);
+        CGContextStrokePath(ctx);
+    }
+    // Hairline rail
+    CGContextSetRGBFillColor(ctx, 0.82, 0.62, 0.30, 0.42);
+    CGContextFillRect(ctx, CGRectMake(0, baseY, w, 0.8));
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    [RRM2TransientCache() setObject:img forKey:key];
+    return img;
+}
+
++ (UIImage *)dialWheelNeedleImageOfHeight:(CGFloat)height {
+    NSString *key = [NSString stringWithFormat:@"dialneedle|%.0f", height];
+    UIImage *cached = [RRM2TransientCache() objectForKey:key];
+    if (cached) return cached;
+    CGFloat w = 12.0;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(w, height), NO, 0.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    // Glow halo
+    CGContextSetRGBFillColor(ctx, 1.0, 0.28, 0.16, 0.32);
+    CGContextFillRect(ctx, CGRectMake(w * 0.5 - 2.6, 4.0, 5.2, height - 6.0));
+    // Core red needle
+    CGContextSetRGBFillColor(ctx, 1.0, 0.30, 0.20, 0.98);
+    CGContextFillRect(ctx, CGRectMake(w * 0.5 - 1.1, 4.0, 2.2, height - 6.0));
+    // Highlight bead at top of scale zone (strictly below text!)
+    CGContextSetRGBFillColor(ctx, 1.0, 0.38, 0.22, 0.42);
+    CGContextFillEllipseInRect(ctx, CGRectMake(w * 0.5 - 4.5, 0.0, 9.0, 9.0));
+    CGContextSetRGBFillColor(ctx, 1.0, 0.30, 0.18, 1.0);
+    CGContextFillEllipseInRect(ctx, CGRectMake(w * 0.5 - 2.5, 2.0, 5.0, 5.0));
+    CGContextSetRGBFillColor(ctx, 1.0, 0.85, 0.72, 0.95);
+    CGContextFillEllipseInRect(ctx, CGRectMake(w * 0.5 - 0.8, 2.6, 1.6, 1.6));
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    [RRM2TransientCache() setObject:img forKey:key];
     return img;
 }
 

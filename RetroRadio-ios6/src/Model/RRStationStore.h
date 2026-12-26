@@ -12,9 +12,21 @@ extern NSString *const RRStationStoreDidChangeNotification;
 @property (nonatomic, readonly, strong) NSArray *customStations;
 @property (nonatomic, readonly, strong) NSArray *chineseCatalog;
 @property (nonatomic, readonly, strong) NSArray *chineseCategories;
+@property (nonatomic, readonly, strong) NSArray *nationalStations;
+@property (nonatomic, readonly, strong) NSArray *allProvinces;
+@property (nonatomic, readonly, strong) NSArray *allRegions;
 @property (nonatomic, readonly, strong) NSArray *importedM3UStations;
+@property (nonatomic, readonly) BOOL worldStationsLoaded;
 
 - (NSArray *)chineseStationsForCategory:(NSString *)category;
+- (NSArray *)stationsForProvince:(NSString *)province;
+- (NSArray *)stationsForRegion:(NSString *)region;
+- (NSString *)regionForProvince:(NSString *)province;
+- (NSArray *)worldFeaturedStations;
+- (NSDictionary *)worldCountries;
+- (NSArray *)worldStationsForCountryCode:(NSString *)countryCode;
+- (void)unloadWorldStations;
++ (BOOL)isMainlandPinyinName:(NSString *)name province:(NSString *)province;
 - (NSInteger)refreshCustomM3UImport;
 
 + (instancetype)sharedStore;

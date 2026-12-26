@@ -7,6 +7,8 @@
 @property (nonatomic, readonly) NSInteger failedCount;
 @property (nonatomic, readonly) NSInteger httpsDecodedCount;
 @property (nonatomic, readonly) NSInteger icoDecodedCount;
+@property (nonatomic, readonly) NSUInteger memoryCountLimit;
+@property (nonatomic, readonly) NSUInteger memoryCostLimit;
 
 + (instancetype)sharedCache;
 

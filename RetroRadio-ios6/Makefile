@@ -38,7 +38,9 @@ RR_SOURCES = \
 	src/UI/RRStationCell.m \
 	src/UI/RRMiniPlayerBar.m \
 	src/UI/RRNowPlayingViewController.m \
-	src/UI/RRDiscoverViewController.m \
+	src/UI/RRWaveMapViewController.m \
+	src/UI/RRCassetteBlindBoxViewController.m \
+	src/UI/RRStationListViewController.m \
 	src/UI/RRFavoritesViewController.m \
 	src/UI/RRSearchViewController.m \
 	src/UI/RRSettingsViewController.m \
@@ -58,7 +60,7 @@ RR_INCLUDES = \
 
 RetroRadio_FILES = $(RR_SOURCES) $(LNK_FILES)
 RetroRadio_FRAMEWORKS = UIKit Foundation CoreGraphics ImageIO Security QuartzCore AVFoundation CoreMedia MediaPlayer AudioToolbox
-RetroRadio_CFLAGS = -fobjc-arc -DRR_ENABLE_LNK=1 $(LNK_CFLAGS) $(RR_INCLUDES)
+RetroRadio_CFLAGS = -fobjc-arc -Werror -DRR_ENABLE_LNK=1 $(LNK_CFLAGS) $(RR_INCLUDES)
 RetroRadio_LDFLAGS = $(LNK_LDFLAGS)
 
 ifeq ($(ENABLE_AUTOTEST),1)

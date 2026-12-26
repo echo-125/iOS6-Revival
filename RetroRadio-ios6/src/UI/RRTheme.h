@@ -44,6 +44,18 @@
 + (UIImage *)tuningNeedleImageOfHeight:(CGFloat)height;
 + (UIImage *)miniPlayImagePlaying:(BOOL)playing;
 + (UIImage *)starImageFilled:(BOOL)filled size:(CGFloat)size;
-+ (UIImage *)tabIconNamed:(NSString *)name; // discover, favorites, search, settings
++ (UIImage *)tabIconNamed:(NSString *)name; // map, blindbox, discover, favorites, search, settings
+
+// M2 v1.2 skeuomorphic helpers (pre-baked, zero offscreen shadow, purgeable)
++ (UIImage *)navGearIconImage;
++ (UIImage *)diceIconImageOfSize:(CGFloat)size dark:(BOOL)dark;
++ (UIImage *)mapPillImageSelected:(BOOL)selected size:(CGSize)size;
++ (UIImage *)amberButtonImageOfSize:(CGSize)size highlighted:(BOOL)highlighted;
++ (UIImage *)cassetteShellImageOfSize:(CGSize)size accentColor:(UIColor *)accent moodKey:(NSString *)moodKey;
++ (UIImage *)cassetteReelImageOfSize:(CGFloat)size;
++ (UIImage *)dialWheelCabinetOfSize:(CGSize)size;
++ (UIImage *)dialScaleTileOfSize:(CGSize)size;
++ (UIImage *)dialWheelNeedleImageOfHeight:(CGFloat)height;
++ (void)purgeM2TransientCaches;
 
 @end

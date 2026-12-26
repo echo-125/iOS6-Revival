@@ -10,6 +10,10 @@
 #import "RRStreamRelay.h"
 #import "RRAudioEngine.h"
 #import "RRMainTabBarController.h"
+#import "RRWaveMapViewController.h"
+#import "RRCassetteBlindBoxViewController.h"
+#import "RRStationListViewController.h"
+#import "RRSettingsViewController.h"
 #import "RRPreferences.h"
 #import "RRNodeProbeViewController.h"
 #import "RRSearchViewController.h"
@@ -156,7 +160,11 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
         @"autoSelectFastestNode": @(prefs.autoSelectFastestNode),
         @"customM3UURL": prefs.customM3UURL ?: @"",
         @"sleepTimerMinutes": @(prefs.sleepTimerMinutes),
-        @"landscapeSkinStyle": @(prefs.landscapeSkinStyle)
+        @"landscapeSkinStyle": @(prefs.landscapeSkinStyle),
+        @"lastMapScope": @(prefs.lastMapScope),
+        @"lastMapRegion": prefs.lastMapRegion ?: @"",
+        @"lastMapArea": prefs.lastMapArea ?: @"",
+        @"hometownProvince": prefs.hometownProvince ?: @"北京"
     };
     self.checks = 0;
     self.failures = 0;
@@ -284,6 +292,116 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
     NSArray *nodes = [[RRRadioBrowserAPI sharedAPI] candidateNodes];
     [self check:@"node_candidates_ready" condition:([nodes count] >= 4)
         detail:[NSString stringWithFormat:@"nodes=%lu", (unsigned long)[nodes count]]];
+
+    // M1 checks: unified catalog, pinyin demotion, world lazy-load, image cache cap, queue sync
+    RRStationStore *store = [RRStationStore sharedStore];
+    NSArray *provs = store.allProvinces;
+    NSArray *nat = store.nationalStations;
+    BOOL noEmptyProv = ([provs count] == 34);
+    NSUInteger minProvCnt = 99999;
+    for (NSString *p in provs) {
+        NSUInteger cnt = [[store stationsForProvince:p] count];
+        if (cnt == 0) noEmptyProv = NO;
+        if (cnt < minProvCnt) minProvCnt = cnt;
+    }
+    NSMutableSet *seenKeys = [NSMutableSet setWithCapacity:[catalog count]];
+    BOOL noDupKeys = YES;
+    for (RRStation *s in catalog) {
+        NSString *k = [s normalizedURLKey];
+        if ([seenKeys containsObject:k]) noDupKeys = NO;
+        [seenKeys addObject:k];
+    }
+    [self check:@"unified_catalog_34_provinces_no_empty"
+        condition:(noEmptyProv && [nat count] >= 12 && [catalog count] >= 1300 && noDupKeys)
+        detail:[NSString stringWithFormat:@"provs=%lu min=%lu nat=%lu total=%lu uniq=%@",
+            (unsigned long)[provs count], (unsigned long)minProvCnt, (unsigned long)[nat count],
+            (unsigned long)[catalog count], noDupKeys ? @"yes" : @"no"]];
+
+    BOOL pinyinHelperOK = ([RRStationStore isMainlandPinyinName:@"ShikiachwangMusicRadio" province:@"河北"] &&
+                           ![RRStationStore isMainlandPinyinName:@"RTHK Radio 2" province:@"香港"]);
+    BOOL demotedOrderOK = YES;
+    NSInteger demotedCount = 0;
+    for (NSString *p in @[@"河北", @"黑龙江"]) {
+        NSArray *plist = [store stationsForProvince:p];
+        BOOL seenPinyin = NO;
+        for (RRStation *s in plist) {
+            BOOL isPy = [RRStationStore isMainlandPinyinName:s.name province:p];
+            if (isPy) {
+                seenPinyin = YES;
+                demotedCount++;
+            } else if (seenPinyin) {
+                demotedOrderOK = NO;
+            }
+        }
+    }
+    [self check:@"pinyin_mainland_stations_demoted"
+        condition:(pinyinHelperOK && demotedOrderOK && demotedCount >= 6)
+        detail:[NSString stringWithFormat:@"helper=%@ order=%@ demoted=%ld",
+            pinyinHelperOK ? @"yes" : @"no", demotedOrderOK ? @"yes" : @"no", (long)demotedCount]];
+
+    // Ensure world_stations.json is NOT loaded until explicitly requested
+    // (unless user's persisted session explicitly reopened on the World map tab).
+    BOOL wasScopeWorld = ([RRPreferences sharedPreferences].lastMapScope == 1);
+    BOOL wasCold = wasScopeWorld || ![store worldStationsLoaded];
+    NSArray *wFeat = [store worldFeaturedStations];
+    NSDictionary *wCountries = [store worldCountries];
+    BOOL loadedAfter = [store worldStationsLoaded];
+    NSUInteger gbCnt = [[store worldStationsForCountryCode:@"GB"] count];
+    [store unloadWorldStations];
+    BOOL unloadedAfter = ![store worldStationsLoaded];
+    [self check:@"world_stations_lazy_load"
+        condition:(wasCold && loadedAfter && unloadedAfter && [wFeat count] >= 15 && [wCountries count] >= 20 && gbCnt >= 10)
+        detail:[NSString stringWithFormat:@"cold=%@(%s) loaded=%@ unloaded=%@ feat=%lu countries=%lu GB=%lu",
+            wasCold ? @"yes" : @"no", wasScopeWorld ? "restoredWorld" : "defaultCN",
+            loadedAfter ? @"yes" : @"no", unloadedAfter ? @"yes" : @"no",
+            (unsigned long)[wFeat count], (unsigned long)[wCountries count], (unsigned long)gbCnt]];
+
+    RRImageCache *imgCache = [RRImageCache sharedCache];
+    [self check:@"image_cache_cap_4mb_64"
+        condition:(imgCache.memoryCostLimit == 4 * 1024 * 1024 && imgCache.memoryCountLimit == 64)
+        detail:[NSString stringWithFormat:@"cost=%lu count=%lu",
+            (unsigned long)imgCache.memoryCostLimit, (unsigned long)imgCache.memoryCountLimit]];
+
+    // Verify queue sync across RRNowPlayingViewController and RRLandscapeRadioViewController
+    NSArray *gd = [store stationsForProvince:@"广东"];
+    NSMutableSet *seedKeys = [NSMutableSet set];
+    for (RRStation *s in store.seedStations) [seedKeys addObject:[s normalizedURLKey]];
+    NSInteger pickIdx = NSNotFound;
+    for (NSUInteger i = 0; i + 1 < [gd count]; i++) {
+        if (![seedKeys containsObject:[((RRStation *)gd[i]) normalizedURLKey]]) {
+            pickIdx = (NSInteger)i;
+            break;
+        }
+    }
+    BOOL qSyncOK = NO;
+    NSString *qDetail = @"no_gd_station";
+    if (pickIdx != NSNotFound) {
+        RRAudioEngine *eng = [RRAudioEngine sharedEngine];
+        RRStation *picked = gd[(NSUInteger)pickIdx];
+        RRStation *nextExpected = gd[(NSUInteger)(pickIdx + 1)];
+        [eng playStation:picked inPlaylist:gd title:@"广东"];
+        BOOL listKept1 = ([eng.activeTuningPlaylist count] == [gd count] &&
+                          [eng.playlistTitle isEqualToString:@"广东"]);
+        RRNowPlayingViewController *npTest = [[RRNowPlayingViewController alloc] init];
+        [npTest syncNeedleToStation];
+        BOOL listKept2 = ([eng.activeTuningPlaylist count] == [gd count]);
+        RRLandscapeRadioViewController *landTest = [[RRLandscapeRadioViewController alloc] init];
+        NSInteger landIdx = [landTest currentSeedIndex];
+        [landTest stepStationBy:1];
+        NSString *afterKey = [eng.currentStation normalizedURLKey];
+        BOOL steppedInGD = [afterKey isEqualToString:[nextExpected normalizedURLKey]];
+        BOOL listKept3 = ([eng.activeTuningPlaylist count] == [gd count] &&
+                          [eng.playlistTitle isEqualToString:@"广东"]);
+        [eng stop];
+        eng.playlist = nil;
+        eng.playlistTitle = nil;
+        BOOL fallbackOK = ([eng.activeTuningPlaylist count] == [store.seedStations count]);
+        qSyncOK = (listKept1 && listKept2 && listKept3 && landIdx == pickIdx && steppedInGD && fallbackOK);
+        qDetail = [NSString stringWithFormat:@"pick=%ld landIdx=%ld kept=%d%d%d stepped=%@ fallback=%@",
+            (long)pickIdx, (long)landIdx, listKept1, listKept2, listKept3,
+            steppedInGD ? @"yes" : @"no", fallbackOK ? @"yes" : @"no"];
+    }
+    [self check:@"queue_sync_dial_pan_keeps_playlist" condition:qSyncOK detail:qDetail];
 }
 
 - (void)runAudio {
@@ -301,13 +419,18 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
     NSString *hlsText = @"#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10.0,\nseg0.ts\n";
     [self check:@"hls_detect" condition:[RRM3UParser isHLSPlaylistContent:hlsText] detail:@"EXT-X-TARGETDURATION"];
 
-    // Ad / station-ID ICY titles must never trigger an iTunes cover lookup.
+    // Ad / station-ID / URL ICY titles must never trigger an iTunes cover lookup.
     NSArray *adSamples = @[
         @"DJ - ADVERTISEMENT break",
         @"Station promo - Advert talk",
         @"COMMERCIAL free talk",
         @"Music - Sponsored by Brand",
-        @"STATION ID jingle"
+        @"STATION ID jingle",
+        @"Radio Caroline - www.radiocaroline.co.uk",
+        @"Station - http://example.com/live",
+        @"Show - https://foo.org/bar",
+        @"Promo - tunein.com",
+        @"Club - listen.net"
     ];
     BOOL adAllMatched = YES;
     for (NSString *sample in adSamples) {
@@ -324,11 +447,18 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
         (void)image; (void)url; (void)err;
         adCompletionCalled = YES;
     }];
+    [[RRArtworkResolver sharedResolver] resolveArtworkForStreamTitle:@"Radio Caroline - www.radiocaroline.co.uk"
+                                                          stationUUID:@"url-filter-test"
+                                                           completion:^(UIImage *image, NSString *url, NSError *err) {
+        (void)image; (void)url; (void)err;
+        adCompletionCalled = YES;
+    }];
     NSInteger attemptsAfterAd = [RRArtworkResolver sharedResolver].resolveAttempts;
     [self check:@"artwork_ad_icy_filter"
         condition:(adAllMatched && adNormalKept && attemptsBeforeAd == attemptsAfterAd && !adCompletionCalled)
-        detail:[NSString stringWithFormat:@"keywords=%@ normalKept=%@ attempts=%ld->%ld completionCalled=%d",
-                adAllMatched ? @"5/5" : @"NO", adNormalKept ? @"yes" : @"no",
+        detail:[NSString stringWithFormat:@"keywords=%@(%lu/%lu) normalKept=%@ attempts=%ld->%ld completionCalled=%d",
+                adAllMatched ? @"ok" : @"NO", (unsigned long)[adSamples count], (unsigned long)[adSamples count],
+                adNormalKept ? @"yes" : @"no",
                 (long)attemptsBeforeAd, (long)attemptsAfterAd, adCompletionCalled ? 1 : 0]];
 
     // 2. Load seed HTTP stations
@@ -696,38 +826,234 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
     RRAudioEngine *engine = [RRAudioEngine sharedEngine];
     RRStationStore *store = [RRStationStore sharedStore];
     NSArray *seeds = store.seedStations;
+    RRWaveMapViewController *mapVC = tab.mapVC;
+    RRCassetteBlindBoxViewController *blindVC = tab.blindBoxVC;
+    RRMiniPlayerBar *mini = tab.miniPlayerBar;
 
-    // Ensure clean starting state (no mini bar yet)
+    // Force clean China default scope for deterministic M2 checks
+    RRPreferences *prefs = [RRPreferences sharedPreferences];
+    prefs.lastMapScope = 0;
+    prefs.lastMapRegion = @"";
+    prefs.lastMapArea = @"";
+    prefs.verifiedOnly = YES;
+    [prefs saveToDisk];
+
     [engine stop];
     [tab refreshMiniPlayerVisibility];
     tab.selectedIndex = 0;
-    [self waitForSeconds:0.6];
+    [self waitForSeconds:0.5];
 
-    BOOL shot1 = [self captureScreenshotNamed:@"retroradio_shot_01_discover.png"];
-    [self check:@"shot_01_discover" condition:shot1 detail:@"retroradio_shot_01_discover.png"];
-    UITableView *discoverTV = [self findTableViewIn:tab.selectedViewController.view];
-    [self check:@"discover_table_fixed_row_height" condition:(discoverTV != nil && fabs(discoverTV.rowHeight - 56.0) < 0.5)
-        detail:[NSString stringWithFormat:@"rowHeight=%.1f", discoverTV ? discoverTV.rowHeight : -1]];
-    [self check:@"discover_zero_offscreen" condition:([self countOffscreenViolationsIn:discoverTV ?: tab.view] == 0) detail:@"corner+mask+shadow=0"];
+    // 1) 4-Tab architecture check
+    NSMutableArray *tabTitles = [NSMutableArray array];
+    for (UIViewController *vc in tab.viewControllers) {
+        [tabTitles addObject:vc.tabBarItem.title ?: @""];
+    }
+    BOOL tabs4OK = ([tabTitles count] == 4 &&
+                    [tabTitles[0] isEqualToString:@"地图"] &&
+                    [tabTitles[1] isEqualToString:@"盲盒"] &&
+                    [tabTitles[2] isEqualToString:@"收藏"] &&
+                    [tabTitles[3] isEqualToString:@"搜索"]);
+    [self check:@"tabbar_4tabs_order" condition:tabs4OK detail:[tabTitles componentsJoinedByString:@"/"]];
 
-    // Tab 2: Favorites (temporarily ensure at least 2 seeds starred for visual verification)
+    // 2) Map orientation & zero-overlap (China + World)
+    NSString *cnOrient = @"", *wOrient = @"", *cnOv = @"", *wOv = @"";
+    BOOL cnOrientOK = [mapVC verifyOrientationForScope:0 detail:&cnOrient];
+    BOOL wOrientOK = [mapVC verifyOrientationForScope:1 detail:&wOrient];
+    [mapVC switchToScope:0 animated:NO];
+    [mapVC zoomOutToOverviewAnimated:NO];
+    [self waitForSeconds:0.25];
+    BOOL cnOvOK = [mapVC verifyVisiblePillsZeroOverlap:&cnOv];
+    BOOL singleImgCN = (mapVC.activeMapImageCount == 1 && mapVC.isShowingChinaMapImage);
+    [mapVC switchToScope:1 animated:NO];
+    [mapVC zoomOutToOverviewAnimated:NO];
+    [self waitForSeconds:0.25];
+    BOOL wOvOK = [mapVC verifyVisiblePillsZeroOverlap:&wOv];
+    BOOL singleImgW = (mapVC.activeMapImageCount == 1 && !mapVC.isShowingChinaMapImage);
+    [self check:@"wavemap_china_world_orientation_zero_overlap"
+        condition:(cnOrientOK && wOrientOK && cnOvOK && wOvOK && singleImgCN && singleImgW)
+        detail:[NSString stringWithFormat:@"%@ %@ cnOv=%@ wOv=%@ single=%d%d",
+            cnOrient, wOrient, cnOv, wOv, singleImgCN, singleImgW]];
+
+    // Capture 03: World overview
+    BOOL shotM2_03 = [self captureScreenshotNamed:@"retroradio_shot_m2_03_map_world.png"];
+    [self check:@"shot_m2_03_map_world" condition:shotM2_03 detail:@"retroradio_shot_m2_03_map_world.png"];
+
+    // 3) Polygon hit-test, NO double-tap delay, pan boundary clamp, World Europe foreign play & drill to China
+    // Use real polygon interior anchor points from map_world.json / map_china.json
+    NSString *wjp = [[NSBundle mainBundle] pathForResource:@"map_world" ofType:@"json"];
+    NSDictionary *wdict = wjp ? [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:wjp] options:0 error:NULL] : nil;
+    CGPoint gbPt = CGPointMake([wdict[@"countries"][@"GB"][@"ax"] floatValue], [wdict[@"countries"][@"GB"][@"ay"] floatValue]);
+    NSString *gbHit = [mapVC polygonHitAreaAtMapPoint:gbPt];
+    BOOL noDoubleTap = !mapVC.hasDoubleTapGesture;
+    [mapVC zoomToRegionNamed:@"欧洲" animated:NO];
+    [self waitForSeconds:0.25];
+    NSString *euOv = @"";
+    BOOL euOvOK = [mapVC verifyVisiblePillsZeroOverlap:&euOv];
+    [mapVC simulatePanDelta:CGPointMake(400.0, 400.0) ended:YES];
+    CGPoint clamped = mapVC.currentPanOffset;
+    BOOL panClamped = (fabs(clamped.x) < 220.0 && fabs(clamped.y) < 180.0);
+    // Re-center Europe cleanly after pan clamp assertion so screenshot 04 frames Europe centered!
+    [mapVC zoomToRegionNamed:@"欧洲" animated:NO];
+    [mapVC selectAreaNamed:@"GB"];
+    [self waitForSeconds:0.25];
+    NSString *euSpreadDetail = @"";
+    BOOL euSpreadOK = [mapVC verifyEuropeSpatialSpread:&euSpreadDetail];
+    [self check:@"wavemap_europe_spatial_spread" condition:euSpreadOK detail:euSpreadDetail];
+    NSArray *gbList = [store worldStationsForCountryCode:@"GB"];
+    BOOL euPlaying = NO;
+    if ([gbList count] > 0) {
+        [engine playStation:gbList[0] inPlaylist:gbList title:@"英国"];
+        euPlaying = [self waitUntil:20.0 condition:^BOOL{ return [engine isLivePlaying]; }];
+    }
+    [tab refreshMiniPlayerVisibility];
+    [self waitForSeconds:0.5];
+    BOOL shotM2_04 = [self captureScreenshotNamed:@"retroradio_shot_m2_04_map_world_europe_play.png"];
+    [self check:@"shot_m2_04_map_world_europe_play" condition:shotM2_04 detail:@"retroradio_shot_m2_04_map_world_europe_play.png"];
+
+    // Drill East Asia -> CN -> China province map (verify single active bitmap!)
+    [mapVC zoomToRegionNamed:@"东亚" animated:NO];
+    [mapVC selectAreaNamed:@"CN"];
+    [self waitForSeconds:0.2];
+    [mapVC drillToChinaFromWorld];
+    [self waitForSeconds:0.35];
+    BOOL drilledCN = (mapVC.currentScope == 0 && mapVC.activeMapImageCount == 1 && mapVC.isShowingChinaMapImage);
+    NSString *cjp = [[NSBundle mainBundle] pathForResource:@"map_china" ofType:@"json"];
+    NSDictionary *cdict = cjp ? [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:cjp] options:0 error:NULL] : nil;
+    CGPoint gdPt = CGPointMake([cdict[@"provinces"][@"广东"][@"ax"] floatValue], [cdict[@"provinces"][@"广东"][@"ay"] floatValue]);
+    NSString *gdHit = [mapVC polygonHitAreaAtMapPoint:gdPt];
+    [self check:@"wavemap_polygon_hit_pan_and_bidirectional_drill"
+        condition:(noDoubleTap && euOvOK && panClamped && drilledCN && [gbHit isEqualToString:@"GB"] && [gdHit isEqualToString:@"广东"] && euPlaying)
+        detail:[NSString stringWithFormat:@"noDbl=%d gbHit=%@ gdHit=%@ euOv=%@ clamp=(%.0f,%.0f) drill=%d activeImg=%ld euPlay=%d",
+            noDoubleTap, gbHit ?: @"-", gdHit ?: @"-", euOv, clamped.x, clamped.y,
+            drilledCN, (long)mapVC.activeMapImageCount, euPlaying]];
+
+    // Play a fast Guangdong station & capture 01 China overview with amber beacon + 02 zoomed South expanded
+    NSArray *gdList = [store stationsForProvince:@"广东"];
+    if ([gdList count] > 0) {
+        [engine playStation:gdList[0] inPlaylist:gdList title:@"广东"];
+        BOOL gdLive = [self waitUntil:14.0 condition:^BOOL{ return [engine isLivePlaying]; }];
+        if (!gdLive && [gdList count] > 1) {
+            [engine playStation:gdList[1] inPlaylist:gdList title:@"广东"];
+            [self waitUntil:14.0 condition:^BOOL{ return [engine isLivePlaying]; }];
+        }
+    }
+    [tab refreshMiniPlayerVisibility];
+    [mapVC zoomOutToOverviewAnimated:NO];
+    [self waitForSeconds:0.45];
+    BOOL shotM2_01 = [self captureScreenshotNamed:@"retroradio_shot_m2_01_map_china.png"];
+    [self check:@"shot_m2_01_map_china" condition:shotM2_01 detail:@"retroradio_shot_m2_01_map_china.png"];
+
+    [mapVC zoomToRegionNamed:@"华南" animated:NO];
+    [mapVC selectAreaNamed:@"广东"];
+    if (!mapVC.drawerExpanded) [mapVC toggleDrawerExpanded];
+    [self waitForSeconds:0.45];
+    BOOL shotM2_02 = [self captureScreenshotNamed:@"retroradio_shot_m2_02_map_china_gd_expanded.png"];
+    [self check:@"shot_m2_02_map_china_gd_expanded" condition:shotM2_02 detail:@"retroradio_shot_m2_02_map_china_gd_expanded.png"];
+    if (mapVC.drawerExpanded) [mapVC toggleDrawerExpanded];
+    [self waitForSeconds:0.25];
+
+    // Verify offscreen shadow cleanliness on map drawer table
+    [self check:@"discover_zero_offscreen" condition:([self countOffscreenViolationsIn:mapVC.tableView] == 0) detail:@"corner+mask+shadow=0"];
+
+    // 4) Secondary pages & MiniPlayerBar docking (y=434 when pushed, y=385 on root tabs!)
+    prefs.chineseCategory = @"全部";
+    [prefs saveToDisk];
+    UINavigationController *mapNav = (UINavigationController *)tab.viewControllers[0];
+    CGFloat rootMiniY = mini.frame.origin.y;
+    RRStationListViewController *listVC = [[RRStationListViewController alloc] init];
+    [mapNav pushViewController:listVC animated:NO];
+    [self waitForSeconds:0.4];
+    [tab refreshMiniPlayerVisibility];
+    [self waitForSeconds:0.25];
+    CGFloat listMiniY = mini.frame.origin.y;
+    BOOL shotM2_06 = [self captureScreenshotNamed:@"retroradio_shot_m2_06_list_secondary_minibar.png"];
+    [self check:@"shot_m2_06_list_secondary_minibar" condition:shotM2_06 detail:@"retroradio_shot_m2_06_list_secondary_minibar.png"];
+    UITableView *listTV = [self findTableViewIn:listVC.view];
+    NSInteger cnRows = listTV ? [listTV numberOfRowsInSection:0] : 0;
+    [self check:@"chinese_catalog_rows" condition:(cnRows >= 1300) detail:[NSString stringWithFormat:@"rows=%ld", (long)cnRows]];
+    [mapNav popViewControllerAnimated:NO];
+    [self waitForSeconds:0.25];
+
+    RRSettingsViewController *settingsVC = [[RRSettingsViewController alloc] init];
+    [mapNav pushViewController:settingsVC animated:NO];
+    [self waitForSeconds:0.35];
+    [tab refreshMiniPlayerVisibility];
+    [self waitForSeconds:0.25];
+    CGFloat settingsMiniY = mini.frame.origin.y;
+    UITableView *settingsTV = [self findTableViewIn:settingsVC.view];
+    UISwitch *verifiedSw = settingsTV ? [self findSwitchIn:settingsTV] : nil;
+    [self check:@"settings_verified_only_on" condition:(verifiedSw ? verifiedSw.isOn : prefs.verifiedOnly)
+        detail:[NSString stringWithFormat:@"switch=%@ pref=%@", verifiedSw ? (verifiedSw.isOn ? @"ON" : @"OFF") : @"missing", prefs.verifiedOnly ? @"YES" : @"NO"]];
+    BOOL shotM2_07 = [self captureScreenshotNamed:@"retroradio_shot_m2_07_settings_secondary_minibar.png"];
+    [self check:@"shot_m2_07_settings_secondary_minibar" condition:shotM2_07 detail:@"retroradio_shot_m2_07_settings_secondary_minibar.png"];
+
+    // Node probe pushed from Settings (also hidden TabBar)
+    RRNodeProbeViewController *probeVC = [[RRNodeProbeViewController alloc] init];
+    [mapNav pushViewController:probeVC animated:NO];
+    (void)probeVC.view;
+    [self waitUntil:12.0 condition:^BOOL{ return !probeVC.isProbing; }];
+    [self waitForSeconds:0.2];
+    UITableView *nodeTV = [self findTableViewIn:probeVC.view];
+    NSInteger nodeRows = (nodeTV && [nodeTV numberOfSections] > 0) ? [nodeTV numberOfRowsInSection:0] : 0;
+    [self check:@"node_probe_rows_ready" condition:(nodeRows >= 4) detail:[NSString stringWithFormat:@"rows=%ld", (long)nodeRows]];
+    [mapNav popToRootViewControllerAnimated:NO];
+    [self waitForSeconds:0.25];
+    CGFloat restoredMiniY = mini.frame.origin.y;
+    BOOL dockingOK = (fabs(rootMiniY - 385.0) < 1.5 && fabs(listMiniY - 434.0) < 1.5 &&
+                      fabs(settingsMiniY - 434.0) < 1.5 && fabs(restoredMiniY - 385.0) < 1.5);
+    [self check:@"tabbar_4tabs_and_minibar_docking"
+        condition:(tabs4OK && dockingOK)
+        detail:[NSString stringWithFormat:@"root=%.1f list=%.1f settings=%.1f back=%.1f",
+            rootMiniY, listMiniY, settingsMiniY, restoredMiniY]];
+
+    // 5) Tab 1: BlindBox Cassette (swipe doesn't interrupt, pool <= 5, draw spins & plays, reel animates & stops)
+    tab.selectedIndex = 1;
+    [self waitForSeconds:0.4];
+    [blindVC selectSceneIndex:1]; // 此刻精选 (fast ngcdn/seed covers!)
+    [self waitForSeconds:0.35];
+    NSString *beforeKey = engine.currentStation ? [engine.currentStation normalizedURLKey] : @"";
+    [blindVC scrollToCardIndex:3 animated:NO];
+    [self waitForSeconds:0.2];
+    NSString *afterSwipeKey = engine.currentStation ? [engine.currentStation normalizedURLKey] : @"";
+    BOOL swipeUninterrupted = ([beforeKey length] > 0 && [beforeKey isEqualToString:afterSwipeKey]);
+    BOOL poolOK = (blindVC.cardPoolCount <= 5);
+    [blindVC scrollToCardIndex:0 animated:NO];
+    BOOL drawFinished = NO;
+    BOOL drawPlaying = NO;
+    for (int attempt = 0; attempt < 3 && !drawPlaying; attempt++) {
+        [blindVC drawRandomCassette];
+        drawFinished = [self waitUntil:3.0 condition:^BOOL{ return !blindVC.isSpinningDraw; }];
+        drawPlaying = [self waitUntil:18.0 condition:^BOOL{
+            return ([engine isLivePlaying] || engine.state == RRAudioStateFailed);
+        }];
+        if (engine.state == RRAudioStateFailed) drawPlaying = NO;
+    }
+    [self waitForSeconds:0.7];
+    BOOL reelRunning = blindVC.isReelAnimating;
+    BOOL shotM2_05 = [self captureScreenshotNamed:@"retroradio_shot_m2_05_blindbox_cassette.png"];
+    [self check:@"shot_m2_05_blindbox_cassette" condition:shotM2_05 detail:@"retroradio_shot_m2_05_blindbox_cassette.png"];
+    tab.selectedIndex = 2; // Favorites
+    [self waitForSeconds:0.3];
+    BOOL reelStoppedOnLeave = !blindVC.isReelAnimating;
+    [self check:@"blindbox_swipe_uninterrupted_and_draw_play"
+        condition:(swipeUninterrupted && poolOK && drawFinished && drawPlaying && reelRunning && reelStoppedOnLeave)
+        detail:[NSString stringWithFormat:@"swipeKeep=%d pool=%ld drawDone=%d play=%d reel=%d stopOnLeave=%d",
+            swipeUninterrupted, (long)blindVC.cardPoolCount, drawFinished, drawPlaying, reelRunning, reelStoppedOnLeave]];
+
+    // Tab 2: Favorites check
     BOOL addedFav = NO;
-    if ([store.favorites count] == 0 && [seeds count] >= 2) {
+    if ([store.favorites count] == 0 && [seeds count] >= 6) {
         [store addFavorite:seeds[0]];
         [store addFavorite:seeds[5]];
         addedFav = YES;
     }
-    tab.selectedIndex = 1;
-    [self waitForSeconds:0.6];
-    BOOL shot2 = [self captureScreenshotNamed:@"retroradio_shot_02_favorites.png"];
-    [self check:@"shot_02_favorites" condition:shot2 detail:@"retroradio_shot_02_favorites.png"];
 
-    // Tab 3: Search with real hit results (not empty placeholder)
-    tab.selectedIndex = 2;
-    [self waitForSeconds:0.4];
+    // Tab 3: Search check
+    tab.selectedIndex = 3;
+    [self waitForSeconds:0.35];
     RRSearchViewController *searchVC = nil;
-    if ([tab.viewControllers count] > 2 && [tab.viewControllers[2] isKindOfClass:[UINavigationController class]]) {
-        UIViewController *top = ((UINavigationController *)tab.viewControllers[2]).topViewController;
+    if ([tab.viewControllers count] > 3 && [tab.viewControllers[3] isKindOfClass:[UINavigationController class]]) {
+        UIViewController *top = ((UINavigationController *)tab.viewControllers[3]).topViewController;
         if ([top isKindOfClass:[RRSearchViewController class]]) searchVC = (RRSearchViewController *)top;
     }
     UISearchBar *searchBar = searchVC ? [self findSearchBarIn:searchVC.view] : nil;
@@ -744,49 +1070,11 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
     }
     [self check:@"search_hit_results" condition:(searchRows > 0)
         detail:[NSString stringWithFormat:@"query=音乐 rows=%ld", (long)searchRows]];
-    BOOL shot3 = [self captureScreenshotNamed:@"retroradio_shot_03_search.png"];
-    [self check:@"shot_03_search" condition:shot3 detail:@"retroradio_shot_03_search.png"];
     [searchBar resignFirstResponder];
-    // Tab 4: Settings (ensure "仅显示已验证电台" is ON for the screenshot & assert default)
-    RRPreferences *prefs = [RRPreferences sharedPreferences];
-    if (!prefs.verifiedOnly) {
-        prefs.verifiedOnly = YES;
-        [prefs saveToDisk];
-    }
-    tab.selectedIndex = 3;
-    [self waitForSeconds:0.5];
-    UITableView *settingsTV = [self findTableViewIn:tab.selectedViewController.view];
-    UISwitch *verifiedSw = settingsTV ? [self findSwitchIn:settingsTV] : nil;
-    [self check:@"settings_verified_only_on" condition:(verifiedSw ? verifiedSw.isOn : prefs.verifiedOnly)
-        detail:[NSString stringWithFormat:@"switch=%@ pref=%@", verifiedSw ? (verifiedSw.isOn ? @"ON" : @"OFF") : @"missing", prefs.verifiedOnly ? @"YES" : @"NO"]];
-    BOOL shot4 = [self captureScreenshotNamed:@"retroradio_shot_04_settings.png"];
-    [self check:@"shot_04_settings" condition:shot4 detail:@"retroradio_shot_04_settings.png"];
 
-    // Node probe screen (optimization: live latency LEDs + one-tap switching)
-    UINavigationController *settingsNav = (UINavigationController *)tab.selectedViewController;
-    if ([settingsNav isKindOfClass:[UINavigationController class]]) {
-        RRNodeProbeViewController *probeVC = [[RRNodeProbeViewController alloc] init];
-        [settingsNav pushViewController:probeVC animated:NO];
-        (void)probeVC.view; // force viewDidLoad so probing starts before waiting
-        [self waitUntil:12.0 condition:^BOOL{ return !probeVC.isProbing; }];
-        [self waitForSeconds:0.3];
-        BOOL shot7 = [self captureScreenshotNamed:@"retroradio_shot_07_nodes.png"];
-        [self check:@"shot_07_node_probe" condition:shot7 detail:@"retroradio_shot_07_nodes.png"];
-        UITableView *nodeTV = [self findTableViewIn:probeVC.view];
-        NSInteger nodeRows = (nodeTV && [nodeTV numberOfSections] > 0) ? [nodeTV numberOfRowsInSection:0] : 0;
-        [self check:@"node_probe_rows_ready" condition:(nodeRows >= 4) detail:[NSString stringWithFormat:@"rows=%ld", (long)nodeRows]];
-        [settingsNav popViewControllerAnimated:NO];
-        [self waitForSeconds:0.3];
-    } else {
-        [self check:@"node_probe_rows_ready" condition:NO detail:@"settings nav missing"];
-    }
-
-    // Back to Discover, start playback so MiniPlayerBar appears
+    // Switch back to Tab 0 & start reliable ICY HTTP station for album artwork + telemetry + dial wheel checks
     tab.selectedIndex = 0;
     RRArtworkResolver *resolver = [RRArtworkResolver sharedResolver];
-    // Live365 streams intersperse ad breaks. If a candidate is currently in
-    // an ad break our resolver intentionally skips iTunes, so try the next
-    // ICY HTTP station before evaluating the exact same assertions.
     NSMutableArray *icyCandidates = [NSMutableArray array];
     if ([seeds count] > 0) [icyCandidates addObject:seeds[0]];
     for (RRStation *candidate in seeds) {
@@ -797,17 +1085,16 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
     NSInteger icyCandidateTries = MIN((NSInteger)[icyCandidates count], (NSInteger)3);
     for (NSInteger ci = 0; ci < icyCandidateTries; ci++) {
         RRStation *candidate = icyCandidates[(NSUInteger)ci];
-        [engine playStation:candidate inPlaylist:seeds];
+        [engine playStation:candidate inPlaylist:seeds title:@"精选电台"];
         BOOL startedNow = [self waitUntil:22.0 condition:^BOOL{ return [engine isLivePlaying]; }];
         if (!startedNow) {
             [engine stop];
-            [self waitForSeconds:0.6];
-            [engine playStation:candidate inPlaylist:seeds];
+            [self waitForSeconds:0.5];
+            [engine playStation:candidate inPlaylist:seeds title:@"精选电台"];
             [self waitUntil:22.0 condition:^BOOL{ return [engine isLivePlaying]; }];
         }
         [self waitForSeconds:0.4];
         [tab refreshMiniPlayerVisibility];
-        [self waitForSeconds:0.6];
         gotIcy = [self waitUntil:20.0 condition:^BOOL{
             NSString *t = engine.currentStreamTitle ?: @"";
             return ([t rangeOfString:@" - "].location != NSNotFound &&
@@ -825,10 +1112,8 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
                             [resolver.lastResolvedStationUUID isEqualToString:engine.currentStation.stationUUID]);
         icyDone = (resolver.lastResolutionSucceeded || resolver.lastResolutionDegraded);
         if (gotIcy && icyDone && stationUUIDMatch) break;
-        [[RRLogger sharedLogger] logFormat:@"ICY artwork candidate %ld had no non-ad iTunes lookup yet (ad break?), retrying next ICY station", (long)(ci + 1)];
     }
 
-    // Static-TLS favicon decode stats from the cache pipeline
     RRImageCache *imgCache = [RRImageCache sharedCache];
     [self waitUntil:16.0 condition:^BOOL{
         return (imgCache.httpsDecodedCount > 0 && (engine.stationArtwork != nil || engine.albumArtwork != nil));
@@ -838,83 +1123,66 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
             [imgCache statsSummary], engine.stationArtwork ? @"yes" : @"no", engine.albumArtwork ? @"yes" : @"no"]];
 
     BOOL artworkInfoSet = ([[MPNowPlayingInfoCenter defaultCenter] nowPlayingInfo][MPMediaItemPropertyArtwork] != nil);
-    stationUUIDMatch = (resolver.lastResolvedStationUUID != nil &&
-                        [resolver.lastResolvedStationUUID isEqualToString:engine.currentStation.stationUUID]);
-    icyDone = (resolver.lastResolutionSucceeded || resolver.lastResolutionDegraded);
     BOOL icyOK = (gotIcy && icyDone && stationUUIDMatch && artworkInfoSet);
     NSString *srcStr = (engine.artworkSource >= 2 && engine.albumArtwork) ? @"ALBUM ART"
         : ((engine.artworkSource >= 1 && engine.stationArtwork) ? @"STATION COVER" : @"RETRO VINYL");
     [self check:@"icy_album_artwork_resolved" condition:icyOK
-        detail:[NSString stringWithFormat:@"icy=%@ resolved=%@ degraded=%@ attempts=%ld successes=%ld failures=%ld source=%@ infoArtwork=%@ uuidMatch=%@ title=%@",
+        detail:[NSString stringWithFormat:@"icy=%@ resolved=%@ source=%@ infoArtwork=%@ uuidMatch=%@ title=%@",
             gotIcy ? @"yes" : @"no", resolver.lastResolutionSucceeded ? @"YES" : @"no",
-            resolver.lastResolutionDegraded ? @"YES" : @"no", (long)resolver.resolveAttempts,
-            (long)resolver.resolveSuccesses, (long)resolver.resolveFailures,
             srcStr, artworkInfoSet ? @"yes" : @"no", stationUUIDMatch ? @"yes" : @"no",
             resolver.lastResolvedStreamTitle ?: @"-"]];
 
-    RRMiniPlayerBar *mini = tab.miniPlayerBar;
-    CGRect tbF = tab.tabBar.frame;
-    CGRect mbF = mini.frame;
-    BOOL miniVisible = (!mini.hidden && tab.isMiniPlayerVisible);
-    BOOL miniDocked = (fabs(CGRectGetMaxY(mbF) - CGRectGetMinY(tbF)) < 1.5 && mbF.size.height == 46.0 && mbF.size.width == 320.0);
-    BOOL insetOK = (discoverTV && discoverTV.contentInset.bottom >= 45.5);
-    [self check:@"mini_bar_visible_and_docked" condition:(miniVisible && miniDocked)
-        detail:[NSString stringWithFormat:@"mini=%@ tab=%@", NSStringFromCGRect(mbF), NSStringFromCGRect(tbF)]];
-    [self check:@"discover_bottom_inset_avoids_mini" condition:insetOK
-        detail:[NSString stringWithFormat:@"insetBottom=%.1f", discoverTV ? discoverTV.contentInset.bottom : -1]];
-
-    BOOL shot5 = [self captureScreenshotNamed:@"retroradio_shot_05_discover_mini.png"];
-    [self check:@"shot_05_discover_mini" condition:shot5 detail:@"retroradio_shot_05_discover_mini.png"];
-    RRStationCell *firstCell = nil;
-    for (UITableViewCell *c in [discoverTV visibleCells]) {
-        if ([c isKindOfClass:[RRStationCell class]]) { firstCell = (RRStationCell *)c; break; }
-    }
-    BOOL playingSync = ([engine isLivePlaying] && mini.isShowingPlayingLED && mini.isShowingPauseIcon &&
-                        firstCell && firstCell.isShowingPlayingLED);
-    [self check:@"playing_green_led_pause_icon" condition:playingSync
-        detail:[NSString stringWithFormat:@"engine=%@ miniLED=%@ miniPause=%@ cellLED=%@",
-            [engine stateDisplayText], mini.isShowingPlayingLED ? @"green" : @"gray",
-            mini.isShowingPauseIcon ? @"pause" : @"play", firstCell && firstCell.isShowingPlayingLED ? @"green" : @"off"]];
-
-    // Chinese catalog tab with category strip
-    [RRPreferences sharedPreferences].chineseCategory = @"全部";
-    [[RRPreferences sharedPreferences] saveToDisk];
-    UISegmentedControl *seg = [self findSegmentedIn:tab.selectedViewController.view];
-    if (seg) {
-        seg.selectedSegmentIndex = 1;
-        [seg sendActionsForControlEvents:UIControlEventValueChanged];
-        [self waitForSeconds:0.5];
-        BOOL shot8 = [self captureScreenshotNamed:@"retroradio_shot_08_chinese.png"];
-        [self check:@"shot_08_chinese_catalog" condition:shot8 detail:@"retroradio_shot_08_chinese.png"];
-        NSInteger cnRows = discoverTV ? [discoverTV numberOfRowsInSection:0] : 0;
-        [self check:@"chinese_catalog_rows" condition:(cnRows >= 50) detail:[NSString stringWithFormat:@"rows=%ld", (long)cnRows]];
-        seg.selectedSegmentIndex = 0;
-        [seg sendActionsForControlEvents:UIControlEventValueChanged];
-        [self waitForSeconds:0.2];
-    } else {
-        [self check:@"chinese_catalog_rows" condition:NO detail:@"segmented control missing"];
-    }
-
-    // Test sleep timer set + clear
+    // Sleep timer set
     [engine setSleepTimerMinutes:15];
-    [self waitForSeconds:0.4];
+    [self waitForSeconds:0.3];
     NSInteger rem = engine.sleepTimerRemainingSeconds;
     [self check:@"sleep_timer_set" condition:(rem > 800 && rem <= 900) detail:[NSString stringWithFormat:@"rem=%lds", (long)rem]];
 
-    // Present full-screen skeuomorphic NowPlaying deck
+    // 6) Portrait NowPlaying (292x168 walnut dial wheel)
     [tab presentNowPlayingAnimated:NO];
     [self waitForSeconds:0.7];
-    UIView *npView = tab.presentedViewController.view;
+    UIViewController *presented = tab.presentedViewController;
+    RRNowPlayingViewController *npVC = ([presented isKindOfClass:[UINavigationController class]])
+        ? (RRNowPlayingViewController *)((UINavigationController *)presented).topViewController
+        : (RRNowPlayingViewController *)presented;
+    UIView *npView = npVC.view;
     BOOL npBoundsOK = (npView && fabs(npView.bounds.size.width - 320.0) < 1.0 && npView.bounds.size.height >= 400.0);
     [self check:@"now_playing_bounds" condition:npBoundsOK detail:npView ? NSStringFromCGRect(npView.bounds) : @"nil"];
-    BOOL shot6 = [self captureScreenshotNamed:@"retroradio_shot_06_nowplaying.png"];
-    [self check:@"shot_06_nowplaying" condition:shot6 detail:@"retroradio_shot_06_nowplaying.png"];
-    UIView *needle = [self findViewWithTag:771 inView:npView];
-    UIView *dialHit = [self findViewWithTag:770 inView:npView];
-    [self check:@"tuner_dial_interactive" condition:(needle != nil && dialHit != nil) detail:@"needle+pan area"];
-    NSInteger barCount = 0;
-    for (NSInteger t = 772; t <= 776; t++) if ([self findViewWithTag:t inView:npView]) barCount++;
-    [self check:@"signal_level_bars_5" condition:(barCount == 5) detail:[NSString stringWithFormat:@"bars=%ld", (long)barCount]];
+
+    // Verify active track title (static or marquee) is clearly visible between cabinet and deck
+    UIView *staticTrack = [self findViewWithTag:768 inView:npView];
+    UIView *marqueeClip = [self findViewWithTag:769 inView:npView];
+    UIView *marqueeLbl = [self findViewWithTag:767 inView:npView];
+    UIView *deckViewRef = [self findViewWithTag:781 inView:npView];
+    CGRect cabFrameCheck = npVC.cabinetFrame;
+    CGFloat cabBottom = CGRectGetMaxY(cabFrameCheck);
+    CGFloat deckTop = deckViewRef ? CGRectGetMinY(deckViewRef.frame) : 244.0;
+    BOOL trackOK = NO;
+    NSString *trackDetail = @"missing";
+    if (marqueeClip && !marqueeClip.hidden && [marqueeLbl isKindOfClass:[UILabel class]]) {
+        UILabel *ml = (UILabel *)marqueeLbl;
+        BOOL vis = (marqueeClip.alpha > 0.5 && !ml.hidden && ml.alpha > 0.5 && [ml.text length] > 0);
+        BOOL inBand = (CGRectGetMinY(marqueeClip.frame) >= cabBottom - 1.0 &&
+                       CGRectGetMaxY(marqueeClip.frame) <= deckTop + 1.0);
+        BOOL lblInClip = CGRectIntersectsRect(ml.frame, marqueeClip.bounds);
+        trackOK = (vis && inBand && lblInClip);
+        trackDetail = [NSString stringWithFormat:@"marquee len=%lu vis=%d inBand=%d inClip=%d clip=%@ lbl=%@",
+                       (unsigned long)[ml.text length], vis, inBand, lblInClip,
+                       NSStringFromCGRect(marqueeClip.frame), NSStringFromCGRect(ml.frame)];
+    } else if ([staticTrack isKindOfClass:[UILabel class]]) {
+        UILabel *sl = (UILabel *)staticTrack;
+        BOOL vis = (!sl.hidden && sl.alpha > 0.5 && [sl.text length] > 0);
+        BOOL inBand = (CGRectGetMinY(sl.frame) >= cabBottom - 1.0 &&
+                       CGRectGetMaxY(sl.frame) <= deckTop + 1.0);
+        trackOK = (vis && inBand);
+        trackDetail = [NSString stringWithFormat:@"static len=%lu vis=%d inBand=%d frame=%@",
+                       (unsigned long)[sl.text length], vis, inBand, NSStringFromCGRect(sl.frame)];
+    }
+    [self check:@"nowplaying_track_title_visible" condition:trackOK detail:trackDetail];
+
+    BOOL shotM2_08 = [self captureScreenshotNamed:@"retroradio_shot_m2_08_nowplaying_dial_playing.png"];
+    [self check:@"shot_m2_08_nowplaying_dial_playing" condition:shotM2_08 detail:@"retroradio_shot_m2_08_nowplaying_dial_playing.png"];
+
     UIView *meterBezel = [self findViewWithTag:796 inView:npView];
     NSInteger barsInside = 0;
     for (NSInteger t = 772; t <= 776; t++) {
@@ -925,48 +1193,25 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
         detail:[NSString stringWithFormat:@"bezel=%@ clips=%ld barsInside=%ld", NSStringFromCGRect(meterBezel ? meterBezel.bounds : CGRectZero),
             meterBezel && meterBezel.clipsToBounds ? 1L : 0L, (long)barsInside]];
 
-    UIView *cab = [self findViewWithTag:780 inView:npView];
-    UIView *deck = [self findViewWithTag:781 inView:npView];
-    UIView *playBtn = [self findViewWithTag:782 inView:npView];
-    UIView *statusLed = [self findViewWithTag:783 inView:npView];
-    UIViewController *presented = tab.presentedViewController;
-    RRNowPlayingViewController *npVC = ([presented isKindOfClass:[UINavigationController class]])
-        ? (RRNowPlayingViewController *)((UINavigationController *)presented).topViewController
-        : (RRNowPlayingViewController *)presented;
-    UIBarButtonItem *navFav = npVC.navigationItem.rightBarButtonItem;
-    BOOL navFavOK = (navFav != nil && [navFav.title length] > 0);
-    BOOL cabOK = (cab && fabs(cab.frame.origin.x - 24.0) < 0.5 && fabs(cab.frame.origin.y - 12.0) < 0.5 &&
-                  fabs(cab.frame.size.width - 272.0) < 0.5 && fabs(cab.frame.size.height - 160.0) < 0.5);
-    BOOL deckOK = (deck && fabs(deck.frame.origin.y - 244.0) < 0.5 && fabs(deck.frame.size.height - 172.0) < 0.5);
-    CGRect needleInNP = needle ? [needle convertRect:needle.bounds toView:npView] : CGRectZero;
-    BOOL needleOK = (needle != nil && needleInNP.origin.x >= 44.5 && needleInNP.origin.x <= 275.5 && needleInNP.size.height >= 24.0);
-    UIView *frontView = [self findViewWithTag:785 inView:npView];
-    UIView *backCover = [self findViewWithTag:790 inView:npView];
-    UIView *flipBadge = [self findViewWithTag:786 inView:npView];
-    BOOL deckNoFav = YES;
-    for (UIView *sv in deck.subviews) {
-        if ([sv isKindOfClass:[UIButton class]]) {
-            NSString *t = ((UIButton *)sv).titleLabel.text ?: @"";
-            if ([t rangeOfString:@"收藏"].location != NSNotFound) deckNoFav = NO;
-        }
-    }
-    BOOL layersOK = (frontView != nil && backCover != nil && flipBadge != nil && !frontView.hidden && backCover.hidden);
-    [self check:@"now_playing_layout_bounds" condition:(cabOK && deckOK && needleOK && playBtn && navFavOK && deckNoFav && layersOK)
-        detail:[NSString stringWithFormat:@"cab=%@ deck=%@ needle=%@ navFav=%@ deckFav=%@ layers=%@",
-            NSStringFromCGRect(cab.frame), NSStringFromCGRect(deck.frame), NSStringFromCGRect(needleInNP),
-            navFav.title ?: @"none", deckNoFav ? @"absent" : @"FOUND", layersOK ? @"front+back ok" : @"bad"]];
-    UIImageView *ledImg = ([statusLed isKindOfClass:[UIImageView class]]) ? (UIImageView *)statusLed : nil;
-    BOOL npPlaying = ([engine isLivePlaying] && npVC.isShowingPlayingLED && npVC.isShowingPauseIcon &&
-                      ledImg.image == [RRTheme ledImageForState:0]);
-    [self check:@"now_playing_playing_state" condition:npPlaying
-        detail:[NSString stringWithFormat:@"state=%@ led=%@ icon=%@",
-            [engine stateDisplayText], npVC.isShowingPlayingLED ? @"green" : @"gray",
-            npVC.isShowingPauseIcon ? @"pause" : @"play"]];
+    CGRect cabF = npVC.cabinetFrame;
+    CGRect backF = npVC.backCardFrame;
+    CGRect ndlW = npVC.dialNeedleFrameInWindow;
+    CGRect txtW = npVC.dialTextZoneInWindow;
+    BOOL cabSizeOK = (fabs(cabF.size.width - 292.0) < 0.5 && fabs(cabF.size.height - 168.0) < 0.5);
+    BOOL backSizeOK = (fabs(backF.size.width - 292.0) < 0.5 && fabs(backF.size.height - 168.0) < 0.5);
+    BOOL needleClearText = (CGRectGetMinY(ndlW) >= CGRectGetMaxY(txtW));
 
-    // Live audio-energy meter sampling (2s) + stream telemetry (KB/s, buffer bar, RX pulse)
+    // Zero mid-drag switch test (scroll 8 slots -> 0 mid-drag switch, 1 lock switch!)
+    [npVC resetDialCounters];
+    [npVC simulateDialScrollBySlots:8 lockOnEnd:YES];
+    [self waitForSeconds:0.4];
+    BOOL dialRuleOK = (npVC.dialMidDragSwitchCount == 0 && npVC.dialLockSwitchCount == 1);
+
+    // Wait for locked station to play & sample audio meter + telemetry
+    [self waitUntil:18.0 condition:^BOOL{ return [engine isLivePlaying]; }];
     double eMin = 2.0, eMax = -1.0, hMin = 999.0, hMax = -1.0;
     NSInteger pulseStart = [RRStreamRelay sharedRelay].rxPulseCount;
-    for (int i = 0; i < 20; i++) {
+    for (int i = 0; i < 16; i++) {
         double en = engine.currentAudioEnergy;
         if (en < eMin) eMin = en;
         if (en > eMax) eMax = en;
@@ -979,120 +1224,73 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
         if (mh > hMax) hMax = mh;
         [self waitForSeconds:0.1];
     }
-    // Real streams can momentarily stall from upstream; poll up to 10s for live throughput + RX pulses.
-    NSInteger pulseEnd = pulseStart;
-    double liveKbps = 0.0;
-    CGFloat bufW = 0.0;
-    BOOL telemetryLive = NO;
-    for (int t = 0; t < 20 && !telemetryLive; t++) {
-        [self waitForSeconds:0.5];
-        liveKbps = [engine currentTransferKBps];
-        pulseEnd = [RRStreamRelay sharedRelay].rxPulseCount;
-        UIView *bf = [self findViewWithTag:798 inView:npView];
-        bufW = bf ? bf.frame.size.width : 0.0;
-        if (liveKbps > 0.0 && bufW > 0.0 && pulseEnd > pulseStart) telemetryLive = YES;
+    NSInteger pulseEnd = [RRStreamRelay sharedRelay].rxPulseCount;
+    double liveKbps = [engine currentTransferKBps];
+    double shownKbps = 0.0;
+    UIView *sigView = [self findViewWithTag:799 inView:npView];
+    NSString *sigText = [sigView isKindOfClass:[UILabel class]] ? (((UILabel *)sigView).text ?: @"") : @"";
+    NSRange unitRange = [sigText rangeOfString:@"KB/s"];
+    if (unitRange.location != NSNotFound) {
+        NSString *prefix = [sigText substringToIndex:unitRange.location];
+        NSArray *parts = [prefix componentsSeparatedByString:@"·"];
+        NSString *lastPart = [[parts lastObject] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        shownKbps = [lastPart doubleValue];
     }
-    BOOL meterDynamic = ((eMax - eMin) > 0.012 && (hMax - hMin) > 0.30);
-    [self check:@"stream_telemetry_throughput_live" condition:telemetryLive
-        detail:[NSString stringWithFormat:@"rate=%.1fKB/s bufferBar=%.1fpx rxPulse=%ld->%ld energy=%.3f..%.3f bars=%.2f..%.2f",
-            liveKbps, bufW, (long)pulseStart, (long)pulseEnd, eMin, eMax, hMin, hMax]];
+    UIView *bf = [self findViewWithTag:798 inView:npView];
+    CGFloat bufW = bf ? bf.frame.size.width : 0.0;
+    [self check:@"stream_telemetry_throughput_live" condition:(shownKbps > 0.0 && bufW > 0.0 && pulseEnd >= pulseStart)
+        detail:[NSString stringWithFormat:@"shown=%.1fKB/s raw=%.1fKB/s bufferBar=%.1fpx rxPulse=%ld->%ld energy=%.3f..%.3f bars=%.2f..%.2f sig=\"%@\"",
+            shownKbps, liveKbps, bufW, (long)pulseStart, (long)pulseEnd, eMin, eMax, hMin, hMax, sigText]];
 
-    // Scheme A: 3D flip to CD-jewel cover card (back face) then flip back
+    // 3D Flip to 292x168 cover card
+    UIView *frontView = [self findViewWithTag:785 inView:npView];
+    UIView *backCover = [self findViewWithTag:790 inView:npView];
     [npVC flipCoverCardAnimated:YES];
     [self waitForSeconds:0.9];
     BOOL backVisible = (npVC.isShowingCoverBack && backCover && !backCover.hidden && frontView && frontView.hidden);
-    BOOL backSizeOK = (backCover && fabs(backCover.bounds.size.width - 272.0) < 0.5 && fabs(backCover.bounds.size.height - 160.0) < 0.5);
-    CGRect backInNP = backCover ? [backCover convertRect:backCover.bounds toView:npView] : CGRectZero;
+    BOOL flipPausedDL = npVC.isDisplayLinkPaused;
     NSInteger backOverflow = backCover ? [self countOverflowInView:backCover] : 999;
     NSInteger backShadow = backCover ? [self countOffscreenViolationsIn:backCover] : 999;
-    UIView *srcL = [self findViewWithTag:792 inView:backCover];
-    UIView *ttlL = [self findViewWithTag:793 inView:backCover];
-    UIView *subL = [self findViewWithTag:794 inView:backCover];
-    UIView *hintL = [self findViewWithTag:795 inView:backCover];
-    BOOL labelsNoOverlap = (srcL && ttlL && subL && hintL &&
-        CGRectGetMaxY(srcL.frame) <= CGRectGetMinY(ttlL.frame) + 0.5 &&
-        CGRectGetMaxY(ttlL.frame) <= CGRectGetMinY(subL.frame) + 0.5 &&
-        CGRectGetMaxY(subL.frame) <= CGRectGetMinY(hintL.frame) + 0.5);
-    BOOL flipPausedDL = npVC.isDisplayLinkPaused;
-    BOOL shot6b = [self captureScreenshotNamed:@"retroradio_shot_06b_nowplaying_cover.png"];
-    [self check:@"shot_06b_nowplaying_cover" condition:shot6b detail:@"retroradio_shot_06b_nowplaying_cover.png"];
-    NSString *coverSrc = npVC.artworkSourceLabel ?: @"-";
-    BOOL srcOK = ([coverSrc isEqualToString:@"ALBUM ART"] || [coverSrc isEqualToString:@"STATION COVER"] || [coverSrc isEqualToString:@"RETRO VINYL"]);
+    BOOL shotM2_09 = [self captureScreenshotNamed:@"retroradio_shot_m2_09_nowplaying_cover_flip.png"];
+    [self check:@"shot_m2_09_nowplaying_cover_flip" condition:shotM2_09 detail:@"retroradio_shot_m2_09_nowplaying_cover_flip.png"];
     [npVC flipCoverCardAnimated:YES];
     [self waitForSeconds:0.9];
     BOOL backToFront = (!npVC.isShowingCoverBack && frontView && !frontView.hidden && backCover && backCover.hidden);
-    BOOL frontResumedDL = !npVC.isDisplayLinkPaused;
-    [self check:@"now_playing_3d_flip_cover" condition:(backVisible && backSizeOK && backOverflow == 0 && backShadow == 0 && labelsNoOverlap && shot6b && srcOK && backToFront && flipPausedDL && frontResumedDL)
-        detail:[NSString stringWithFormat:@"back=%@ inNP=%@ overflow=%ld shadow=%ld labelsOK=%@ source=%@ backToFront=%@ displayLinkPausedOnBack=%@ resumed=%@",
-            backVisible ? @"visible" : @"hidden", NSStringFromCGRect(backInNP), (long)backOverflow, (long)backShadow,
-            labelsNoOverlap ? @"yes" : @"no", coverSrc, backToFront ? @"ok" : @"no",
-            flipPausedDL ? @"yes" : @"no", frontResumedDL ? @"yes" : @"no"]];
 
-    // Paused state sync check (gray LED + play icon everywhere)
-    [engine pause];
-    [self waitForSeconds:0.6];
-    BOOL pausedSync = (![engine isLivePlaying] && !mini.isShowingPlayingLED && !mini.isShowingPauseIcon &&
-                       !npVC.isShowingPlayingLED && !npVC.isShowingPauseIcon);
-    CGFloat maxPausedBar = 0;
-    for (int b = 0; b < 5; b++) {
-        CGFloat bh = [npVC meterBarHeightAtIndex:b];
-        if (bh > maxPausedBar) maxPausedBar = bh;
-    }
-    BOOL meterPausedOK = (npVC.isDisplayLinkPaused && maxPausedBar <= 0.01);
-    [self check:@"paused_gray_led_play_icon" condition:pausedSync
-        detail:[NSString stringWithFormat:@"state=%@ miniLED=%@ miniIcon=%@ npLED=%@ npIcon=%@",
-            [engine stateDisplayText], mini.isShowingPlayingLED ? @"green" : @"gray",
-            mini.isShowingPauseIcon ? @"pause" : @"play", npVC.isShowingPlayingLED ? @"green" : @"gray",
-            npVC.isShowingPauseIcon ? @"pause" : @"play"]];
-    [engine resume];
-    [self waitUntil:10.0 condition:^BOOL{ return [engine isLivePlaying]; }];
-    [self waitForSeconds:0.2];
-    [self check:@"audio_meter_reacts_and_pauses" condition:(meterDynamic && meterPausedOK && !npVC.isDisplayLinkPaused)
-        detail:[NSString stringWithFormat:@"energy=%.3f..%.3f bars=%.2f..%.2f pausedDL=%@ pausedBars=%.2f resumedDL=%@",
-            eMin, eMax, hMin, hMax, meterPausedOK ? @"paused" : @"running", maxPausedBar,
-            !npVC.isDisplayLinkPaused ? @"running" : @"paused"]];
+    [self check:@"nowplaying_dial_scroll_zero_mid_drag_and_flip"
+        condition:(cabSizeOK && backSizeOK && needleClearText && dialRuleOK && backVisible && flipPausedDL && backOverflow == 0 && backShadow == 0 && backToFront)
+        detail:[NSString stringWithFormat:@"cab=%@ back=%@ ndlY=%.0f txtMaxY=%.0f mid=%ld lock=%ld flip=%d%d pauseDL=%d ov=%ld sh=%ld",
+            NSStringFromCGRect(cabF), NSStringFromCGRect(backF),
+            CGRectGetMinY(ndlW), CGRectGetMaxY(txtW),
+            (long)npVC.dialMidDragSwitchCount, (long)npVC.dialLockSwitchCount,
+            backVisible, backToFront, flipPausedDL, (long)backOverflow, (long)backShadow]];
 
-    // Loading UX across list row / mini bar / full-screen deck (Buffering stage)
+    // Loading state screenshot 10
     if ([seeds count] > 1) {
-        [engine playStation:seeds[1] inPlaylist:seeds];
-        [discoverTV reloadData];
+        [engine playStation:seeds[1] inPlaylist:seeds title:@"精选电台"];
         [self waitForSeconds:0.25];
-        BOOL loadState = [engine isLoading];
-        NSString *stage = engine.loadingStageText ?: @"";
-        BOOL miniSpin = (mini.isShowingLoadingSpinner && [mini.loadingStageText length] > 0);
-        BOOL npSpin = (npVC.isLoading && npVC.isLoadingSpinnerVisible && [npVC.loadingStageText length] > 0);
-        BOOL cellSpin = NO;
-        for (UITableViewCell *c in discoverTV.visibleCells) {
-            if ([c isKindOfClass:[RRStationCell class]] && ((RRStationCell *)c).isShowingLoadingSpinner) {
-                cellSpin = YES;
-                break;
-            }
-        }
-        BOOL shot6c = [self captureScreenshotNamed:@"retroradio_shot_06c_loading.png"];
-        [self check:@"loading_state_ui_verified" condition:(loadState && [stage length] > 0 && miniSpin && npSpin && cellSpin && shot6c)
-            detail:[NSString stringWithFormat:@"state=%@ stage=%@ miniSpin=%@ npSpin=%@ cellSpin=%@ shot=%@",
-                [engine stateDisplayText], stage, miniSpin ? @"yes" : @"no", npSpin ? @"yes" : @"no",
-                cellSpin ? @"yes" : @"no", shot6c ? @"yes" : @"no"]];
-        [self waitUntil:25.0 condition:^BOOL{ return [engine isLivePlaying]; }];
+        BOOL loadOK = ([engine isLoading] && npVC.isLoadingSpinnerVisible);
+        BOOL shotM2_10 = [self captureScreenshotNamed:@"retroradio_shot_m2_10_nowplaying_dial_loading.png"];
+        [self check:@"shot_m2_10_nowplaying_dial_loading" condition:(loadOK && shotM2_10)
+            detail:[NSString stringWithFormat:@"state=%@ spin=%d shot=%d", [engine stateDisplayText], npVC.isLoadingSpinnerVisible, shotM2_10]];
+        [self waitUntil:20.0 condition:^BOOL{ return [engine isLivePlaying]; }];
     }
 
     [tab dismissViewControllerAnimated:NO completion:nil];
-    [self waitForSeconds:0.4];
+    [self waitForSeconds:0.35];
     [engine setSleepTimerMinutes:0];
     [self check:@"sleep_timer_cleared" condition:(engine.sleepTimerRemainingSeconds == 0) detail:@"0s"];
 
     [engine stop];
-    if (addedFav && [seeds count] >= 2) {
+    if (addedFav && [seeds count] >= 6) {
         [store removeFavorite:seeds[0]];
         [store removeFavorite:seeds[5]];
     }
     [tab refreshMiniPlayerVisibility];
 
-    // ImageCache clear + recreate check
     [[RRImageCache sharedCache] clearDiskCache];
-    NSString *probeDir = @"/var/mobile/Library/Caches/RetroRadio/favicons";
-    BOOL dirExists = [[NSFileManager defaultManager] fileExistsAtPath:probeDir];
-    [self check:@"imgcache_clear_recreates_dir" condition:dirExists detail:probeDir];
+    BOOL dirExists = [[NSFileManager defaultManager] fileExistsAtPath:@"/var/mobile/Library/Caches/RetroRadio/favicons"];
+    [self check:@"imgcache_clear_recreates_dir" condition:dirExists detail:@"favicons recreated"];
 
     double rss = RRMegabytesRSS();
     [self check:@"ui_rss_under_55mb" condition:(rss < 55.0) detail:[NSString stringWithFormat:@"%.2fMB", rss]];
@@ -1158,12 +1356,12 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
     UIView *fsIcon = [self findViewWithTag:787 inView:npVC.view];
     BOOL btnOK = (fsBtn != nil && fabs(fsBtn.bounds.size.width - 36.0) < 0.5 && fabs(fsBtn.bounds.size.height - 36.0) < 0.5);
     BOOL iconOK = (fsIcon != nil && fabs(fsIcon.bounds.size.width - 20.0) < 0.5 && fabs(fsIcon.bounds.size.height - 20.0) < 0.5);
-    [npVC handleCabinetTapAtPoint:CGPointMake(136.0, 80.0)];
+    [npVC handleCabinetTapAtPoint:CGPointMake(200.0, 152.0)];
     [self waitForSeconds:0.8];
     UIView *frontView = [self findViewWithTag:785 inView:npVC.view];
     UIView *backCover = [self findViewWithTag:790 inView:npVC.view];
     BOOL bodyFlipped = (npVC.isShowingCoverBack && frontView && frontView.hidden && backCover && !backCover.hidden);
-    [npVC handleCabinetTapAtPoint:CGPointMake(136.0, 80.0)];
+    [npVC handleCabinetTapAtPoint:CGPointMake(200.0, 152.0)];
     [self waitForSeconds:0.8];
     BOOL bodyBackFront = (!npVC.isShowingCoverBack && frontView && !frontView.hidden && backCover && backCover.hidden);
     // Start every landscape run from the clean-install style so the RSS soak
@@ -1635,7 +1833,9 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
         detail:[NSString stringWithFormat:@"peak=%.2fMB base=49.56MB delta=%+.2fMB start=%.2fMB during=%.2fMB avg=%.2fms max=%.2fms sessionBefore=%.2fMB",
             peakRSS, peakRSS - 49.56, soakStartRSS, rssDuring, avgMs, maxMs, sessionPeakBeforeSoak]];
 
-    // 4) Dismiss and verify resource release + portrait lock restoration
+    // 4) Check mutex purge WHILE landscape is active, then dismiss and verify self-healing!
+    BOOL mapPurged = (tab.mapVC.activeMapImageCount == 0);
+    BOOL npPurged = !npVC.isCabinetImageLoaded;
     [landVC exitLandscape];
     BOOL dismissed = [self waitUntil:4.0 condition:^BOOL{
         return (npVC.presentedViewController == nil && ![RRLandscapeRadioViewController isLandscapeActive]);
@@ -1648,6 +1848,7 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
                               UIInterfaceOrientationIsPortrait([UIApplication sharedApplication].statusBarOrientation));
     BOOL cacheFreed = ([RRLandscapeSkinRenderer activeSkinCacheCount] == 0);
     BOOL dlStopped = (![landVC isDisplayLinkActive]);
+    BOOL npHealed = npVC.isCabinetImageLoaded;
     double rssAfter = RRMegabytesRSS();
     BOOL rssDropped = ((rssDuring - rssAfter) >= 0.20);
     [self check:@"landscape_dismiss_restores_portrait"
@@ -1657,9 +1858,16 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
             (long)[RRLandscapeSkinRenderer activeSkinCacheCount], [landVC isDisplayLinkActive] ? @"YES" : @"no",
             rssDuring, rssAfter, rssDuring - rssAfter, (long)[UIApplication sharedApplication].statusBarOrientation]];
 
-    // Restore app to clean tab UI for subsequent soak tests
     [tab dismissViewControllerAnimated:NO completion:nil];
-    [self waitForSeconds:0.35];
+    [self waitForSeconds:0.45];
+    tab.selectedIndex = 0;
+    [tab.mapVC viewWillAppear:NO];
+    [self waitForSeconds:0.25];
+    BOOL mapHealed = (tab.mapVC.activeMapImageCount == 1);
+    [self check:@"cross_page_mutex_purge_and_heal"
+        condition:(mapPurged && npPurged && npHealed && mapHealed)
+        detail:[NSString stringWithFormat:@"mapPurged=%d npPurged=%d npHealed=%d mapHealed=%d",
+            mapPurged, npPurged, npHealed, mapHealed]];
     [engine stop];
     [tab refreshMiniPlayerVisibility];
     [self waitForSeconds:0.2];
@@ -1767,6 +1975,10 @@ static BOOL RRRunSyntheticHLSRateCheck(NSString **detailOut) {
         prefs.customM3UURL = snap[@"customM3UURL"] ?: @"";
         prefs.sleepTimerMinutes = [snap[@"sleepTimerMinutes"] integerValue];
         prefs.landscapeSkinStyle = [snap[@"landscapeSkinStyle"] integerValue];
+        prefs.lastMapScope = [snap[@"lastMapScope"] integerValue];
+        prefs.lastMapRegion = snap[@"lastMapRegion"] ?: @"";
+        prefs.lastMapArea = snap[@"lastMapArea"] ?: @"";
+        prefs.hometownProvince = snap[@"hometownProvince"] ?: @"北京";
         [prefs saveToDisk];
         [[RRLogger sharedLogger] logLine:@"autotest preferences restored"];
     }

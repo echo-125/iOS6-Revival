@@ -1,13 +1,15 @@
-# RetroRadio — iOS 6 拟物网络收音机（v1.1.1）
+# RetroRadio — iOS 6 拟物网络收音机（v1.2.0）
 
 面向已越狱 **iPhone 4s（iOS 6.1.3 / armv7 / 320×480pt @2x）** 的原生 Objective-C 网络收音机：
-竖屏 4-Tab 拟物界面 + 横屏全屏四机壳拟物收音机，原生 `MPVolumeView` 音量交互、ICY 曲名/封面、现代 TLS 中继与 HLS 支持。
+竖屏 4-Tab 拟物界面（电波地图 / 卡带盲盒 / 收藏 / 搜索）+ `292×168` 胡桃木电波滚轮竖屏播放页 + 横屏全屏四机壳拟物收音机，原生 `MPVolumeView` 音量交互、ICY 曲名/封面、现代 TLS 中继与 HLS 支持。
 
-- **当前正式版本**：`v1.1.1`（`CFBundleVersion=7`，`com.example.retroradio`）
-- **最终验收**：真机 `suite=all` **84/84**、0 失败、CrashReporter **0 新增**；Release `verify.sh` 全绿；冷启动 `ver=1.1.1 rss=10.82MB`。
-- **最终报告**：[FINAL_ACCEPTANCE_REPORT.md](FINAL_ACCEPTANCE_REPORT.md) · [v1.1.1_REPORT.md](evidence/Landscape/v1.1.1_REPORT.md) · [CHANGELOG.md](CHANGELOG.md)
+- **当前正式版本**：`v1.2.0`（`CFBundleVersion=8`，`com.example.retroradio`）
+- **最终验收**：真机 `suite=all` **87/87**、0 失败、CrashReporter **0 新增**；横屏 20 次切台峰值 RSS **`48.96 MB`** / 均值 **`9.64 ms`**；Release `verify.sh` 全绿（`RRAutotestRunner strings=0`）；冷启动 `ver=1.2.0 rss=10.85MB`、15s 前后台往返 0 崩溃。
+- **验收报告**：[evidence/M3/FINAL_ACCEPTANCE_REPORT.md](evidence/M3/FINAL_ACCEPTANCE_REPORT.md) · [CHANGELOG.md](CHANGELOG.md)
 
-![v1.1.1 横屏四机壳总览](evidence/Landscape/landscape_skins_composite.png)
+![v1.2.0 真机 10 屏验收总览](evidence/M3/m3_ui_composite.png)
+
+![v1.2.0 横屏四机壳总览](evidence/M3/landscape_skins_composite.png)
 
 ## 功能概览
 
@@ -19,6 +21,17 @@
   - **04 短波 Shortwave**：炭黑阳极氧化机身 + 四角内六角螺丝、黄绿 LCD 反显状态块 + 七段数码管频率 + 10 段 LCD 频谱、点阵跑马灯、M1–M6 收藏直达键、JOG 指窝调谐盘。
 - **音频/网络**：HTTP/ICY MP3、HTTPS 经 LegacyNetworkKit 静态 LNK（OpenSSL 3.5.8）回环中继、HLS `.m3u8` 改写；iTunes 封面反查带 1.0s 防抖与防串台校验，广告/台呼 ICY 标题（`advert`/`advertisement`/`commercial`/`sponsor`/`station id`）跳过反查保持台标。
 - **内存/性能铁律**：单活皮肤位图缓存（退出/内存警告即释放）、横竖屏 CADisplayLink 互斥（横屏 `frameInterval=3`）、纯 Frame + `autoresizingMask`、零在线阴影/圆角离屏叠加。
+
+## v1.2.0 核心特性（M1–M3 汇总）
+
+1. **统一目录与懒加载世界库**：`catalog_cn.json`（34 省短键 / **1,479 台** / 国家总台 41 台，已剔除 `live.fm891.net` 401 坏链并将 9 个内地拼音台沉底）；`world_stations.json`（23 国 / 20 精选）按需懒加载并在切回中国或横屏时释放。
+2. **高清电波地图（3× 超采样全景 + 1:1 矢量聚焦烘焙）**：
+   - 中国 Albers / 世界 Robinson 投影（3× 超采样 `1920×1212 → 640×404 px`）；
+   - 点击大区/大洲进入 `CGContext` 1:1 抗锯齿矢量聚焦图（`360×228 pt @2x`，含平移余量与金色选中高亮），纯 GPU 平移零重绘；
+   - 修复法属圭亚那污染欧洲 bbox 导致的竖排布局（欧洲 `6.44×`、`xSpan=119.0pt` 真实地理分布）及海南远海环拉低华南缩放的问题；展开抽屉（`mapH=108pt`）自动居中选中省/国。
+3. **卡带盲盒 & `292×168` 胡桃木电波滚轮**：4-Tab 架构（地图 | 盲盒 | 收藏 | 搜索），二级页 `hidesBottomBarWhenPushed = YES`、`RRMiniPlayerBar` 二级页贴底 `y=434` / 根页 `y=385`；竖屏播放页支持惯性滚轮、3D 翻面封面卡、`CABasicAnimation` 跑马灯与 `RRLandscapeRateStateStep` HLS 速率平滑。
+4. **封面防误配**：`RRArtworkResolver` 拦截广告/台呼及网址特征（`www.` / `http://` / `https://` / `.com` / `.co.uk` / `.org` / `.net`）的 ICY 标题，避免错误反查 iTunes 封面。
+5. **跨页互斥与内存收敛**：进入横屏自动释放地图、盲盒、竖屏播放页离屏位图与列表图标缓存，`viewWillAppear:` 无黑屏自愈；横屏 20 次切台峰值 RSS **`48.96 MB`**。
 
 ## v1.1.1 关键修补
 

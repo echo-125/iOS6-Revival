@@ -131,6 +131,7 @@
     self = [super init];
     if (self) {
         self.title = @"节点测速";
+        self.hidesBottomBarWhenPushed = YES;
         _results = @[];
         _probing = NO;
         _statusText = @"Radio Browser 目录节点 · 并发测速";
