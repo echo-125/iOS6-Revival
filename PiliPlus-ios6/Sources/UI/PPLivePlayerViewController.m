@@ -31,6 +31,22 @@ static void PPLivePlayerATLog(NSString *format, ...) {
 
 static const CGFloat PPLivePortraitPlayerHeight = 250.0;
 static const CGFloat PPLiveInfoContentHeight = 236.0;
+static const NSTimeInterval PPLiveProbeTimeout = 8.0;
+static const NSTimeInterval PPLiveRaceWaitSeconds = 8.5;
+static const NSTimeInterval PPLiveGraceTimeout = 8.0;
+static const NSTimeInterval PPLivePrepareWatchdogSeconds = 15.0;
+
+static BOOL PPLiveIsValidHLSPlaylistData(NSData *data) {
+    if ([data length] == 0) return NO;
+    NSString *body = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (body == nil) body = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
+    if (body == nil || [body length] == 0) return NO;
+    if ([body rangeOfString:@"#EXTM3U"].location == NSNotFound) return NO;
+    if ([body rangeOfString:@"#EXT-X-MAP"].location != NSNotFound) return NO;
+    if ([body rangeOfString:@"#EXTINF"].location == NSNotFound &&
+        [body rangeOfString:@"#EXT-X-STREAM-INF"].location == NSNotFound) return NO;
+    return YES;
+}
 
 static NSString *PPLiveQNName(NSInteger qn) {
     switch (qn) {
@@ -71,6 +87,20 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
 @interface PPLivePlayerViewController ()
 - (void)beginPlayback;
 - (void)startPlaybackWithQN:(NSInteger)qn preferredCDNIndex:(NSInteger)preferredIndex;
+- (void)trackLiveRequest:(LNKTask *)task generation:(NSUInteger)requestGeneration;
+- (void)untrackLiveRequest:(LNKTask *)task;
+- (void)cancelTrackedLiveRequests;
+- (void)invalidatePrepareWatchdog;
+- (void)startPrepareWatchdogForGeneration:(NSUInteger)generation;
+- (void)prepareWatchdogFiredForTimer:(NSTimer *)timer;
+@end
+
+// Weak trampoline for the one-shot prepare watchdog: NSTimer retains its
+// target, so targeting this short-lived proxy avoids retaining the controller
+// when UIKit skips viewWillDisappear during a rapid push+pop in one runloop.
+@interface PPLivePrepareWatchdogProxy : NSObject
+@property (nonatomic, weak) PPLivePlayerViewController *owner;
+- (void)timerFired:(NSTimer *)timer;
 @end
 
 @implementation PPLivePlayerViewController {
@@ -115,6 +145,12 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
     BOOL _isPortraitVideo;
     BOOL _orientationResolved;
     BOOL _pendingForegroundResume;
+    NSMutableArray *_liveRequests;
+    NSLock *_liveRequestLock;
+    NSMutableSet *_cycleAttemptedCDNs;
+    NSTimer *_prepareWatchdog;
+    PPLivePrepareWatchdogProxy *_prepareWatchdogProxy;
+    NSNumber *_prepareWatchdogGeneration;
 }
 
 - (instancetype)initWithRoom:(PPLiveRoomItem *)room {
@@ -128,6 +164,12 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
         _cdnIndex = 0;
         _startGeneration = 0;
         _liveStatus = 1;
+        _liveRequests = [[NSMutableArray alloc] init];
+        _liveRequestLock = [[NSLock alloc] init];
+        _cycleAttemptedCDNs = [[NSMutableSet alloc] init];
+        _prepareWatchdog = nil;
+        _prepareWatchdogProxy = nil;
+        _prepareWatchdogGeneration = nil;
         self.hidesBottomBarWhenPushed = YES;
     }
     return self;
@@ -144,6 +186,12 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
         _cdnIndex = 0;
         _startGeneration = 0;
         _liveStatus = 1;
+        _liveRequests = [[NSMutableArray alloc] init];
+        _liveRequestLock = [[NSLock alloc] init];
+        _cycleAttemptedCDNs = [[NSMutableSet alloc] init];
+        _prepareWatchdog = nil;
+        _prepareWatchdogProxy = nil;
+        _prepareWatchdogGeneration = nil;
         self.hidesBottomBarWhenPushed = YES;
     }
     return self;
@@ -438,6 +486,7 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
             PPLivePlayerViewController *ss = weakSelf;
             if (ss == nil || ss->_startGeneration != generation) return;
             PPLivePlayerATLog(@"LIVE_VC_READY room=%lld", ss->_roomId);
+            [ss invalidatePrepareWatchdog];
             ss->_ready = YES;
             ss->_starting = NO;
             ss->_needsPlayerReset = NO;
@@ -451,6 +500,7 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
             PPLivePlayerViewController *ss = weakSelf;
             if (ss == nil || ss->_startGeneration != generation) return;
             PPLivePlayerATLog(@"LIVE_VC_ERROR room=%lld error=%@ domain=%@ code=%ld underlying=%@", ss->_roomId, [error localizedDescription] ?: @"-", error.domain ?: @"-", (long)error.code, [error.userInfo objectForKey:NSUnderlyingErrorKey] ?: @"-");
+            [ss invalidatePrepareWatchdog];
             ss->_ready = NO;
             ss->_starting = NO;
             // iOS 6: once an AVPlayerItem has failed, replacing the item in place
@@ -477,6 +527,7 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
             PPLivePlayerViewController *ss = weakSelf;
             if (ss == nil || ss->_startGeneration != generation) return;
             PPLivePlayerATLog(@"LIVE_VC_COMPLETION room=%lld", ss->_roomId);
+            [ss invalidatePrepareWatchdog];
             ss->_ready = NO;
             ss->_starting = NO;
             ss->_needsPlayerReset = YES;
@@ -494,20 +545,114 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
     player.completionHandler = nil;
 }
 
-// One-shot failover across the url_info CDN hosts the API returned. Edge nodes
-// occasionally reject or stall a single host; the second host almost always
-// works, so we retry there before surfacing an error.
+- (void)trackLiveRequest:(LNKTask *)task generation:(NSUInteger)requestGeneration {
+    if (task == nil) return;
+    BOOL shouldCancel = NO;
+    [_liveRequestLock lock];
+    if (requestGeneration == _startGeneration) {
+        [_liveRequests addObject:task];
+    } else {
+        shouldCancel = YES;
+    }
+    [_liveRequestLock unlock];
+    if (shouldCancel) [task cancel];
+}
+
+- (void)untrackLiveRequest:(LNKTask *)task {
+    if (task == nil) return;
+    [_liveRequestLock lock];
+    [_liveRequests removeObjectIdenticalTo:task];
+    [_liveRequestLock unlock];
+}
+
+- (void)cancelTrackedLiveRequests {
+    [_liveRequestLock lock];
+    NSArray *tasks = [_liveRequests copy];
+    [_liveRequests removeAllObjects];
+    [_liveRequestLock unlock];
+    for (LNKTask *task in tasks) [task cancel];
+}
+
+- (void)invalidatePrepareWatchdog {
+    if (_prepareWatchdog != nil) {
+        [_prepareWatchdog invalidate];
+        _prepareWatchdog = nil;
+    }
+    if (_prepareWatchdogProxy != nil) {
+        _prepareWatchdogProxy.owner = nil;
+        _prepareWatchdogProxy = nil;
+    }
+    _prepareWatchdogGeneration = nil;
+}
+
+- (void)startPrepareWatchdogForGeneration:(NSUInteger)generation {
+    [self invalidatePrepareWatchdog];
+    PPLivePrepareWatchdogProxy *proxy = [[PPLivePrepareWatchdogProxy alloc] init];
+    proxy.owner = self;
+    _prepareWatchdogProxy = proxy;
+    _prepareWatchdogGeneration = @(generation);
+    // Non-repeating timer targets the short-lived weak proxy, never self. iOS 6
+    // compatible (no block-based timer API); the controller keeps ownership of
+    // both timer and proxy and invalidates on every exit/re-entry path.
+    _prepareWatchdog = [NSTimer timerWithTimeInterval:PPLivePrepareWatchdogSeconds
+                                               target:proxy
+                                             selector:@selector(timerFired:)
+                                             userInfo:nil
+                                              repeats:NO];
+    [[NSRunLoop mainRunLoop] addTimer:_prepareWatchdog forMode:NSRunLoopCommonModes];
+}
+
+- (void)prepareWatchdogFiredForTimer:(NSTimer *)timer {
+    if (timer != _prepareWatchdog) return;
+    _prepareWatchdog = nil;
+    if (_prepareWatchdogProxy != nil) {
+        _prepareWatchdogProxy.owner = nil;
+        _prepareWatchdogProxy = nil;
+    }
+    NSNumber *generationNumber = _prepareWatchdogGeneration;
+    _prepareWatchdogGeneration = nil;
+    if (generationNumber == nil) return;
+    NSUInteger generation = (NSUInteger)[generationNumber unsignedIntegerValue];
+    if (generation != _startGeneration || !_starting || _ready) return;
+    PPLivePlayerATLog(@"LIVE_VC_PREPARE_TIMEOUT room=%lld generation=%lu", _roomId, (unsigned long)generation);
+    _starting = NO;
+    _needsPlayerReset = YES;
+    [[PPPlayerController sharedController] stop];
+    if ([_playbackToken length] > 0) {
+        [[PPLiveProxyServer sharedServer] invalidateToken:_playbackToken];
+        _playbackToken = nil;
+    }
+    [self updatePlayPauseImage];
+    if ([self failoverToNextCDN]) return;
+    [_statusHUD showErrorText:@"直播连接超时\n点击重连"];
+    [self updatePlayPauseImage];
+}
+
+// Rotate the candidate list for failover/grace so every host in url_info gets
+// one attempt per playback cycle; a manual reconnect/quality switch re-entry
+// resets the bookkeeping and starts again from the preferred index.
 - (BOOL)failoverToNextCDN {
-    if (_cdnIndex + 1 >= (NSInteger)[_cdnCandidates count]) return NO;
-    NSInteger nextIndex = _cdnIndex + 1;
-    _cdnIndex = nextIndex;
-    PPLivePlayerATLog(@"LIVE_VC_FAILOVER room=%lld index=%ld of=%lu", _roomId, (long)nextIndex, (unsigned long)[_cdnCandidates count]);
-    [_statusHUD showText:@"正在切换备用线路..."];
-    [self startPlaybackWithQN:_selectedQN preferredCDNIndex:nextIndex];
-    return YES;
+    NSInteger count = (NSInteger)[_cdnCandidates count];
+    if (count <= 0) return NO;
+    if (_cdnIndex >= 0 && _cdnIndex < count) {
+        [_cycleAttemptedCDNs addObject:@(_cdnIndex)];
+    }
+    for (NSInteger step = 1; step < count; step++) {
+        NSInteger nextIndex = ((_cdnIndex + step) % count + count) % count;
+        if ([_cycleAttemptedCDNs containsObject:@(nextIndex)]) continue;
+        _cdnIndex = nextIndex;
+        [_cycleAttemptedCDNs addObject:@(nextIndex)];
+        PPLivePlayerATLog(@"LIVE_VC_FAILOVER room=%lld index=%ld of=%lu", _roomId, (long)nextIndex, (unsigned long)[_cdnCandidates count]);
+        [_statusHUD showText:@"正在切换备用线路..."];
+        [self startPlaybackWithQN:_selectedQN preferredCDNIndex:nextIndex];
+        return YES;
+    }
+    return NO;
 }
 
 - (void)stopPlayerAndToken {
+    [self invalidatePrepareWatchdog];
+    [self cancelTrackedLiveRequests];
     _ready = NO;
     _starting = NO;
     // A failed live item can leave the shared AVPlayer stuck on iOS 6 (-11819).
@@ -527,6 +672,7 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
 
 - (void)beginPlayback {
     _cdnIndex = 0;
+    [_cycleAttemptedCDNs removeAllObjects];
     // 0 = 最低可用画质 (factory default); explicit tiers come from the menu.
     [self startPlaybackWithQN:[PPPreferences sharedPreferences].liveDefaultQuality];
 }
@@ -545,6 +691,8 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
     PPLivePlayerATLog(@"LIVE_VC_BEGIN room=%lld window=%d requested_qn=%ld cdn=%ld", rid, self.view.window != nil ? 1 : 0, (long)qn, (long)_cdnIndex);
     _startGeneration += 1;
     NSUInteger generation = _startGeneration;
+    [self invalidatePrepareWatchdog];
+    [self cancelTrackedLiveRequests];
     // Rebind the shared player's handlers to this attempt so a stale callback
     // from a superseded attempt (failover / manual reconnect / room switch)
     // cannot overwrite the current attempt's state or HUD.
@@ -603,14 +751,21 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
             }
             NSArray *candidates = ts != nil ? (ts.urls ?: @[]) : @[];
             NSDictionary *warmHeaders = @{@"User-Agent": PPAPIUserAgentWeb, @"Referer": @"https://live.bilibili.com/", @"Accept-Encoding": @"identity"};
-            // Race up to 3 CDN hosts concurrently with a 3 s budget each and
-            // cancel losing probes as soon as the first valid playlist arrives.
+            // Race up to 3 CDN hosts starting at preferredCDNIndex, keeping the
+            // original candidate index for warmIndex/_cdnIndex. Each probe has an
+            // 8.0 s budget on the 4s; a fast node still wins immediately.
             __block NSData *warmData = nil;
             __block NSString *warmFinalURL = nil;
             __block NSString *warmURL = nil;
             __block NSInteger warmIndex = -1;
             NSInteger candidateCount = (NSInteger)[candidates count];
             NSInteger probeCount = MIN(candidateCount, 3);
+            NSMutableArray *raceOrder = [NSMutableArray arrayWithCapacity:(NSUInteger)MAX((NSInteger)0, probeCount)];
+            for (NSInteger step = 0; step < probeCount; step++) {
+                NSInteger raw = preferredIndex + step;
+                NSInteger i = candidateCount > 0 ? ((raw % candidateCount) + candidateCount) % candidateCount : -1;
+                if (i >= 0) [raceOrder addObject:@(i)];
+            }
             if (probeCount > 0) {
                 dispatch_semaphore_t raceDone = dispatch_semaphore_create(0);
                 NSLock *raceLock = [[NSLock alloc] init];
@@ -618,22 +773,28 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
                 __block BOOL winnerFound = NO;
                 __block NSInteger pending = probeCount;
                 __block BOOL signaled = NO;
-                for (NSInteger step = 0; step < probeCount; step++) {
-                    NSInteger i = (preferredIndex + step) % candidateCount;
+                for (NSNumber *orderNumber in raceOrder) {
+                    NSInteger i = [orderNumber integerValue];
                     NSString *candidate = [candidates objectAtIndex:i];
                     CFAbsoluteTime warmStart = CFAbsoluteTimeGetCurrent();
-                    LNKTask *task = [api fetchDataAsyncForURL:candidate headers:warmHeaders timeout:3.0 usingLiveClient:YES completion:^(NSData *payload, LNKResponse *warmResponse, NSError *warmError) {
+                    LNKTask *task = [api fetchDataAsyncForURL:candidate headers:warmHeaders timeout:PPLiveProbeTimeout usingLiveClient:YES completion:^(NSData *payload, LNKResponse *warmResponse, NSError *warmError) {
                         double warmMs = (CFAbsoluteTimeGetCurrent() - warmStart) * 1000.0;
                         (void)warmMs;
+                        NSInteger httpStatus = warmResponse != nil ? warmResponse.statusCode : -1;
+                        (void)httpStatus;
+                        BOOL httpOK = (payload != nil && (warmResponse == nil || warmResponse.statusCode == 200));
+                        BOOL valid = httpOK && PPLiveIsValidHLSPlaylistData(payload);
                         PPLivePlayerATLog(@"LIVE_VC_WARM room=%lld cdn_index=%ld status=%ld bytes=%lu ms=%.0f err=%@", rid, (long)i,
-                                          (long)(warmResponse != nil ? warmResponse.statusCode : -1), (unsigned long)[payload length], warmMs,
+                                          (long)httpStatus, (unsigned long)[payload length], warmMs,
                                           warmError != nil ? [warmError localizedDescription] : @"none");
-                        BOOL ok = ([payload length] > 0 && (warmResponse == nil || warmResponse.statusCode == 200));
+                        if (httpOK && !valid) {
+                            PPLivePlayerATLog(@"LIVE_VC_WARM_INVALID room=%lld cdn_index=%ld status=%ld bytes=%lu", rid, (long)i, (long)httpStatus, (unsigned long)[payload length]);
+                        }
                         NSArray *toCancel = nil;
                         BOOL shouldSignal = NO;
                         [raceLock lock];
                         pending -= 1;
-                        if (ok && !winnerFound) {
+                        if (valid && !winnerFound) {
                             winnerFound = YES;
                             warmData = payload;
                             warmFinalURL = warmResponse.finalURL != nil ? warmResponse.finalURL : candidate;
@@ -652,6 +813,7 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
                         if (shouldSignal) dispatch_semaphore_signal(raceDone);
                     }];
                     if (task != nil) {
+                        [weakSelf trackLiveRequest:task generation:generation];
                         [raceLock lock];
                         [probeTasks addObject:task];
                         BOOL alreadyWon = winnerFound;
@@ -666,28 +828,91 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
                         if (shouldSignal) dispatch_semaphore_signal(raceDone);
                     }
                 }
-                dispatch_semaphore_wait(raceDone, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.5 * NSEC_PER_SEC)));
+                dispatch_semaphore_wait(raceDone, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(PPLiveRaceWaitSeconds * NSEC_PER_SEC)));
                 [raceLock lock];
                 NSArray *remaining = [probeTasks copy];
                 [raceLock unlock];
                 for (LNKTask *t in remaining) {
                     [t cancel];
                 }
+                for (LNKTask *t in probeTasks) {
+                    [weakSelf untrackLiveRequest:t];
+                }
             }
-            // Grace pass: a slow-but-alive edge should still play rather than error.
-            if ([warmData length] == 0 && [candidates count] > 0) {
-                NSString *candidate = [candidates objectAtIndex:0];
-                LNKResponse *warmResponse = nil;
-                NSError *warmError = nil;
-                NSData *payload = [api fetchDataForURL:candidate headers:warmHeaders timeout:12.0 response:&warmResponse error:&warmError];
-                PPLivePlayerATLog(@"LIVE_VC_WARM_GRACE room=%lld status=%ld bytes=%lu err=%@", rid,
-                                  (long)(warmResponse != nil ? warmResponse.statusCode : -1), (unsigned long)[payload length],
-                                  warmError != nil ? [warmError localizedDescription] : @"none");
-                if ([payload length] > 0 && (warmResponse == nil || warmResponse.statusCode == 200)) {
-                    warmData = payload;
-                    warmFinalURL = warmResponse.finalURL != nil ? warmResponse.finalURL : candidate;
-                    warmURL = candidate;
-                    warmIndex = 0;
+            // Grace pass: try not-yet-raced hosts first for >3 candidates;
+            // otherwise walk at most two distinct hosts from preferredCDNIndex.
+            // Each attempt is cancellable and honours generation/wants/visible.
+            if ([warmData length] == 0 && candidateCount > 0) {
+                NSMutableArray *graceOrder = [NSMutableArray array];
+                if (candidateCount > 3) {
+                    for (NSInteger step = 0; step < candidateCount; step++) {
+                        NSInteger raw = preferredIndex + step;
+                        NSInteger i = ((raw % candidateCount) + candidateCount) % candidateCount;
+                        if ([raceOrder containsObject:@(i)]) continue;
+                        [graceOrder addObject:@(i)];
+                    }
+                } else {
+                    NSInteger graceCount = MIN(candidateCount, 2);
+                    for (NSInteger step = 0; step < graceCount; step++) {
+                        NSInteger raw = preferredIndex + step;
+                        NSInteger i = ((raw % candidateCount) + candidateCount) % candidateCount;
+                        if (![graceOrder containsObject:@(i)]) [graceOrder addObject:@(i)];
+                    }
+                }
+                for (NSNumber *graceNumber in graceOrder) {
+                    PPLivePlayerViewController *guardSelf = weakSelf;
+                    if (guardSelf == nil || generation != guardSelf->_startGeneration || !guardSelf->_wantsPlayback || !guardSelf->_visible) break;
+                    NSInteger i = [graceNumber integerValue];
+                    NSString *candidate = [candidates objectAtIndex:i];
+                    dispatch_semaphore_t graceDone = dispatch_semaphore_create(0);
+                    __block NSData *gracePayload = nil;
+                    __block LNKResponse *graceResponse = nil;
+                    __block NSError *graceError = nil;
+                    LNKTask *graceTask = [api fetchDataAsyncForURL:candidate headers:warmHeaders timeout:PPLiveGraceTimeout usingLiveClient:YES completion:^(NSData *payload, LNKResponse *response, NSError *error) {
+                        gracePayload = payload;
+                        graceResponse = response;
+                        graceError = error;
+                        dispatch_semaphore_signal(graceDone);
+                    }];
+                    if (graceTask == nil) continue;
+                    [guardSelf trackLiveRequest:graceTask generation:generation];
+                    long waitedGrace = 0;
+                    BOOL graceAborted = NO;
+                    while (dispatch_semaphore_wait(graceDone, dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC)) != 0) {
+                        waitedGrace += 100;
+                        guardSelf = weakSelf;
+                        if (guardSelf == nil || generation != guardSelf->_startGeneration || !guardSelf->_wantsPlayback || !guardSelf->_visible) {
+                            graceAborted = YES;
+                            [graceTask cancel];
+                            break;
+                        }
+                        if (waitedGrace > (long long)((PPLiveGraceTimeout + 1.5) * 1000.0)) {
+                            [graceTask cancel];
+                            if (graceError == nil) {
+                                graceError = [NSError errorWithDomain:@"PPLive" code:-1001 userInfo:@{NSLocalizedDescriptionKey: @"live fetch timed out"}];
+                            }
+                            break;
+                        }
+                    }
+                    [weakSelf untrackLiveRequest:graceTask];
+                    guardSelf = weakSelf;
+                    if (graceAborted || guardSelf == nil || generation != guardSelf->_startGeneration || !guardSelf->_wantsPlayback || !guardSelf->_visible) break;
+                    NSInteger graceStatus = graceResponse != nil ? graceResponse.statusCode : -1;
+                    (void)graceStatus;
+                    BOOL graceOK = ([gracePayload length] > 0 && (graceResponse == nil || graceResponse.statusCode == 200));
+                    BOOL graceValid = graceOK && PPLiveIsValidHLSPlaylistData(gracePayload);
+                    if (graceOK && !graceValid) {
+                        PPLivePlayerATLog(@"LIVE_VC_WARM_INVALID room=%lld cdn_index=%ld status=%ld bytes=%lu", rid, (long)i, (long)graceStatus, (unsigned long)[gracePayload length]);
+                    }
+                    PPLivePlayerATLog(@"LIVE_VC_WARM_GRACE room=%lld cdn_index=%ld status=%ld bytes=%lu err=%@", rid, (long)i, (long)graceStatus,
+                                      (unsigned long)[gracePayload length], graceError != nil ? [graceError localizedDescription] : @"none");
+                    if (graceValid) {
+                        warmData = gracePayload;
+                        warmFinalURL = graceResponse.finalURL != nil ? graceResponse.finalURL : candidate;
+                        warmURL = candidate;
+                        warmIndex = i;
+                        break;
+                    }
                 }
             }
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -706,13 +931,23 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
                     ss->_wantsPlayback = NO;
                     return;
                 }
-                ss->_starting = NO;
                 PPLivePlayerATLog(@"LIVE_VC_PLAYINFO room=%lld code=%ld live=%ld ts=%d qn=%ld accept=%lu warm_cdn=%ld", rid,
                                   (long)info.apiCode, (long)info.liveStatus, ts != nil ? 1 : 0, (long)chosen,
                                   (unsigned long)[accept count], (long)warmIndex);
                 if (info.apiCode != 0 || info.liveStatus != 1 || ts == nil || [candidates count] == 0) {
+                    ss->_starting = NO;
                     ss->_ready = NO;
                     [ss->_statusHUD showErrorText:@"直播未开播或取流失败\n点击重试"];
+                    [ss updatePlayPauseImage];
+                    return;
+                }
+                // Do not install the quality menu / selected tier until a valid
+                // stream actually exists. A failed warm-up keeps the last working
+                // tier list and label untouched.
+                if ([warmData length] == 0 || [warmURL length] == 0) {
+                    ss->_starting = NO;
+                    ss->_ready = NO;
+                    [ss->_statusHUD showErrorText:@"直播连接失败\n点击重连"];
                     [ss updatePlayPauseImage];
                     return;
                 }
@@ -721,22 +956,14 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
                 ss->_lastGoodQN = chosen;
                 [ss updateQualityButton];
                 ss->_cdnCandidates = candidates;
-                if (warmIndex > 0) ss->_cdnIndex = warmIndex;
-                if ([warmData length] == 0 || [warmURL length] == 0) {
-                    ss->_ready = NO;
-                    // Never leave the quality label claiming a tier we are not playing.
-                    ss->_selectedQN = ss->_lastGoodQN;
-                    [ss updateQualityButton];
-                    [ss->_statusHUD showErrorText:@"直播连接失败\n点击重连"];
-                    [ss updatePlayPauseImage];
-                    return;
-                }
+                ss->_cdnIndex = warmIndex >= 0 ? warmIndex : 0;
                 NSDictionary *session = [[PPLiveProxyServer sharedServer] registerUpstreamPlaylistURL:warmURL
                                                                                               headers:warmHeaders
                                                                                                roomId:[NSString stringWithFormat:@"%lld", rid]];
                 NSString *token = [session objectForKey:@"token"];
                 NSString *localURL = [session objectForKey:@"localURL"];
                 if ([token length] == 0 || [localURL length] == 0) {
+                    ss->_starting = NO;
                     ss->_ready = NO;
                     [ss->_statusHUD showErrorText:@"直播代理启动失败\n点击重连"];
                     return;
@@ -752,6 +979,8 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
                 [[PPPlayerController sharedController] prepareWithURL:[NSURL URLWithString:localURL]
                                                               autoplay:YES
                                                               mediaTag:[NSString stringWithFormat:@"live:%lld", rid]];
+                ss->_starting = YES;
+                [ss startPrepareWatchdogForGeneration:generation];
                 [ss updatePlayPauseImage];
             });
         }
@@ -788,6 +1017,8 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
 }
 
 - (void)dealloc {
+    [self invalidatePrepareWatchdog];
+    [self cancelTrackedLiveRequests];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
@@ -830,6 +1061,7 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
 
 - (void)reconnectTapped {
     _cdnIndex = 0;
+    [_cycleAttemptedCDNs removeAllObjects];
     [self startPlaybackWithQN:_selectedQN];
 }
 
@@ -865,6 +1097,7 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
     if (quality == _selectedQN) return;
     if (![_availableQNs containsObject:@(quality)]) return;
     _cdnIndex = 0;
+    [_cycleAttemptedCDNs removeAllObjects];
     [self startPlaybackWithQN:quality];
 }
 
@@ -1003,6 +1236,15 @@ static NSInteger PPLiveResolveQN(NSInteger requested, NSArray *accept) {
     [self.view setNeedsLayout];
     [self.view layoutIfNeeded];
     [_fullscreenButton setImage:[UIImage imageNamed:@"player_fullscreen_white"] forState:UIControlStateNormal];
+}
+
+@end
+
+@implementation PPLivePrepareWatchdogProxy
+
+- (void)timerFired:(NSTimer *)timer {
+    PPLivePlayerViewController *owner = self.owner;
+    if (owner != nil) [owner prepareWatchdogFiredForTimer:timer];
 }
 
 @end

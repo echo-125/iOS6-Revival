@@ -739,7 +739,7 @@ static NSString *PPLiveBuildURL(NSString *host, NSString *base, NSString *extra)
     NSTimeInterval limit = timeout > 0.0 ? timeout : 15.0;
     LNKRequest *request = [LNKRequest requestWithURL:url];
     request.timeout = limit;
-    request.connectTimeout = (limit < 3.0) ? limit : 3.0;
+    request.connectTimeout = (limit < 5.0) ? limit : 5.0;
     for (NSString *name in headers) {
         id value = [headers objectForKey:name];
         if ([value isKindOfClass:[NSString class]]) [request setHeader:value forName:name];
