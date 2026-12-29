@@ -54,6 +54,7 @@ static const CGFloat kDateWeatherWidth = 300.0;
 @property (nonatomic, assign) BOOL didSaveBrightness;
 @property (nonatomic, assign) BOOL amberMode;
 @property (nonatomic, assign) BOOL alarmActive;
+@property (nonatomic, assign) BOOL viewOnScreen;
 
 @end
 
@@ -182,6 +183,12 @@ static const CGFloat kDateWeatherWidth = 300.0;
 		selector:@selector(alarmDidFire:) name:MHAlarmDidFireNotification object:nil];
 	[[NSNotificationCenter defaultCenter] addObserver:self
 		selector:@selector(playerStateChanged:) name:MHAudioPlayerStateChangedNotification object:nil];
+	[[NSNotificationCenter defaultCenter] addObserver:self
+		selector:@selector(appWillResignActive:) name:UIApplicationWillResignActiveNotification object:nil];
+	[[NSNotificationCenter defaultCenter] addObserver:self
+		selector:@selector(appDidEnterBackground:) name:UIApplicationDidEnterBackgroundNotification object:nil];
+	[[NSNotificationCenter defaultCenter] addObserver:self
+		selector:@selector(appDidBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
 
 	[self refreshClock];
 	[self refreshInfo];
@@ -192,6 +199,7 @@ static const CGFloat kDateWeatherWidth = 300.0;
 {
 	[super viewWillAppear:animated];
 
+	_viewOnScreen = YES;
 	// 常亮
 	[UIApplication sharedApplication].idleTimerDisabled = YES;
 
@@ -220,6 +228,7 @@ static const CGFloat kDateWeatherWidth = 300.0;
 {
 	[super viewWillDisappear:animated];
 
+	_viewOnScreen = NO;
 	[UIApplication sharedApplication].idleTimerDisabled = NO;
 	if (_didSaveBrightness)
 		[[UIScreen mainScreen] setBrightness:_savedBrightness];
@@ -236,8 +245,36 @@ static const CGFloat kDateWeatherWidth = 300.0;
 	[NSObject cancelPreviousPerformRequestsWithTarget:self];
 }
 
+- (void)appWillResignActive:(NSNotification *)note
+{
+	(void)note;
+	if (_viewOnScreen) {
+		[UIApplication sharedApplication].idleTimerDisabled = NO;
+	}
+}
+
+- (void)appDidEnterBackground:(NSNotification *)note
+{
+	(void)note;
+	if (_viewOnScreen) {
+		[UIApplication sharedApplication].idleTimerDisabled = NO;
+	}
+}
+
+- (void)appDidBecomeActive:(NSNotification *)note
+{
+	(void)note;
+	if (_viewOnScreen) {
+		[UIApplication sharedApplication].idleTimerDisabled = YES;
+	}
+}
+
 - (void)dealloc
 {
+	if (_viewOnScreen) {
+		[UIApplication sharedApplication].idleTimerDisabled = NO;
+	}
+	_viewOnScreen = NO;
 	[[NSNotificationCenter defaultCenter] removeObserver:self];
 	[self stopClockTimer];
 	[self stopSnoozeTimer];
